@@ -73,6 +73,7 @@ import com.av123.video.data.prefs.AVAILABLE_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.DarkMode
 import com.av123.video.data.prefs.SeekGestureSensitivity
+import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
 import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.data.prefs.togglePlaybackSpeedOption
@@ -521,14 +522,46 @@ internal fun videoBufferSizeDesc(size: VideoBufferSize): String = when (size) {
     VideoBufferSize.ULTRA -> stringResource(R.string.profile_buffer_size_ultra_desc)
 }
 
-/** 视频缓冲大小设置底部弹窗：分别配置 Wi-Fi 与数据流量下的预缓冲时长 */
+@Composable
+internal fun videoBackBufferSizeLabel(size: VideoBackBufferSize): String = when (size) {
+    VideoBackBufferSize.OFF -> stringResource(R.string.profile_back_buffer_off)
+    VideoBackBufferSize.FIFTEEN_SECONDS -> stringResource(R.string.profile_back_buffer_15s)
+    VideoBackBufferSize.THIRTY_SECONDS -> stringResource(R.string.profile_back_buffer_30s)
+    VideoBackBufferSize.SIXTY_SECONDS -> stringResource(R.string.profile_back_buffer_60s)
+    VideoBackBufferSize.ONE_TWENTY_SECONDS -> stringResource(R.string.profile_back_buffer_120s)
+    VideoBackBufferSize.ONE_EIGHTY_SECONDS -> stringResource(R.string.profile_back_buffer_180s)
+}
+
+@Composable
+internal fun videoBackBufferSizeTierLabel(size: VideoBackBufferSize): String = when (size) {
+    VideoBackBufferSize.OFF -> stringResource(R.string.profile_back_buffer_off_tier)
+    VideoBackBufferSize.FIFTEEN_SECONDS -> stringResource(R.string.profile_back_buffer_15s_tier)
+    VideoBackBufferSize.THIRTY_SECONDS -> stringResource(R.string.profile_back_buffer_30s_tier)
+    VideoBackBufferSize.SIXTY_SECONDS -> stringResource(R.string.profile_back_buffer_60s_tier)
+    VideoBackBufferSize.ONE_TWENTY_SECONDS -> stringResource(R.string.profile_back_buffer_120s_tier)
+    VideoBackBufferSize.ONE_EIGHTY_SECONDS -> stringResource(R.string.profile_back_buffer_180s_tier)
+}
+
+@Composable
+internal fun videoBackBufferSizeDesc(size: VideoBackBufferSize): String = when (size) {
+    VideoBackBufferSize.OFF -> stringResource(R.string.profile_back_buffer_off_desc)
+    VideoBackBufferSize.FIFTEEN_SECONDS -> stringResource(R.string.profile_back_buffer_15s_desc)
+    VideoBackBufferSize.THIRTY_SECONDS -> stringResource(R.string.profile_back_buffer_30s_desc)
+    VideoBackBufferSize.SIXTY_SECONDS -> stringResource(R.string.profile_back_buffer_60s_desc)
+    VideoBackBufferSize.ONE_TWENTY_SECONDS -> stringResource(R.string.profile_back_buffer_120s_desc)
+    VideoBackBufferSize.ONE_EIGHTY_SECONDS -> stringResource(R.string.profile_back_buffer_180s_desc)
+}
+
+/** 视频缓冲大小设置底部弹窗：配置 Wi-Fi / 数据流量向前预缓冲与内存回退缓冲 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun VideoBufferSizeSheet(
     wifiBufferSize: VideoBufferSize,
     cellularBufferSize: VideoBufferSize,
+    backBufferSize: VideoBackBufferSize,
     onWifiBufferSizeChange: (VideoBufferSize) -> Unit,
     onCellularBufferSizeChange: (VideoBufferSize) -> Unit,
+    onBackBufferSizeChange: (VideoBackBufferSize) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -539,6 +572,7 @@ internal fun VideoBufferSizeSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp)
         ) {
@@ -572,8 +606,35 @@ internal fun VideoBufferSizeSheet(
                 selected = cellularBufferSize,
                 onSelect = onCellularBufferSizeChange
             )
+            Spacer(Modifier.height(16.dp))
+            HorizontalDivider(
+                thickness = 0.8.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            )
+            Spacer(Modifier.height(16.dp))
+            BackBufferSection(
+                selected = backBufferSize,
+                onSelect = onBackBufferSizeChange
+            )
         }
     }
+}
+
+@Composable
+private fun BackBufferSection(
+    selected: VideoBackBufferSize,
+    onSelect: (VideoBackBufferSize) -> Unit
+) {
+    BufferTierSection(
+        icon = AppIcons.Replay,
+        title = stringResource(R.string.profile_back_buffer_title),
+        options = VideoBackBufferSize.entries,
+        selected = selected,
+        labelOf = { videoBackBufferSizeLabel(it) },
+        tierOf = { videoBackBufferSizeTierLabel(it) },
+        descOf = { videoBackBufferSizeDesc(it) },
+        onSelect = onSelect
+    )
 }
 
 @Composable
@@ -582,6 +643,29 @@ private fun BufferNetworkSection(
     title: String,
     selected: VideoBufferSize,
     onSelect: (VideoBufferSize) -> Unit
+) {
+    BufferTierSection(
+        icon = icon,
+        title = title,
+        options = VideoBufferSize.entries,
+        selected = selected,
+        labelOf = { videoBufferSizeLabel(it) },
+        tierOf = { videoBufferSizeTierLabel(it) },
+        descOf = { videoBufferSizeDesc(it) },
+        onSelect = onSelect
+    )
+}
+
+@Composable
+private fun <T> BufferTierSection(
+    icon: ImageVector,
+    title: String,
+    options: List<T>,
+    selected: T,
+    labelOf: @Composable (T) -> String,
+    tierOf: @Composable (T) -> String,
+    descOf: @Composable (T) -> String,
+    onSelect: (T) -> Unit
 ) {
     val haptics = rememberAppHaptics()
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -604,70 +688,77 @@ private fun BufferNetworkSection(
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = "${videoBufferSizeLabel(selected)} · ${videoBufferSizeTierLabel(selected)}",
+                text = "${labelOf(selected)} · ${tierOf(selected)}",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold
             )
         }
         Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            VideoBufferSize.entries.forEach { option ->
-                val isSelected = option == selected
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(AppShapes.Medium)
-                        .background(
-                            if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                        )
-                        .then(
-                            if (isSelected) {
-                                Modifier.border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    shape = AppShapes.Medium
-                                )
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .clickable {
-                            haptics.tick()
-                            onSelect(option)
-                        }
-                        .padding(vertical = 10.dp, horizontal = 4.dp),
-                    contentAlignment = Alignment.Center
+        val rows = options.chunked(if (options.size <= 4) 4 else 3)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            rows.forEach { rowOptions ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = videoBufferSizeLabel(option),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = videoBufferSizeTierLabel(option),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                    rowOptions.forEach { option ->
+                        val isSelected = option == selected
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(AppShapes.Medium)
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                )
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.border(
+                                            width = 1.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            shape = AppShapes.Medium
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable {
+                                    haptics.tick()
+                                    onSelect(option)
+                                }
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = labelOf(option),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = tierOf(option),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1
+                                )
                             }
-                        )
+                        }
                     }
                 }
             }
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = videoBufferSizeDesc(selected),
+            text = descOf(selected),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

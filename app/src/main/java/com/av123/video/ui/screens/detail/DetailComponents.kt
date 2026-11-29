@@ -109,6 +109,7 @@ import com.av123.video.data.model.VideoInfoRow
 import com.av123.video.data.model.VideoVersionLink
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.SeekGestureSensitivity
+import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.LoadingState
@@ -669,6 +670,8 @@ internal fun PlayerArea(
     onWifiBufferSizeChange: (VideoBufferSize) -> Unit = {},
     cellularBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_CELLULAR,
     onCellularBufferSizeChange: (VideoBufferSize) -> Unit = {},
+    backBufferSize: VideoBackBufferSize = VideoBackBufferSize.DEFAULT,
+    onBackBufferSizeChange: (VideoBackBufferSize) -> Unit = {},
     seekGestureSensitivity: SeekGestureSensitivity = SeekGestureSensitivity.STANDARD,
     showSpeedButton: Boolean = true,
     onShowSpeedButtonChange: (Boolean) -> Unit = {},
@@ -702,6 +705,10 @@ internal fun PlayerArea(
             onReResolve = onRetry,
             startPositionMs = startPositionMs,
             episodeIndex = selectedEpisodeIndex,
+            videoId = video.id,
+            videoTitle = video.title,
+            videoCode = video.code,
+            videoCoverUrl = video.coverUrl,
             episodes = episodes,
             onSelectEpisode = onSelectEpisode,
             onPlaybackProgress = onPlaybackProgress,
@@ -717,6 +724,8 @@ internal fun PlayerArea(
             onWifiBufferSizeChange = onWifiBufferSizeChange,
             cellularBufferSize = cellularBufferSize,
             onCellularBufferSizeChange = onCellularBufferSizeChange,
+            backBufferSize = backBufferSize,
+            onBackBufferSizeChange = onBackBufferSizeChange,
             seekGestureSensitivity = seekGestureSensitivity,
             showSpeedButton = showSpeedButton,
             onShowSpeedButtonChange = onShowSpeedButtonChange,

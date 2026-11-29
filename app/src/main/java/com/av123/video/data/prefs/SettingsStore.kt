@@ -131,6 +131,25 @@ enum class VideoBufferSize(
     }
 }
 
+/**
+ * 内存回退缓冲时长（ExoPlayer Back Buffer）：
+ * 保留已播位置之前的解封装样本帧，进度条往回拖或短距 A-B 循环时直接命中内存。
+ */
+enum class VideoBackBufferSize(val durationMs: Int) {
+    OFF(0),
+    FIFTEEN_SECONDS(15_000),
+    THIRTY_SECONDS(30_000),
+    SIXTY_SECONDS(60_000),
+    ONE_TWENTY_SECONDS(120_000),
+    ONE_EIGHTY_SECONDS(180_000);
+
+    val seconds: Int get() = durationMs / 1_000
+
+    companion object {
+        val DEFAULT = THIRTY_SECONDS
+    }
+}
+
 /** 全局外观与播放设置 */
 data class AppSettings(
     val dynamicColor: Boolean = false,
@@ -159,6 +178,8 @@ data class AppSettings(
     val wifiBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_WIFI,
     /** 数据流量（蜂窝/计费网络）下的视频向前预缓冲大小 */
     val cellularBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_CELLULAR,
+    /** 内存回退缓冲时长（方便进度条往回拖或短距 A-B 循环直接命中内存） */
+    val backBufferSize: VideoBackBufferSize = VideoBackBufferSize.DEFAULT,
     /** 是否在播放器底栏显示倍速按钮 */
     val showSpeedButton: Boolean = true,
     /** 是否在全屏播放器底栏显示选集按钮 */
@@ -244,6 +265,11 @@ class SettingsStore(context: Context) {
                     prefs[KEY_CELLULAR_BUFFER_SIZE] ?: VideoBufferSize.DEFAULT_CELLULAR.name
                 )
             }.getOrDefault(VideoBufferSize.DEFAULT_CELLULAR),
+            backBufferSize = runCatching {
+                VideoBackBufferSize.valueOf(
+                    prefs[KEY_BACK_BUFFER_SIZE] ?: VideoBackBufferSize.DEFAULT.name
+                )
+            }.getOrDefault(VideoBackBufferSize.DEFAULT),
             showSpeedButton = prefs[KEY_SHOW_SPEED_BUTTON] ?: true,
             showEpisodeButton = prefs[KEY_SHOW_EPISODE_BUTTON] ?: true,
             showTrackButton = prefs[KEY_SHOW_TRACK_BUTTON] ?: true,
@@ -315,6 +341,10 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_CELLULAR_BUFFER_SIZE] = size.name }
     }
 
+    suspend fun setBackBufferSize(size: VideoBackBufferSize) {
+        store.edit { it[KEY_BACK_BUFFER_SIZE] = size.name }
+    }
+
     suspend fun setShowSpeedButton(enabled: Boolean) {
         store.edit { it[KEY_SHOW_SPEED_BUTTON] = enabled }
     }
@@ -350,6 +380,7 @@ class SettingsStore(context: Context) {
         val KEY_SHOW_BUFFER_HEALTH = booleanPreferencesKey("show_buffer_health")
         val KEY_WIFI_BUFFER_SIZE = stringPreferencesKey("wifi_buffer_size")
         val KEY_CELLULAR_BUFFER_SIZE = stringPreferencesKey("cellular_buffer_size")
+        val KEY_BACK_BUFFER_SIZE = stringPreferencesKey("back_buffer_size")
         val KEY_SHOW_SPEED_BUTTON = booleanPreferencesKey("show_speed_button")
         val KEY_SHOW_EPISODE_BUTTON = booleanPreferencesKey("show_episode_button")
         val KEY_SHOW_TRACK_BUTTON = booleanPreferencesKey("show_track_button")

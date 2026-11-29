@@ -3,6 +3,7 @@ package com.av123.video.data.repository
 import android.content.Context
 import androidx.media3.common.util.UnstableApi
 import coil.imageLoader
+import com.av123.video.data.playback.CachedVideoMedia
 import com.av123.video.data.playback.MediaCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -157,6 +158,21 @@ class CacheManager(
     }
 
     suspend fun clear(): CacheClearResult = clear(CacheKind.entries.toSet())
+
+    /** 按影片汇总当前磁盘上的媒体分片缓存，供存储空间「视频分片」详情页查看与单项清理 */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    suspend fun mediaVideos(): List<CachedVideoMedia> = withContext(Dispatchers.IO) {
+        MediaCache.listCachedVideos(context)
+    }
+
+    /** 清理指定影片（或未归类历史分片：`videoId = ""`）的视频缓存；若该影片正在播放则跳过并返回 false */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    suspend fun clearMediaVideo(videoId: String): Boolean = withContext(Dispatchers.IO) {
+        MediaCache.clearVideo(context, videoId)
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    fun isMediaVideoActive(videoId: String): Boolean = MediaCache.isVideoPlaybackActive(videoId)
 
     /**
      * 把固定的 1 GB 总额预算落到四类缓存上：

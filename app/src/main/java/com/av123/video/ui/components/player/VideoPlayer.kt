@@ -151,6 +151,7 @@ import com.av123.video.R
 import com.av123.video.data.model.Episode
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.SeekGestureSensitivity
+import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
 import com.av123.video.ui.lock.LocalAppLockState
 import com.av123.video.ui.util.AppLog
@@ -244,6 +245,10 @@ fun VideoPlayer(
     onReResolve: (() -> Unit)? = null,
     startPositionMs: Long = 0L,
     episodeIndex: Int = 0,
+    videoId: String = "",
+    videoTitle: String = "",
+    videoCode: String = "",
+    videoCoverUrl: String = "",
     episodes: List<Episode> = emptyList(),
     onSelectEpisode: (Int) -> Unit = {},
     onPlaybackProgress: (episodeIndex: Int, positionMs: Long, durationMs: Long) -> Unit = { _, _, _ -> },
@@ -260,6 +265,8 @@ fun VideoPlayer(
     onWifiBufferSizeChange: (VideoBufferSize) -> Unit = {},
     cellularBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_CELLULAR,
     onCellularBufferSizeChange: (VideoBufferSize) -> Unit = {},
+    backBufferSize: VideoBackBufferSize = VideoBackBufferSize.DEFAULT,
+    onBackBufferSizeChange: (VideoBackBufferSize) -> Unit = {},
     seekGestureSensitivity: SeekGestureSensitivity = SeekGestureSensitivity.STANDARD,
     showSpeedButton: Boolean = true,
     onShowSpeedButtonChange: (Boolean) -> Unit = {},
@@ -282,7 +289,13 @@ fun VideoPlayer(
             url = url,
             headers = headers,
             wifiBufferSize = wifiBufferSize,
-            cellularBufferSize = cellularBufferSize
+            cellularBufferSize = cellularBufferSize,
+            backBufferSize = backBufferSize,
+            videoId = videoId,
+            episodeIndex = episodeIndex,
+            videoTitle = videoTitle,
+            videoCode = videoCode,
+            videoCoverUrl = videoCoverUrl
         )
     }
     LaunchedEffect(wifiBufferSize, cellularBufferSize) {
@@ -1250,6 +1263,8 @@ fun VideoPlayer(
                 onWifiBufferSizeChange = onWifiBufferSizeChange,
                 cellularBufferSize = cellularBufferSize,
                 onCellularBufferSizeChange = onCellularBufferSizeChange,
+                backBufferSize = backBufferSize,
+                onBackBufferSizeChange = onBackBufferSizeChange,
                 abLoopState = abLoopState,
                 onSetAbPointA = {
                     abLoopState = setAbLoopPointA(

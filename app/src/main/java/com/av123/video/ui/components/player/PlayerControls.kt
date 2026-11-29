@@ -153,6 +153,7 @@ import com.av123.video.R
 import com.av123.video.data.model.Episode
 import com.av123.video.data.prefs.AVAILABLE_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
+import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
 import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.data.prefs.togglePlaybackSpeedOption
@@ -209,6 +210,8 @@ internal fun PlayerControls(
     onWifiBufferSizeChange: (VideoBufferSize) -> Unit = {},
     cellularBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_CELLULAR,
     onCellularBufferSizeChange: (VideoBufferSize) -> Unit = {},
+    backBufferSize: VideoBackBufferSize = VideoBackBufferSize.DEFAULT,
+    onBackBufferSizeChange: (VideoBackBufferSize) -> Unit = {},
     abLoopState: AbLoopState = AbLoopState(),
     onSetAbPointA: () -> Unit = {},
     onSetAbPointB: () -> Unit = {},
@@ -791,6 +794,8 @@ internal fun PlayerControls(
                 onWifiBufferSizeChange = onWifiBufferSizeChange,
                 cellularBufferSize = cellularBufferSize,
                 onCellularBufferSizeChange = onCellularBufferSizeChange,
+                backBufferSize = backBufferSize,
+                onBackBufferSizeChange = onBackBufferSizeChange,
                 showSpeedButton = showSpeedButton,
                 onShowSpeedButtonChange = onShowSpeedButtonChange,
                 showEpisodeButton = showEpisodeButton,
@@ -860,6 +865,8 @@ internal fun SettingsSheet(
     onWifiBufferSizeChange: (VideoBufferSize) -> Unit = {},
     cellularBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_CELLULAR,
     onCellularBufferSizeChange: (VideoBufferSize) -> Unit = {},
+    backBufferSize: VideoBackBufferSize = VideoBackBufferSize.DEFAULT,
+    onBackBufferSizeChange: (VideoBackBufferSize) -> Unit = {},
     showSpeedButton: Boolean = true,
     onShowSpeedButtonChange: (Boolean) -> Unit = {},
     showEpisodeButton: Boolean = true,
@@ -953,7 +960,8 @@ internal fun SettingsSheet(
                     value = stringResource(
                         R.string.player_settings_buffer_compact_summary,
                         wifiBufferSize.maxSeconds,
-                        cellularBufferSize.maxSeconds
+                        cellularBufferSize.maxSeconds,
+                        backBufferShortLabel(backBufferSize)
                     ),
                     onClick = { currentPage = PlayerSettingsPage.BUFFER }
                 )
@@ -985,6 +993,13 @@ internal fun SettingsSheet(
                     title = stringResource(R.string.profile_buffer_network_cellular),
                     selected = cellularBufferSize,
                     onSelect = onCellularBufferSizeChange
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                SettingsSheetDivider()
+                Spacer(modifier = Modifier.height(14.dp))
+                SettingsSheetBackBufferGroup(
+                    selected = backBufferSize,
+                    onSelect = onBackBufferSizeChange
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
@@ -1141,6 +1156,46 @@ private fun SettingsSheetBufferGroup(
     selected: VideoBufferSize,
     onSelect: (VideoBufferSize) -> Unit
 ) {
+    SettingsSheetOptionGroup(
+        icon = icon,
+        title = title,
+        options = VideoBufferSize.entries,
+        selected = selected,
+        labelOf = { bufferShortLabel(it) },
+        tierOf = { bufferTierLabel(it) },
+        descOf = { bufferDescLabel(it) },
+        onSelect = onSelect
+    )
+}
+
+@Composable
+private fun SettingsSheetBackBufferGroup(
+    selected: VideoBackBufferSize,
+    onSelect: (VideoBackBufferSize) -> Unit
+) {
+    SettingsSheetOptionGroup(
+        icon = AppIcons.Replay,
+        title = stringResource(R.string.profile_back_buffer_title),
+        options = VideoBackBufferSize.entries,
+        selected = selected,
+        labelOf = { backBufferShortLabel(it) },
+        tierOf = { backBufferTierLabel(it) },
+        descOf = { backBufferDescLabel(it) },
+        onSelect = onSelect
+    )
+}
+
+@Composable
+private fun <T> SettingsSheetOptionGroup(
+    icon: ImageVector,
+    title: String,
+    options: List<T>,
+    selected: T,
+    labelOf: @Composable (T) -> String,
+    tierOf: @Composable (T) -> String,
+    descOf: @Composable (T) -> String,
+    onSelect: (T) -> Unit
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
             imageVector = icon,
@@ -1157,45 +1212,80 @@ private fun SettingsSheetBufferGroup(
             modifier = Modifier.weight(1f)
         )
         Text(
-            text = bufferTierLabel(selected),
+            text = tierOf(selected),
             color = MaterialTheme.colorScheme.primary,
             fontSize = AppTypeScale.Caption,
             fontWeight = FontWeight.SemiBold
         )
     }
     Spacer(modifier = Modifier.height(8.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        VideoBufferSize.entries.forEach { option ->
-            val isSelected = option == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp)
-                    .clip(AppShapes.Small)
-                    .background(
-                        if (isSelected) MaterialTheme.colorScheme.primary
-                        else Color.White.copy(alpha = 0.08f)
-                    )
-                    .clickable { onSelect(option) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = bufferShortLabel(option),
-                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.78f),
-                    fontSize = AppTypeScale.Caption,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1
-                )
+    val rows = options.chunked(if (options.size <= 4) 4 else 3)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        rows.forEach { rowOptions ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                rowOptions.forEach { option ->
+                    val isSelected = option == selected
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .clip(AppShapes.Small)
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.primary
+                                else Color.White.copy(alpha = 0.08f)
+                            )
+                            .clickable { onSelect(option) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = labelOf(option),
+                            color = if (isSelected) Color.White else Color.White.copy(alpha = 0.78f),
+                            fontSize = AppTypeScale.Caption,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }
     Spacer(modifier = Modifier.height(6.dp))
     Text(
-        text = bufferDescLabel(selected),
+        text = descOf(selected),
         color = Color.White.copy(alpha = 0.52f),
         fontSize = AppTypeScale.Caption,
         lineHeight = 16.sp
     )
+}
+
+@Composable
+private fun backBufferShortLabel(size: VideoBackBufferSize): String = when (size) {
+    VideoBackBufferSize.OFF -> stringResource(R.string.profile_back_buffer_off)
+    VideoBackBufferSize.FIFTEEN_SECONDS -> stringResource(R.string.profile_back_buffer_15s)
+    VideoBackBufferSize.THIRTY_SECONDS -> stringResource(R.string.profile_back_buffer_30s)
+    VideoBackBufferSize.SIXTY_SECONDS -> stringResource(R.string.profile_back_buffer_60s)
+    VideoBackBufferSize.ONE_TWENTY_SECONDS -> stringResource(R.string.profile_back_buffer_120s)
+    VideoBackBufferSize.ONE_EIGHTY_SECONDS -> stringResource(R.string.profile_back_buffer_180s)
+}
+
+@Composable
+private fun backBufferTierLabel(size: VideoBackBufferSize): String = when (size) {
+    VideoBackBufferSize.OFF -> stringResource(R.string.profile_back_buffer_off_tier)
+    VideoBackBufferSize.FIFTEEN_SECONDS -> stringResource(R.string.profile_back_buffer_15s_tier)
+    VideoBackBufferSize.THIRTY_SECONDS -> stringResource(R.string.profile_back_buffer_30s_tier)
+    VideoBackBufferSize.SIXTY_SECONDS -> stringResource(R.string.profile_back_buffer_60s_tier)
+    VideoBackBufferSize.ONE_TWENTY_SECONDS -> stringResource(R.string.profile_back_buffer_120s_tier)
+    VideoBackBufferSize.ONE_EIGHTY_SECONDS -> stringResource(R.string.profile_back_buffer_180s_tier)
+}
+
+@Composable
+private fun backBufferDescLabel(size: VideoBackBufferSize): String = when (size) {
+    VideoBackBufferSize.OFF -> stringResource(R.string.profile_back_buffer_off_desc)
+    VideoBackBufferSize.FIFTEEN_SECONDS -> stringResource(R.string.profile_back_buffer_15s_desc)
+    VideoBackBufferSize.THIRTY_SECONDS -> stringResource(R.string.profile_back_buffer_30s_desc)
+    VideoBackBufferSize.SIXTY_SECONDS -> stringResource(R.string.profile_back_buffer_60s_desc)
+    VideoBackBufferSize.ONE_TWENTY_SECONDS -> stringResource(R.string.profile_back_buffer_120s_desc)
+    VideoBackBufferSize.ONE_EIGHTY_SECONDS -> stringResource(R.string.profile_back_buffer_180s_desc)
 }
 
 @Composable

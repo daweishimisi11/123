@@ -622,7 +622,8 @@ fun ProfileScreen(
                         subtitle = stringResource(
                             R.string.profile_buffer_size_summary,
                             videoBufferSizeLabel(settings.wifiBufferSize),
-                            videoBufferSizeLabel(settings.cellularBufferSize)
+                            videoBufferSizeLabel(settings.cellularBufferSize),
+                            videoBackBufferSizeLabel(settings.backBufferSize)
                         ),
                         trailing = {
                             Icon(
@@ -774,11 +775,15 @@ fun ProfileScreen(
         VideoBufferSizeSheet(
             wifiBufferSize = settings.wifiBufferSize,
             cellularBufferSize = settings.cellularBufferSize,
+            backBufferSize = settings.backBufferSize,
             onWifiBufferSizeChange = { size ->
                 scope.launch { container.settingsStore.setWifiBufferSize(size) }
             },
             onCellularBufferSizeChange = { size ->
                 scope.launch { container.settingsStore.setCellularBufferSize(size) }
+            },
+            onBackBufferSizeChange = { size ->
+                scope.launch { container.settingsStore.setBackBufferSize(size) }
             },
             onDismiss = { showBufferSizeSheet = false }
         )

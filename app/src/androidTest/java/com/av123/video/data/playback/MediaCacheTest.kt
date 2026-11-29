@@ -35,4 +35,33 @@ class MediaCacheTest {
         assertEquals(0L, reopened.cacheSpace)
         MediaCache.tryClear(context)
     }
+
+    @Test
+    fun clearVideo_removesOnlyTargetVideoResources() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        MediaCache.tryClear(context)
+        val cache = MediaCache.get(context)
+
+        fun writeKey(key: String, bytes: ByteArray) {
+            val span = cache.startReadWrite(key, 0L, bytes.size.toLong())
+            try {
+                val file = cache.startFile(key, 0L, bytes.size.toLong())
+                file.writeBytes(bytes)
+                cache.commitFile(file, bytes.size.toLong())
+            } finally {
+                cache.releaseHoleSpan(span)
+            }
+        }
+
+        writeKey("legacy-a", byteArrayOf(1, 2, 3, 4))
+        writeKey("legacy-b", byteArrayOf(5, 6, 7, 8, 9))
+        val itemsBefore = MediaCache.listCachedVideos(context)
+        assertEquals(1, itemsBefore.size)
+        assertEquals(9L, itemsBefore[0].bytes)
+        assertEquals(2, itemsBefore[0].segmentCount)
+
+        assertTrue(MediaCache.clearVideo(context, ""))
+        assertTrue(MediaCache.listCachedVideos(context).isEmpty())
+        MediaCache.tryClear(context)
+    }
 }

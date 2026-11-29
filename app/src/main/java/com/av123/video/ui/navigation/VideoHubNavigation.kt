@@ -131,7 +131,7 @@ object Routes {
     const val STORAGE = "storage"
     const val STORAGE_KIND = "storage/{kind}"
     const val CHANNEL = "channel?title={title}&path={path}"
-    const val DETAIL = "detail/{videoId}"
+    const val DETAIL = "detail/{videoId}?autoPlay={autoPlay}"
 
     /** 展开态右栏空态占位路由（无视频选中时显示品牌空态） */
     const val PANE_EMPTY = "pane_empty"
@@ -140,7 +140,7 @@ object Routes {
     fun channel(title: String, path: String): String =
         "channel?title=${android.net.Uri.encode(title)}&path=${android.net.Uri.encode(path)}"
 
-    fun detail(videoId: String) = "detail/$videoId"
+    fun detail(videoId: String, autoPlay: Boolean = false) = "detail/$videoId?autoPlay=$autoPlay"
 
     fun storageKind(kind: CacheKind) = "storage/${kind.name}"
 }
@@ -468,7 +468,10 @@ private fun CompactShell() {
             listDestinations(
                 navController = navController,
                 scrollToTopTicks = scrollToTopTicks,
-                onVideoClick = { videoId -> navController.navigate(Routes.detail(videoId)) }
+                onVideoClick = { videoId -> navController.navigate(Routes.detail(videoId)) },
+                onPlayVideoClick = { videoId ->
+                    navController.navigate(Routes.detail(videoId, autoPlay = true))
+                }
             )
             detailDestination(
                 onBack = { navController.popBackStack() },
@@ -579,7 +582,10 @@ private fun ExpandedShell() {
                         navController = listNav,
                         scrollToTopTicks = scrollToTopTicks,
                         // 列表点视频：展开态一律在右栏打开
-                        onVideoClick = { videoId -> detailNav.navigate(Routes.detail(videoId)) }
+                        onVideoClick = { videoId -> detailNav.navigate(Routes.detail(videoId)) },
+                        onPlayVideoClick = { videoId ->
+                            detailNav.navigate(Routes.detail(videoId, autoPlay = true))
+                        }
                     )
                 }
             }
@@ -654,7 +660,8 @@ private fun DetailPaneEmpty() {
 private fun NavGraphBuilder.listDestinations(
     navController: NavHostController,
     scrollToTopTicks: Map<String, Int>,
-    onVideoClick: (String) -> Unit
+    onVideoClick: (String) -> Unit,
+    onPlayVideoClick: (String) -> Unit = onVideoClick
 ) {
     composable(Routes.HOME) {
         HomeScreen(
@@ -770,7 +777,8 @@ private fun NavGraphBuilder.listDestinations(
             ?: CacheKind.MEDIA
         StorageDetailScreen(
             kind = kind,
-            onBack = { navController.popBackStack() }
+            onBack = { navController.popBackStack() },
+            onVideoClick = onPlayVideoClick
         )
     }
     composable(
@@ -827,12 +835,19 @@ private fun NavGraphBuilder.detailDestination(
 ) {
     composable(
         route = Routes.DETAIL,
-        arguments = listOf(navArgument("videoId") { type = NavType.StringType }),
+        arguments = listOf(
+            navArgument("videoId") { type = NavType.StringType },
+            navArgument("autoPlay") {
+                type = NavType.BoolType
+                defaultValue = false
+            }
+        ),
         // 详情页：横向滑入/滑出，预测性返回时随手指跟手
         enterTransition = { horizontalEnter() },
         popExitTransition = { horizontalPopExit() }
     ) { entry: NavBackStackEntry ->
         val videoId = entry.arguments?.getString("videoId").orEmpty()
+        val autoPlay = entry.arguments?.getBoolean("autoPlay") ?: false
         DetailScreen(
             videoId = videoId,
             onBack = onBack,
@@ -840,7 +855,8 @@ private fun NavGraphBuilder.detailDestination(
             onChannelClick = onChannelClick,
             onVideoClick = onVideoClick,
             paneCloseButton = paneCloseButton,
-            onFullscreenStateChange = onFullscreenStateChange
+            onFullscreenStateChange = onFullscreenStateChange,
+            autoPlay = autoPlay
         )
     }
 }

@@ -1,6 +1,8 @@
 package com.av123.video.ui.components.player
 
 import androidx.media3.common.C
+import androidx.media3.exoplayer.analytics.PlayerId
+import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -217,5 +219,26 @@ class NetworkAwareLoadControlTest {
                 bufferSize = VideoBufferSize.LARGE
             )
         )
+    }
+
+    @Test
+    fun `NetworkAwareLoadControl configures back buffer duration and keyframe retention`() {
+        assertEquals(VideoBackBufferSize.THIRTY_SECONDS, VideoBackBufferSize.DEFAULT)
+
+        val defaultControl = NetworkAwareLoadControl { VideoBufferSize.LARGE }
+        assertEquals(30_000_000L, defaultControl.getBackBufferDurationUs(PlayerId.UNSET))
+        assertTrue(defaultControl.retainBackBufferFromKeyframe(PlayerId.UNSET))
+
+        val offControl = NetworkAwareLoadControl(VideoBackBufferSize.OFF) { VideoBufferSize.LARGE }
+        assertEquals(0L, offControl.getBackBufferDurationUs(PlayerId.UNSET))
+        assertFalse(offControl.retainBackBufferFromKeyframe(PlayerId.UNSET))
+
+        val longControl = NetworkAwareLoadControl(VideoBackBufferSize.SIXTY_SECONDS) { VideoBufferSize.LARGE }
+        assertEquals(60_000_000L, longControl.getBackBufferDurationUs(PlayerId.UNSET))
+        assertTrue(longControl.retainBackBufferFromKeyframe(PlayerId.UNSET))
+
+        val maxControl = NetworkAwareLoadControl(VideoBackBufferSize.ONE_EIGHTY_SECONDS) { VideoBufferSize.LARGE }
+        assertEquals(180_000_000L, maxControl.getBackBufferDurationUs(PlayerId.UNSET))
+        assertTrue(maxControl.retainBackBufferFromKeyframe(PlayerId.UNSET))
     }
 }

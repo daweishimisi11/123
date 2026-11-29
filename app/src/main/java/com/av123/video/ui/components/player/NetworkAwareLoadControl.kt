@@ -13,6 +13,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.TrackGroupArray
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.exoplayer.upstream.Allocator
+import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToLong
@@ -140,6 +141,7 @@ internal class BufferLoadingEvaluator {
  */
 @UnstableApi
 internal class NetworkAwareLoadControl(
+    backBufferSize: VideoBackBufferSize = VideoBackBufferSize.DEFAULT,
     private val bufferSizeProvider: () -> VideoBufferSize
 ) : LoadControl {
 
@@ -150,6 +152,10 @@ internal class NetworkAwareLoadControl(
             /* maxBufferMs = */ VideoBufferSize.ULTRA.maxBufferMs,
             /* bufferForPlaybackMs = */ VideoBufferSize.SMALL.bufferForPlaybackMs,
             /* bufferForPlaybackAfterRebufferMs = */ VideoBufferSize.SMALL.bufferForPlaybackAfterRebufferMs
+        )
+        .setBackBuffer(
+            /* backBufferDurationMs = */ backBufferSize.durationMs,
+            /* retainBackBufferFromKeyframe = */ backBufferSize.durationMs > 0
         )
         .setPrioritizeTimeOverSizeThresholds(true)
         .build()

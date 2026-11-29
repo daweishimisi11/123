@@ -94,9 +94,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.util.UnstableApi
 import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
+import com.av123.video.data.playback.MediaCache
+import com.av123.video.data.playback.MediaCacheVideoMeta
+import com.av123.video.data.prefs.VideoBackBufferSize
+import com.av123.video.ui.components.player.BufferNetworkCategory
 import com.av123.video.ui.components.player.VideoPlayer
+import com.av123.video.ui.components.player.readBufferNetworkCategory
 import com.av123.video.R
 import com.av123.video.data.model.Episode
 import com.av123.video.data.model.InfoChip
@@ -120,6 +126,9 @@ import androidx.compose.ui.platform.LocalResources
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 
+private const val NEXT_EPISODE_PREFETCH_LEAD_MS = 45_000L
+
+@androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetailScreen(
@@ -131,7 +140,9 @@ fun DetailScreen(
     /** 展开态（双栏）：右栏详情用关闭语义（X）而非返回箭头 */
     paneCloseButton: Boolean = false,
     /** 全屏状态上抛：双栏外壳据此隐藏左栏/底栏让右栏铺满；紧凑态为 null */
-    onFullscreenStateChange: ((Boolean) -> Unit)? = null
+    onFullscreenStateChange: ((Boolean) -> Unit)? = null,
+    /** 从存储空间等入口直达播放：解析就绪后自动开始播放 */
+    autoPlay: Boolean = false
 ) {
     val container = LocalAppContainer.current
     val detailViewModel: DetailViewModel = viewModel(key = videoId) {
@@ -168,9 +179,9 @@ fun DetailScreen(
     // 画中画开关：控制全屏回桌面时是否自动进入小窗
     val appSettingsState by container.appSettingsState.collectAsStateWithLifecycle()
     val appSettings = appSettingsState.settings
-    // 用户点击播放后才交给播放器播放，不自动播放；解析期间点击则排队待流就绪后自动起播
+    // 用户点击播放后才交给播放器播放，不自动播放；解析期间点击或 autoPlay 入口则排队待流就绪后自动起播
     var playbackStarted by remember(videoId) { mutableStateOf(false) }
-    var playPending by remember(videoId) { mutableStateOf(false) }
+    var playPending by remember(videoId) { mutableStateOf(autoPlay) }
     LaunchedEffect(playback, playPending) {
         if (playback != null && playPending) {
             playbackStarted = true
@@ -182,6 +193,52 @@ fun DetailScreen(
     }
     LaunchedEffect(resolveFailed) {
         if (resolveFailed) playPending = false
+    }
+    val appContext = LocalContext.current.applicationContext
+    // 播放地址就绪但用户尚未点击播放前，预加载清单与起播位置对应的开头分片；
+    // 一旦开始播放协程自动取消，让 ExoPlayer 主链路直接接管。
+    LaunchedEffect(playback, playbackStarted, resumePositionMs, selectedEpisodeIndex, video?.id) {
+        val source = playback ?: return@LaunchedEffect
+        if (playbackStarted) return@LaunchedEffect
+        val currentVideo = video
+        MediaCache.prefetchHls(
+            context = appContext,
+            url = source.url,
+            headers = source.headers,
+            startPositionMs = resumePositionMs,
+            videoMeta = MediaCacheVideoMeta(
+                videoId = videoId,
+                episodeIndex = selectedEpisodeIndex,
+                title = currentVideo?.title.orEmpty(),
+                code = currentVideo?.code.orEmpty(),
+                coverUrl = currentVideo?.coverUrl.orEmpty()
+            )
+        )
+    }
+    var nextEpisodePrefetchTarget by remember(videoId) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(selectedEpisodeIndex) {
+        nextEpisodePrefetchTarget = null
+    }
+    LaunchedEffect(nextEpisodePrefetchTarget, playbackStarted, appSettings.autoPlayNext) {
+        val nextIdx = nextEpisodePrefetchTarget ?: return@LaunchedEffect
+        if (!playbackStarted || !appSettings.autoPlayNext) return@LaunchedEffect
+        val nextSource = container.videoRepository.getCachedPlayback(videoId, nextIdx)
+            ?: return@LaunchedEffect
+        if (readBufferNetworkCategory(appContext) != BufferNetworkCategory.WIFI) return@LaunchedEffect
+        val currentVideo = video
+        MediaCache.prefetchHls(
+            context = appContext,
+            url = nextSource.url,
+            headers = nextSource.headers,
+            startPositionMs = 0L,
+            videoMeta = MediaCacheVideoMeta(
+                videoId = videoId,
+                episodeIndex = nextIdx,
+                title = currentVideo?.title.orEmpty(),
+                code = currentVideo?.code.orEmpty(),
+                coverUrl = currentVideo?.coverUrl.orEmpty()
+            )
+        )
     }
     val haptics = rememberAppHaptics()
     // 全屏状态：播放器组件内部同步系统栏与 Activity 方向
@@ -386,7 +443,20 @@ fun DetailScreen(
                     onPlaybackReady = detailViewModel::onPlaybackReady,
                     onPlaybackError = detailViewModel::onPlaybackError,
                     startPositionMs = resumePositionMs,
-                    onPlaybackProgress = detailViewModel::savePlaybackProgress,
+                    onPlaybackProgress = { episodeIndex, positionMs, durationMs ->
+                        detailViewModel.savePlaybackProgress(episodeIndex, positionMs, durationMs)
+                        if (appSettings.autoPlayNext &&
+                            durationMs > 0L &&
+                            (durationMs - positionMs) in 1L..NEXT_EPISODE_PREFETCH_LEAD_MS
+                        ) {
+                            val nextIdx = episodeIndex + 1
+                            if (nextIdx < (video?.episodes?.size ?: 0) &&
+                                nextEpisodePrefetchTarget != nextIdx
+                            ) {
+                                nextEpisodePrefetchTarget = nextIdx
+                            }
+                        }
+                    },
                     onPlayingElapsed = detailViewModel::onPlayingElapsed,
                     pipEnabled = appSettings.pipEnabled,
                     autoPlayNext = appSettings.autoPlayNext,
@@ -408,6 +478,10 @@ fun DetailScreen(
                     cellularBufferSize = appSettings.cellularBufferSize,
                     onCellularBufferSizeChange = { size ->
                         scope.launch { container.settingsStore.setCellularBufferSize(size) }
+                    },
+                    backBufferSize = appSettings.backBufferSize,
+                    onBackBufferSizeChange = { size ->
+                        scope.launch { container.settingsStore.setBackBufferSize(size) }
                     },
                     seekGestureSensitivity = appSettings.seekGestureSensitivity,
                     showSpeedButton = appSettings.showSpeedButton,
@@ -631,6 +705,8 @@ private fun DetailContent(
     cellularBufferSize: com.av123.video.data.prefs.VideoBufferSize =
         com.av123.video.data.prefs.VideoBufferSize.DEFAULT_CELLULAR,
     onCellularBufferSizeChange: (com.av123.video.data.prefs.VideoBufferSize) -> Unit = {},
+    backBufferSize: VideoBackBufferSize = VideoBackBufferSize.DEFAULT,
+    onBackBufferSizeChange: (VideoBackBufferSize) -> Unit = {},
     seekGestureSensitivity: SeekGestureSensitivity = SeekGestureSensitivity.STANDARD,
     showSpeedButton: Boolean = true,
     onShowSpeedButtonChange: (Boolean) -> Unit = {},
@@ -678,6 +754,8 @@ private fun DetailContent(
             onWifiBufferSizeChange = onWifiBufferSizeChange,
             cellularBufferSize = cellularBufferSize,
             onCellularBufferSizeChange = onCellularBufferSizeChange,
+            backBufferSize = backBufferSize,
+            onBackBufferSizeChange = onBackBufferSizeChange,
             seekGestureSensitivity = seekGestureSensitivity,
             showSpeedButton = showSpeedButton,
             onShowSpeedButtonChange = onShowSpeedButtonChange,

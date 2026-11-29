@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -77,8 +78,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
+import com.av123.video.data.playback.CachedVideoMedia
 import com.av123.video.data.repository.CacheBreakdown
 import com.av123.video.data.repository.CacheKind
 import com.av123.video.data.repository.CacheManager
@@ -309,16 +312,54 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
     }
 }
 
-/** 单类缓存明细：只做占用分析，清理统一回到总览勾选 */
+/** 单类缓存明细：展示占用构成；视频分片页额外按视频归类并支持跳转播放与单项清理 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StorageDetailScreen(kind: CacheKind, onBack: () -> Unit) {
+fun StorageDetailScreen(
+    kind: CacheKind,
+    onBack: () -> Unit,
+    onVideoClick: (String) -> Unit = {}
+) {
     val container = LocalAppContainer.current
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
     val resumeTick = rememberResumeTick()
     var breakdown by remember { mutableStateOf<CacheBreakdown?>(null) }
+    var mediaVideos by remember { mutableStateOf<List<CachedVideoMedia>>(emptyList()) }
+    var pendingDeleteVideo by remember { mutableStateOf<CachedVideoMedia?>(null) }
+    var deletingVideoId by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(resumeTick) {
+    suspend fun refreshMediaDetails() {
         breakdown = runCatching { container.cacheManager.breakdown() }.getOrNull()
+        if (kind == CacheKind.MEDIA) {
+            mediaVideos = runCatching { container.cacheManager.mediaVideos() }
+                .getOrDefault(emptyList())
+        }
+    }
+
+    LaunchedEffect(resumeTick, kind) {
+        refreshMediaDetails()
+    }
+
+    fun deleteMediaVideo(target: CachedVideoMedia) {
+        if (deletingVideoId != null) return
+        deletingVideoId = target.videoId
+        pendingDeleteVideo = null
+        val beforeBytes = target.bytes
+        scope.launch {
+            val cleared = runCatching {
+                container.cacheManager.clearMediaVideo(target.videoId)
+            }.getOrDefault(false)
+            refreshMediaDetails()
+            deletingVideoId = null
+            val message = if (cleared) {
+                resources.getString(R.string.storage_cleared, formatCacheSize(beforeBytes))
+            } else {
+                resources.getString(R.string.storage_media_video_busy)
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
     }
 
     val haptics = rememberAppHaptics()
@@ -353,6 +394,27 @@ fun StorageDetailScreen(kind: CacheKind, onBack: () -> Unit) {
         ) {
             item { StorageDetailSummaryCard(kind = kind, breakdown = breakdown) }
             item { StorageCompositionCard(kind = kind, breakdown = breakdown) }
+            if (kind == CacheKind.MEDIA) {
+                item {
+                    StorageCachedVideosCard(
+                        videos = mediaVideos,
+                        deletingVideoId = deletingVideoId,
+                        isVideoActive = { videoId ->
+                            container.cacheManager.isMediaVideoActive(videoId)
+                        },
+                        onVideoClick = { item ->
+                            if (item.isKnownVideo) {
+                                haptics.tick()
+                                onVideoClick(item.videoId)
+                            }
+                        },
+                        onDeleteClick = { item ->
+                            haptics.confirm()
+                            pendingDeleteVideo = item
+                        }
+                    )
+                }
+            }
             item {
                 Text(
                     text = kind.hint(),
@@ -362,6 +424,47 @@ fun StorageDetailScreen(kind: CacheKind, onBack: () -> Unit) {
                 )
             }
         }
+    }
+
+    val confirmTarget = pendingDeleteVideo
+    if (confirmTarget != null) {
+        val displayTitle = if (confirmTarget.isKnownVideo) {
+            confirmTarget.title
+        } else {
+            stringResource(R.string.storage_media_unattributed_title)
+        }
+        AlertDialog(
+            onDismissRequest = { pendingDeleteVideo = null },
+            title = { Text(stringResource(R.string.storage_media_video_confirm_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.storage_media_video_confirm_body,
+                        displayTitle,
+                        confirmTarget.segmentCount,
+                        formatCacheSize(confirmTarget.bytes)
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptics.confirm()
+                        deleteMediaVideo(confirmTarget)
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text(stringResource(R.string.storage_confirm_clear))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteVideo = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            }
+        )
     }
 }
 
@@ -1057,6 +1160,168 @@ private fun StorageCompositionCard(kind: CacheKind, breakdown: CacheBreakdown?) 
                 StorageMetricRow(
                     label = stringResource(R.string.storage_share),
                     value = share
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StorageCachedVideosCard(
+    videos: List<CachedVideoMedia>,
+    deletingVideoId: String?,
+    isVideoActive: (String) -> Boolean,
+    onVideoClick: (CachedVideoMedia) -> Unit,
+    onDeleteClick: (CachedVideoMedia) -> Unit
+) {
+    StorageCard {
+        Text(
+            text = stringResource(R.string.storage_media_videos_title),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(10.dp))
+        if (videos.isEmpty()) {
+            Text(
+                text = stringResource(R.string.storage_media_videos_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+        } else {
+            videos.forEachIndexed { index, item ->
+                if (index > 0) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 8.dp),
+                        thickness = 0.8.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
+                }
+                CachedVideoMediaRow(
+                    item = item,
+                    active = isVideoActive(item.videoId),
+                    deleting = deletingVideoId == item.videoId,
+                    onClick = { onVideoClick(item) },
+                    onDeleteClick = { onDeleteClick(item) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CachedVideoMediaRow(
+    item: CachedVideoMedia,
+    active: Boolean,
+    deleting: Boolean,
+    onClick: () -> Unit,
+    onDeleteClick: () -> Unit
+) {
+    val displayTitle = if (item.isKnownVideo) {
+        item.title
+    } else {
+        stringResource(R.string.storage_media_unattributed_title)
+    }
+    val subtitle = if (item.code.isNotBlank()) {
+        stringResource(
+            R.string.storage_media_video_code_meta,
+            item.code,
+            item.segmentCount,
+            formatCacheSize(item.bytes)
+        )
+    } else {
+        stringResource(
+            R.string.storage_media_video_meta,
+            item.segmentCount,
+            formatCacheSize(item.bytes)
+        )
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AppShapes.Medium)
+            .clickable(enabled = item.isKnownVideo, onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(64.dp)
+                .height(42.dp)
+                .clip(AppShapes.Small)
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            if (item.coverUrl.isNotBlank()) {
+                AsyncImage(
+                    model = item.coverUrl,
+                    contentDescription = displayTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = AppIcons.VideoLibrary,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            if (item.isKnownVideo) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.56f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = AppIcons.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = displayTitle,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        if (active) {
+            Text(
+                text = stringResource(R.string.storage_media_busy),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+        } else {
+            IconButton(
+                onClick = onDeleteClick,
+                enabled = !deleting
+            ) {
+                Icon(
+                    imageVector = AppIcons.Delete,
+                    contentDescription = stringResource(R.string.storage_media_video_clear_cd),
+                    tint = MaterialTheme.colorScheme.error.copy(alpha = if (deleting) 0.4f else 0.88f),
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }

@@ -48,6 +48,7 @@ class PlayerControlsTest {
     fun settingsSheet_bufferSubpage_updatesWifiAndCellularSeparately() {
         var wifiPicked: com.av123.video.data.prefs.VideoBufferSize? = null
         var cellularPicked: com.av123.video.data.prefs.VideoBufferSize? = null
+        var backBufferPicked: com.av123.video.data.prefs.VideoBackBufferSize? = null
         composeRule.setContent {
             SettingsSheet(
                 autoPlayNext = true,
@@ -60,6 +61,8 @@ class PlayerControlsTest {
                 onWifiBufferSizeChange = { wifiPicked = it },
                 cellularBufferSize = com.av123.video.data.prefs.VideoBufferSize.SMALL,
                 onCellularBufferSizeChange = { cellularPicked = it },
+                backBufferSize = com.av123.video.data.prefs.VideoBackBufferSize.THIRTY_SECONDS,
+                onBackBufferSizeChange = { backBufferPicked = it },
                 onShowStats = {},
                 onDismiss = {}
             )
@@ -68,10 +71,15 @@ class PlayerControlsTest {
         composeRule.onNodeWithText("视频缓冲").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("Wi-Fi 网络").assertIsDisplayed()
         composeRule.onNodeWithText("数据流量").assertIsDisplayed()
+        composeRule.onNodeWithText("内存回退缓冲").assertIsDisplayed()
         composeRule.onAllNodesWithText("120 秒")[0].performClick()
         assertEquals(com.av123.video.data.prefs.VideoBufferSize.ULTRA, wifiPicked)
         composeRule.onAllNodesWithText("30 秒")[1].performClick()
         assertEquals(com.av123.video.data.prefs.VideoBufferSize.STANDARD, cellularPicked)
+        composeRule.onNodeWithText("关闭").performClick()
+        assertEquals(com.av123.video.data.prefs.VideoBackBufferSize.OFF, backBufferPicked)
+        composeRule.onNodeWithText("180 秒").performClick()
+        assertEquals(com.av123.video.data.prefs.VideoBackBufferSize.ONE_EIGHTY_SECONDS, backBufferPicked)
     }
 
     @Test

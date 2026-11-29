@@ -14,6 +14,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.av123.video.data.playback.MediaCache
+import com.av123.video.data.playback.MediaCacheVideoMeta
+import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
 
 /**
@@ -27,6 +29,7 @@ class PlayerViewModel : ViewModel() {
 
     /** 播放源身份：URL 相同但 Referer/UA 等请求头变化时必须重建播放器 */
     private var initializedKey: MediaKey? = null
+    private var activeVideoId: String = ""
 
     @Volatile
     private var wifiBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_WIFI
@@ -55,7 +58,13 @@ class PlayerViewModel : ViewModel() {
         url: String,
         headers: Map<String, String>,
         wifiBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_WIFI,
-        cellularBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_CELLULAR
+        cellularBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_CELLULAR,
+        backBufferSize: VideoBackBufferSize = VideoBackBufferSize.DEFAULT,
+        videoId: String = "",
+        episodeIndex: Int = 0,
+        videoTitle: String = "",
+        videoCode: String = "",
+        videoCoverUrl: String = ""
     ): ExoPlayer {
         updateBufferConfig(wifiBufferSize, cellularBufferSize)
         val key = MediaKey(url, headers.toMap())
@@ -78,18 +87,28 @@ class PlayerViewModel : ViewModel() {
             .setAllowCrossProtocolRedirects(true)
             .setTransferListener(meter)
             .setDefaultRequestProperties(headers)
-        // 先读本地分片缓存（LRU 512MB），未命中回源并写回；
+        val videoMeta = videoId.takeIf { it.isNotBlank() }?.let {
+            MediaCacheVideoMeta(
+                videoId = it,
+                episodeIndex = episodeIndex,
+                title = videoTitle,
+                code = videoCode,
+                coverUrl = videoCoverUrl
+            )
+        }
+        // 先读本地分片缓存，未命中回源并写回；
         // 重复观看/ seek 已缓存区间时不再消耗流量，坏缓存自动忽略回源
         val dataSourceFactory = MediaCache.cacheDataSourceFactory(
             context = appContext,
-            upstreamFactory = httpDataSourceFactory
+            upstreamFactory = httpDataSourceFactory,
+            videoMeta = videoMeta
         )
         val mediaSourceFactory = DefaultMediaSourceFactory(appContext)
             .setDataSourceFactory(dataSourceFactory)
             // 网络抖动/429/5xx 有限重试；403 等签名失效立即失败，交给抓流兜底
             .setLoadErrorHandlingPolicy(RetryLoadErrorHandlingPolicy())
 
-        val loadControl = NetworkAwareLoadControl {
+        val loadControl = NetworkAwareLoadControl(backBufferSize = backBufferSize) {
             selectActiveBufferSize(
                 category = networkCategory,
                 wifiBufferSize = this.wifiBufferSize,
@@ -120,7 +139,8 @@ class PlayerViewModel : ViewModel() {
 
         player = newPlayer
         initializedKey = key
-        MediaCache.onPlayerCreated()
+        activeVideoId = videoId
+        MediaCache.onPlayerCreated(videoId)
         return newPlayer
     }
 
@@ -161,11 +181,12 @@ class PlayerViewModel : ViewModel() {
     fun releasePlayer() {
         unregisterNetworkMonitor()
         if (player != null) {
-            MediaCache.onPlayerReleased()
+            MediaCache.onPlayerReleased(activeVideoId)
         }
         player?.release()
         player = null
         initializedKey = null
+        activeVideoId = ""
     }
 
     /**

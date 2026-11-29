@@ -70,6 +70,15 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v0.2.10",
+        highlights = listOf(
+            "新增可调内存回退缓冲（关闭 / 15s / 30s / 60s / 120s / 180s，默认 30s），往回拖动进度条或短距 A-B 循环直接命中内存",
+            "新增 HLS 开播前与 Wi-Fi 下自动连播下一集预加载，并优化分片缓存键以兼容轮换 CDN 域名，提升跨次播放命中率；磁盘写缓冲提升至 64 KB",
+            "「我的 → 存储空间 → 视频分片」支持按影片查看占用明细、点击直接跳转播放及按单个影片单独清理缓存",
+            "演员检索支持「=姓名」精准匹配（跨分页并发聚合同名结果）"
+        )
+    ),
+    ChangelogEntry(
         version = "v0.2.9",
         highlights = listOf(
             "统一播放器底栏「倍速」「清晰度」「选集」浮层为竖向紧凑排列，收窄清晰度弹窗与「播放详情」浮层宽度，比例更协调",
