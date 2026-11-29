@@ -1,10 +1,14 @@
 package com.av123.video.ui.screens.detail
 
+import android.content.Context
+import androidx.annotation.OptIn
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.util.UnstableApi
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.AppError
 import com.av123.video.data.net.PlaybackValidator
+import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.repository.DetailRepository
 import com.av123.video.data.repository.DetailResult
 import com.av123.video.data.repository.FavoriteGroup
@@ -28,12 +32,16 @@ import kotlinx.coroutines.launch
 /** 用缓存地址起播后，等这么久还没进 READY 就判定失效并重新抓流 */
 private const val CACHED_PLAYBACK_TIMEOUT_MS = 5_000L
 
+@OptIn(UnstableApi::class)
 class DetailViewModel(
     private val videoRepository: VideoRepository,
     private val historyRepository: HistoryRepository,
     private val favoriteRepository: FavoriteRepository,
-    private val videoId: String
+    private val videoId: String,
+    appContext: Context? = null
 ) : ViewModel() {
+
+    private val context = appContext?.applicationContext
 
     private val _video = MutableStateFlow<Video?>(null)
     val video: StateFlow<Video?> = _video.asStateFlow()
@@ -126,12 +134,15 @@ class DetailViewModel(
     private var pendingPlayMs: Long = 0L
 
     init {
-        // 先用首页缓存的列表条目即时渲染封面/标题，消除详情页网络请求期间的黑屏等待；
+        // 先用首页缓存的列表条目或离线快照即时渲染封面/标题，消除详情页网络请求期间的黑屏等待；
         // 详情数据（简介/信息行/播放配置/选集列表）返回后同位置补全
         _video.value = videoRepository.getCachedVideo(videoId)
-        // 首集本会话已验证可用的播放地址直接复用，跳过无头 WebView 抓流与“解析中”等待；
+            ?: context?.let { MediaCache.getOfflineVideoSnapshot(it, videoId) }
+        // 首集本会话已验证可用的播放地址（或离线快照）直接复用，跳过无头 WebView 抓流与“解析中”等待；
         // 其他集的缓存命中在详情（含选集列表）到达后处理
-        videoRepository.getCachedPlayback(videoId, episodeIndex = 0)?.let { cached ->
+        val initialPlayback = videoRepository.getCachedPlayback(videoId, episodeIndex = 0)
+            ?: context?.let { MediaCache.getOfflinePlaybackSource(it, videoId, episodeIndex = 0) }
+        initialPlayback?.let { cached ->
             _playback.value = cached
             playbackFromCache = true
             // 首集缓存命中与切集同口径：挂 5s 兜底，到点未进 READY 就作废重抓，
@@ -228,10 +239,14 @@ class DetailViewModel(
                 if (result.staleFromDisk) silentRefreshDetail()
             }
             is DetailResult.Failure -> {
-                // 有缓存：页面已渲染缓存内容，错误由全局 Snackbar 提示；
-                // 无缓存：整屏错误态 + 重试（不再显示误导性的“未找到”）
-                result.cached?.let { _video.value = it }
-                if (result.cached == null) _loadError.value = result.error
+                val fallback = result.cached
+                    ?: context?.let { MediaCache.getOfflineVideoSnapshot(it, videoId) }
+                fallback?.let {
+                    _video.value = it
+                    _loadError.value = null
+                    _relatedLoading.value = false
+                }
+                if (fallback == null) _loadError.value = result.error
             }
         }
         _isLoading.value = false
@@ -323,6 +338,7 @@ class DetailViewModel(
         _resolveFailed.value = false
         cachedPlaybackWatchdog?.cancel()
         val cached = videoRepository.getCachedPlayback(videoId, index)
+            ?: context?.let { MediaCache.getOfflinePlaybackSource(it, videoId, index) }
         if (cached != null) {
             _playback.value = cached
             playbackFromCache = true
