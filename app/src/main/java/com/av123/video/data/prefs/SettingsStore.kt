@@ -150,6 +150,19 @@ enum class VideoBackBufferSize(val durationMs: Int) {
     }
 }
 
+/** 自动媒体/图片/页面缓存总预算档位（不含手动离线/已锁定视频缓存） */
+enum class CacheBudgetPreset(val bytes: Long) {
+    MB_512(512L * 1024L * 1024L),
+    GB_1(1L * 1024L * 1024L * 1024L),
+    GB_2(2L * 1024L * 1024L * 1024L),
+    GB_4(4L * 1024L * 1024L * 1024L),
+    GB_8(8L * 1024L * 1024L * 1024L);
+
+    companion object {
+        val DEFAULT = GB_1
+    }
+}
+
 /** 全局外观与播放设置 */
 data class AppSettings(
     val dynamicColor: Boolean = false,
@@ -187,7 +200,11 @@ data class AppSettings(
     /** 是否在全屏播放器底栏显示清晰度按钮 */
     val showTrackButton: Boolean = true,
     /** 倍速菜单中显示的可选倍速列表 */
-    val speedOptions: List<Float> = DEFAULT_PLAYBACK_SPEEDS
+    val speedOptions: List<Float> = DEFAULT_PLAYBACK_SPEEDS,
+    /** 自动缓存总额预算（不含独立离线/锁定视频缓存池） */
+    val cacheBudgetPreset: CacheBudgetPreset = CacheBudgetPreset.DEFAULT,
+    /** 手动离线缓存是否仅允许在 Wi-Fi 下执行 */
+    val wifiOnlyOfflineDownload: Boolean = true
 )
 
 /**
@@ -273,7 +290,13 @@ class SettingsStore(context: Context) {
             showSpeedButton = prefs[KEY_SHOW_SPEED_BUTTON] ?: true,
             showEpisodeButton = prefs[KEY_SHOW_EPISODE_BUTTON] ?: true,
             showTrackButton = prefs[KEY_SHOW_TRACK_BUTTON] ?: true,
-            speedOptions = parsePlaybackSpeedOptions(prefs[KEY_SPEED_OPTIONS])
+            speedOptions = parsePlaybackSpeedOptions(prefs[KEY_SPEED_OPTIONS]),
+            cacheBudgetPreset = runCatching {
+                CacheBudgetPreset.valueOf(
+                    prefs[KEY_CACHE_BUDGET_PRESET] ?: CacheBudgetPreset.DEFAULT.name
+                )
+            }.getOrDefault(CacheBudgetPreset.DEFAULT),
+            wifiOnlyOfflineDownload = prefs[KEY_WIFI_ONLY_OFFLINE_DOWNLOAD] ?: true
         )
     }.onEach { writeStartupMirror(it) }
 
@@ -361,6 +384,14 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_SPEED_OPTIONS] = serializePlaybackSpeedOptions(speeds) }
     }
 
+    suspend fun setCacheBudgetPreset(preset: CacheBudgetPreset) {
+        store.edit { it[KEY_CACHE_BUDGET_PRESET] = preset.name }
+    }
+
+    suspend fun setWifiOnlyOfflineDownload(wifiOnly: Boolean) {
+        store.edit { it[KEY_WIFI_ONLY_OFFLINE_DOWNLOAD] = wifiOnly }
+    }
+
     private companion object {
         const val STARTUP_PREFS = "startup_settings"
         const val STARTUP_KEY_DARK_MODE = "dark_mode"
@@ -385,5 +416,7 @@ class SettingsStore(context: Context) {
         val KEY_SHOW_EPISODE_BUTTON = booleanPreferencesKey("show_episode_button")
         val KEY_SHOW_TRACK_BUTTON = booleanPreferencesKey("show_track_button")
         val KEY_SPEED_OPTIONS = stringPreferencesKey("playback_speed_options")
+        val KEY_CACHE_BUDGET_PRESET = stringPreferencesKey("cache_budget_preset")
+        val KEY_WIFI_ONLY_OFFLINE_DOWNLOAD = booleanPreferencesKey("wifi_only_offline_download")
     }
 }
