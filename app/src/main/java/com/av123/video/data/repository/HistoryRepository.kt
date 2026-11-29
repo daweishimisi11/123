@@ -124,6 +124,10 @@ class HistoryRepository(
         return buildWatchStats(daily, records, today)
     }
 
+    /** 全量历史记录一次性快照（供存储空间清理已看完缓存等按需使用） */
+    suspend fun getAllRecords(): List<WatchRecord> =
+        historyDao.getAll().map { it.toRecord() }
+
     /** 删除单条历史（滑动删除） */
     suspend fun delete(videoId: String) {
         historyDao.delete(videoId)

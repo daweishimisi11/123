@@ -13,6 +13,7 @@ import com.av123.video.data.db.VideoHubDatabase
 import com.av123.video.data.net.DataSourceProbe
 import com.av123.video.data.net.ErrorReporter
 import com.av123.video.data.net.HttpClient
+import com.av123.video.data.playback.OfflineDownloadManager
 import com.av123.video.data.prefs.AppSettings
 import com.av123.video.data.prefs.SettingsStore
 import com.av123.video.data.repository.BackupRepository
@@ -36,6 +37,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -134,6 +136,9 @@ class AppContainer(context: Context) {
         SearchHistoryRepository(database.searchKeywordDao())
     val dataSourceProbe: DataSourceProbe = DataSourceProbe(siteUrl = siteBaseUrl)
     val settingsStore: SettingsStore = SettingsStore(appContext)
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    val offlineDownloadManager: OfflineDownloadManager =
+        OfflineDownloadManager(appContext, appScope)
 
     /**
      * 全局设置热流：DataStore 只订阅一次并在 App 进程内保持活跃，
@@ -152,8 +157,13 @@ class AppContainer(context: Context) {
             LegacyDataMigrator(appContext, database).migrateIfNeeded()
         }
         appScope.launch {
-            // 缓存总额固定 1 GB：启动时下发视频分片的 LRU 预算（播放中会延迟到释放后生效）
-            cacheManager.applyDefaultBudget()
+            // 按用户设置的自动缓存总额预算下发视频分片 LRU 上限（并在设置变化时同步更新）
+            settingsStore.settings
+                .map { it.cacheBudgetPreset.bytes }
+                .distinctUntilChanged()
+                .collect { budgetBytes ->
+                    cacheManager.applyDefaultBudget(budgetBytes)
+                }
         }
         appScope.launch {
             // 错开首页首帧与抓取；远程配置只落缓存，下次冷启动生效

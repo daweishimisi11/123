@@ -3,16 +3,24 @@ package com.av123.video.data.repository
 import android.content.Context
 import androidx.media3.common.util.UnstableApi
 import coil.imageLoader
+import com.av123.video.data.model.Video
+import com.av123.video.data.model.WatchRecord
 import com.av123.video.data.playback.CachedVideoMedia
 import com.av123.video.data.playback.MediaCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 /** 可单独清理的缓存分区 */
 enum class CacheKind { MEDIA, IMAGE, PAGE, OTHER }
 
 data class CacheClearResult(val mediaCacheCleared: Boolean)
+
+data class CompletedCacheClearResult(
+    val clearedCount: Int,
+    val freedBytes: Long
+)
 
 /** 总预算应用结果：[mediaCapBytes] 下发后的视频分片预算，[deferred] 表示播放中推迟到下次起播 */
 data class CacheBudgetApply(
@@ -31,7 +39,7 @@ data class CacheUsage(
 }
 
 /**
- * 存储空间页的四类占用快照。
+ * 存储空间页的四类自动缓存占用快照 + 独立离线/锁定缓存占用（不计入自动缓存上限）。
  * [otherBytes] 是 cacheDir 里除图片、媒体之外的网页缓存与临时文件（保留锁文件）。
  */
 data class CacheBreakdown(
@@ -42,7 +50,9 @@ data class CacheBreakdown(
     val pageStats: PageCacheStats,
     val webViewBytes: Long,
     val tempBytes: Long,
-    val mediaClearable: Boolean
+    val mediaClearable: Boolean,
+    val offlineBytes: Long = 0L,
+    val offlineCount: Int = 0
 ) {
     val pageBytes: Long get() = pageStats.totalBytes
     val otherBytes: Long get() = webViewBytes + tempBytes
@@ -113,6 +123,18 @@ class CacheManager(
             }
         }
 
+        var offlineBytes = 0L
+        var offlineCount = 0
+        runCatching {
+            val offlineDir = File(context.filesDir, OFFLINE_CACHE_DIR)
+            if (offlineDir.exists()) {
+                offlineDir.walkTopDown().filter { it.isFile }.forEach {
+                    offlineBytes += it.length()
+                    if (it.name.endsWith(".exo")) offlineCount++
+                }
+            }
+        }
+
         CacheBreakdown(
             mediaBytes = mediaBytes,
             mediaCount = mediaCount,
@@ -121,7 +143,9 @@ class CacheManager(
             pageStats = pageCacheStore.stats(),
             webViewBytes = webViewBytes,
             tempBytes = tempBytes,
-            mediaClearable = !MediaCache.isPlaybackActive
+            mediaClearable = !MediaCache.isPlaybackActive,
+            offlineBytes = offlineBytes,
+            offlineCount = offlineCount
         )
     }
 
@@ -174,31 +198,65 @@ class CacheManager(
     @androidx.annotation.OptIn(UnstableApi::class)
     fun isMediaVideoActive(videoId: String): Boolean = MediaCache.isVideoPlaybackActive(videoId)
 
+    @androidx.annotation.OptIn(UnstableApi::class)
+    suspend fun pinMediaVideo(videoId: String, video: Video? = null): Boolean =
+        withContext(Dispatchers.IO) {
+            MediaCache.pinVideo(context, videoId, video)
+        }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    suspend fun unpinMediaVideo(videoId: String): Boolean = withContext(Dispatchers.IO) {
+        MediaCache.unpinVideo(context, videoId)
+    }
+
+    /** 清理已看完（进度 ≥ [FINISHED_THRESHOLD]）且未锁定的自动缓存视频 */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    suspend fun clearCompletedMediaVideos(records: List<WatchRecord>): CompletedCacheClearResult =
+        withContext(Dispatchers.IO) {
+            val items = MediaCache.listCachedVideos(context)
+            val targets = selectCompletedClearableVideos(
+                items = items,
+                records = records,
+                isVideoActive = { MediaCache.isVideoPlaybackActive(it) }
+            )
+            var cleared = 0
+            var freed = 0L
+            for (item in targets) {
+                if (MediaCache.clearVideo(context, item.videoId)) {
+                    cleared++
+                    freed += item.bytes
+                }
+            }
+            CompletedCacheClearResult(clearedCount = cleared, freedBytes = freed)
+        }
+
     /**
-     * 把固定的 1 GB 总额预算落到四类缓存上：
-     * - 总额减去图片/页面/网页临时后的余量全部交给视频分片 LRU，
-     *   这样总量始终受一个预算约束，而最大的一类仍按最久未看淘汰；
-     * - 非媒体部分自己就超过 1 GB 时，按「页面 → 图片 → 网页临时」的顺序让位。
-     * 缓存上限不在 UI 暴露，启动时调用一次即可。
+     * 把总额预算 [budgetBytes]（默认 1 GB，可在存储空间页手动调节）落到四类自动缓存上：
+     * - 总额减去图片/页面/网页临时后的余量全部交给自动视频分片 LRU；
+     * - 独立离线/锁定池（`offline-media`）不参与此预算，绝不被自动缓存挤占；
+     * - 非媒体部分自己就超过总额时，按「页面 → 图片 → 网页临时」的顺序让位。
      */
     @androidx.annotation.OptIn(UnstableApi::class)
-    suspend fun applyDefaultBudget(): CacheBudgetApply = withContext(Dispatchers.IO) {
+    suspend fun applyDefaultBudget(
+        budgetBytes: Long = DEFAULT_TOTAL_BUDGET_BYTES
+    ): CacheBudgetApply = withContext(Dispatchers.IO) {
+        val safeBudget = budgetBytes.coerceAtLeast(MIN_BUDGET_BYTES)
         val before = breakdown()
         var current = before
         fun nonMedia(b: CacheBreakdown): Long = b.imageBytes + b.pageBytes + b.otherBytes
-        if (nonMedia(current) > DEFAULT_TOTAL_BUDGET_BYTES) {
+        if (nonMedia(current) > safeBudget) {
             pageCacheStore.clearAll()
             current = breakdown()
         }
-        if (nonMedia(current) > DEFAULT_TOTAL_BUDGET_BYTES) {
+        if (nonMedia(current) > safeBudget) {
             runCatching { context.imageLoader.diskCache?.clear() }
             current = breakdown()
         }
-        if (nonMedia(current) > DEFAULT_TOTAL_BUDGET_BYTES) {
+        if (nonMedia(current) > safeBudget) {
             clearOtherFiles()
             current = breakdown()
         }
-        val mediaCap = (DEFAULT_TOTAL_BUDGET_BYTES - nonMedia(current)).coerceAtLeast(0L)
+        val mediaCap = (safeBudget - nonMedia(current)).coerceAtLeast(0L)
         MediaCache.setMaxBytes(mediaCap)
         CacheBudgetApply(
             mediaCapBytes = mediaCap,
@@ -217,12 +275,34 @@ class CacheManager(
     }
 
     companion object {
-        /** 四类缓存合计的固定预算（不再暴露设置项） */
+        /** 四类自动缓存合计的默认预算（可在存储空间调整） */
         const val DEFAULT_TOTAL_BUDGET_BYTES = 1L * 1024 * 1024 * 1024
+        private const val MIN_BUDGET_BYTES = 128L * 1024 * 1024
 
         private const val IMAGE_CACHE_DIR = "image-cache"
         private const val MEDIA_CACHE_DIR = "exo-media"
+        private const val OFFLINE_CACHE_DIR = "offline-media"
         private const val WEBVIEW_CACHE_DIR = "WebView"
+    }
+}
+
+/** 筛选满足「已看完且未锁定、未在播放中」的自动缓存视频条目，供预览与批量清理共用 */
+internal fun selectCompletedClearableVideos(
+    items: List<CachedVideoMedia>,
+    records: List<WatchRecord>,
+    isVideoActive: (String) -> Boolean = { false }
+): List<CachedVideoMedia> {
+    val completedIds = records
+        .asSequence()
+        .filter { it.progress >= FINISHED_THRESHOLD }
+        .map { it.video.id }
+        .toHashSet()
+    return items.filter { item ->
+        item.isKnownVideo &&
+            !item.isPinned &&
+            item.autoBytes > 0L &&
+            item.videoId in completedIds &&
+            !isVideoActive(item.videoId)
     }
 }
 
