@@ -78,6 +78,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -100,6 +102,10 @@ import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Video
 import com.av123.video.data.repository.CategoryPageState
 import com.av123.video.data.repository.VideoRepository
+import com.av123.video.data.source.hasExactActressPrefix
+import com.av123.video.data.source.matchesExactActressName
+import com.av123.video.data.source.parseActressSearchQuery
+import com.av123.video.data.source.toggleExactActressQuery
 import com.av123.video.ui.components.ActressAvatar
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
@@ -146,6 +152,7 @@ internal fun EntriesGrid(
     totalPages: Int?,
     showLocalFilter: Boolean,
     actressLayout: Boolean,
+    exactSearchTarget: String? = null,
     serverFilters: List<FilterGroup>,
     filterSelections: Map<String, String>,
     filtersEnabled: Boolean,
@@ -156,12 +163,20 @@ internal fun EntriesGrid(
     modifier: Modifier = Modifier
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    // 与网页 x-show 过滤一致：条目名包含关键词即显示（忽略大小写）；
+    // 与网页 x-show 过滤一致：条目名包含关键词即显示（忽略大小写），同时支持 `=` 前缀精准匹配；
     // 非类别页无本地筛选框，始终展示全部条目
     val filtered = remember(entries, query, showLocalFilter) {
         val q = query.trim()
         if (!showLocalFilter || q.isEmpty()) entries
-        else entries.filter { it.name.contains(q, ignoreCase = true) }
+        else {
+            val parsed = parseActressSearchQuery(q)
+            when {
+                parsed.exactName != null ->
+                    entries.filter { matchesExactActressName(it.name, parsed.exactName) }
+                parsed.serverQuery.isEmpty() -> entries
+                else -> entries.filter { it.name.contains(parsed.serverQuery, ignoreCase = true) }
+            }
+        }
     }
     // 四种条目形态：系列/演员/制作商=整行单列；类别=自适应多列小卡
     val first = entries.firstOrNull()
@@ -237,8 +252,11 @@ internal fun EntriesGrid(
             // 女演员等索引页服务端筛选 0 结果（非加载中）：保留筛选栏并提示无匹配
             if (!showLocalFilter && filtered.isEmpty() && !isLoading) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
+                    val emptyText = exactSearchTarget?.let {
+                        stringResource(R.string.channel_actress_exact_no_match, it)
+                    } ?: stringResource(R.string.channel_filter_no_match)
                     Text(
-                        text = stringResource(R.string.channel_filter_no_match),
+                        text = emptyText,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -272,8 +290,8 @@ internal fun EntriesGrid(
 
 /**
  * 女演员页顶栏浮出的搜索框（点击搜索图标后替换整个 TopAppBar 标题区）：
- * 展开即自动聚焦弹键盘；占位文案取网页 placeholder（如“搜索 女演员…”）；
- * 软键盘搜索/回车提交 q 参数；右侧 X 清空并立即提交空关键词。
+ * 展开即自动聚焦弹键盘；占位文案提示支持 `=精准` 匹配；
+ * 软键盘搜索/回车提交 q 参数；右侧提供「精准」快捷切换与 X 清空。
  * [committedQuery] 为服务端当前生效关键词，“重置筛选”后同步清空输入框。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -289,6 +307,13 @@ internal fun ActressSearchExpandedField(
     }
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val haptics = rememberAppHaptics()
+    val exactActive = hasExactActressPrefix(input)
+    val baseHint = hint.trim().trimEnd('…', '.').ifBlank {
+        stringResource(R.string.channel_filter_hint)
+    }
+    val placeholderText = stringResource(R.string.actress_search_hint_exact, baseHint)
+    val toggleCd = stringResource(R.string.actress_search_exact_toggle_cd)
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
     TextField(
         value = input,
@@ -300,25 +325,71 @@ internal fun ActressSearchExpandedField(
         placeholder = {
             // TopAppBar 标题槽默认 titleLarge，会把输入文字放大加粗，这里显式用正文样式
             Text(
-                text = hint.ifBlank { stringResource(R.string.channel_filter_hint) },
-                style = MaterialTheme.typography.bodyLarge
+                text = placeholderText,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         },
         leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
-        trailingIcon = if (input.isNotEmpty()) {
-            {
-                IconButton(onClick = {
-                    input = ""
-                    onSubmit("")
-                    keyboardController?.hide()
-                }) {
-                    Icon(
-                        imageVector = AppIcons.Close,
-                        contentDescription = stringResource(R.string.search_clear)
+        trailingIcon = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(end = 4.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (exactActive) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .semantics { contentDescription = toggleCd }
+                        .clickable {
+                            haptics.tick()
+                            val toggled = toggleExactActressQuery(input)
+                            val sameCommittedTarget = committedQuery.isNotBlank() &&
+                                parseActressSearchQuery(input).serverQuery.equals(
+                                    parseActressSearchQuery(committedQuery).serverQuery,
+                                    ignoreCase = true
+                                )
+                            input = toggled
+                            if (sameCommittedTarget &&
+                                parseActressSearchQuery(toggled).serverQuery.isNotEmpty()
+                            ) {
+                                onSubmit(toggled)
+                                keyboardController?.hide()
+                            }
+                        }
+                ) {
+                    Text(
+                        text = stringResource(R.string.actress_search_exact_chip),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (exactActive) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (exactActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
+                if (input.isNotEmpty()) {
+                    IconButton(onClick = {
+                        input = ""
+                        onSubmit("")
+                        keyboardController?.hide()
+                    }) {
+                        Icon(
+                            imageVector = AppIcons.Close,
+                            contentDescription = stringResource(R.string.search_clear)
+                        )
+                    }
+                }
             }
-        } else null,
+        },
         singleLine = true,
         shape = CircleShape,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

@@ -13,9 +13,14 @@ import com.av123.video.data.net.HttpStatusException
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.net.ErrorReporter
 import com.av123.video.data.source.VideoSite
+import com.av123.video.data.source.matchesExactActressName
+import com.av123.video.data.source.parseActressSearchQuery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -314,6 +319,96 @@ class CategoryRepository(
         return requestedPage to (firstResult ?: prevResult ?: com.av123.video.data.model.CategoryPage(emptyList()))
     }
 
+    private suspend fun resolveChannelPage(
+        path: String,
+        label: String,
+        requestedPage: Int,
+        queryParams: Map<String, String>
+    ): Pair<Int, com.av123.video.data.model.CategoryPage> {
+        val searchKey = _channelPages.value[path]?.searchField?.key ?: DEFAULT_ACTRESS_SEARCH_KEY
+        val rawQuery = queryParams[searchKey]
+        val parsedQuery = rawQuery?.let(::parseActressSearchQuery)
+
+        if (parsedQuery?.exactName != null) {
+            return fetchExactMatchActresses(
+                path = path,
+                label = label,
+                queryParams = queryParams + (searchKey to parsedQuery.serverQuery),
+                exactName = parsedQuery.exactName
+            )
+        }
+
+        // 若用户输入了孤立的 `=`/`＝`（剥离前缀后为空），去掉该无效查询词再交给服务端
+        val sanitizedParams = if (parsedQuery != null && parsedQuery.serverQuery.isEmpty()) {
+            queryParams - searchKey
+        } else {
+            queryParams
+        }
+        return fetchChannelPageWithEmptyTailFallback(path, label, requestedPage, sanitizedParams)
+    }
+
+    /**
+     * 演员精准匹配（`=姓名`）：向站点提交剥离前缀后的关键词，并在需要时并发扫描后续分页，
+     * 把完全同名的演员聚合成单页结果返回，避免只过滤第一页漏掉后页条目。
+     */
+    private suspend fun fetchExactMatchActresses(
+        path: String,
+        label: String,
+        queryParams: Map<String, String>,
+        exactName: String
+    ): Pair<Int, com.av123.video.data.model.CategoryPage> {
+        val firstResult = dataSource.fetchByPath(path, label, page = 1, params = queryParams)
+        if (!firstResult.isIndex) {
+            return 1 to firstResult
+        }
+
+        val matched = firstResult.entries
+            .filter { matchesExactActressName(it.name, exactName) }
+            .toMutableList()
+
+        val totalPages = firstResult.pagination?.totalPages ?: 1
+        if (totalPages > 1) {
+            val scanLimit = minOf(totalPages, MAX_EXACT_MATCH_PAGES)
+            for (batch in (2..scanLimit).chunked(EXACT_MATCH_CONCURRENCY)) {
+                val batchResults = coroutineScope {
+                    batch.map { candidatePage ->
+                        async {
+                            try {
+                                candidatePage to dataSource.fetchByPath(
+                                    path = path,
+                                    label = label,
+                                    page = candidatePage,
+                                    params = queryParams
+                                )
+                            } catch (e: HttpStatusException) {
+                                if (e.code == 404) candidatePage to null else throw e
+                            }
+                        }
+                    }.awaitAll()
+                }
+                var hitEnd = false
+                batchResults.sortedBy { it.first }.forEach { (_, pageData) ->
+                    if (pageData == null || pageData.entries.isEmpty()) {
+                        hitEnd = true
+                    } else {
+                        matched += pageData.entries.filter {
+                            matchesExactActressName(it.name, exactName)
+                        }
+                    }
+                }
+                if (hitEnd) break
+            }
+        }
+
+        val deduplicated = matched.distinctBy { it.path }
+        return 1 to firstResult.copy(
+            entries = deduplicated,
+            pagination = null,
+            totalCount = deduplicated.size,
+            totalCountText = null
+        )
+    }
+
     private fun launchChannelPage(
         path: String,
         label: String,
@@ -325,7 +420,7 @@ class CategoryRepository(
                 .copy(isLoading = true, error = null, page = page))
         }
         runCatchingCancellable {
-            fetchChannelPageWithEmptyTailFallback(path, label, page, queryParams)
+            resolveChannelPage(path, label, page, queryParams)
         }
             .onSuccess { (resolvedPage, result) ->
                 _channelPages.update { states ->
@@ -334,9 +429,14 @@ class CategoryRepository(
                         videos = result.videos,
                         entries = result.entries,
                         pagination = result.pagination,
-                        // 个别页（翻页/筛选结果）未渲染 pagehead 时沿用上次总数，避免副标题闪动
+                        // 个别页（翻页/筛选结果）未渲染 pagehead 时沿用上次总数，避免副标题闪动；
+                        // 若本次明确给出了 totalCount（如精准匹配结果），不能再继承旧 totalCountText
                         totalCount = result.totalCount ?: prev?.totalCount,
-                        totalCountText = result.totalCountText ?: prev?.totalCountText,
+                        totalCountText = when {
+                            result.totalCountText != null -> result.totalCountText
+                            result.totalCount != null -> null
+                            else -> prev?.totalCountText
+                        },
                         // 路径对应唯一页面形态，一旦识别为索引页后续翻页/筛选均保持
                         isIndex = result.isIndex || prev?.isIndex == true,
                         // 新结果有表单以新结果为准，兜底保留旧表单
@@ -386,6 +486,12 @@ class CategoryRepository(
         const val LIST_STALE_MS = 60L * 60_000L
         /** 末页为空时有界二分回退的最大探测次数 */
         private const val MAX_LAST_PAGE_PROBES = 8
+        /** 精准匹配女演员时最多向前扫描的页数上限，避免高热单字耗尽请求 */
+        private const val MAX_EXACT_MATCH_PAGES = 15
+        /** 精准匹配跨页扫描的并发批次大小 */
+        private const val EXACT_MATCH_CONCURRENCY = 4
+        /** 女演员搜索框默认查询参数名 */
+        private const val DEFAULT_ACTRESS_SEARCH_KEY = "q"
     }
 }
 

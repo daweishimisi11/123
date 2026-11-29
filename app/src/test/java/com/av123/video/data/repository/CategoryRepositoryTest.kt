@@ -4,7 +4,9 @@ import com.av123.video.data.db.PageCacheDao
 import com.av123.video.data.db.PageCacheEntity
 import com.av123.video.data.db.PageCacheStatRow
 import com.av123.video.data.model.CategoryPage
+import com.av123.video.data.model.FilterSearchField
 import com.av123.video.data.model.HomeFeed
+import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Pagination
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.ErrorReporter
@@ -258,5 +260,99 @@ class CategoryRepositoryTest {
         val state = repository.channelPages.value.getValue("/cn/genres/11")
         assertEquals(listOf("p-5"), state.videos.map { it.id })
         assertEquals(5, state.page)
+    }
+
+    @Test
+    fun loadChannelPage_exactActressQueryStripsPrefixScansAllPagesAndClearsStaleCountText() = runBlocking {
+        val observedQueries = mutableListOf<Pair<Int, String?>>()
+        site.channelPageProvider = { _, page, params ->
+            observedQueries += page to params["q"]
+            when {
+                params["q"] == null -> CategoryPage(
+                    videos = emptyList(),
+                    entries = listOf(IndexEntry(name = "全部演员", path = "/cn/actresses/all")),
+                    isIndex = true,
+                    totalCount = 36558,
+                    totalCountText = "36,558位女演员",
+                    searchField = FilterSearchField(key = "q", hint = "搜索 女演员…")
+                )
+                params["q"] == "葵" && page == 1 -> CategoryPage(
+                    videos = emptyList(),
+                    entries = listOf(
+                        IndexEntry(name = "葵司", path = "/cn/actresses/aoi-tsukasa"),
+                        IndexEntry(name = "葵伊吹", path = "/cn/actresses/aoi-ibuki")
+                    ),
+                    pagination = Pagination(currentPage = 1, totalPages = 3),
+                    totalCount = 58,
+                    totalCountText = "58位女演员",
+                    isIndex = true,
+                    searchField = FilterSearchField(key = "q", hint = "搜索 女演员…")
+                )
+                params["q"] == "葵" && page == 2 -> CategoryPage(
+                    videos = emptyList(),
+                    entries = listOf(
+                        IndexEntry(name = "葵", path = "/cn/actresses/aoi"),
+                        IndexEntry(name = "水野葵", path = "/cn/actresses/mizuno-aoi")
+                    ),
+                    pagination = Pagination(currentPage = 2, totalPages = 3),
+                    isIndex = true
+                )
+                else -> CategoryPage(
+                    videos = emptyList(),
+                    entries = listOf(
+                        IndexEntry(name = "枢木葵", path = "/cn/actresses/kururugi-aoi")
+                    ),
+                    pagination = Pagination(currentPage = 3, totalPages = 3),
+                    isIndex = true
+                )
+            }
+        }
+
+        // 先加载初始演员列表（携带 "36,558位女演员" 与 searchField）
+        repository.loadChannelPage("/cn/actresses", "女演员", page = 1).join()
+        // 提交精准匹配 "=葵"
+        repository.loadChannelPage(
+            path = "/cn/actresses",
+            label = "女演员",
+            page = 1,
+            queryParams = mapOf("q" to "=葵")
+        ).join()
+
+        val exactState = repository.channelPages.value.getValue("/cn/actresses")
+        assertEquals(listOf("葵"), exactState.entries.map { it.name })
+        assertEquals(listOf("/cn/actresses/aoi"), exactState.entries.map { it.path })
+        assertEquals(1, exactState.totalCount)
+        assertEquals(null, exactState.totalCountText)
+        assertEquals(null, exactState.pagination)
+        assertEquals(1, exactState.page)
+        assertTrue(observedQueries.drop(1).all { it.second == "葵" })
+    }
+
+    @Test
+    fun loadChannelPage_exactActressQueryWithZeroMatchesReturnsEmptyAndZeroCount() = runBlocking {
+        site.channelPageProvider = { _, _, _ ->
+            CategoryPage(
+                videos = emptyList(),
+                entries = listOf(IndexEntry(name = "葵司", path = "/cn/actresses/aoi-tsukasa")),
+                pagination = Pagination(currentPage = 1, totalPages = 1),
+                totalCount = 1,
+                totalCountText = "1位女演员",
+                isIndex = true,
+                searchField = FilterSearchField(key = "q", hint = "搜索 女演员…")
+            )
+        }
+
+        repository.loadChannelPage(
+            path = "/cn/actresses",
+            label = "女演员",
+            page = 1,
+            queryParams = mapOf("q" to "=葵")
+        ).join()
+
+        val state = repository.channelPages.value.getValue("/cn/actresses")
+        assertTrue(state.entries.isEmpty())
+        assertEquals(0, state.totalCount)
+        assertEquals(null, state.totalCountText)
+        assertEquals(null, state.pagination)
     }
 }

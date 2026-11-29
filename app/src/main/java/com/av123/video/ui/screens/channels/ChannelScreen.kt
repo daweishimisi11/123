@@ -103,6 +103,8 @@ import com.av123.video.data.prefs.VideoLayout
 import com.av123.video.data.repository.CategoryPageState
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.source.extractActressSlugFromPath
+import com.av123.video.data.source.formatActressSearchInput
+import com.av123.video.data.source.parseActressSearchQuery
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.LoadingState
@@ -194,7 +196,7 @@ class ChannelViewModel(
      */
     fun submitSearch(key: String, query: String) {
         if (repository.channelPages.value[path]?.isLoading == true) return
-        _filterSelections.update { it + (key to query.trim()) }
+        _filterSelections.update { it + (key to formatActressSearchInput(query)) }
         repository.loadChannelPage(path, label, page = 1, queryParams = activeParams())
     }
 
@@ -317,13 +319,24 @@ fun ChannelScreen(
     // 搜索展开时系统返回键优先收起搜索框，而不是直接退出页面
     BackHandler(enabled = searchExpanded) { searchExpanded = false }
     val actressSearchField = state.searchField
+    val actressSearchQuery = actressSearchField?.key?.let { filterSelections[it] }.orEmpty()
+    val exactActressTarget = remember(actressSearchQuery) {
+        parseActressSearchQuery(actressSearchQuery).exactName
+    }
     val detailTextMetrics = rememberDetailTextMetrics()
     val isActressDetailPage = remember(path, state.actressProfile) {
         state.actressProfile != null || extractActressSlugFromPath(path) != null
     }
     val countSubtitle = state.totalCountText
-        ?: state.totalCount?.let {
-            stringResource(R.string.channel_video_count, it)
+        ?: state.totalCount?.let { count ->
+            when {
+                exactActressTarget != null ->
+                    stringResource(R.string.channel_actress_exact_count, count)
+                isActressesIndexPath(path) ->
+                    stringResource(R.string.channel_actress_count, count)
+                else ->
+                    stringResource(R.string.channel_video_count, count)
+            }
         }
 
     Scaffold(
@@ -453,6 +466,7 @@ fun ChannelScreen(
                 showLocalFilter = isGenresIndexPath(path),
                 // 女演员页（/cn/actresses）：整行卡片 + 服务端筛选（搜索入口在顶栏）
                 actressLayout = isActressesIndexPath(path),
+                exactSearchTarget = exactActressTarget,
                 serverFilters = state.filters,
                 filterSelections = filterSelections,
                 filtersEnabled = !state.isLoading,

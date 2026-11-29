@@ -3,8 +3,74 @@ package com.av123.video.data.source
 import java.text.Normalizer
 
 private val HALF_WIDTH_KANA_RUN = Regex("""[\uFF61-\uFF9F]+""")
+private val COLLAPSE_WHITESPACE = Regex("""\s+""")
 private val ACTRESS_DETAIL_PATH = Regex("""^(?:/[a-zA-Z]{2,5})?/actresses/([^/]+)$""")
 private val LEADING_LOCALE_SEGMENT = Regex("""^/[a-zA-Z]{2,5}(?=/|$)""")
+
+/**
+ * 演员搜索词解析结果：
+ * - [serverQuery]：剥离 `=`/`＝` 前缀后提交给站点 `?q=` 的关键词；
+ * - [exactName]：启用精准匹配时的目标姓名；普通搜索为 null。
+ */
+internal data class ActressSearchQuery(
+    val serverQuery: String,
+    val exactName: String?
+)
+
+/**
+ * 解析演员搜索框输入：以半角 `=` 或全角 `＝` 开头时进入精准匹配模式，
+ * 例如 `=葵` 会向站点请求 `q=葵`，并在本地仅保留名称精确等于“葵”的结果。
+ */
+internal fun parseActressSearchQuery(raw: String): ActressSearchQuery {
+    val normalized = raw.replace('\u3000', ' ').trim()
+    if (normalized.isEmpty()) return ActressSearchQuery(serverQuery = "", exactName = null)
+    val first = normalized.first()
+    if (first == '=' || first == '\uFF1D') {
+        val target = normalized.drop(1).trim().replace(COLLAPSE_WHITESPACE, " ")
+        return if (target.isEmpty()) {
+            ActressSearchQuery(serverQuery = "", exactName = null)
+        } else {
+            ActressSearchQuery(serverQuery = target, exactName = target)
+        }
+    }
+    return ActressSearchQuery(
+        serverQuery = normalized.replace(COLLAPSE_WHITESPACE, " "),
+        exactName = null
+    )
+}
+
+/** 将输入规范化为可持久化/回显的搜索词（精准模式统一用半角 `=` 前缀） */
+internal fun formatActressSearchInput(raw: String): String {
+    val parsed = parseActressSearchQuery(raw)
+    return if (parsed.exactName != null) "=${parsed.exactName}" else parsed.serverQuery
+}
+
+/** 输入是否带有精准匹配前缀（含刚输入 `=` 尚未键入关键词的状态） */
+internal fun hasExactActressPrefix(raw: String): Boolean =
+    raw.replace('\u3000', ' ').trimStart().let {
+        it.startsWith('=') || it.startsWith('\uFF1D')
+    }
+
+/** 在普通搜索与 `=` 精准搜索之间切换输入文本 */
+internal fun toggleExactActressQuery(raw: String): String {
+    val parsed = parseActressSearchQuery(raw)
+    return when {
+        hasExactActressPrefix(raw) -> parsed.serverQuery
+        parsed.serverQuery.isNotEmpty() -> "=${parsed.serverQuery}"
+        else -> "="
+    }
+}
+
+/** 规范化演员名称用于精准比对（全角/半角假名、全角空格、连续空白归一） */
+private fun normalizeActressMatchText(text: String): String =
+    normalizeJapaneseKana(text.replace('\u3000', ' '))
+
+/** 判断候选名称是否与精准目标完全一致（忽略大小写与假名全半角差异） */
+internal fun matchesExactActressName(candidateName: String, exactTarget: String): Boolean {
+    val candidate = normalizeActressMatchText(candidateName)
+    val target = normalizeActressMatchText(exactTarget)
+    return candidate.isNotBlank() && candidate.equals(target, ignoreCase = true)
+}
 
 /**
  * 把半角片假名及半角日文标点（`\uFF61-\uFF9F`）规范化为全角片假名（含浊音/半浊音合成，

@@ -3,6 +3,7 @@ package com.av123.video.data.source
 import com.av123.video.data.model.Video
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -618,5 +619,28 @@ class JsoupParserTest {
         assertEquals("Miu Shiramine", profile.name)
         assertEquals("白峰ミウ", profile.japaneseName)
         assertEquals("Miu Shiramine (白峰ミウ)", profile.displayName())
+    }
+
+    @Test
+    fun actressExactMatchHelpers_parseToggleAndMatchSingleName() {
+        assertEquals(ActressSearchQuery("葵", "葵"), parseActressSearchQuery("=葵"))
+        assertEquals(ActressSearchQuery("葵", "葵"), parseActressSearchQuery("＝ 葵　"))
+        assertEquals(ActressSearchQuery("葵", null), parseActressSearchQuery("葵"))
+        assertEquals(ActressSearchQuery("", null), parseActressSearchQuery("="))
+        assertEquals("=葵", formatActressSearchInput("＝ 葵 "))
+        assertEquals("", formatActressSearchInput("＝"))
+
+        assertEquals("=葵", toggleExactActressQuery("葵"))
+        assertEquals("葵", toggleExactActressQuery("=葵"))
+        assertEquals("=", toggleExactActressQuery(""))
+
+        assertTrue(matchesExactActressName("葵", "葵"))
+        assertTrue(matchesExactActressName(" 葵 ", "葵"))
+        assertTrue(matchesExactActressName("Aoi", "aoi"))
+        assertTrue(matchesExactActressName("ﾐｳ", "ミウ"))
+        assertFalse(matchesExactActressName("葵司", "葵"))
+        assertFalse(matchesExactActressName("葵伊吹", "葵"))
+        assertFalse(matchesExactActressName("苍井葵", "葵"))
+        assertFalse(matchesExactActressName("Aoi Tsukasa", "aoi"))
     }
 }
