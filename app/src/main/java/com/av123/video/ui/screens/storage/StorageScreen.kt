@@ -45,10 +45,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -78,14 +83,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
 import com.av123.video.data.playback.CachedVideoMedia
+import com.av123.video.data.playback.SegmentCacheState
+import com.av123.video.data.prefs.CacheBudgetPreset
 import com.av123.video.data.repository.CacheBreakdown
 import com.av123.video.data.repository.CacheKind
 import com.av123.video.data.repository.CacheManager
 import com.av123.video.data.repository.formatCacheSize
+import com.av123.video.data.repository.selectCompletedClearableVideos
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.rememberAppHaptics
@@ -100,9 +109,9 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * 存储空间总览：环形占用 + 行内勾选。
+ * 存储空间总览：环形占用 + 行内勾选 + 自动缓存上限调节。
  * 勾选只由复选框切换（点行文字进只读明细），默认全选；
- * 清理按钮按选中项求和。缓存总额固定 1 GB，不在页面暴露设置。
+ * 清理按钮按选中项求和。手动离线与锁定视频独立统计，不占自动缓存上限。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -112,14 +121,17 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val resumeTick = rememberResumeTick()
+    val appSettingsState by container.appSettingsState.collectAsStateWithLifecycle()
+    val appSettings = appSettingsState.settings
 
     var breakdown by remember { mutableStateOf<CacheBreakdown?>(null) }
     var selected by remember { mutableStateOf<Set<CacheKind>>(emptySet()) }
     var selectionReady by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf(false) }
     var showConfirm by remember { mutableStateOf(false) }
+    var showBudgetSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(resumeTick) {
+    LaunchedEffect(resumeTick, appSettings.cacheBudgetPreset) {
         val current = runCatching { container.cacheManager.breakdown() }.getOrNull()
         breakdown = current
         if (current != null) {
@@ -200,6 +212,7 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
             item {
                 StorageSummaryCard(
                     breakdown = breakdown,
+                    budgetBytes = appSettings.cacheBudgetPreset.bytes,
                     onKindClick = onOpenKind
                 )
             }
@@ -219,6 +232,19 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
                         )
                     }
                 }
+            }
+            item {
+                StorageBudgetCard(
+                    budgetPreset = appSettings.cacheBudgetPreset,
+                    wifiOnlyOffline = appSettings.wifiOnlyOfflineDownload,
+                    onOpenBudgetPicker = {
+                        haptics.tick()
+                        showBudgetSheet = true
+                    },
+                    onWifiOnlyChange = { enabled ->
+                        scope.launch { container.settingsStore.setWifiOnlyOfflineDownload(enabled) }
+                    }
+                )
             }
             item {
                 Text(
@@ -310,9 +336,31 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
             )
         }
     }
+
+    if (showBudgetSheet) {
+        CacheBudgetPickerSheet(
+            current = appSettings.cacheBudgetPreset,
+            onSelect = { preset ->
+                showBudgetSheet = false
+                scope.launch {
+                    container.settingsStore.setCacheBudgetPreset(preset)
+                    val applied = container.cacheManager.applyDefaultBudget(preset.bytes)
+                    breakdown = runCatching { container.cacheManager.breakdown() }.getOrNull()
+                    val label = formatCacheSize(preset.bytes)
+                    val msg = if (applied.deferred) {
+                        resources.getString(R.string.storage_budget_deferred, label)
+                    } else {
+                        resources.getString(R.string.storage_budget_applied, label)
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { showBudgetSheet = false }
+        )
+    }
 }
 
-/** 单类缓存明细：展示占用构成；视频分片页额外按视频归类并支持跳转播放与单项清理 */
+/** 单类缓存明细：展示占用构成；视频分片页额外按视频归类并支持跳转播放、锁定、清理已看完与单项清理 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StorageDetailScreen(
@@ -325,20 +373,32 @@ fun StorageDetailScreen(
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val resumeTick = rememberResumeTick()
+    val revision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()
     var breakdown by remember { mutableStateOf<CacheBreakdown?>(null) }
     var mediaVideos by remember { mutableStateOf<List<CachedVideoMedia>>(emptyList()) }
+    var completedClearable by remember { mutableStateOf<List<CachedVideoMedia>>(emptyList()) }
     var pendingDeleteVideo by remember { mutableStateOf<CachedVideoMedia?>(null) }
     var deletingVideoId by remember { mutableStateOf<String?>(null) }
+    var pinningVideoId by remember { mutableStateOf<String?>(null) }
+    var showCleanFinishedConfirm by remember { mutableStateOf(false) }
 
     suspend fun refreshMediaDetails() {
         breakdown = runCatching { container.cacheManager.breakdown() }.getOrNull()
         if (kind == CacheKind.MEDIA) {
-            mediaVideos = runCatching { container.cacheManager.mediaVideos() }
+            val items = runCatching { container.cacheManager.mediaVideos() }
                 .getOrDefault(emptyList())
+            mediaVideos = items
+            val records = runCatching { container.historyRepository.getAllRecords() }
+                .getOrDefault(emptyList())
+            completedClearable = selectCompletedClearableVideos(
+                items = items,
+                records = records,
+                isVideoActive = { container.cacheManager.isMediaVideoActive(it) }
+            )
         }
     }
 
-    LaunchedEffect(resumeTick, kind) {
+    LaunchedEffect(resumeTick, kind, revision) {
         refreshMediaDetails()
     }
 
@@ -351,6 +411,7 @@ fun StorageDetailScreen(
             val cleared = runCatching {
                 container.cacheManager.clearMediaVideo(target.videoId)
             }.getOrDefault(false)
+            container.offlineDownloadManager.notifyCacheChanged()
             refreshMediaDetails()
             deletingVideoId = null
             val message = if (cleared) {
@@ -359,6 +420,53 @@ fun StorageDetailScreen(
                 resources.getString(R.string.storage_media_video_busy)
             }
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun togglePinVideo(target: CachedVideoMedia) {
+        if (!target.isKnownVideo || pinningVideoId != null) return
+        pinningVideoId = target.videoId
+        scope.launch {
+            val ok = if (target.isPinned) {
+                runCatching { container.cacheManager.unpinMediaVideo(target.videoId) }
+                    .getOrDefault(false)
+            } else {
+                runCatching { container.cacheManager.pinMediaVideo(target.videoId) }
+                    .getOrDefault(false)
+            }
+            container.offlineDownloadManager.notifyCacheChanged()
+            refreshMediaDetails()
+            pinningVideoId = null
+            val msg = when {
+                target.isPinned && ok -> resources.getString(R.string.storage_media_unpinned_toast)
+                target.isPinned && !ok -> resources.getString(R.string.storage_media_unpin_failed)
+                ok -> resources.getString(R.string.storage_media_pinned_toast)
+                else -> resources.getString(R.string.storage_clear_failed)
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun cleanFinishedVideos() {
+        showCleanFinishedConfirm = false
+        scope.launch {
+            val records = runCatching { container.historyRepository.getAllRecords() }
+                .getOrDefault(emptyList())
+            val res = runCatching {
+                container.cacheManager.clearCompletedMediaVideos(records)
+            }.getOrNull()
+            container.offlineDownloadManager.notifyCacheChanged()
+            refreshMediaDetails()
+            val msg = if (res != null) {
+                resources.getString(
+                    R.string.storage_media_clean_finished_done,
+                    res.clearedCount,
+                    formatCacheSize(res.freedBytes)
+                )
+            } else {
+                resources.getString(R.string.storage_clear_failed)
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -398,15 +506,26 @@ fun StorageDetailScreen(
                 item {
                     StorageCachedVideosCard(
                         videos = mediaVideos,
+                        completedClearableBytes = completedClearable.sumOf { it.bytes },
+                        completedClearableCount = completedClearable.size,
                         deletingVideoId = deletingVideoId,
+                        pinningVideoId = pinningVideoId,
                         isVideoActive = { videoId ->
                             container.cacheManager.isMediaVideoActive(videoId)
+                        },
+                        onCleanFinishedClick = {
+                            haptics.confirm()
+                            showCleanFinishedConfirm = true
                         },
                         onVideoClick = { item ->
                             if (item.isKnownVideo) {
                                 haptics.tick()
                                 onVideoClick(item.videoId)
                             }
+                        },
+                        onPinToggle = { item ->
+                            haptics.tick()
+                            togglePinVideo(item)
                         },
                         onDeleteClick = { item ->
                             haptics.confirm()
@@ -424,6 +543,41 @@ fun StorageDetailScreen(
                 )
             }
         }
+    }
+
+    if (showCleanFinishedConfirm && completedClearable.isNotEmpty()) {
+        val totalFreed = completedClearable.sumOf { it.bytes }
+        AlertDialog(
+            onDismissRequest = { showCleanFinishedConfirm = false },
+            title = { Text(stringResource(R.string.storage_media_clean_finished_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.storage_media_clean_finished_body,
+                        completedClearable.size,
+                        formatCacheSize(totalFreed)
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptics.confirm()
+                        cleanFinishedVideos()
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text(stringResource(R.string.storage_confirm_clear))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCleanFinishedConfirm = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            }
+        )
     }
 
     val confirmTarget = pendingDeleteVideo
@@ -575,6 +729,7 @@ private fun StorageDivider() {
 @Composable
 private fun StorageSummaryCard(
     breakdown: CacheBreakdown?,
+    budgetBytes: Long,
     onKindClick: (CacheKind) -> Unit
 ) {
     StorageCard {
@@ -589,10 +744,11 @@ private fun StorageSummaryCard(
 
         Spacer(Modifier.height(10.dp))
         val used = formatCacheSize(total)
-        val limitBytes = CacheManager.DEFAULT_TOTAL_BUDGET_BYTES
-        val percent = if (limitBytes > 0L) (total * 100L / limitBytes).toInt() else 0
+        val limitBytes = budgetBytes.coerceAtLeast(1L)
+        val limitLabel = formatCacheSize(limitBytes)
+        val percent = (total * 100L / limitBytes).toInt()
         Text(
-            text = stringResource(R.string.storage_used_of_limit, used, percent),
+            text = stringResource(R.string.storage_used_of_limit, used, limitLabel, percent),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth(),
@@ -640,6 +796,145 @@ private fun StorageSummaryCard(
             modifier = Modifier.fillMaxWidth(),
             textAlign = TextAlign.Center
         )
+        if (breakdown != null && breakdown.offlineBytes > 0L) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = stringResource(
+                    R.string.storage_offline_separate_note,
+                    formatCacheSize(breakdown.offlineBytes)
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun StorageBudgetCard(
+    budgetPreset: CacheBudgetPreset,
+    wifiOnlyOffline: Boolean,
+    onOpenBudgetPicker: () -> Unit,
+    onWifiOnlyChange: (Boolean) -> Unit
+) {
+    StorageListCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenBudgetPicker)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.storage_budget_title),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.storage_budget_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = formatCacheSize(budgetPreset.bytes),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Icon(
+                imageVector = AppIcons.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        StorageDivider()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.storage_offline_wifi_only),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.storage_offline_wifi_only_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Switch(
+                checked = wifiOnlyOffline,
+                onCheckedChange = onWifiOnlyChange
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CacheBudgetPickerSheet(
+    current: CacheBudgetPreset,
+    onSelect: (CacheBudgetPreset) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.storage_budget_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.storage_budget_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(12.dp))
+            CacheBudgetPreset.entries.forEach { preset ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(AppShapes.Medium)
+                        .clickable { onSelect(preset) }
+                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = preset == current,
+                        onClick = { onSelect(preset) }
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = formatCacheSize(preset.bytes),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (preset == current) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1095,6 +1390,12 @@ private fun StorageCompositionCard(kind: CacheKind, breakdown: CacheBreakdown?) 
                     label = stringResource(R.string.storage_media_segments),
                     value = stringResource(R.string.storage_count_segments, breakdown?.mediaCount ?: 0)
                 )
+                if ((breakdown?.offlineBytes ?: 0L) > 0L) {
+                    StorageMetricRow(
+                        label = stringResource(R.string.storage_media_offline_size),
+                        value = formatCacheSize(breakdown?.offlineBytes ?: 0L)
+                    )
+                }
                 StorageMetricRow(
                     label = stringResource(R.string.storage_share),
                     value = share
@@ -1169,17 +1470,42 @@ private fun StorageCompositionCard(kind: CacheKind, breakdown: CacheBreakdown?) 
 @Composable
 private fun StorageCachedVideosCard(
     videos: List<CachedVideoMedia>,
+    completedClearableBytes: Long,
+    completedClearableCount: Int,
     deletingVideoId: String?,
+    pinningVideoId: String?,
     isVideoActive: (String) -> Boolean,
+    onCleanFinishedClick: () -> Unit,
     onVideoClick: (CachedVideoMedia) -> Unit,
+    onPinToggle: (CachedVideoMedia) -> Unit,
     onDeleteClick: (CachedVideoMedia) -> Unit
 ) {
     StorageCard {
-        Text(
-            text = stringResource(R.string.storage_media_videos_title),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.storage_media_videos_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            if (completedClearableCount > 0 && completedClearableBytes > 0L) {
+                TextButton(
+                    onClick = onCleanFinishedClick,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.storage_media_clean_finished,
+                            formatCacheSize(completedClearableBytes)
+                        ),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(10.dp))
         if (videos.isEmpty()) {
             Text(
@@ -1201,7 +1527,9 @@ private fun StorageCachedVideosCard(
                     item = item,
                     active = isVideoActive(item.videoId),
                     deleting = deletingVideoId == item.videoId,
+                    pinning = pinningVideoId == item.videoId,
                     onClick = { onVideoClick(item) },
+                    onPinToggle = { onPinToggle(item) },
                     onDeleteClick = { onDeleteClick(item) }
                 )
             }
@@ -1214,7 +1542,9 @@ private fun CachedVideoMediaRow(
     item: CachedVideoMedia,
     active: Boolean,
     deleting: Boolean,
+    pinning: Boolean,
     onClick: () -> Unit,
+    onPinToggle: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
     val displayTitle = if (item.isKnownVideo) {
@@ -1222,20 +1552,31 @@ private fun CachedVideoMediaRow(
     } else {
         stringResource(R.string.storage_media_unattributed_title)
     }
-    val subtitle = if (item.code.isNotBlank()) {
-        stringResource(
-            R.string.storage_media_video_code_meta,
+    val metaLeft = when {
+        item.totalSegments > 0 && item.code.isNotBlank() -> stringResource(
+            R.string.storage_media_video_code_coverage,
             item.code,
             item.segmentCount,
-            formatCacheSize(item.bytes)
+            item.totalSegments,
+            item.coveragePercent
         )
-    } else {
-        stringResource(
-            R.string.storage_media_video_meta,
+        item.totalSegments > 0 -> stringResource(
+            R.string.storage_media_video_coverage,
             item.segmentCount,
-            formatCacheSize(item.bytes)
+            item.totalSegments,
+            item.coveragePercent
+        )
+        item.code.isNotBlank() -> stringResource(
+            R.string.storage_media_video_code_meta,
+            item.code,
+            item.segmentCount
+        )
+        else -> stringResource(
+            R.string.storage_media_video_meta,
+            item.segmentCount
         )
     }
+    val sizeText = formatCacheSize(item.bytes)
 
     Row(
         modifier = Modifier
@@ -1285,45 +1626,147 @@ private fun CachedVideoMediaRow(
                 }
             }
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = displayTitle,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = displayTitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (item.isPinned) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.tertiaryContainer)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.storage_media_pinned_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(3.dp))
+            // 左侧番号/分片数/百分比截断，右侧体积独立不压缩，解决长番号挤掉大小的问题
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = metaLeft,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = sizeText,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            if (item.coverageSlots.isNotEmpty()) {
+                Spacer(Modifier.height(5.dp))
+                SegmentCoverageBar(slots = item.coverageSlots)
+            }
         }
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(4.dp))
+        if (item.isKnownVideo) {
+            IconButton(
+                onClick = onPinToggle,
+                enabled = !pinning && (!item.isPinned || !active),
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = if (item.isPinned) AppIcons.Lock else AppIcons.LockOpen,
+                    contentDescription = stringResource(
+                        if (item.isPinned) R.string.storage_media_unpin_cd
+                        else R.string.storage_media_pin_cd
+                    ),
+                    tint = if (item.isPinned) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
         if (active) {
             Text(
                 text = stringResource(R.string.storage_media_busy),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.padding(horizontal = 8.dp)
+                modifier = Modifier.padding(horizontal = 6.dp)
             )
         } else {
             IconButton(
                 onClick = onDeleteClick,
-                enabled = !deleting
+                enabled = !deleting,
+                modifier = Modifier.size(36.dp)
             ) {
                 Icon(
                     imageVector = AppIcons.Delete,
                     contentDescription = stringResource(R.string.storage_media_video_clear_cd),
                     tint = MaterialTheme.colorScheme.error.copy(alpha = if (deleting) 0.4f else 0.88f),
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
+        }
+    }
+}
+
+/** 分段缓存覆盖率条：未缓存灰色，自动池随动态取色 primary，离线锁定用 tertiary */
+@Composable
+internal fun SegmentCoverageBar(
+    slots: List<SegmentCacheState>,
+    modifier: Modifier = Modifier
+) {
+    val uncachedColor = MaterialTheme.colorScheme.surfaceVariant
+    val autoColor = MaterialTheme.colorScheme.primary
+    val offlineColor = MaterialTheme.colorScheme.tertiary
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(4.dp)
+            .clip(CircleShape)
+    ) {
+        drawRect(color = uncachedColor)
+        if (slots.isEmpty()) return@Canvas
+        val n = slots.size
+        val slotWidth = size.width / n.toFloat()
+        var i = 0
+        while (i < n) {
+            val state = slots[i]
+            if (state == SegmentCacheState.UNCACHED) {
+                i++
+                continue
+            }
+            var j = i + 1
+            while (j < n && slots[j] == state) j++
+            val left = i * slotWidth
+            val right = j * slotWidth
+            drawRoundRect(
+                color = if (state == SegmentCacheState.OFFLINE_PINNED) offlineColor else autoColor,
+                topLeft = Offset(left, 0f),
+                size = Size((right - left).coerceAtLeast(1f), size.height),
+                cornerRadius = CornerRadius(size.height / 2f)
+            )
+            i = j
         }
     }
 }
