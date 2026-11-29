@@ -6,7 +6,9 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.UriUtil
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSink
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceInputStream
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -16,16 +18,21 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheKeyFactory
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser
+import com.av123.video.data.model.Video
+import com.av123.video.data.repository.PlaybackSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -34,22 +41,19 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
 /**
- * ExoPlayer 媒体分片缓存（m3u8 的 ts/fmp4 分片与播放列表）。
- *
- * - [SimpleCache] 要求同一缓存目录在进程内只有一个实例（文件锁），故用进程级单例，
- *   应用存活期间不释放；
- * - LRU 淘汰，上限 [MAX_CACHE_BYTES]（512MB），索引落在 Room 之外的独立 SQLite 库
- *   （media3 提供的 [StandaloneDatabaseProvider]，目录 cacheDir/exo-media）；
- * - m3u8 地址常带时效签名，但分片本身一般可复用；缓存读取失败时通过
- *   [CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR] 自动回源，坏缓存不影响播放。
+ * ExoPlayer 媒体分片双池缓存：
+ * - 自动缓存池（`cacheDir/exo-media`）：受总预算约束的 [LeastRecentlyUsedCacheEvictor]，边播边存与预加载；
+ * - 离线/锁定保护池（`filesDir/offline-media`）：[NoOpCacheEvictor] 永不自动淘汰，也不占用自动缓存配额；
+ * - 读取时先查离线保护池，再查自动缓存池，最后回源 HTTP（弱网/断网时可回退本地 `.m3u8` 快照）。
  */
 @UnstableApi
 object MediaCache {
 
-    private const val CACHE_DIR_NAME = "exo-media"
+    private const val AUTO_CACHE_DIR_NAME = "exo-media"
+    private const val OFFLINE_CACHE_DIR_NAME = "offline-media"
     private const val INDEX_FILE_NAME = "exo-media-index.json"
 
-    /** 预算下发前的初始视频分片上限；1 GB 总额由 CacheManager 启动时下发 */
+    /** 预算下发前的初始视频分片上限；正式总额由 CacheManager 启动时按设置下发 */
     const val MAX_CACHE_BYTES = 512L * 1024L * 1024L
     private const val MIN_CACHE_BYTES = 1L * 1024L * 1024L
 
@@ -62,12 +66,15 @@ object MediaCache {
     private const val PREFETCH_TIMEOUT_MS = 6_000
 
     @Volatile
-    private var cache: SimpleCache? = null
+    private var autoCache: SimpleCache? = null
+
+    @Volatile
+    private var offlineCache: SimpleCache? = null
 
     @Volatile
     private var indexStore: MediaCacheIndexStore? = null
 
-    /** 当前生效的 LRU 上限；由存储空间的「缓存上限」按总额预算动态下发 */
+    /** 当前生效的自动池 LRU 上限；由存储空间的「自动缓存上限」按总额预算动态下发 */
     @Volatile
     private var maxBytes: Long = MAX_CACHE_BYTES
 
@@ -86,11 +93,11 @@ object MediaCache {
     val cacheBytesWritten: Long
         get() = cacheWriteBytes.get()
 
-    /** 有播放器持有缓存时不能释放 SimpleCache，存储空间页据此把视频分区标为暂不可清 */
+    /** 有播放器持有缓存时不能释放 SimpleCache，存储空间页据此把自动视频分区标为暂不可清 */
     val isPlaybackActive: Boolean
         get() = activePlayers.get() > 0
 
-    /** 调整视频分片 LRU 上限；SimpleCache 的上限在构造时固定，因此空闲时重建实例 */
+    /** 调整自动池视频分片 LRU 上限；SimpleCache 上限在构造时固定，因此空闲时重建实例 */
     @Synchronized
     fun setMaxBytes(bytes: Long) {
         val target = bytes.coerceAtLeast(MIN_CACHE_BYTES)
@@ -100,7 +107,7 @@ object MediaCache {
             pendingRebuild = true
             return
         }
-        releaseLocked()
+        releaseAutoLocked()
     }
 
     fun onPlayerCreated(videoId: String = "") {
@@ -119,7 +126,7 @@ object MediaCache {
         activePlayers.updateAndGet { current -> maxOf(0, current - 1) }
         if (activePlayers.get() == 0) {
             synchronized(this) {
-                if (pendingRebuild) releaseLocked()
+                if (pendingRebuild) releaseAutoLocked()
             }
         }
     }
@@ -127,31 +134,58 @@ object MediaCache {
     fun isVideoPlaybackActive(videoId: String): Boolean =
         if (videoId.isBlank()) isPlaybackActive else (activeVideoCounts[videoId] ?: 0) > 0
 
-    private fun releaseLocked() {
-        runCatching { cache?.release() }
-        cache = null
+    private fun releaseAutoLocked() {
+        runCatching { autoCache?.release() }
+        autoCache = null
         pendingRebuild = false
     }
 
     /**
-     * 清理媒体缓存。正在播放（含画中画）时直接放弃，返回 false；
-     * 无播放器时释放 SimpleCache、同步清空磁盘分片与 StandaloneDatabaseProvider 索引表，返回 true。
+     * 清理自动缓存池（`exo-media`），保留独立离线/锁定池（`offline-media`）。
+     * 正在播放（含画中画）时直接放弃，返回 false。
      */
     @Synchronized
     fun tryClear(context: Context): Boolean {
         if (activePlayers.get() > 0) return false
-        releaseLocked()
+        releaseAutoLocked()
         val appContext = context.applicationContext
-        val cacheDir = File(appContext.cacheDir, CACHE_DIR_NAME)
+        val cacheDir = File(appContext.cacheDir, AUTO_CACHE_DIR_NAME)
         runCatching {
             SimpleCache.delete(cacheDir, StandaloneDatabaseProvider(appContext))
         }
         cacheDir.deleteRecursively()
-        getIndexStore(appContext).clear()
+        val offlineKeys = getOffline(appContext).keys.toSet()
+        getIndexStore(appContext).clearAutoOnly(offlineKeys)
         return true
     }
 
-    private fun getIndexStore(context: Context): MediaCacheIndexStore {
+    @Synchronized
+    fun get(context: Context): SimpleCache {
+        return autoCache ?: run {
+            val appContext = context.applicationContext
+            val cacheDir = File(appContext.cacheDir, AUTO_CACHE_DIR_NAME).apply { mkdirs() }
+            SimpleCache(
+                cacheDir,
+                LeastRecentlyUsedCacheEvictor(maxBytes),
+                StandaloneDatabaseProvider(appContext)
+            ).also { autoCache = it }
+        }
+    }
+
+    @Synchronized
+    fun getOffline(context: Context): SimpleCache {
+        return offlineCache ?: run {
+            val appContext = context.applicationContext
+            val offlineDir = File(appContext.filesDir, OFFLINE_CACHE_DIR_NAME).apply { mkdirs() }
+            SimpleCache(
+                offlineDir,
+                NoOpCacheEvictor(),
+                StandaloneDatabaseProvider(appContext)
+            ).also { offlineCache = it }
+        }
+    }
+
+    internal fun getIndexStore(context: Context): MediaCacheIndexStore {
         return indexStore ?: synchronized(this) {
             indexStore ?: MediaCacheIndexStore(
                 File(context.applicationContext.filesDir, INDEX_FILE_NAME)
@@ -159,32 +193,79 @@ object MediaCache {
         }
     }
 
-    /** 列出当前磁盘上真实存活的媒体缓存，按影片归类并给出分片数与字节数 */
-    fun listCachedVideos(context: Context): List<CachedVideoMedia> {
-        val appContext = context.applicationContext
-        val simpleCache = get(appContext)
-        val liveKeyStats = HashMap<String, Pair<Long, Int>>()
-        for (key in simpleCache.keys) {
-            val spans = simpleCache.getCachedSpans(key)
+    /** 统计两个池中真实存活分片的 `key -> (bytes, spanCount)` */
+    private fun collectLiveStats(cache: SimpleCache): HashMap<String, Pair<Long, Int>> {
+        val result = HashMap<String, Pair<Long, Int>>()
+        for (key in cache.keys) {
+            val spans = cache.getCachedSpans(key)
             if (spans.isEmpty()) continue
             var bytes = 0L
             for (span in spans) {
                 bytes += span.length
             }
-            liveKeyStats[key] = bytes to spans.size
+            result[key] = bytes to spans.size
         }
-        return getIndexStore(appContext).summarize(liveKeyStats)
+        return result
     }
 
-    /** 清理指定影片（或未归类历史分片：`videoId = ""`）在 SimpleCache 中的全部缓存分片 */
+    /** 列出当前磁盘上真实存活的媒体缓存，按影片归类并给出分片数、覆盖率、锁定态与字节数 */
+    fun listCachedVideos(context: Context): List<CachedVideoMedia> {
+        val appContext = context.applicationContext
+        val autoStats = collectLiveStats(get(appContext))
+        val offlineStats = collectLiveStats(getOffline(appContext))
+        return getIndexStore(appContext).summarize(autoStats, offlineStats)
+    }
+
+    /** 读取离线池当前总占用（字节）与受保护影片数量，供存储空间页展示 */
+    fun offlineUsage(context: Context): Pair<Long, Int> {
+        val items = listCachedVideos(context).filter { it.isPinned && it.offlineBytes > 0L }
+        val bytes = items.sumOf { it.offlineBytes }
+        return bytes to items.size
+    }
+
+    /** 获取某集当前分片覆盖状态（供播放器进度条和详情缓存面板展示） */
+    fun getEpisodeCoverage(
+        context: Context,
+        videoId: String,
+        episodeIndex: Int
+    ): EpisodeCoverageInfo {
+        if (videoId.isBlank()) return EpisodeCoverageInfo()
+        val appContext = context.applicationContext
+        val store = getIndexStore(appContext)
+        val manifest = store.getManifest(videoId, episodeIndex) ?: return EpisodeCoverageInfo()
+        val autoKeys = get(appContext).keys
+        val offlineKeys = getOffline(appContext).keys
+        val cachedCount = manifest.segmentKeys.count { it in autoKeys || it in offlineKeys }
+        val slots = buildCoverageSlots(
+            segmentKeys = manifest.segmentKeys,
+            autoKeys = autoKeys,
+            offlineKeys = offlineKeys
+        )
+        return EpisodeCoverageInfo(
+            totalSegments = manifest.segmentKeys.size,
+            cachedSegments = cachedCount,
+            totalDurationMs = manifest.totalDurationMs,
+            slots = slots,
+            isPinned = store.isPinned(videoId),
+            segmentDurationsMs = manifest.segmentDurationsMs
+        )
+    }
+
+    fun isVideoPinned(context: Context, videoId: String): Boolean =
+        getIndexStore(context.applicationContext).isPinned(videoId)
+
+    /** 清理指定影片（或未归类历史分片：`videoId = ""`）在自动池与离线池中的全部缓存分片 */
     fun clearVideo(context: Context, videoId: String): Boolean {
         if (isVideoPlaybackActive(videoId)) return false
         val appContext = context.applicationContext
-        val simpleCache = get(appContext)
+        val auto = get(appContext)
+        val offline = getOffline(appContext)
         val store = getIndexStore(appContext)
-        val targetKeys = store.keysForVideo(videoId, simpleCache.keys)
-        for (key in targetKeys) {
-            runCatching { simpleCache.removeResource(key) }
+        for (key in store.keysForVideo(videoId, auto.keys)) {
+            runCatching { auto.removeResource(key) }
+        }
+        for (key in store.keysForVideo(videoId, offline.keys)) {
+            runCatching { offline.removeResource(key) }
         }
         if (videoId.isNotBlank()) {
             store.removeVideo(videoId)
@@ -192,24 +273,141 @@ object MediaCache {
         return true
     }
 
-    @Synchronized
-    fun get(context: Context): SimpleCache {
-        return cache ?: run {
-            val appContext = context.applicationContext
-            val cacheDir = File(appContext.cacheDir, CACHE_DIR_NAME).apply { mkdirs() }
-            SimpleCache(
-                cacheDir,
-                LeastRecentlyUsedCacheEvictor(maxBytes),
-                StandaloneDatabaseProvider(appContext)
-            ).also { cache = it }
+    /**
+     * 将指定影片（当前已在自动池中缓存的所有分片）锁定并迁移到永不淘汰的 `offline-media` 保护池。
+     * 若未在播放中，迁移后从自动池释放原分片以归还自动缓存配额；播放中则保留原分片避免文件锁冲突。
+     */
+    suspend fun pinVideo(
+        context: Context,
+        videoId: String,
+        video: Video? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (videoId.isBlank()) return@withContext false
+        val appContext = context.applicationContext
+        val auto = get(appContext)
+        val offline = getOffline(appContext)
+        val store = getIndexStore(appContext)
+        val autoKeys = store.keysForVideo(videoId, auto.keys)
+        val offlineKeys = store.keysForVideo(videoId, offline.keys)
+        if (autoKeys.isEmpty() && offlineKeys.isEmpty()) return@withContext false
+
+        video?.let { store.saveOfflineVideo(it, pinned = true) }
+        if (autoKeys.isNotEmpty()) {
+            copyResourcesBetweenCaches(
+                sourceCache = auto,
+                targetCache = offline,
+                keys = autoKeys
+            )
+            if (!isVideoPlaybackActive(videoId)) {
+                for (key in autoKeys) {
+                    runCatching { auto.removeResource(key) }
+                }
+            }
+        }
+        store.setPinned(videoId, true)
+        true
+    }
+
+    /**
+     * 解除指定影片的锁定：将分片从 `offline-media` 迁回 `exo-media`（重新纳入自动 LRU 预算与淘汰），
+     * 若当前正在播放中则推迟/拒绝以免文件锁冲突。
+     */
+    suspend fun unpinVideo(context: Context, videoId: String): Boolean = withContext(Dispatchers.IO) {
+        if (videoId.isBlank() || isVideoPlaybackActive(videoId)) return@withContext false
+        val appContext = context.applicationContext
+        val auto = get(appContext)
+        val offline = getOffline(appContext)
+        val store = getIndexStore(appContext)
+        val offlineKeys = store.keysForVideo(videoId, offline.keys)
+        if (offlineKeys.isNotEmpty()) {
+            copyResourcesBetweenCaches(
+                sourceCache = offline,
+                targetCache = auto,
+                keys = offlineKeys
+            )
+            for (key in offlineKeys) {
+                runCatching { offline.removeResource(key) }
+            }
+        }
+        store.setPinned(videoId, false)
+        true
+    }
+
+    fun getOfflineVideoSnapshot(context: Context, videoId: String): Video? =
+        getIndexStore(context.applicationContext).getOfflineVideo(videoId)
+
+    fun getOfflinePlaybackSource(
+        context: Context,
+        videoId: String,
+        episodeIndex: Int
+    ): PlaybackSource? {
+        val appContext = context.applicationContext
+        val store = getIndexStore(appContext)
+        val manifest = store.getManifest(videoId, episodeIndex) ?: return null
+        if (manifest.mediaPlaylistUri.isBlank() || manifest.mediaPlaylistRaw.isBlank()) return null
+        val offlineKeys = getOffline(appContext).keys
+        val autoKeys = get(appContext).keys
+        val hasAnyLocalSegment = manifest.segmentKeys.any { it in offlineKeys || it in autoKeys }
+        if (!hasAnyLocalSegment) return null
+        return PlaybackSource(
+            url = manifest.mediaPlaylistUri,
+            headers = manifest.headers
+        )
+    }
+
+    fun saveOfflineVideo(context: Context, video: Video, pinned: Boolean = true) {
+        getIndexStore(context.applicationContext).saveOfflineVideo(video, pinned = pinned)
+    }
+
+    /**
+     * 在不同 [SimpleCache] 之间复制指定 key 的已落盘区间，复用 [CacheWriter] 保证索引与元信息完整。
+     */
+    private fun copyResourcesBetweenCaches(
+        sourceCache: SimpleCache,
+        targetCache: SimpleCache,
+        keys: List<String>
+    ) {
+        val keyFactory = CacheKeyFactory { dataSpec -> dataSpec.key ?: dataSpec.uri.toString() }
+        val readOnlySourceFactory = CacheDataSource.Factory()
+            .setCache(sourceCache)
+            .setCacheKeyFactory(keyFactory)
+            .setCacheWriteDataSinkFactory(null)
+            .setUpstreamDataSourceFactory(FailingDataSourceFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+        val copyDataSource = CacheDataSource.Factory()
+            .setCache(targetCache)
+            .setCacheKeyFactory(keyFactory)
+            .setCacheWriteDataSinkFactory(
+                CacheDataSink.Factory()
+                    .setCache(targetCache)
+                    .setBufferSize(SINK_BUFFER_SIZE_BYTES)
+            )
+            .setUpstreamDataSourceFactory(readOnlySourceFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            .createDataSource()
+
+        val tempBuffer = ByteArray(CacheWriter.DEFAULT_BUFFER_SIZE_BYTES)
+        for (key in keys) {
+            val spans = sourceCache.getCachedSpans(key)
+            for (span in spans) {
+                if (!span.isCached || span.length <= 0L) continue
+                val spec = DataSpec.Builder()
+                    .setUri(Uri.parse("cache://segment"))
+                    .setKey(key)
+                    .setPosition(span.position)
+                    .setLength(span.length)
+                    .build()
+                runCatching {
+                    CacheWriter(copyDataSource, spec, tempBuffer, null).cache()
+                }
+            }
         }
     }
 
     /**
-     * 构建"先读缓存、未命中回源并写回"的数据源工厂。
-     * [upstreamFactory] 为真实 HTTP 工厂（携带防盗链请求头与带宽监听器）。
-     * 传入 [videoMeta] 后会按 `videoId#episodeIndex` 归一化分片缓存键（忽略轮换的 CDN 域名）
-     * 并把命中/写入的分片归属记录到索引，供存储空间页按视频查看与清理。
+     * 构建"优先离线保护池 → 自动缓存池 → HTTP回源（断网回退离线清单快照）"的数据源工厂。
+     * 自动写入仅落入自动池 (`exo-media`)；手动离线下载专用工厂见 [offlineWriteDataSourceFactory]。
      */
     fun cacheDataSourceFactory(
         context: Context,
@@ -217,10 +415,74 @@ object MediaCache {
         videoMeta: MediaCacheVideoMeta? = null
     ): CacheDataSource.Factory {
         val appContext = context.applicationContext
-        val simpleCache = get(appContext)
+        val auto = get(appContext)
+        val offline = getOffline(appContext)
         val store = getIndexStore(appContext)
+        val keyFactory = buildVideoKeyFactory(videoMeta, store)
+
+        val offlineManifestFallback = OfflineManifestFallbackDataSourceFactory(
+            upstreamFactory = upstreamFactory,
+            manifestLookup = { uri -> store.findOfflineManifestByPlaylistUri(uri) }
+        )
+
+        val autoLayerFactory = CacheDataSource.Factory()
+            .setCache(auto)
+            .setCacheKeyFactory(keyFactory)
+            .setCacheWriteDataSinkFactory(
+                CountingCacheDataSinkFactory(auto) { bytes ->
+                    cacheWriteBytes.addAndGet(bytes)
+                }
+            )
+            .setUpstreamDataSourceFactory(offlineManifestFallback)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+        return CacheDataSource.Factory()
+            .setCache(offline)
+            .setCacheKeyFactory(keyFactory)
+            // 常规播放时绝不向离线保护池写入未锁定分片
+            .setCacheWriteDataSinkFactory(null)
+            .setUpstreamDataSourceFactory(autoLayerFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    /** 专用于手动离线缓存 / 区间缓存的数据源工厂：直接写入不占自动池额度的 `offline-media` */
+    fun offlineWriteDataSourceFactory(
+        context: Context,
+        upstreamFactory: DefaultHttpDataSource.Factory,
+        videoMeta: MediaCacheVideoMeta
+    ): CacheDataSource.Factory {
+        val appContext = context.applicationContext
+        val auto = get(appContext)
+        val offline = getOffline(appContext)
+        val store = getIndexStore(appContext)
+        val keyFactory = buildVideoKeyFactory(videoMeta, store)
+
+        // 若自动池里已有该分片，先从自动池直接拷贝进离线池，省一次网络下载
+        val autoReadOnlyFactory = CacheDataSource.Factory()
+            .setCache(auto)
+            .setCacheKeyFactory(keyFactory)
+            .setCacheWriteDataSinkFactory(null)
+            .setUpstreamDataSourceFactory(upstreamFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+        return CacheDataSource.Factory()
+            .setCache(offline)
+            .setCacheKeyFactory(keyFactory)
+            .setCacheWriteDataSinkFactory(
+                CountingCacheDataSinkFactory(offline) { bytes ->
+                    cacheWriteBytes.addAndGet(bytes)
+                }
+            )
+            .setUpstreamDataSourceFactory(autoReadOnlyFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    private fun buildVideoKeyFactory(
+        videoMeta: MediaCacheVideoMeta?,
+        store: MediaCacheIndexStore
+    ): CacheKeyFactory {
         val scope = videoMeta?.cacheScope?.takeIf { it.isNotBlank() }
-        val keyFactory = CacheKeyFactory { dataSpec ->
+        return CacheKeyFactory { dataSpec ->
             val key = buildMediaCacheKey(
                 uriString = dataSpec.uri.toString(),
                 explicitKey = dataSpec.key,
@@ -231,22 +493,76 @@ object MediaCache {
             }
             key
         }
-        return CacheDataSource.Factory()
-            .setCache(simpleCache)
-            .setCacheKeyFactory(keyFactory)
-            .setCacheWriteDataSinkFactory(
-                CountingCacheDataSinkFactory(simpleCache) { bytes ->
-                    cacheWriteBytes.addAndGet(bytes)
-                }
-            )
-            .setUpstreamDataSourceFactory(upstreamFactory)
-            // 缓存命中文件损坏/读取异常时不报错，直接走网络
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
     /**
-     * 预加载 HLS 清单与起播目标位置的开头分片到 [SimpleCache]：
-     * - 先用上游 HTTP 读取并解析清单，确认是有效 `#EXTM3U` 后再写盘，避免脏响应进缓存；
+     * 解析并保存剧集 HLS 媒体清单快照（供覆盖率计算、区间下载与无网离线播放使用）。
+     * 先校验 `#EXTM3U` 与解析成功再落盘，避免错误页污染缓存。
+     */
+    suspend fun resolveAndSnapshotManifest(
+        context: Context,
+        url: String,
+        headers: Map<String, String>,
+        videoMeta: MediaCacheVideoMeta
+    ): ResolvedHlsManifest? = withContext(Dispatchers.IO) {
+        if (url.isBlank()) return@withContext null
+        val appContext = context.applicationContext
+        val store = getIndexStore(appContext)
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(PREFETCH_TIMEOUT_MS)
+            .setReadTimeoutMs(PREFETCH_TIMEOUT_MS)
+            .setDefaultRequestProperties(headers)
+        val parser = HlsPlaylistParser()
+        val rootUri = Uri.parse(url)
+
+        val (rootPlaylist, rootRaw) = fetchAndParsePlaylist(httpFactory, parser, rootUri)
+            ?: return@withContext null
+
+        val (mediaPlaylistUri, mediaPlaylist, mediaRaw) = when (rootPlaylist) {
+            is HlsMultivariantPlaylist -> {
+                val variantUri = rootPlaylist.variants.firstOrNull()?.url ?: return@withContext null
+                coroutineContext.ensureActive()
+                val parsed = fetchAndParsePlaylist(httpFactory, parser, variantUri)
+                    ?: return@withContext null
+                val media = parsed.first as? HlsMediaPlaylist ?: return@withContext null
+                Triple(variantUri, media, parsed.second)
+            }
+            is HlsMediaPlaylist -> Triple(rootUri, rootPlaylist, rootRaw)
+            else -> return@withContext null
+        }
+
+        val scope = videoMeta.cacheScope.takeIf { it.isNotBlank() }
+        val segments = mediaPlaylist.segments
+        val segmentKeys = segments.map { seg ->
+            val segUri = UriUtil.resolveToUri(mediaPlaylist.baseUri, seg.url)
+            buildMediaCacheKey(segUri.toString(), videoScope = scope)
+        }
+        val segmentDurationsMs = segments.map { (it.durationUs.coerceAtLeast(0L)) / 1_000L }
+        val totalDurationMs = segmentDurationsMs.sum()
+
+        val snapshot = MediaManifestSnapshot(
+            episodeIndex = videoMeta.episodeIndex,
+            mediaPlaylistUri = mediaPlaylistUri.toString(),
+            mediaPlaylistRaw = mediaRaw,
+            baseUri = mediaPlaylist.baseUri,
+            headers = headers.toMap(),
+            segmentKeys = segmentKeys,
+            segmentDurationsMs = segmentDurationsMs,
+            totalDurationMs = totalDurationMs
+        )
+        store.saveManifest(videoMeta, snapshot)
+
+        ResolvedHlsManifest(
+            snapshot = snapshot,
+            mediaPlaylistUri = mediaPlaylistUri,
+            mediaPlaylist = mediaPlaylist
+        )
+    }
+
+    /**
+     * 预加载 HLS 清单与起播目标位置的开头分片到自动缓存池 (`exo-media`)：
+     * - 顺手记录完整分片清单快照以支撑分段覆盖率条；
      * - 根据 [startPositionMs] 定位对应分片（兼顾从头播放与续播），最多预拉 [maxSegments] 片且受 [maxBytes] 约束；
      * - 协程取消时会立即取消正在进行的 [CacheWriter] 以释放缓存分片锁。
      */
@@ -267,30 +583,11 @@ object MediaCache {
             .setReadTimeoutMs(PREFETCH_TIMEOUT_MS)
             .setDefaultRequestProperties(headers)
 
-        val parser = HlsPlaylistParser()
-        val cacheDataSource = cacheDataSourceFactory(
-            context = appContext,
-            upstreamFactory = httpFactory,
-            videoMeta = videoMeta
-        ).createDataSource()
-        val tempBuffer = ByteArray(CacheWriter.DEFAULT_BUFFER_SIZE_BYTES)
-        val rootUri = Uri.parse(url)
-
+        val meta = videoMeta ?: MediaCacheVideoMeta(videoId = "", title = "")
         try {
-            val rootPlaylist = parsePlaylist(httpFactory, parser, rootUri) ?: return@withContext
-            val (mediaPlaylistUri, mediaPlaylist) = when (rootPlaylist) {
-                is HlsMultivariantPlaylist -> {
-                    val variantUri = rootPlaylist.variants.firstOrNull()?.url ?: return@withContext
-                    coroutineContext.ensureActive()
-                    val media = parsePlaylist(httpFactory, parser, variantUri) as? HlsMediaPlaylist
-                        ?: return@withContext
-                    variantUri to media
-                }
-                is HlsMediaPlaylist -> rootUri to rootPlaylist
-                else -> return@withContext
-            }
-
-            val segments = mediaPlaylist.segments
+            val resolved = resolveAndSnapshotManifest(appContext, url, headers, meta)
+                ?: return@withContext
+            val segments = resolved.mediaPlaylist.segments
             if (segments.isEmpty()) return@withContext
 
             val startIdx = selectPrefetchStartSegmentIndex(
@@ -298,11 +595,19 @@ object MediaCache {
                 startPositionMs = startPositionMs
             )
             val targetSegments = segments.subList(startIdx, minOf(segments.size, startIdx + maxSegments))
-            val specs = buildPrefetchDataSpecs(
-                mediaPlaylistUri = mediaPlaylistUri,
-                baseUri = mediaPlaylist.baseUri,
-                segments = targetSegments
+            val specs = buildHlsDataSpecs(
+                mediaPlaylistUri = resolved.mediaPlaylistUri,
+                baseUri = resolved.mediaPlaylist.baseUri,
+                segments = targetSegments,
+                includePlaylist = true
             )
+
+            val cacheDataSource = cacheDataSourceFactory(
+                context = appContext,
+                upstreamFactory = httpFactory,
+                videoMeta = videoMeta
+            ).createDataSource()
+            val tempBuffer = ByteArray(CacheWriter.DEFAULT_BUFFER_SIZE_BYTES)
 
             var totalPrefetched = 0L
             for (spec in specs) {
@@ -331,20 +636,27 @@ object MediaCache {
         }
     }
 
-    private fun parsePlaylist(
+    private fun fetchAndParsePlaylist(
         httpFactory: DefaultHttpDataSource.Factory,
         parser: HlsPlaylistParser,
         uri: Uri
     ) = runCatching {
-        DataSourceInputStream(httpFactory.createDataSource(), DataSpec(uri)).use { input ->
-            parser.parse(uri, input)
+        val raw = DataSourceInputStream(httpFactory.createDataSource(), DataSpec(uri)).use { input ->
+            input.readBytes()
         }
+        val text = raw.toString(Charsets.UTF_8)
+        if (!text.trimStart().startsWith("#EXTM3U")) return@runCatching null
+        val playlist = ByteArrayInputStream(raw).use { stream ->
+            parser.parse(uri, stream)
+        }
+        playlist to text
     }.getOrNull()
 
-    private fun buildPrefetchDataSpecs(
+    internal fun buildHlsDataSpecs(
         mediaPlaylistUri: Uri,
         baseUri: String,
-        segments: List<HlsMediaPlaylist.Segment>
+        segments: List<HlsMediaPlaylist.Segment>,
+        includePlaylist: Boolean
     ): List<DataSpec> {
         val seen = HashSet<String>()
         val result = ArrayList<DataSpec>(segments.size + 3)
@@ -358,8 +670,7 @@ object MediaCache {
                     .build()
             }
         }
-        // 已通过解析校验的媒体清单也写入缓存，减少正式起播时的清单拉取往返
-        addSpec(mediaPlaylistUri)
+        if (includePlaylist) addSpec(mediaPlaylistUri)
         segments.firstOrNull()?.initializationSegment?.let { initSeg ->
             addSpec(
                 uri = UriUtil.resolveToUri(baseUri, initSeg.url),
@@ -380,6 +691,26 @@ object MediaCache {
         return result
     }
 }
+
+/** 剧集分片覆盖统计结果 */
+data class EpisodeCoverageInfo(
+    val totalSegments: Int = 0,
+    val cachedSegments: Int = 0,
+    val totalDurationMs: Long = 0L,
+    val slots: List<SegmentCacheState> = emptyList(),
+    val isPinned: Boolean = false,
+    val segmentDurationsMs: List<Long> = emptyList()
+) {
+    val coveragePercent: Int
+        get() = if (totalSegments <= 0) 0 else (cachedSegments * 100 / totalSegments).coerceIn(0, 100)
+}
+
+@UnstableApi
+data class ResolvedHlsManifest(
+    val snapshot: MediaManifestSnapshot,
+    val mediaPlaylistUri: Uri,
+    val mediaPlaylist: HlsMediaPlaylist
+)
 
 private val EPHEMERAL_AUTH_QUERY_PARAMS = setOf(
     "token", "access_token", "auth_token", "auth", "auth_key",
@@ -459,6 +790,91 @@ internal fun selectPrefetchStartSegmentIndex(
         accumulatedUs += segDurationUs
     }
     return segmentDurationsUs.lastIndex
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private object FailingDataSourceFactory : DataSource.Factory {
+    override fun createDataSource(): DataSource = object : BaseDataSource(/* isNetwork = */ false) {
+        override fun open(dataSpec: DataSpec): Long {
+            throw IOException("Cache-only read miss")
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = C.RESULT_END_OF_INPUT
+        override fun getUri(): Uri? = null
+        override fun close() = Unit
+    }
+}
+
+/**
+ * 离线清单兜底数据源：优先走上游 HTTP；当网络不可达/请求失败且本地存有该播放列表的离线快照时，
+ * 直接返回本地 `.m3u8` 内容，使已离线或锁定片段在飞行模式下也能直接起播。
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+private class OfflineManifestFallbackDataSourceFactory(
+    private val upstreamFactory: DataSource.Factory,
+    private val manifestLookup: (String) -> MediaManifestSnapshot?
+) : DataSource.Factory {
+
+    override fun createDataSource(): DataSource = OfflineManifestFallbackDataSource(
+        upstream = upstreamFactory.createDataSource(),
+        manifestLookup = manifestLookup
+    )
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private class OfflineManifestFallbackDataSource(
+    private val upstream: DataSource,
+    private val manifestLookup: (String) -> MediaManifestSnapshot?
+) : BaseDataSource(/* isNetwork = */ true) {
+
+    private var activeUpstream = false
+    private var localBytes: ByteArray? = null
+    private var localOffset = 0
+    private var openedUri: Uri? = null
+
+    override fun open(dataSpec: DataSpec): Long {
+        openedUri = dataSpec.uri
+        return try {
+            val len = upstream.open(dataSpec)
+            activeUpstream = true
+            len
+        } catch (ioe: IOException) {
+            val snapshot = manifestLookup(dataSpec.uri.toString()) ?: throw ioe
+            val bytes = snapshot.mediaPlaylistRaw.toByteArray(Charsets.UTF_8)
+            val start = dataSpec.position.toInt().coerceIn(0, bytes.size)
+            localBytes = bytes
+            localOffset = start
+            activeUpstream = false
+            transferInitializing(dataSpec)
+            transferStarted(dataSpec)
+            (bytes.size - start).toLong()
+        }
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (activeUpstream) return upstream.read(buffer, offset, length)
+        val bytes = localBytes ?: return C.RESULT_END_OF_INPUT
+        val remaining = bytes.size - localOffset
+        if (remaining <= 0) return C.RESULT_END_OF_INPUT
+        val toCopy = minOf(length, remaining)
+        System.arraycopy(bytes, localOffset, buffer, offset, toCopy)
+        localOffset += toCopy
+        bytesTransferred(toCopy)
+        return toCopy
+    }
+
+    override fun getUri(): Uri? = if (activeUpstream) upstream.uri else openedUri
+
+    override fun close() {
+        if (activeUpstream) {
+            activeUpstream = false
+            upstream.close()
+        } else if (localBytes != null) {
+            localBytes = null
+            transferEnded()
+        }
+        openedUri = null
+    }
 }
 
 /**
