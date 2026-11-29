@@ -151,6 +151,7 @@ import androidx.media3.ui.PlayerView
 import com.av123.video.MainActivity
 import com.av123.video.R
 import com.av123.video.data.model.Episode
+import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.data.prefs.AVAILABLE_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.VideoBackBufferSize
@@ -224,6 +225,9 @@ internal fun PlayerControls(
     onShowTrackButtonChange: (Boolean) -> Unit = {},
     speedOptions: List<Float> = DEFAULT_PLAYBACK_SPEEDS,
     onSpeedOptionsChange: (List<Float>) -> Unit = {},
+    cachedSlots: List<SegmentCacheState> = emptyList(),
+    isCachePinned: Boolean = false,
+    onTogglePinCache: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -538,7 +542,8 @@ internal fun PlayerControls(
                 bufferedPosition = bufferedPosition,
                 onSeek = onSeek,
                 onDragStateChange = onSeekDragStateChange,
-                abLoopState = abLoopState
+                abLoopState = abLoopState,
+                cachedSlots = cachedSlots
             )
 
             Row(
@@ -804,6 +809,8 @@ internal fun PlayerControls(
                 onShowTrackButtonChange = onShowTrackButtonChange,
                 speedOptions = speedOptions,
                 onSpeedOptionsChange = onSpeedOptionsChange,
+                isCachePinned = isCachePinned,
+                onTogglePinCache = onTogglePinCache,
                 onShowStats = {
                     showSettingsSheet = false
                     onShowPlaybackStats()
@@ -875,6 +882,8 @@ internal fun SettingsSheet(
     onShowTrackButtonChange: (Boolean) -> Unit = {},
     speedOptions: List<Float> = DEFAULT_PLAYBACK_SPEEDS,
     onSpeedOptionsChange: (List<Float>) -> Unit = {},
+    isCachePinned: Boolean = false,
+    onTogglePinCache: () -> Unit = {},
     onShowStats: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -964,6 +973,12 @@ internal fun SettingsSheet(
                         backBufferShortLabel(backBufferSize)
                     ),
                     onClick = { currentPage = PlayerSettingsPage.BUFFER }
+                )
+                SettingsSheetDivider()
+                SettingsSheetSwitchRow(
+                    label = stringResource(R.string.player_settings_pin_cache),
+                    checked = isCachePinned,
+                    onCheckedChange = { onTogglePinCache() }
                 )
                 SettingsSheetDivider()
                 SettingsSheetRow(

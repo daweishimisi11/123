@@ -377,7 +377,7 @@ internal fun resolveVolumeMuteToggle(
 internal const val MIN_AB_LOOP_GAP_MS = 500L
 
 /** 播放器 A-B 片段循环状态；仅当 A、B 均已设置且 B > A 时激活循环 */
-internal data class AbLoopState(
+data class AbLoopState(
     val pointAMs: Long? = null,
     val pointBMs: Long? = null
 ) {

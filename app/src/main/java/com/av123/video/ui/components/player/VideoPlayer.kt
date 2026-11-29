@@ -149,6 +149,7 @@ import androidx.media3.ui.PlayerView
 import com.av123.video.MainActivity
 import com.av123.video.R
 import com.av123.video.data.model.Episode
+import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.SeekGestureSensitivity
 import com.av123.video.data.prefs.VideoBackBufferSize
@@ -275,7 +276,11 @@ fun VideoPlayer(
     showTrackButton: Boolean = true,
     onShowTrackButtonChange: (Boolean) -> Unit = {},
     speedOptions: List<Float> = DEFAULT_PLAYBACK_SPEEDS,
-    onSpeedOptionsChange: (List<Float>) -> Unit = {}
+    onSpeedOptionsChange: (List<Float>) -> Unit = {},
+    cachedSlots: List<SegmentCacheState> = emptyList(),
+    isCachePinned: Boolean = false,
+    onTogglePinCache: () -> Unit = {},
+    onAbLoopChanged: (AbLoopState) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -405,6 +410,9 @@ fun VideoPlayer(
     // A-B 片段重复状态（换集/换源自动复位）
     var abLoopState by remember(player) { mutableStateOf(AbLoopState()) }
     val currentAbLoopState by rememberUpdatedState(abLoopState)
+    LaunchedEffect(abLoopState) {
+        onAbLoopChanged(abLoopState)
+    }
     // 横滑 Seek：松手将跳转到的目标位置（null=未拖动）；以 player 为 key，
     // 重新抓流更换播放器实例时拖动状态一并复位
     var seekPreviewTargetMs by remember(player) { mutableStateOf<Long?>(null) }
@@ -1289,6 +1297,9 @@ fun VideoPlayer(
                 onShowTrackButtonChange = onShowTrackButtonChange,
                 speedOptions = speedOptions,
                 onSpeedOptionsChange = onSpeedOptionsChange,
+                cachedSlots = cachedSlots,
+                isCachePinned = isCachePinned,
+                onTogglePinCache = onTogglePinCache,
                 modifier = Modifier.fillMaxSize()
             )
         }

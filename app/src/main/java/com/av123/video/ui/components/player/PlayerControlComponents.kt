@@ -148,6 +148,7 @@ import androidx.media3.ui.PlayerView
 import com.av123.video.MainActivity
 import com.av123.video.R
 import com.av123.video.data.model.Episode
+import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.ui.theme.Motion
@@ -189,7 +190,8 @@ internal fun PlayerProgressSlider(
     bufferedPosition: Long,
     onSeek: (Long) -> Unit,
     onDragStateChange: (Boolean) -> Unit = {},
-    abLoopState: AbLoopState = AbLoopState()
+    abLoopState: AbLoopState = AbLoopState(),
+    cachedSlots: List<SegmentCacheState> = emptyList()
 ) {
     val safeDuration = duration.coerceAtLeast(0L)
     val sliderPosition = remember(position, safeDuration) {
@@ -240,14 +242,55 @@ internal fun PlayerProgressSlider(
                         )
                     },
                     track = { sliderState ->
-                        SliderDefaults.Track(
-                            sliderState = sliderState,
-                            modifier = Modifier.height(4.dp),
-                            colors = SliderDefaults.colors(
-                                activeTrackColor = MaterialTheme.colorScheme.primary,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.28f)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp)),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            SliderDefaults.Track(
+                                sliderState = sliderState,
+                                modifier = Modifier.fillMaxSize(),
+                                colors = SliderDefaults.colors(
+                                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.24f)
+                                )
                             )
-                        )
+                            if (cachedSlots.isNotEmpty()) {
+                                val autoColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
+                                val offlineColor = Color(0xFF80CBC4).copy(alpha = 0.85f)
+                                val playFrac = currentValue.coerceIn(0f, 1f)
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val count = cachedSlots.size
+                                    val slotW = size.width / count.toFloat()
+                                    val playedX = playFrac * size.width
+                                    cachedSlots.forEachIndexed { index, state ->
+                                        if (state != SegmentCacheState.UNCACHED) {
+                                            val startX = index * slotW
+                                            val base = if (state == SegmentCacheState.OFFLINE_PINNED) {
+                                                offlineColor
+                                            } else {
+                                                autoColor
+                                            }
+                                            val color = if (startX + slotW <= playedX) {
+                                                base.copy(alpha = 0.3f)
+                                            } else {
+                                                base
+                                            }
+                                            drawRect(
+                                                color = color,
+                                                topLeft = Offset(startX, 0f),
+                                                size = Size(
+                                                    width = (slotW + 0.5f).coerceAtLeast(1f),
+                                                    height = size.height
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     },
                     modifier = Modifier.fillMaxSize()
                 )
