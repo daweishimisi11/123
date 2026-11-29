@@ -47,6 +47,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,6 +65,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -97,9 +99,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.util.UnstableApi
 import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
+import com.av123.video.data.playback.EpisodeCoverageInfo
 import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaCacheVideoMeta
+import com.av123.video.data.playback.OfflineDownloadManager
+import com.av123.video.data.playback.OfflineDownloadMode
+import com.av123.video.data.playback.OfflineDownloadTask
+import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.data.prefs.VideoBackBufferSize
+import com.av123.video.ui.components.player.AbLoopState
 import com.av123.video.ui.components.player.BufferNetworkCategory
 import com.av123.video.ui.components.player.VideoPlayer
 import com.av123.video.ui.components.player.readBufferNetworkCategory
@@ -145,12 +153,14 @@ fun DetailScreen(
     autoPlay: Boolean = false
 ) {
     val container = LocalAppContainer.current
+    val appContext = LocalContext.current.applicationContext
     val detailViewModel: DetailViewModel = viewModel(key = videoId) {
         DetailViewModel(
-            container.videoRepository,
-            container.historyRepository,
-            container.favoriteRepository,
-            videoId
+            videoRepository = container.videoRepository,
+            historyRepository = container.historyRepository,
+            favoriteRepository = container.favoriteRepository,
+            videoId = videoId,
+            appContext = appContext
         )
     }
     val video by detailViewModel.video.collectAsStateWithLifecycle()
@@ -194,7 +204,23 @@ fun DetailScreen(
     LaunchedEffect(resolveFailed) {
         if (resolveFailed) playPending = false
     }
-    val appContext = LocalContext.current.applicationContext
+    val offlineTasks by container.offlineDownloadManager.tasks.collectAsStateWithLifecycle()
+    val cacheRevision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()
+    var episodeCoverage by remember(videoId, selectedEpisodeIndex) {
+        mutableStateOf(MediaCache.getEpisodeCoverage(appContext, videoId, selectedEpisodeIndex))
+    }
+    var isCachePinned by remember(videoId) {
+        mutableStateOf(MediaCache.isVideoPinned(appContext, videoId))
+    }
+    LaunchedEffect(videoId, selectedEpisodeIndex, cacheRevision, playback) {
+        episodeCoverage = MediaCache.getEpisodeCoverage(appContext, videoId, selectedEpisodeIndex)
+        isCachePinned = MediaCache.isVideoPinned(appContext, videoId)
+    }
+    val currentEpisodeTask = offlineTasks[
+        OfflineDownloadManager.taskKey(videoId, selectedEpisodeIndex)
+    ]
+    var abLoopState by remember(videoId, selectedEpisodeIndex) { mutableStateOf(AbLoopState()) }
+    var lastCoverageRefreshMs by remember(videoId, selectedEpisodeIndex) { mutableLongStateOf(0L) }
     // 播放地址就绪但用户尚未点击播放前，预加载清单与起播位置对应的开头分片；
     // 一旦开始播放协程自动取消，让 ExoPlayer 主链路直接接管。
     LaunchedEffect(playback, playbackStarted, resumePositionMs, selectedEpisodeIndex, video?.id) {
@@ -214,6 +240,7 @@ fun DetailScreen(
                 coverUrl = currentVideo?.coverUrl.orEmpty()
             )
         )
+        container.offlineDownloadManager.notifyCacheChanged()
     }
     var nextEpisodePrefetchTarget by remember(videoId) { mutableStateOf<Int?>(null) }
     LaunchedEffect(selectedEpisodeIndex) {
@@ -261,6 +288,10 @@ fun DetailScreen(
     val resources = LocalResources.current
     // 收藏分组弹层：详情页收藏按钮点开，可就地选择收藏夹或取消收藏
     var showFavoritePicker by remember(videoId) { mutableStateOf(false) }
+    var showOfflineSheet by remember(videoId) { mutableStateOf(false) }
+    var pendingCellularDownload by remember(videoId) {
+        mutableStateOf<Triple<OfflineDownloadMode, Long?, Long?>?>(null)
+    }
 
     // 分享链接：优先列表解析到的完整地址，否则用站点根 + 详情相对路径兜底，
     // 两者都缺（异常缓存）时不显示分享按钮
@@ -288,6 +319,69 @@ fun DetailScreen(
         haptics.tick()
         showFavoritePicker = true
     }
+
+    val onTogglePinCache: () -> Unit = {
+        haptics.tick()
+        scope.launch {
+            if (isCachePinned) {
+                val ok = container.cacheManager.unpinMediaVideo(videoId)
+                if (ok) {
+                    isCachePinned = false
+                    container.offlineDownloadManager.notifyCacheChanged()
+                    snackbarHostState.showAppSnackbar(
+                        message = resources.getString(R.string.storage_media_unpinned_toast)
+                    )
+                } else {
+                    snackbarHostState.showAppSnackbar(
+                        message = resources.getString(R.string.storage_media_unpin_failed),
+                        tone = SnackbarTone.Removal
+                    )
+                }
+            } else {
+                val ok = container.cacheManager.pinMediaVideo(videoId, video)
+                isCachePinned = MediaCache.isVideoPinned(appContext, videoId)
+                container.offlineDownloadManager.notifyCacheChanged()
+                if (ok) {
+                    snackbarHostState.showAppSnackbar(
+                        message = resources.getString(R.string.storage_media_pinned_toast),
+                        tone = SnackbarTone.Success
+                    )
+                } else {
+                    snackbarHostState.showAppSnackbar(
+                        message = resources.getString(R.string.detail_offline_pin_empty)
+                    )
+                }
+            }
+        }
+    }
+
+    val startOfflineDownloadConfirmed: (OfflineDownloadMode, Long?, Long?) -> Unit =
+        { mode, rangeStartMs, rangeEndMs ->
+            val currentVideo = video
+            val source = playback
+            if (currentVideo != null && source != null) {
+                container.offlineDownloadManager.startDownload(
+                    video = currentVideo,
+                    episodeIndex = selectedEpisodeIndex,
+                    source = source,
+                    mode = mode,
+                    rangeStartMs = rangeStartMs,
+                    rangeEndMs = rangeEndMs
+                )
+                isCachePinned = true
+            }
+        }
+
+    val requestStartOfflineDownload: (OfflineDownloadMode, Long?, Long?) -> Unit =
+        { mode, rangeStartMs, rangeEndMs ->
+            if (appSettings.wifiOnlyOfflineDownload &&
+                readBufferNetworkCategory(appContext) != BufferNetworkCategory.WIFI
+            ) {
+                pendingCellularDownload = Triple(mode, rangeStartMs, rangeEndMs)
+            } else {
+                startOfflineDownloadConfirmed(mode, rangeStartMs, rangeEndMs)
+            }
+        }
 
     // 详情表「代码」行：长按复制编号
     val clipboard = LocalContext.current
@@ -445,6 +539,11 @@ fun DetailScreen(
                     startPositionMs = resumePositionMs,
                     onPlaybackProgress = { episodeIndex, positionMs, durationMs ->
                         detailViewModel.savePlaybackProgress(episodeIndex, positionMs, durationMs)
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - lastCoverageRefreshMs >= 6_000L) {
+                            lastCoverageRefreshMs = nowMs
+                            container.offlineDownloadManager.notifyCacheChanged()
+                        }
                         if (appSettings.autoPlayNext &&
                             durationMs > 0L &&
                             (durationMs - positionMs) in 1L..NEXT_EPISODE_PREFETCH_LEAD_MS
@@ -500,6 +599,13 @@ fun DetailScreen(
                     onSpeedOptionsChange = { speeds ->
                         scope.launch { container.settingsStore.setSpeedOptions(speeds) }
                     },
+                    cachedSlots = episodeCoverage.slots,
+                    isCachePinned = isCachePinned,
+                    onTogglePinCache = onTogglePinCache,
+                    onAbLoopChanged = { abLoopState = it },
+                    episodeCoverage = episodeCoverage,
+                    offlineTask = currentEpisodeTask,
+                    onOpenOfflineSheet = { showOfflineSheet = true },
                     onEpisodeEnded = {
                         // 自动连播（可在"我的-播放设置"关闭）：存在下一集时切换，
                         // 末集或开关关闭时不动作，播放器停留/显示重播
@@ -621,6 +727,54 @@ fun DetailScreen(
             onDismiss = { showFavoritePicker = false }
         )
     }
+
+    if (showOfflineSheet && video != null) {
+        OfflineCacheSheet(
+            coverage = episodeCoverage,
+            isPinned = isCachePinned,
+            hasPlaybackSource = playback != null,
+            offlineTask = currentEpisodeTask,
+            abLoopState = abLoopState,
+            onDismiss = { showOfflineSheet = false },
+            onTogglePinWatched = onTogglePinCache,
+            onStartDownload = requestStartOfflineDownload,
+            onPauseTask = {
+                container.offlineDownloadManager.pauseDownload(videoId, selectedEpisodeIndex)
+            },
+            onResumeTask = requestStartOfflineDownload,
+            onCancelTask = {
+                container.offlineDownloadManager.cancelDownload(videoId, selectedEpisodeIndex)
+            }
+        )
+    }
+
+    val pendingDownload = pendingCellularDownload
+    if (pendingDownload != null) {
+        AlertDialog(
+            onDismissRequest = { pendingCellularDownload = null },
+            title = { Text(stringResource(R.string.detail_offline_wifi_warn_title)) },
+            text = { Text(stringResource(R.string.detail_offline_wifi_warn_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingCellularDownload = null
+                        startOfflineDownloadConfirmed(
+                            pendingDownload.first,
+                            pendingDownload.second,
+                            pendingDownload.third
+                        )
+                    }
+                ) {
+                    Text(stringResource(R.string.detail_offline_wifi_warn_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingCellularDownload = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            }
+        )
+    }
 }
 
 internal fun Video.detailCodeFromInfoRows(): String = infoRows
@@ -716,6 +870,20 @@ private fun DetailContent(
     onShowTrackButtonChange: (Boolean) -> Unit = {},
     speedOptions: List<Float> = com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS,
     onSpeedOptionsChange: (List<Float>) -> Unit = {},
+    cachedSlots: List<SegmentCacheState> = emptyList(),
+    isCachePinned: Boolean = false,
+    onTogglePinCache: () -> Unit = {},
+    onAbLoopChanged: (AbLoopState) -> Unit = {},
+    episodeCoverage: EpisodeCoverageInfo = EpisodeCoverageInfo(
+        totalSegments = 0,
+        cachedSegments = 0,
+        totalDurationMs = 0L,
+        slots = emptyList(),
+        isPinned = false,
+        segmentDurationsMs = emptyList()
+    ),
+    offlineTask: OfflineDownloadTask? = null,
+    onOpenOfflineSheet: () -> Unit = {},
     onEpisodeEnded: () -> Unit = {}
 ) {
     // 列表状态提升在全屏分支之外：进入全屏 LazyColumn 退出组合后，
@@ -765,6 +933,10 @@ private fun DetailContent(
             onShowTrackButtonChange = onShowTrackButtonChange,
             speedOptions = speedOptions,
             onSpeedOptionsChange = onSpeedOptionsChange,
+            cachedSlots = cachedSlots,
+            isCachePinned = isCachePinned,
+            onTogglePinCache = onTogglePinCache,
+            onAbLoopChanged = onAbLoopChanged,
             onEpisodeEnded = onEpisodeEnded,
             episodes = video.episodes,
             onSelectEpisode = onSelectEpisode,
@@ -798,7 +970,12 @@ private fun DetailContent(
                         canLoadMoreRelated = canLoadMoreRelated,
                         onLoadMoreRelated = onLoadMoreRelated,
                         onVideoClick = onVideoClick,
-                        onSwitchVersion = onSwitchVersion
+                        onSwitchVersion = onSwitchVersion,
+                        isCachePinned = isCachePinned,
+                        episodeCoverage = episodeCoverage,
+                        offlineTask = offlineTask,
+                        onTogglePinCache = onTogglePinCache,
+                        onOpenOfflineSheet = onOpenOfflineSheet
                     )
                 }
             }
@@ -824,7 +1001,19 @@ private fun DetailBody(
     canLoadMoreRelated: Boolean,
     onLoadMoreRelated: () -> Unit,
     onVideoClick: (String) -> Unit,
-    onSwitchVersion: (VideoVersionLink) -> Unit = {}
+    onSwitchVersion: (VideoVersionLink) -> Unit = {},
+    isCachePinned: Boolean = false,
+    episodeCoverage: EpisodeCoverageInfo = EpisodeCoverageInfo(
+        totalSegments = 0,
+        cachedSegments = 0,
+        totalDurationMs = 0L,
+        slots = emptyList(),
+        isPinned = false,
+        segmentDurationsMs = emptyList()
+    ),
+    offlineTask: OfflineDownloadTask? = null,
+    onTogglePinCache: () -> Unit = {},
+    onOpenOfflineSheet: () -> Unit = {}
 ) {
     val haptics = rememberAppHaptics()
     val configuration = LocalConfiguration.current
@@ -959,6 +1148,15 @@ private fun DetailBody(
                 }
             }
         }
+
+        Spacer(Modifier.height(10.dp))
+        DetailCacheActionRow(
+            isPinned = isCachePinned,
+            coverage = episodeCoverage,
+            offlineTask = offlineTask,
+            onTogglePin = onTogglePinCache,
+            onOpenOfflineSheet = onOpenOfflineSheet
+        )
 
         Spacer(Modifier.height(20.dp))
 

@@ -47,13 +47,19 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -61,14 +67,24 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.media3.common.util.UnstableApi
+import com.av123.video.data.playback.EpisodeCoverageInfo
+import com.av123.video.data.playback.OfflineDownloadMode
+import com.av123.video.data.playback.OfflineDownloadStatus
+import com.av123.video.data.playback.OfflineDownloadTask
+import com.av123.video.data.repository.formatCacheSize
+import com.av123.video.ui.screens.storage.SegmentCoverageBar
+import com.av123.video.ui.util.formatDuration
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,6 +114,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
+import com.av123.video.data.playback.SegmentCacheState
+import com.av123.video.ui.components.player.AbLoopState
 import com.av123.video.ui.components.player.FullscreenSystemUiSync
 import com.av123.video.ui.components.player.VideoPlayer
 import com.av123.video.R
@@ -683,7 +701,11 @@ internal fun PlayerArea(
     onSpeedOptionsChange: (List<Float>) -> Unit = {},
     onEpisodeEnded: () -> Unit = {},
     episodes: List<Episode> = emptyList(),
-    onSelectEpisode: (Int) -> Unit = {}
+    onSelectEpisode: (Int) -> Unit = {},
+    cachedSlots: List<SegmentCacheState> = emptyList(),
+    isCachePinned: Boolean = false,
+    onTogglePinCache: () -> Unit = {},
+    onAbLoopChanged: (AbLoopState) -> Unit = {}
 ) {
     val playerTitle = video.detailHeaderTitle()
 
@@ -735,6 +757,10 @@ internal fun PlayerArea(
             onShowTrackButtonChange = onShowTrackButtonChange,
             speedOptions = speedOptions,
             onSpeedOptionsChange = onSpeedOptionsChange,
+            cachedSlots = cachedSlots,
+            isCachePinned = isCachePinned,
+            onTogglePinCache = onTogglePinCache,
+            onAbLoopChanged = onAbLoopChanged,
             onEpisodeEnded = onEpisodeEnded,
             modifier = modifier.background(Color.Black)
         )
@@ -874,6 +900,501 @@ internal fun PlayerArea(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * 详情页操作区次行：左「锁定已看 / 已锁定」，右「离线缓存（实时进度）」；
+ * 若当前集已有可计算的分片覆盖信息，则紧贴按钮下方显示与存储页一致的覆盖率进度条。
+ */
+@Composable
+internal fun DetailCacheActionRow(
+    isPinned: Boolean,
+    coverage: EpisodeCoverageInfo,
+    offlineTask: OfflineDownloadTask?,
+    onTogglePin: () -> Unit,
+    onOpenOfflineSheet: () -> Unit
+) {
+    val haptics = rememberAppHaptics()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isPinned) {
+                FilledTonalButton(
+                    onClick = {
+                        haptics.tick()
+                        onTogglePin()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.size(6.dp))
+                    Text(stringResource(R.string.detail_pin_cache_active), maxLines = 1)
+                }
+            } else {
+                OutlinedButton(
+                    onClick = {
+                        haptics.tick()
+                        onTogglePin()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.LockOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.size(6.dp))
+                    Text(stringResource(R.string.detail_pin_cache), maxLines = 1)
+                }
+            }
+
+            val offlineLabel = when (offlineTask?.status) {
+                OfflineDownloadStatus.DOWNLOADING -> stringResource(
+                    R.string.detail_offline_caching,
+                    (offlineTask.progress * 100f).toInt().coerceIn(0, 100)
+                )
+                OfflineDownloadStatus.PAUSED -> stringResource(
+                    R.string.detail_offline_paused,
+                    (offlineTask.progress * 100f).toInt().coerceIn(0, 100)
+                )
+                else -> stringResource(R.string.detail_offline_cache)
+            }
+            val offlineActive = offlineTask?.status == OfflineDownloadStatus.DOWNLOADING ||
+                offlineTask?.status == OfflineDownloadStatus.PAUSED
+            if (offlineActive) {
+                FilledTonalButton(
+                    onClick = {
+                        haptics.tick()
+                        onOpenOfflineSheet()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.FileDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.size(6.dp))
+                    Text(offlineLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            } else {
+                OutlinedButton(
+                    onClick = {
+                        haptics.tick()
+                        onOpenOfflineSheet()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.FileDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.size(6.dp))
+                    Text(offlineLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+
+        if (coverage.totalSegments > 0 && (coverage.cachedSegments > 0 || isPinned)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SegmentCoverageBar(
+                    slots = coverage.slots,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "${coverage.coveragePercent}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+private enum class DetailOfflineOption {
+    FULL_EPISODE,
+    PIN_WATCHED,
+    TIME_RANGE
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun OfflineCacheSheet(
+    coverage: EpisodeCoverageInfo,
+    isPinned: Boolean,
+    hasPlaybackSource: Boolean,
+    offlineTask: OfflineDownloadTask?,
+    abLoopState: AbLoopState,
+    onDismiss: () -> Unit,
+    onTogglePinWatched: () -> Unit,
+    onStartDownload: (mode: OfflineDownloadMode, rangeStartMs: Long?, rangeEndMs: Long?) -> Unit,
+    onPauseTask: () -> Unit,
+    onResumeTask: (mode: OfflineDownloadMode, rangeStartMs: Long?, rangeEndMs: Long?) -> Unit,
+    onCancelTask: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = rememberAppHaptics()
+    var selectedOption by remember { mutableStateOf(DetailOfflineOption.FULL_EPISODE) }
+
+    val durationMs = coverage.totalDurationMs.coerceAtLeast(0L)
+    var rangeStartFraction by remember(durationMs) { mutableFloatStateOf(0f) }
+    var rangeEndFraction by remember(durationMs) { mutableFloatStateOf(1f) }
+    LaunchedEffect(abLoopState, durationMs) {
+        if (durationMs > 0L && abLoopState.pointAMs != null && abLoopState.pointBMs != null) {
+            val a = abLoopState.pointAMs.coerceIn(0L, durationMs)
+            val b = abLoopState.pointBMs.coerceIn(0L, durationMs)
+            val low = minOf(a, b)
+            val high = maxOf(a, b)
+            if (high > low) {
+                rangeStartFraction = (low.toFloat() / durationMs).coerceIn(0f, 1f)
+                rangeEndFraction = (high.toFloat() / durationMs).coerceIn(0f, 1f)
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.detail_offline_sheet_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                shape = AppShapes.Medium,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (coverage.totalSegments > 0) {
+                        Text(
+                            text = stringResource(
+                                R.string.detail_offline_coverage_summary,
+                                coverage.coveragePercent,
+                                coverage.cachedSegments,
+                                coverage.totalSegments
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        SegmentCoverageBar(slots = coverage.slots)
+                    } else {
+                        Text(
+                            text = stringResource(R.string.detail_offline_no_manifest),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (offlineTask != null && offlineTask.status != OfflineDownloadStatus.CANCELLED) {
+                val statusLabel = when (offlineTask.status) {
+                    OfflineDownloadStatus.DOWNLOADING ->
+                        stringResource(R.string.detail_offline_status_downloading)
+                    OfflineDownloadStatus.PAUSED ->
+                        stringResource(R.string.detail_offline_status_paused)
+                    OfflineDownloadStatus.COMPLETED ->
+                        stringResource(R.string.detail_offline_status_completed)
+                    OfflineDownloadStatus.FAILED ->
+                        stringResource(R.string.detail_offline_status_failed)
+                    OfflineDownloadStatus.CANCELLED -> ""
+                }
+                val pct = (offlineTask.progress * 100f).toInt().coerceIn(0, 100)
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    shape = AppShapes.Medium,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.detail_offline_progress_line,
+                                    statusLabel,
+                                    offlineTask.completedSegments,
+                                    offlineTask.totalSegments,
+                                    pct
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = formatCacheSize(offlineTask.bytesDownloaded),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { offlineTask.progress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (!offlineTask.errorMessage.isNullOrBlank()) {
+                            Text(
+                                text = offlineTask.errorMessage,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            when (offlineTask.status) {
+                                OfflineDownloadStatus.DOWNLOADING -> OutlinedButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        onPauseTask()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(stringResource(R.string.detail_offline_pause))
+                                }
+                                OfflineDownloadStatus.PAUSED,
+                                OfflineDownloadStatus.FAILED -> FilledTonalButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        onResumeTask(
+                                            offlineTask.mode,
+                                            offlineTask.rangeStartMs,
+                                            offlineTask.rangeEndMs
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    enabled = hasPlaybackSource
+                                ) {
+                                    Text(stringResource(R.string.detail_offline_resume))
+                                }
+                                else -> {}
+                            }
+                            if (offlineTask.status == OfflineDownloadStatus.DOWNLOADING ||
+                                offlineTask.status == OfflineDownloadStatus.PAUSED ||
+                                offlineTask.status == OfflineDownloadStatus.FAILED
+                            ) {
+                                TextButton(onClick = {
+                                    haptics.tick()
+                                    onCancelTask()
+                                }) {
+                                    Text(stringResource(R.string.detail_offline_cancel))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            OfflineModeOptionCard(
+                title = stringResource(R.string.detail_offline_mode_full),
+                description = stringResource(R.string.detail_offline_mode_full_desc),
+                selected = selectedOption == DetailOfflineOption.FULL_EPISODE,
+                onClick = {
+                    haptics.tick()
+                    selectedOption = DetailOfflineOption.FULL_EPISODE
+                }
+            )
+            OfflineModeOptionCard(
+                title = stringResource(R.string.detail_offline_mode_pin_watched),
+                description = stringResource(R.string.detail_offline_mode_pin_watched_desc),
+                selected = selectedOption == DetailOfflineOption.PIN_WATCHED,
+                onClick = {
+                    haptics.tick()
+                    selectedOption = DetailOfflineOption.PIN_WATCHED
+                }
+            )
+            OfflineModeOptionCard(
+                title = stringResource(R.string.detail_offline_mode_range),
+                description = stringResource(R.string.detail_offline_mode_range_desc),
+                selected = selectedOption == DetailOfflineOption.TIME_RANGE,
+                enabled = durationMs > 0L,
+                onClick = {
+                    if (durationMs > 0L) {
+                        haptics.tick()
+                        selectedOption = DetailOfflineOption.TIME_RANGE
+                    }
+                }
+            )
+
+            if (selectedOption == DetailOfflineOption.TIME_RANGE && durationMs > 0L) {
+                val startMs = (rangeStartFraction * durationMs).toLong().coerceIn(0L, durationMs)
+                val endMs = (rangeEndFraction * durationMs).toLong().coerceIn(startMs, durationMs)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = stringResource(
+                            R.string.detail_offline_range_label,
+                            formatDuration(startMs),
+                            formatDuration(endMs)
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    RangeSlider(
+                        value = rangeStartFraction..rangeEndFraction,
+                        onValueChange = { range ->
+                            rangeStartFraction = range.start.coerceIn(0f, 1f)
+                            rangeEndFraction = range.endInclusive.coerceIn(rangeStartFraction, 1f)
+                        },
+                        valueRange = 0f..1f
+                    )
+                    if (abLoopState.pointAMs != null && abLoopState.pointBMs != null) {
+                        val a = abLoopState.pointAMs.coerceIn(0L, durationMs)
+                        val b = abLoopState.pointBMs.coerceIn(0L, durationMs)
+                        val low = minOf(a, b)
+                        val high = maxOf(a, b)
+                        if (high > low) {
+                            TextButton(
+                                onClick = {
+                                    haptics.tick()
+                                    rangeStartFraction = (low.toFloat() / durationMs).coerceIn(0f, 1f)
+                                    rangeEndFraction = (high.toFloat() / durationMs).coerceIn(0f, 1f)
+                                },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.detail_offline_range_use_ab,
+                                        formatDuration(low),
+                                        formatDuration(high)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            when (selectedOption) {
+                DetailOfflineOption.FULL_EPISODE -> {
+                    Button(
+                        onClick = {
+                            haptics.confirm()
+                            onStartDownload(OfflineDownloadMode.FULL_EPISODE, null, null)
+                        },
+                        enabled = hasPlaybackSource,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.detail_offline_start_download))
+                    }
+                }
+                DetailOfflineOption.PIN_WATCHED -> {
+                    Button(
+                        onClick = {
+                            haptics.confirm()
+                            onTogglePinWatched()
+                            onDismiss()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            stringResource(
+                                if (isPinned) R.string.detail_offline_unpin_action
+                                else R.string.detail_offline_pin_action
+                            )
+                        )
+                    }
+                }
+                DetailOfflineOption.TIME_RANGE -> {
+                    val startMs = (rangeStartFraction * durationMs).toLong().coerceIn(0L, durationMs)
+                    val endMs = (rangeEndFraction * durationMs).toLong().coerceIn(startMs, durationMs)
+                    Button(
+                        onClick = {
+                            haptics.confirm()
+                            onStartDownload(OfflineDownloadMode.TIME_RANGE, startMs, endMs)
+                        },
+                        enabled = hasPlaybackSource && durationMs > 0L && endMs > startMs,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.detail_offline_start_download))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfflineModeOptionCard(
+    title: String,
+    description: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val container = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    }
+    val border = if (selected) {
+        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    }
+    Surface(
+        color = container,
+        shape = AppShapes.Medium,
+        border = border,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AppShapes.Medium)
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                }
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                    alpha = if (enabled) 1f else 0.5f
+                )
+            )
         }
     }
 }

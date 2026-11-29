@@ -656,4 +656,38 @@
     <!-- 视频卡片 -->
     <string name="video_preview">预览</string>
     <string name="video_preview_unavailable">预览暂不可用</string>
+
+    <!-- 详情页缓存锁定与手动离线缓存 -->
+    <string name="detail_pin_cache">锁定已看</string>
+    <string name="detail_pin_cache_active">已锁定</string>
+    <string name="detail_offline_cache">离线缓存</string>
+    <string name="detail_offline_caching">缓存中 %1$d%%</string>
+    <string name="detail_offline_paused">已暂停 %1$d%%</string>
+    <string name="detail_offline_sheet_title">离线与缓存管理</string>
+    <string name="detail_offline_coverage_summary">当前选集本地已缓存 %1$d%%（%2$d/%3$d 分片）</string>
+    <string name="detail_offline_no_manifest">当前集播放地址或分片清单尚未就绪，请等待解析或先起播</string>
+    <string name="detail_offline_mode_full">缓存整集</string>
+    <string name="detail_offline_mode_full_desc">将本集全部分片下载到独立离线池，无网也可直接播放</string>
+    <string name="detail_offline_mode_pin_watched">仅锁定已看缓存</string>
+    <string name="detail_offline_mode_pin_watched_desc">只保留已经播放/预加载过的片段到离线池，不额外消耗流量</string>
+    <string name="detail_offline_mode_range">指定时间段缓存</string>
+    <string name="detail_offline_mode_range_desc">只下载并锁存选中起止时间范围内的分片</string>
+    <string name="detail_offline_range_use_ab">填入当前 A-B 区间（%1$s - %2$s）</string>
+    <string name="detail_offline_range_label">时间段：%1$s — %2$s</string>
+    <string name="detail_offline_start_download">开始离线缓存</string>
+    <string name="detail_offline_pin_action">立即锁定已看分片</string>
+    <string name="detail_offline_unpin_action">解除锁定</string>
+    <string name="detail_offline_pause">暂停</string>
+    <string name="detail_offline_resume">继续缓存</string>
+    <string name="detail_offline_cancel">取消</string>
+    <string name="detail_offline_progress_line">%1$s · %2$d/%3$d 分片（%4$d%%）</string>
+    <string name="detail_offline_status_downloading">正在下载</string>
+    <string name="detail_offline_status_paused">已暂停</string>
+    <string name="detail_offline_status_completed">已完成</string>
+    <string name="detail_offline_status_failed">部分失败</string>
+    <string name="detail_offline_wifi_warn_title">当前处于移动数据网络</string>
+    <string name="detail_offline_wifi_warn_body">你开启了“仅 Wi-Fi 离线缓存”。是否仍要使用当前数据流量继续下载离线分片？</string>
+    <string name="detail_offline_wifi_warn_confirm">继续缓存</string>
+    <string name="detail_offline_pin_empty">当前视频还没有可锁定的已看分片</string>
+    <string name="detail_offline_offline_badge">本地离线</string>
 </resources>
