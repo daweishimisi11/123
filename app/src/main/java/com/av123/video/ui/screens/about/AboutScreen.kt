@@ -70,6 +70,16 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v0.3.0",
+        highlights = listOf(
+            "新增独立离线与锁定存储池（offline-media），支持在详情页或全屏设置「锁定已看缓存」，锁存分片不受自动 LRU 淘汰影响且不占自动缓存上限",
+            "新增详情页手动离线缓存面板，支持整集缓存、仅锁定已看分片、指定时间段（可一键填入 A-B 循环区间）缓存与实时暂停/继续/取消",
+            "新增无网离线播放兜底：已锁存清单与完整影片快照支持在断网环境下免抓流直接进详情起播",
+            "「我的 → 存储空间」新增自动缓存总预算切换（512 MB / 1 GB / 2 GB / 4 GB / 8 GB）、仅 Wi-Fi 离线开关、一键清理已看完（≥90% 且未锁定）视频缓存，以及基于动态取色的分段覆盖率条（并修复长番号挤占大小显示的问题）",
+            "播放器进度条新增磁盘已缓存 / 离线锁定分片分段可视化提示"
+        )
+    ),
+    ChangelogEntry(
         version = "v0.2.10",
         highlights = listOf(
             "新增可调内存回退缓冲（关闭 / 15s / 30s / 60s / 120s / 180s，默认 30s），往回拖动进度条或短距 A-B 循环直接命中内存",

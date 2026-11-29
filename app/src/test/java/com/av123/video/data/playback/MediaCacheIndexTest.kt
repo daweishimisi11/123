@@ -1,7 +1,10 @@
 package com.av123.video.data.playback
 
+import com.av123.video.data.model.Episode
+import com.av123.video.data.model.Video
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -82,5 +85,122 @@ class MediaCacheIndexTest {
         val afterEvict = reloaded.summarize(mapOf("legacy-unmapped-key" to (50_000L to 1)))
         assertEquals(1, afterEvict.size)
         assertFalse(afterEvict[0].isKnownVideo)
+    }
+
+    @Test
+    fun `manifest snapshot, dual pool summarize, pin state, and clearAutoOnly work together`() {
+        val indexFile = File(tempFolder.root, "exo-media-index-dual.json")
+        val store = MediaCacheIndexStore(indexFile)
+
+        store.saveManifest(
+            meta = MediaCacheVideoMeta(
+                videoId = "v1",
+                episodeIndex = 0,
+                title = "Offline Candidate",
+                code = "OFF-001"
+            ),
+            manifest = MediaManifestSnapshot(
+                episodeIndex = 0,
+                mediaPlaylistUri = "https://cdn.example.com/v1/master.m3u8",
+                mediaPlaylistRaw = "#EXTM3U\n#EXTINF:5.0,\nseg0.ts\n#EXTINF:5.0,\nseg1.ts\n#EXT-X-ENDLIST",
+                baseUri = "https://cdn.example.com/v1/",
+                segmentKeys = listOf("v1#0:/seg0.ts", "v1#0:/seg1.ts", "v1#0:/seg2.ts", "v1#0:/seg3.ts"),
+                segmentDurationsMs = listOf(5_000L, 5_000L, 5_000L, 5_000L),
+                totalDurationMs = 20_000L
+            ),
+            nowMs = 1_000L
+        )
+        store.saveOfflineVideo(
+            Video(
+                id = "v1",
+                title = "Offline Candidate",
+                category = "高清",
+                code = "OFF-001",
+                episodes = listOf(Episode(name = "正片", url = "https://site.example.com/v1"))
+            ),
+            pinned = true,
+            nowMs = 1_100L
+        )
+        store.record(
+            cacheKey = "v2#0:/seg0.ts",
+            meta = MediaCacheVideoMeta(videoId = "v2", episodeIndex = 0, title = "Auto Only"),
+            nowMs = 1_200L
+        )
+
+        val reloaded = MediaCacheIndexStore(indexFile)
+        assertTrue(reloaded.isPinned("v1"))
+        assertNotNull(reloaded.getOfflineVideo("v1"))
+        assertNotNull(reloaded.findOfflineManifestByPlaylistUri("https://cdn.example.com/v1/master.m3u8"))
+
+        val summary = reloaded.summarize(
+            autoKeyStats = mapOf("v2#0:/seg0.ts" to (120_000L to 1)),
+            offlineKeyStats = mapOf(
+                "v1#0:/seg0.ts" to (50_000L to 1),
+                "v1#0:/seg1.ts" to (50_000L to 1)
+            )
+        )
+        val v1 = summary.first { it.videoId == "v1" }
+        assertTrue(v1.isPinned)
+        assertEquals(0L, v1.autoBytes)
+        assertEquals(100_000L, v1.offlineBytes)
+        assertEquals(4, v1.totalSegments)
+        assertEquals(0.5f, v1.coverageFraction, 0.01f)
+        assertEquals(
+            listOf(
+                SegmentCacheState.OFFLINE_PINNED,
+                SegmentCacheState.OFFLINE_PINNED,
+                SegmentCacheState.UNCACHED,
+                SegmentCacheState.UNCACHED
+            ),
+            v1.coverageSlots
+        )
+
+        reloaded.clearAutoOnly(remainingOfflineKeys = setOf("v1#0:/seg0.ts", "v1#0:/seg1.ts"))
+        assertTrue(reloaded.isPinned("v1"))
+        assertNotNull(reloaded.getOfflineVideo("v1"))
+        val afterClearAuto = reloaded.summarize(
+            autoKeyStats = emptyMap(),
+            offlineKeyStats = mapOf(
+                "v1#0:/seg0.ts" to (50_000L to 1),
+                "v1#0:/seg1.ts" to (50_000L to 1)
+            )
+        )
+        assertEquals(1, afterClearAuto.size)
+        assertEquals("v1", afterClearAuto[0].videoId)
+    }
+
+    @Test
+    fun `buildCoverageSlots downsamples and prioritizes offline pinned segments`() {
+        val keys = List(10) { "k$it" }
+        val slots = buildCoverageSlots(
+            segmentKeys = keys,
+            autoKeys = setOf("k1", "k3"),
+            offlineKeys = setOf("k0", "k8"),
+            maxBuckets = 5
+        )
+        assertEquals(
+            listOf(
+                SegmentCacheState.OFFLINE_PINNED, // k0 + k1 -> offline wins
+                SegmentCacheState.AUTO_CACHED,    // k2 + k3
+                SegmentCacheState.UNCACHED,       // k4 + k5
+                SegmentCacheState.UNCACHED,       // k6 + k7
+                SegmentCacheState.OFFLINE_PINNED  // k8 + k9
+            ),
+            slots
+        )
+    }
+
+    @Test
+    fun `selectSegmentIndicesInRange returns overlapping segment indices`() {
+        val durations = listOf(4_000L, 4_000L, 4_000L, 4_000L, 4_000L)
+        assertEquals(
+            listOf(1, 2, 3),
+            selectSegmentIndicesInRange(durations, startMs = 5_000L, endMs = 14_000L)
+        )
+        assertEquals(
+            listOf(0, 1, 2, 3, 4),
+            selectSegmentIndicesInRange(durations, startMs = 0L, endMs = 20_000L)
+        )
+        assertEquals(emptyList<Int>(), selectSegmentIndicesInRange(emptyList(), 0L, 10_000L))
     }
 }
