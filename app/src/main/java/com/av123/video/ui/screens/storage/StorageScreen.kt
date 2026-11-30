@@ -78,11 +78,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
@@ -376,6 +380,7 @@ fun StorageDetailScreen(
     val revision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()
     var breakdown by remember { mutableStateOf<CacheBreakdown?>(null) }
     var mediaVideos by remember { mutableStateOf<List<CachedVideoMedia>>(emptyList()) }
+    var watchPercents by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var completedClearable by remember { mutableStateOf<List<CachedVideoMedia>>(emptyList()) }
     var pendingDeleteVideo by remember { mutableStateOf<CachedVideoMedia?>(null) }
     var deletingVideoId by remember { mutableStateOf<String?>(null) }
@@ -390,6 +395,10 @@ fun StorageDetailScreen(
             mediaVideos = items
             val records = runCatching { container.historyRepository.getAllRecords() }
                 .getOrDefault(emptyList())
+            watchPercents = records
+                .asSequence()
+                .filter { it.durationMs > 0L }
+                .associate { it.video.id to (it.progress * 100f).roundToInt().coerceIn(0, 100) }
             completedClearable = selectCompletedClearableVideos(
                 items = items,
                 records = records,
@@ -506,6 +515,7 @@ fun StorageDetailScreen(
                 item {
                     StorageCachedVideosCard(
                         videos = mediaVideos,
+                        watchPercents = watchPercents,
                         completedClearableBytes = completedClearable.sumOf { it.bytes },
                         completedClearableCount = completedClearable.size,
                         deletingVideoId = deletingVideoId,
@@ -1470,6 +1480,7 @@ private fun StorageCompositionCard(kind: CacheKind, breakdown: CacheBreakdown?) 
 @Composable
 private fun StorageCachedVideosCard(
     videos: List<CachedVideoMedia>,
+    watchPercents: Map<String, Int>,
     completedClearableBytes: Long,
     completedClearableCount: Int,
     deletingVideoId: String?,
@@ -1480,58 +1491,66 @@ private fun StorageCachedVideosCard(
     onPinToggle: (CachedVideoMedia) -> Unit,
     onDeleteClick: (CachedVideoMedia) -> Unit
 ) {
-    StorageCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.storage_media_videos_title),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
-            )
-            if (completedClearableCount > 0 && completedClearableBytes > 0L) {
-                TextButton(
-                    onClick = onCleanFinishedClick,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = stringResource(
-                            R.string.storage_media_clean_finished,
-                            formatCacheSize(completedClearableBytes)
-                        ),
-                        style = MaterialTheme.typography.labelMedium
-                    )
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = AppShapes.Large,
+        colors = CardDefaults.elevatedCardColors(containerColor = appCardContainerColor()),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.storage_media_videos_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                if (completedClearableCount > 0 && completedClearableBytes > 0L) {
+                    TextButton(
+                        onClick = onCleanFinishedClick,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.storage_media_clean_finished,
+                                formatCacheSize(completedClearableBytes)
+                            ),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                 }
             }
-        }
-        Spacer(Modifier.height(10.dp))
-        if (videos.isEmpty()) {
-            Text(
-                text = stringResource(R.string.storage_media_videos_empty),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 8.dp)
-            )
-        } else {
-            videos.forEachIndexed { index, item ->
-                if (index > 0) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 8.dp),
-                        thickness = 0.8.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            Spacer(Modifier.height(10.dp))
+            if (videos.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.storage_media_videos_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+            } else {
+                videos.forEachIndexed { index, item ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            thickness = 0.8.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        )
+                    }
+                    CachedVideoMediaRow(
+                        item = item,
+                        watchPercent = watchPercents[item.videoId] ?: 0,
+                        active = isVideoActive(item.videoId),
+                        deleting = deletingVideoId == item.videoId,
+                        pinning = pinningVideoId == item.videoId,
+                        onClick = { onVideoClick(item) },
+                        onPinToggle = { onPinToggle(item) },
+                        onDeleteClick = { onDeleteClick(item) }
                     )
                 }
-                CachedVideoMediaRow(
-                    item = item,
-                    active = isVideoActive(item.videoId),
-                    deleting = deletingVideoId == item.videoId,
-                    pinning = pinningVideoId == item.videoId,
-                    onClick = { onVideoClick(item) },
-                    onPinToggle = { onPinToggle(item) },
-                    onDeleteClick = { onDeleteClick(item) }
-                )
             }
         }
     }
@@ -1540,6 +1559,7 @@ private fun StorageCachedVideosCard(
 @Composable
 private fun CachedVideoMediaRow(
     item: CachedVideoMedia,
+    watchPercent: Int,
     active: Boolean,
     deleting: Boolean,
     pinning: Boolean,
@@ -1547,29 +1567,43 @@ private fun CachedVideoMediaRow(
     onPinToggle: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
-    val displayTitle = if (item.isKnownVideo) {
-        item.title
-    } else {
-        stringResource(R.string.storage_media_unattributed_title)
+    val unattributedTitle = stringResource(R.string.storage_media_unattributed_title)
+    val compactCode = remember(item.code, item.title, item.videoId) {
+        if (item.isKnownVideo) formatCompactCacheCode(item.code, item.title, item.videoId) else ""
     }
+    val cleanTitle = remember(item.title, item.code) {
+        if (item.isKnownVideo) extractCleanCacheTitle(item.title, item.code) else unattributedTitle
+    }
+    val codeAccentColor = if (item.isPinned) {
+        MaterialTheme.colorScheme.tertiary
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val headline = buildAnnotatedString {
+        if (compactCode.isNotBlank()) {
+            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = codeAccentColor)) {
+                append(compactCode)
+            }
+            if (cleanTitle.isNotBlank() && !cleanTitle.equals(compactCode, ignoreCase = true)) {
+                append(" · ")
+                append(cleanTitle)
+            }
+        } else {
+            append(cleanTitle.ifBlank { item.videoId.ifBlank { unattributedTitle } })
+        }
+    }
+
     val metaLeft = when {
-        item.totalSegments > 0 && item.code.isNotBlank() -> stringResource(
-            R.string.storage_media_video_code_coverage,
-            item.code,
-            item.segmentCount,
-            item.totalSegments,
-            item.coveragePercent
-        )
         item.totalSegments > 0 -> stringResource(
-            R.string.storage_media_video_coverage,
+            R.string.storage_media_video_coverage_watch,
             item.segmentCount,
             item.totalSegments,
-            item.coveragePercent
+            watchPercent
         )
-        item.code.isNotBlank() -> stringResource(
-            R.string.storage_media_video_code_meta,
-            item.code,
-            item.segmentCount
+        item.isKnownVideo -> stringResource(
+            R.string.storage_media_video_meta_watch,
+            item.segmentCount,
+            watchPercent
         )
         else -> stringResource(
             R.string.storage_media_video_meta,
@@ -1588,8 +1622,8 @@ private fun CachedVideoMediaRow(
     ) {
         Box(
             modifier = Modifier
-                .width(64.dp)
-                .height(42.dp)
+                .width(56.dp)
+                .height(38.dp)
                 .clip(AppShapes.Small)
                 .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center
@@ -1597,7 +1631,7 @@ private fun CachedVideoMediaRow(
             if (item.coverUrl.isNotBlank()) {
                 AsyncImage(
                     model = item.coverUrl,
-                    contentDescription = displayTitle,
+                    contentDescription = cleanTitle.ifBlank { compactCode },
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -1606,13 +1640,13 @@ private fun CachedVideoMediaRow(
                     imageVector = AppIcons.VideoLibrary,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
             if (item.isKnownVideo) {
                 Box(
                     modifier = Modifier
-                        .size(20.dp)
+                        .size(18.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.56f)),
                     contentAlignment = Alignment.Center
@@ -1621,42 +1655,25 @@ private fun CachedVideoMediaRow(
                         imageVector = AppIcons.PlayArrow,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(12.dp)
                     )
                 }
             }
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = displayTitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (item.isPinned) {
-                    Spacer(Modifier.width(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(MaterialTheme.colorScheme.tertiaryContainer)
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.storage_media_pinned_badge),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
+            Text(
+                text = headline,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 13.5.sp,
+                    lineHeight = 18.sp
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
             Spacer(Modifier.height(3.dp))
-            // 左侧番号/分片数/百分比截断，右侧体积独立不压缩，解决长番号挤掉大小的问题
+            // 底部去掉重复番号，只展示「分片数/总数 · 播放百分比」与右侧独立缓存大小
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -1669,7 +1686,7 @@ private fun CachedVideoMediaRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 Text(
                     text = sizeText,
                     style = MaterialTheme.typography.labelMedium,
@@ -1684,12 +1701,12 @@ private fun CachedVideoMediaRow(
                 SegmentCoverageBar(slots = item.coverageSlots)
             }
         }
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(2.dp))
         if (item.isKnownVideo) {
             IconButton(
                 onClick = onPinToggle,
                 enabled = !pinning && (!item.isPinned || !active),
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(30.dp)
             ) {
                 Icon(
                     imageVector = if (item.isPinned) AppIcons.Lock else AppIcons.LockOpen,
@@ -1702,7 +1719,7 @@ private fun CachedVideoMediaRow(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(17.dp)
                 )
             }
         }
@@ -1711,23 +1728,65 @@ private fun CachedVideoMediaRow(
                 text = stringResource(R.string.storage_media_busy),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.padding(horizontal = 6.dp)
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
         } else {
             IconButton(
                 onClick = onDeleteClick,
                 enabled = !deleting,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(30.dp)
             ) {
                 Icon(
                     imageVector = AppIcons.Delete,
                     contentDescription = stringResource(R.string.storage_media_video_clear_cd),
                     tint = MaterialTheme.colorScheme.error.copy(alpha = if (deleting) 0.4f else 0.88f),
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(17.dp)
                 )
             }
         }
     }
+}
+
+private val DASH_TITLE_PREFIX_REGEX = Regex("""^[A-Za-z0-9][A-Za-z0-9\-_]{1,40}\s*[—–]\s*""")
+private val CODE_PREFIX_REGEX = Regex("""^([A-Za-z0-9][A-Za-z0-9\-_]{1,40})\s*[—–]\s*""")
+private val UNCENSORED_TOKEN_REGEX = Regex("""(?:[-_\s]+(?:UNCENSORED|LEAKED))+""", RegexOption.IGNORE_CASE)
+private val FC2_PPV_PREFIX_REGEX = Regex("""^FC2[-_\s]*PPV[-_\s]*(\d+)""", RegexOption.IGNORE_CASE)
+
+/** 将完整番号精简为缓存列表友好的短番号：无码后缀缩为 `-U`，`FC2-PPV-123456` 缩为 `FC2-123456` */
+internal fun formatCompactCacheCode(
+    rawCode: String,
+    rawTitle: String,
+    videoId: String
+): String {
+    val candidate = rawCode.trim()
+        .ifBlank { CODE_PREFIX_REGEX.find(rawTitle.trim())?.groupValues?.getOrNull(1).orEmpty().trim() }
+        .ifBlank { videoId.trim() }
+    if (candidate.isBlank()) return ""
+
+    val isUncensored = UNCENSORED_TOKEN_REGEX.containsMatchIn(candidate) ||
+        videoId.contains("uncensored", ignoreCase = true)
+    var normalized = UNCENSORED_TOKEN_REGEX.replace(candidate.uppercase(Locale.ROOT), "")
+        .trim('-', '_', ' ')
+    normalized = FC2_PPV_PREFIX_REGEX.replace(normalized) { match ->
+        "FC2-${match.groupValues[1]}"
+    }
+    if (isUncensored && normalized.isNotBlank() && !normalized.endsWith("-U")) {
+        normalized = "$normalized-U"
+    }
+    return normalized
+}
+
+/** 剥离标题开头与番号重复的前缀（如 `CAWB-069-Uncensored-Leaked — `），让正文标题显示更多内容 */
+internal fun extractCleanCacheTitle(rawTitle: String, rawCode: String): String {
+    val trimmed = rawTitle.trim()
+    if (trimmed.isBlank()) return ""
+    val afterDash = DASH_TITLE_PREFIX_REGEX.replaceFirst(trimmed, "").trim()
+    if (afterDash.isNotBlank() && afterDash != trimmed) return afterDash
+    if (rawCode.isNotBlank() && trimmed.startsWith(rawCode, ignoreCase = true)) {
+        val rest = trimmed.substring(rawCode.length).trimStart(' ', '-', '—', '–', ':')
+        if (rest.isNotBlank()) return rest
+    }
+    return trimmed
 }
 
 /** 分段缓存覆盖率条：未缓存灰色，自动池随动态取色 primary，离线锁定用 tertiary */

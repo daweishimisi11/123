@@ -42,6 +42,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -51,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -145,6 +148,9 @@ fun HomeScreen(
 
     // 长按封面弹出的预览视频；null 表示弹窗关闭
     var previewVideo by remember { mutableStateOf<Video?>(null) }
+    // 长按「继续观看」卡片弹出的删除确认记录
+    var pendingDeleteHistory by remember { mutableStateOf<WatchRecord?>(null) }
+    val scope = rememberCoroutineScope()
     // 弹窗是独立窗口：把开关交给外壳，弹窗期间整体模糊页面内容，遮罩透出磨砂。
     // 在打开回调里同步置位，避免弹窗与模糊落在不同帧。
     val previewOpen = LocalPreviewOpen.current
@@ -210,6 +216,10 @@ fun HomeScreen(
                         previewOpen.value = true
                         previewVideo = it
                     },
+                    onContinueLongClick = { record ->
+                        haptics.tick()
+                        pendingDeleteHistory = record
+                    },
                     onSectionMore = onSectionMore,
                     modifier = Modifier
                         .fillMaxSize()
@@ -235,6 +245,40 @@ fun HomeScreen(
             }
         )
     }
+
+    pendingDeleteHistory?.let { record ->
+        val displayTitle = record.video.code.ifBlank { record.video.title }.ifBlank { record.video.id }
+        AlertDialog(
+            onDismissRequest = { pendingDeleteHistory = null },
+            title = { Text(stringResource(R.string.home_continue_delete_title)) },
+            text = {
+                Text(stringResource(R.string.home_continue_delete_message, displayTitle))
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptics.confirm()
+                        pendingDeleteHistory = null
+                        scope.launch {
+                            container.historyRepository.delete(record.video.id)
+                            container.cacheManager.clearUnlockedMediaVideo(record.video.id)
+                            container.offlineDownloadManager.notifyCacheChanged()
+                        }
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text(stringResource(R.string.home_continue_delete_yes))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteHistory = null }) {
+                    Text(stringResource(R.string.home_continue_delete_no))
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -247,6 +291,7 @@ private fun HomeContent(
     onSelectPage: (Int) -> Unit,
     onVideoClick: (String) -> Unit,
     onVideoLongClick: (Video) -> Unit,
+    onContinueLongClick: (WatchRecord) -> Unit,
     onSectionMore: (title: String, path: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -314,7 +359,8 @@ private fun HomeContent(
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         ContinueWatchingSection(
                             records = continueWatching,
-                            onVideoClick = onVideoClick
+                            onVideoClick = onVideoClick,
+                            onRecordLongClick = onContinueLongClick
                         )
                     }
                 }
@@ -650,11 +696,12 @@ private fun LatestRow(
     }
 }
 
-/** 首页“继续观看”区块：标题 + 带进度条的横向卡片列表 */
+/** 首页“继续观看”区块：标题 + 带进度条的横向卡片列表（长按弹出删除确认） */
 @Composable
 private fun ContinueWatchingSection(
     records: List<WatchRecord>,
-    onVideoClick: (String) -> Unit
+    onVideoClick: (String) -> Unit,
+    onRecordLongClick: (WatchRecord) -> Unit
 ) {
     Column {
         SectionHeader(title = stringResource(R.string.home_continue_watching))
@@ -666,6 +713,7 @@ private fun ContinueWatchingSection(
                 VideoCompactCard(
                     video = record.video,
                     onClick = { onVideoClick(record.video.id) },
+                    onLongClick = { onRecordLongClick(record) },
                     progress = record.progress
                 )
             }

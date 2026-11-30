@@ -18,9 +18,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,9 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -51,14 +46,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,19 +62,15 @@ import com.av123.video.LocalAppContainer
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
 import com.av123.video.data.model.WatchRecord
-import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.EmptyState
-import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.SwipeRevealRow
 import com.av123.video.ui.components.shimmerPlaceholder
-import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.formatDuration
 import coil.compose.AsyncImage
-import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -104,18 +93,17 @@ fun HistoryScreen(
     scrollToTopTick: Int = 0
 ) {
     val container = LocalAppContainer.current
-    val viewModel: HistoryViewModel = viewModel { HistoryViewModel(container.historyRepository) }
+    val viewModel: HistoryViewModel = viewModel {
+        HistoryViewModel(
+            historyRepository = container.historyRepository,
+            cacheManager = container.cacheManager,
+            onCacheChanged = container.offlineDownloadManager::notifyCacheChanged
+        )
+    }
     val records by viewModel.records.collectAsStateWithLifecycle()
     val totalPlayMs by viewModel.totalPlayMs.collectAsStateWithLifecycle()
-    val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val haptics = rememberAppHaptics()
-    // 本页有自己的 SnackbarHost：悬浮底栏占位为 0，需要手动补胶囊与手势条高度
-    val appSettings by container.appSettingsState.collectAsStateWithLifecycle()
-    val floatingNavBar = appSettings.settings.floatingNavBar
-    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     var showClearDialog by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
@@ -173,23 +161,9 @@ fun HistoryScreen(
                             }
                         },
                         onDelete = {
-                            val deleted = visible.filter { it.video.id in selectedIds }
+                            haptics.confirm()
                             viewModel.delete(selectedIds)
                             exitSelection()
-                            scope.launch {
-                                val result = snackbarHostState.showAppSnackbar(
-                                    message = resources.getString(
-                                        R.string.history_deleted_multi, deleted.size
-                                    ),
-                                    tone = SnackbarTone.Removal,
-                                    actionLabel = resources.getString(R.string.history_undo),
-                                    withDismissAction = true,
-                                    duration = SnackbarDuration.Short
-                                )
-                                if (result == SnackbarResult.ActionPerformed) {
-                                    viewModel.restore(deleted)
-                                }
-                            }
                         }
                     )
                 } else {
@@ -222,15 +196,6 @@ fun HistoryScreen(
                     )
                 }
             }
-        },
-        snackbarHost = {
-            AppSnackbarHost(
-                snackbarHostState,
-                // 悬浮底栏时让出胶囊与手势条，撤销提示才点得到
-                modifier = Modifier.padding(
-                    bottom = LocalBottomBarInset.current + if (floatingNavBar) navBarBottom else 0.dp
-                )
-            )
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { padding ->
@@ -314,19 +279,8 @@ fun HistoryScreen(
                                 },
                                 onDelete = {
                                     openRowId = null
+                                    haptics.confirm()
                                     viewModel.delete(record.video.id)
-                                    scope.launch {
-                                        val result = snackbarHostState.showAppSnackbar(
-                                            message = resources.getString(R.string.history_deleted_single),
-                                            tone = SnackbarTone.Removal,
-                                            actionLabel = resources.getString(R.string.history_undo),
-                                            withDismissAction = true,
-                                            duration = SnackbarDuration.Short
-                                        )
-                                        if (result == SnackbarResult.ActionPerformed) {
-                                            viewModel.restore(listOf(record))
-                                        }
-                                    }
                                 }
                             )
                         }
