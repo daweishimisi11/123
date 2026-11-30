@@ -71,6 +71,16 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v0.4.1",
+        date = "2026-11-30 19:38",
+        highlights = listOf(
+            "优化「存储空间 → 视频分片」列表排版：放大封面缩略图、标题增至最多 3 行显示，并将「已播百分比」与缓存大小调整到整行下方展示，修复播放百分比被截断的问题",
+            "新增缓存列表长按交互：长按标题区域可弹出完整标题并支持一键复制或直接播放；长按封面缩略图可全屏查看高清大图",
+            "收紧「清理已看完」判定标准：从原先 90% 进度调整为视频播到还剩不到 10 秒才算看完，避免长片或未看完片尾被误清理",
+            "多选集视频缓存与进度全面拆分：同一影片的不同选集分别统计缓存占用、分别支持锁定保护与单独删除，并各自独立保存播放进度，不再互相覆盖或误清其他选集"
+        )
+    ),
+    ChangelogEntry(
         version = "v0.4.0",
         date = "2026-11-30 17:10",
         highlights = listOf(
