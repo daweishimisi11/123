@@ -158,6 +158,15 @@ class DetailViewModel(
         // 详情数据（简介/信息行/播放配置/选集列表）返回后同位置补全
         _video.value = videoRepository.getCachedVideo(videoId)
             ?: context?.let { MediaCache.getOfflineVideoSnapshot(it, videoId) }
+        // 用已落盘的分集独立进度预填续播位置表，跨会话切集也能回到对应集上次位置
+        context?.let { ctx ->
+            MediaCache.getSavedEpisodeProgress(ctx, videoId).forEach { (epIdx, prog) ->
+                if (prog.durationMs > 0L) {
+                    val ended = prog.positionMs >= prog.durationMs
+                    episodePositions[epIdx] = if (ended) 0L else prog.positionMs.coerceAtLeast(0L)
+                }
+            }
+        }
         // 首集本会话已验证可用的播放地址（或离线快照）直接复用，跳过无头 WebView 抓流与“解析中”等待；
         // 其他集的缓存命中在详情（含选集列表）到达后处理
         val initialPlayback = videoRepository.getCachedPlayback(videoId, episodeIndex = 0)
@@ -190,6 +199,11 @@ class DetailViewModel(
             val ended = durationMs > 0L && positionMs >= durationMs
             episodePositions[episodeIndex] = if (ended) 0L else positionMs.coerceAtLeast(0L)
             latestPlaybackProgress = PendingProgress(episodeIndex, positionMs, durationMs)
+            if (thresholdTracker.diskCacheCommitted) {
+                context?.let { ctx ->
+                    MediaCache.saveEpisodeProgress(ctx, videoId, episodeIndex, positionMs, durationMs)
+                }
+            }
         }
         if (!thresholdTracker.historyCommitted) return
         val video = _video.value ?: run {
@@ -265,6 +279,15 @@ class DetailViewModel(
                 videoMeta = meta,
                 fallbackSource = source
             )
+            latestPlaybackProgress?.let { prog ->
+                MediaCache.saveEpisodeProgress(
+                    ctx,
+                    videoId,
+                    prog.episodeIndex,
+                    prog.positionMs,
+                    prog.durationMs
+                )
+            }
             onDiskCacheCommitted()
         }
     }

@@ -121,7 +121,12 @@ class OfflineDownloadManager(
                     coverUrl = video.coverUrl
                 )
                 MediaCache.markDiskCacheUnlocked(video.id)
-                MediaCache.saveOfflineVideo(appContext, video, pinned = true)
+                MediaCache.saveOfflineVideo(
+                    context = appContext,
+                    video = video,
+                    pinned = true,
+                    episodeIndex = episodeIndex
+                )
                 if (video.coverUrl.isNotBlank()) {
                     OfflineCoverStore.ensureCached(appContext, video.coverUrl)
                 }

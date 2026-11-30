@@ -195,11 +195,16 @@ class CacheManager(
         MediaCache.listCachedVideos(context)
     }
 
-    /** 清理指定影片（或未归类历史分片：`videoId = ""`）的视频缓存；若该影片正在播放则跳过并返回 false */
+    /** 清理指定影片或指定选集的视频缓存；若该影片正在播放则跳过并返回 false */
     @androidx.annotation.OptIn(UnstableApi::class)
-    suspend fun clearMediaVideo(videoId: String): Boolean = withContext(Dispatchers.IO) {
-        MediaCache.clearVideo(context, videoId)
-    }
+    suspend fun clearMediaVideo(videoId: String, episodeIndex: Int? = null): Boolean =
+        withContext(Dispatchers.IO) {
+            if (episodeIndex != null && videoId.isNotBlank()) {
+                MediaCache.clearVideoEpisode(context, videoId, episodeIndex)
+            } else {
+                MediaCache.clearVideo(context, videoId)
+            }
+        }
 
     /** 清理未锁定的自动缓存分片与内存暂存（保留已锁定/手动离线缓存）；播放中则跳过 */
     @androidx.annotation.OptIn(UnstableApi::class)
@@ -211,17 +216,21 @@ class CacheManager(
     fun isMediaVideoActive(videoId: String): Boolean = MediaCache.isVideoPlaybackActive(videoId)
 
     @androidx.annotation.OptIn(UnstableApi::class)
-    suspend fun pinMediaVideo(videoId: String, video: Video? = null): Boolean =
-        withContext(Dispatchers.IO) {
-            MediaCache.pinVideo(context, videoId, video)
-        }
-
-    @androidx.annotation.OptIn(UnstableApi::class)
-    suspend fun unpinMediaVideo(videoId: String): Boolean = withContext(Dispatchers.IO) {
-        MediaCache.unpinVideo(context, videoId)
+    suspend fun pinMediaVideo(
+        videoId: String,
+        video: Video? = null,
+        episodeIndex: Int? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        MediaCache.pinVideo(context, videoId, video, episodeIndex)
     }
 
-    /** 清理已看完（进度 ≥ [FINISHED_THRESHOLD]）且未锁定的自动缓存视频 */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    suspend fun unpinMediaVideo(videoId: String, episodeIndex: Int? = null): Boolean =
+        withContext(Dispatchers.IO) {
+            MediaCache.unpinVideo(context, videoId, episodeIndex)
+        }
+
+    /** 清理已看完（剩余时长不足 [COMPLETED_CLEAR_REMAINING_THRESHOLD_MS]）且未锁定的自动缓存分集 */
     @androidx.annotation.OptIn(UnstableApi::class)
     suspend fun clearCompletedMediaVideos(records: List<WatchRecord>): CompletedCacheClearResult =
         withContext(Dispatchers.IO) {
@@ -234,7 +243,7 @@ class CacheManager(
             var cleared = 0
             var freed = 0L
             for (item in targets) {
-                if (MediaCache.clearVideo(context, item.videoId)) {
+                if (MediaCache.clearVideoEpisode(context, item.videoId, item.episodeIndex)) {
                     cleared++
                     freed += item.bytes
                 }
@@ -299,23 +308,45 @@ class CacheManager(
     }
 }
 
-/** 筛选满足「已看完且未锁定、未在播放中」的自动缓存视频条目，供预览与批量清理共用 */
+/** 缓存清理视角下的「已看完」门槛：视频剩余未播时长严格小于 10 秒 */
+internal const val COMPLETED_CLEAR_REMAINING_THRESHOLD_MS = 10_000L
+
+/** 判定单条进度是否达到可清理缓存的「已看完」标准：已起播、总时长有效且剩余不足 10 秒 */
+internal fun isCompletedPositionForCacheClear(positionMs: Long, durationMs: Long): Boolean {
+    if (durationMs <= 0L || positionMs <= 0L) return false
+    val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
+    return remainingMs < COMPLETED_CLEAR_REMAINING_THRESHOLD_MS
+}
+
+internal fun isCompletedForCacheClear(record: WatchRecord): Boolean =
+    isCompletedPositionForCacheClear(record.positionMs, record.durationMs)
+
+/**
+ * 筛选满足「该选集已看完（剩余不足 10 秒）且未锁定、未在播放中」的自动缓存条目：
+ * - 优先读取媒体索引记录的分集独立进度 [CachedVideoMedia.watchedPositionMs] / [CachedVideoMedia.watchedDurationMs]；
+ * - 若尚无分集进度，则仅当历史记录的 `episodeIndex` 与当前缓存条目一致时回退参考历史记录，避免多选集互串。
+ */
 internal fun selectCompletedClearableVideos(
     items: List<CachedVideoMedia>,
     records: List<WatchRecord>,
     isVideoActive: (String) -> Boolean = { false }
 ): List<CachedVideoMedia> {
-    val completedIds = records
-        .asSequence()
-        .filter { it.progress >= FINISHED_THRESHOLD }
-        .map { it.video.id }
-        .toHashSet()
+    val recordById = records.associateBy { it.video.id }
     return items.filter { item ->
-        item.isKnownVideo &&
-            !item.isPinned &&
-            item.autoBytes > 0L &&
-            item.videoId in completedIds &&
-            !isVideoActive(item.videoId)
+        if (!item.isKnownVideo || item.isPinned || item.autoBytes <= 0L || isVideoActive(item.videoId)) {
+            return@filter false
+        }
+        val (posMs, durMs) = if (item.watchedDurationMs > 0L) {
+            item.watchedPositionMs to item.watchedDurationMs
+        } else {
+            val rec = recordById[item.videoId]
+            if (rec != null && rec.episodeIndex == item.episodeIndex) {
+                rec.positionMs to rec.durationMs
+            } else {
+                0L to 0L
+            }
+        }
+        isCompletedPositionForCacheClear(posMs, durMs)
     }
 }
 

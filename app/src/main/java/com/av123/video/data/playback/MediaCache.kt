@@ -242,7 +242,8 @@ object MediaCache {
     fun offlineUsage(context: Context): Pair<Long, Int> {
         val items = listCachedVideos(context).filter { it.isPinned && it.offlineBytes > 0L }
         val bytes = items.sumOf { it.offlineBytes }
-        return bytes to items.size
+        val videoCount = items.map { it.videoId }.distinct().size
+        return bytes to videoCount
     }
 
     fun hasManifestSnapshot(
@@ -284,13 +285,46 @@ object MediaCache {
             cachedSegments = cachedCount,
             totalDurationMs = manifest.totalDurationMs,
             slots = slots,
-            isPinned = store.isPinned(videoId),
+            isPinned = store.isPinned(videoId, episodeIndex) ||
+                manifest.segmentKeys.any { it in offlineKeys },
             segmentDurationsMs = manifest.segmentDurationsMs
         )
     }
 
     fun isVideoPinned(context: Context, videoId: String): Boolean =
         getIndexStore(context.applicationContext).isPinned(videoId)
+
+    fun isEpisodePinned(context: Context, videoId: String, episodeIndex: Int): Boolean {
+        if (videoId.isBlank()) return false
+        val appContext = context.applicationContext
+        val store = getIndexStore(appContext)
+        if (store.isPinned(videoId, episodeIndex)) return true
+        val offlineKeys = getOffline(appContext).keys
+        return store.keysForEpisode(videoId, episodeIndex, offlineKeys).isNotEmpty()
+    }
+
+    fun saveEpisodeProgress(
+        context: Context,
+        videoId: String,
+        episodeIndex: Int,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        if (videoId.isBlank() || durationMs <= 0L) return
+        val appContext = context.applicationContext
+        if (!isVideoDiskCacheUnlocked(appContext, videoId)) return
+        getIndexStore(appContext).saveEpisodeProgress(
+            videoId = videoId,
+            episodeIndex = episodeIndex,
+            positionMs = positionMs,
+            durationMs = durationMs
+        )
+    }
+
+    fun getSavedEpisodeProgress(context: Context, videoId: String): Map<Int, EpisodeWatchProgress> {
+        if (videoId.isBlank()) return emptyMap()
+        return getIndexStore(context.applicationContext).getEpisodeProgress(videoId)
+    }
 
     /**
      * 判断 [videoId] 是否允许向自动闪存池 (`exo-media`) 写入：
@@ -367,6 +401,31 @@ object MediaCache {
         return true
     }
 
+    /** 清理指定影片单个选集的全部缓存分片（自动池与离线池） */
+    fun clearVideoEpisode(context: Context, videoId: String, episodeIndex: Int): Boolean {
+        if (videoId.isBlank()) return clearVideo(context, videoId)
+        if (isVideoPlaybackActive(videoId)) return false
+        val appContext = context.applicationContext
+        val auto = get(appContext)
+        val offline = getOffline(appContext)
+        val store = getIndexStore(appContext)
+        val coverUrl = store.getCoverUrl(videoId)
+        for (key in store.keysForEpisode(videoId, episodeIndex, auto.keys)) {
+            runCatching { auto.removeResource(key) }
+        }
+        for (key in store.keysForEpisode(videoId, episodeIndex, offline.keys)) {
+            runCatching { offline.removeResource(key) }
+        }
+        store.removeEpisode(videoId, episodeIndex)
+        if (!store.isPinned(videoId) &&
+            coverUrl.isNotBlank() &&
+            !store.isCoverUrlStillPinned(coverUrl, excludeVideoId = videoId)
+        ) {
+            OfflineCoverStore.deleteCover(appContext, coverUrl)
+        }
+        return true
+    }
+
     /**
      * 删除观看历史时联动清理未锁定的自动缓存：
      * - 仅清理 `exo-media` 中该影片的分片及内存暂存；
@@ -393,13 +452,14 @@ object MediaCache {
     }
 
     /**
-     * 将指定影片（当前已在自动池或内存暂存中缓存的所有分片）锁定并迁移到永不淘汰的 `offline-media` 保护池。
+     * 将指定影片（或指定选集）在自动池或内存暂存中已缓存的分片锁定并迁移到永不淘汰的 `offline-media` 保护池。
      * 若未在播放中，迁移后从自动池释放原分片以归还自动缓存配额；播放中则保留原分片避免文件锁冲突。
      */
     suspend fun pinVideo(
         context: Context,
         videoId: String,
-        video: Video? = null
+        video: Video? = null,
+        episodeIndex: Int? = null
     ): Boolean = withContext(Dispatchers.IO) {
         if (videoId.isBlank()) return@withContext false
         val appContext = context.applicationContext
@@ -410,7 +470,7 @@ object MediaCache {
                 videoId = videoId,
                 fallbackMeta = MediaCacheVideoMeta(
                     videoId = videoId,
-                    episodeIndex = 0,
+                    episodeIndex = episodeIndex ?: 0,
                     title = video?.title.orEmpty(),
                     code = video?.code.orEmpty(),
                     coverUrl = video?.coverUrl.orEmpty()
@@ -420,11 +480,25 @@ object MediaCache {
         val auto = get(appContext)
         val offline = getOffline(appContext)
         val store = getIndexStore(appContext)
-        val autoKeys = store.keysForVideo(videoId, auto.keys)
-        val offlineKeys = store.keysForVideo(videoId, offline.keys)
+        val autoKeys = if (episodeIndex != null) {
+            store.keysForEpisode(videoId, episodeIndex, auto.keys)
+        } else {
+            store.keysForVideo(videoId, auto.keys)
+        }
+        val offlineKeys = if (episodeIndex != null) {
+            store.keysForEpisode(videoId, episodeIndex, offline.keys)
+        } else {
+            store.keysForVideo(videoId, offline.keys)
+        }
         if (autoKeys.isEmpty() && offlineKeys.isEmpty()) return@withContext false
 
-        video?.let { store.saveOfflineVideo(it, pinned = true) }
+        video?.let {
+            store.saveOfflineVideo(
+                video = it,
+                pinned = true,
+                episodeIndex = episodeIndex
+            )
+        }
         if (autoKeys.isNotEmpty()) {
             copyResourcesBetweenCaches(
                 sourceCache = auto,
@@ -437,7 +511,11 @@ object MediaCache {
                 }
             }
         }
-        store.setPinned(videoId, true)
+        if (episodeIndex != null) {
+            store.setPinned(videoId, episodeIndex, true)
+        } else {
+            store.setPinned(videoId, true)
+        }
         val coverUrl = video?.coverUrl?.takeIf { it.isNotBlank() } ?: store.getCoverUrl(videoId)
         if (coverUrl.isNotBlank()) {
             OfflineCoverStore.ensureCached(appContext, coverUrl)
@@ -446,17 +524,25 @@ object MediaCache {
     }
 
     /**
-     * 解除指定影片的锁定：将分片从 `offline-media` 迁回 `exo-media`（重新纳入自动 LRU 预算与淘汰），
+     * 解除指定影片（或指定选集）的锁定：将分片从 `offline-media` 迁回 `exo-media`，
      * 若当前正在播放中则推迟/拒绝以免文件锁冲突。
      */
-    suspend fun unpinVideo(context: Context, videoId: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun unpinVideo(
+        context: Context,
+        videoId: String,
+        episodeIndex: Int? = null
+    ): Boolean = withContext(Dispatchers.IO) {
         if (videoId.isBlank() || isVideoPlaybackActive(videoId)) return@withContext false
         val appContext = context.applicationContext
         val auto = get(appContext)
         val offline = getOffline(appContext)
         val store = getIndexStore(appContext)
         val coverUrl = store.getCoverUrl(videoId)
-        val offlineKeys = store.keysForVideo(videoId, offline.keys)
+        val offlineKeys = if (episodeIndex != null) {
+            store.keysForEpisode(videoId, episodeIndex, offline.keys)
+        } else {
+            store.keysForVideo(videoId, offline.keys)
+        }
         if (offlineKeys.isNotEmpty()) {
             copyResourcesBetweenCaches(
                 sourceCache = offline,
@@ -467,8 +553,15 @@ object MediaCache {
                 runCatching { offline.removeResource(key) }
             }
         }
-        store.setPinned(videoId, false)
-        if (coverUrl.isNotBlank() && !store.isCoverUrlStillPinned(coverUrl, excludeVideoId = videoId)) {
+        if (episodeIndex != null) {
+            store.setPinned(videoId, episodeIndex, false)
+        } else {
+            store.setPinned(videoId, false)
+        }
+        if (!store.isPinned(videoId) &&
+            coverUrl.isNotBlank() &&
+            !store.isCoverUrlStillPinned(coverUrl, excludeVideoId = videoId)
+        ) {
             OfflineCoverStore.deleteCover(appContext, coverUrl)
         }
         true
@@ -496,8 +589,17 @@ object MediaCache {
         )
     }
 
-    fun saveOfflineVideo(context: Context, video: Video, pinned: Boolean = true) {
-        getIndexStore(context.applicationContext).saveOfflineVideo(video, pinned = pinned)
+    fun saveOfflineVideo(
+        context: Context,
+        video: Video,
+        pinned: Boolean = true,
+        episodeIndex: Int? = null
+    ) {
+        getIndexStore(context.applicationContext).saveOfflineVideo(
+            video = video,
+            pinned = pinned,
+            episodeIndex = episodeIndex
+        )
     }
 
     /**
@@ -1055,13 +1157,14 @@ object MediaCache {
             val playlistCandidates = (m3u8Keys + otherSmallKeys).distinct()
             if (playlistCandidates.isEmpty()) continue
 
-            val epIdx = videoKeys.firstNotNullOfOrNull { key ->
+            val candidateEpisodes = videoKeys.mapNotNull { key ->
                 if (key.startsWith("$videoId#")) {
                     key.removePrefix("$videoId#").substringBefore(':').toIntOrNull()
                 } else null
-            } ?: 0
-            val meta = store.getMeta(videoId)?.copy(episodeIndex = epIdx)
-                ?: MediaCacheVideoMeta(videoId = videoId, episodeIndex = epIdx, title = videoId)
+            }.distinct().ifEmpty { listOf(0) }
+
+            val baseMeta = store.getMeta(videoId)
+                ?: MediaCacheVideoMeta(videoId = videoId, episodeIndex = 0, title = videoId)
 
             for (playlistKey in playlistCandidates) {
                 val sourceCache = if (playlistKey in offlineKeys) offline else auto
@@ -1078,33 +1181,46 @@ object MediaCache {
                 }.getOrNull() as? HlsMediaPlaylist ?: continue
                 if (parsed.segments.isEmpty()) continue
 
-                val scopedKeys = parsed.segments.map { seg ->
-                    val segUri = UriUtil.resolveToUri(parsed.baseUri, seg.url)
-                    buildMediaCacheKey(segUri.toString(), videoScope = "$videoId#$epIdx")
+                var matchedEpisode: Int? = null
+                var matchedKeys: List<String> = emptyList()
+                var bestHits = 0
+                for (epIdx in candidateEpisodes) {
+                    val scopedKeys = parsed.segments.map { seg ->
+                        val segUri = UriUtil.resolveToUri(parsed.baseUri, seg.url)
+                        buildMediaCacheKey(segUri.toString(), videoScope = "$videoId#$epIdx")
+                    }
+                    val hits = scopedKeys.count { it in allLiveKeys }
+                    if (hits > bestHits) {
+                        bestHits = hits
+                        matchedEpisode = epIdx
+                        matchedKeys = scopedKeys
+                    }
                 }
-                val unscopedKeys = parsed.segments.map { seg ->
-                    val segUri = UriUtil.resolveToUri(parsed.baseUri, seg.url)
-                    buildMediaCacheKey(segUri.toString(), videoScope = null)
+                if (matchedEpisode == null) {
+                    val unscopedKeys = parsed.segments.map { seg ->
+                        val segUri = UriUtil.resolveToUri(parsed.baseUri, seg.url)
+                        buildMediaCacheKey(segUri.toString(), videoScope = null)
+                    }
+                    val unscopedHits = unscopedKeys.count { it in allLiveKeys }
+                    if (unscopedHits > 0) {
+                        matchedEpisode = candidateEpisodes.first()
+                        matchedKeys = unscopedKeys
+                    }
                 }
-                val scopedHits = scopedKeys.count { it in allLiveKeys }
-                val unscopedHits = unscopedKeys.count { it in allLiveKeys }
-                if (scopedHits == 0 && unscopedHits == 0) continue
-
-                val chosenKeys = if (scopedHits >= unscopedHits) scopedKeys else unscopedKeys
+                val epIdx = matchedEpisode ?: continue
                 val durationsMs = parsed.segments.map { (it.durationUs.coerceAtLeast(0L)) / 1_000L }
                 store.saveManifest(
-                    meta = meta,
+                    meta = baseMeta.copy(episodeIndex = epIdx),
                     manifest = MediaManifestSnapshot(
                         episodeIndex = epIdx,
                         mediaPlaylistUri = playlistKey,
                         mediaPlaylistRaw = text,
                         baseUri = parsed.baseUri,
-                        segmentKeys = chosenKeys,
+                        segmentKeys = matchedKeys,
                         segmentDurationsMs = durationsMs,
                         totalDurationMs = durationsMs.sum()
                     )
                 )
-                break
             }
         }
     }

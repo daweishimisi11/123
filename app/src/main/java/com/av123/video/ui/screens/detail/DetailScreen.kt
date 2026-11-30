@@ -210,12 +210,12 @@ fun DetailScreen(
     var episodeCoverage by remember(videoId, selectedEpisodeIndex) {
         mutableStateOf(MediaCache.getEpisodeCoverage(appContext, videoId, selectedEpisodeIndex))
     }
-    var isCachePinned by remember(videoId) {
-        mutableStateOf(MediaCache.isVideoPinned(appContext, videoId))
+    var isCachePinned by remember(videoId, selectedEpisodeIndex) {
+        mutableStateOf(MediaCache.isEpisodePinned(appContext, videoId, selectedEpisodeIndex))
     }
     LaunchedEffect(videoId, selectedEpisodeIndex, cacheRevision, playback) {
         episodeCoverage = MediaCache.getEpisodeCoverage(appContext, videoId, selectedEpisodeIndex)
-        isCachePinned = MediaCache.isVideoPinned(appContext, videoId)
+        isCachePinned = MediaCache.isEpisodePinned(appContext, videoId, selectedEpisodeIndex)
     }
     val currentEpisodeTask = offlineTasks[
         OfflineDownloadManager.taskKey(videoId, selectedEpisodeIndex)
@@ -359,7 +359,7 @@ fun DetailScreen(
         haptics.tick()
         scope.launch {
             if (isCachePinned) {
-                val ok = container.cacheManager.unpinMediaVideo(videoId)
+                val ok = container.cacheManager.unpinMediaVideo(videoId, selectedEpisodeIndex)
                 if (ok) {
                     isCachePinned = false
                     container.offlineDownloadManager.notifyCacheChanged()
@@ -373,8 +373,8 @@ fun DetailScreen(
                     )
                 }
             } else {
-                val ok = container.cacheManager.pinMediaVideo(videoId, video)
-                isCachePinned = MediaCache.isVideoPinned(appContext, videoId)
+                val ok = container.cacheManager.pinMediaVideo(videoId, video, selectedEpisodeIndex)
+                isCachePinned = MediaCache.isEpisodePinned(appContext, videoId, selectedEpisodeIndex)
                 container.offlineDownloadManager.notifyCacheChanged()
                 if (ok) {
                     detailViewModel.markDiskCacheCommitted()

@@ -43,9 +43,20 @@ data class MediaManifestSnapshot(
     val totalDurationMs: Long = 0L
 )
 
-/** 存储空间明细页展示的单部已缓存视频占用汇总 */
+/** 分集粒度观看进度快照，独立存于媒体索引，避免多选集切换后前集进度被覆盖 */
+@Serializable
+data class EpisodeWatchProgress(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+/** 存储空间明细页展示的单个（影片 + 选集）已缓存占用汇总 */
 data class CachedVideoMedia(
     val videoId: String,
+    val episodeIndex: Int = 0,
+    val episodeCount: Int = 1,
+    val episodeLabel: String = "",
     val title: String,
     val code: String,
     val coverUrl: String,
@@ -58,9 +69,12 @@ data class CachedVideoMedia(
     val coverageSlots: List<SegmentCacheState>,
     val isPinned: Boolean,
     val hasOfflineManifest: Boolean,
-    val lastCachedAt: Long
+    val lastCachedAt: Long,
+    val watchedPositionMs: Long = 0L,
+    val watchedDurationMs: Long = 0L
 ) {
     val isKnownVideo: Boolean get() = videoId.isNotBlank()
+    val cacheItemKey: String get() = if (videoId.isBlank()) "" else "$videoId#$episodeIndex"
     val coveragePercent: Int
         get() = if (totalSegments <= 0) 0 else (coverageFraction * 100f).toInt().coerceIn(0, 100)
 }
@@ -72,18 +86,21 @@ private data class StoredMediaVideoEntry(
     val coverUrl: String = "",
     val updatedAt: Long = 0L,
     val pinned: Boolean = false,
+    val pinnedEpisodes: Set<Int> = emptySet(),
     val videoJson: String = "",
-    val manifests: Map<Int, MediaManifestSnapshot> = emptyMap()
+    val manifests: Map<Int, MediaManifestSnapshot> = emptyMap(),
+    val episodeProgress: Map<Int, EpisodeWatchProgress> = emptyMap()
 )
 
 @Serializable
 private data class MediaCacheIndexSnapshot(
     val videos: Map<String, StoredMediaVideoEntry> = emptyMap(),
-    val keyToVideo: Map<String, String> = emptyMap()
+    val keyToVideo: Map<String, String> = emptyMap(),
+    val keyToEpisode: Map<String, Int> = emptyMap()
 )
 
 /**
- * 持久化 `cacheKey -> videoId`、`videoId -> 影片元数据/清单/离线快照` 的统一索引，
+ * 持久化 `cacheKey -> (videoId, episodeIndex)`、`videoId -> 影片元数据/清单/分集进度/离线快照` 的统一索引，
  * 自动跟随自动缓存池 (`exo-media`) 与离线保护池 (`offline-media`) 的真实存活分片淘汰过期映射。
  */
 internal class MediaCacheIndexStore(private val indexFile: File) {
@@ -96,6 +113,7 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     private var loaded = false
     private val videos = LinkedHashMap<String, StoredMediaVideoEntry>()
     private val keyToVideo = LinkedHashMap<String, String>()
+    private val keyToEpisode = LinkedHashMap<String, Int>()
 
     @Synchronized
     fun record(
@@ -105,11 +123,12 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     ) {
         if (cacheKey.isBlank() || meta.videoId.isBlank()) return
         ensureLoadedLocked()
+        val epIdx = meta.episodeIndex.coerceAtLeast(0)
         val existingEntry = videos[meta.videoId]
         val resolvedTitle = meta.title.ifBlank { existingEntry?.title.orEmpty() }
         val resolvedCode = meta.code.ifBlank { existingEntry?.code.orEmpty() }
         val resolvedCover = meta.coverUrl.ifBlank { existingEntry?.coverUrl.orEmpty() }
-        val sameKey = keyToVideo[cacheKey] == meta.videoId
+        val sameKey = keyToVideo[cacheKey] == meta.videoId && keyToEpisode[cacheKey] == epIdx
         val sameMeta = existingEntry != null &&
             existingEntry.title == resolvedTitle &&
             existingEntry.code == resolvedCode &&
@@ -124,6 +143,7 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
             updatedAt = nowMs
         )
         keyToVideo[cacheKey] = meta.videoId
+        keyToEpisode[cacheKey] = epIdx
         persistLocked()
     }
 
@@ -135,11 +155,19 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     ) {
         if (meta.videoId.isBlank()) return
         ensureLoadedLocked()
+        val epIdx = manifest.episodeIndex.coerceAtLeast(0)
         val existing = videos[meta.videoId]
         val updatedManifests = existing?.manifests.orEmpty().toMutableMap()
-        updatedManifests[manifest.episodeIndex] = manifest
+        updatedManifests[epIdx] = manifest
+        if (manifest.mediaPlaylistUri.isNotBlank()) {
+            keyToVideo[manifest.mediaPlaylistUri] = meta.videoId
+            keyToEpisode[manifest.mediaPlaylistUri] = epIdx
+        }
         manifest.segmentKeys.forEach { segKey ->
-            if (segKey.isNotBlank()) keyToVideo[segKey] = meta.videoId
+            if (segKey.isNotBlank()) {
+                keyToVideo[segKey] = meta.videoId
+                keyToEpisode[segKey] = epIdx
+            }
         }
         videos[meta.videoId] = (existing ?: StoredMediaVideoEntry(title = meta.title)).copy(
             title = meta.title.ifBlank { existing?.title.orEmpty() },
@@ -152,17 +180,66 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     }
 
     @Synchronized
-    fun saveOfflineVideo(video: Video, pinned: Boolean = true, nowMs: Long = System.currentTimeMillis()) {
+    fun saveEpisodeProgress(
+        videoId: String,
+        episodeIndex: Int,
+        positionMs: Long,
+        durationMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (videoId.isBlank() || durationMs <= 0L) return
+        ensureLoadedLocked()
+        val epIdx = episodeIndex.coerceAtLeast(0)
+        val safePos = positionMs.coerceIn(0L, durationMs)
+        val existing = videos[videoId] ?: return
+        val prev = existing.episodeProgress[epIdx]
+        val remainingChangedToDone = (durationMs - safePos) < COMPLETED_CHECK_WINDOW_MS &&
+            (prev == null || prev.durationMs <= 0L || (prev.durationMs - prev.positionMs) >= COMPLETED_CHECK_WINDOW_MS)
+        val deltaEnough = prev == null ||
+            prev.durationMs != durationMs ||
+            kotlin.math.abs(safePos - prev.positionMs) >= PROGRESS_PERSIST_DELTA_MS
+        if (!remainingChangedToDone && !deltaEnough) return
+
+        val updated = existing.episodeProgress.toMutableMap()
+        updated[epIdx] = EpisodeWatchProgress(
+            positionMs = safePos,
+            durationMs = durationMs,
+            updatedAt = nowMs
+        )
+        videos[videoId] = existing.copy(episodeProgress = updated)
+        persistLocked()
+    }
+
+    @Synchronized
+    fun getEpisodeProgress(videoId: String): Map<Int, EpisodeWatchProgress> {
+        if (videoId.isBlank()) return emptyMap()
+        ensureLoadedLocked()
+        return videos[videoId]?.episodeProgress.orEmpty()
+    }
+
+    @Synchronized
+    fun saveOfflineVideo(
+        video: Video,
+        pinned: Boolean = true,
+        episodeIndex: Int? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
         if (video.id.isBlank()) return
         ensureLoadedLocked()
         val existing = videos[video.id]
         val encoded = runCatching { AppJson.encodeToString(Video.serializer(), video) }.getOrNull().orEmpty()
+        val updatedPinnedEpisodes = when {
+            !pinned -> existing?.pinnedEpisodes.orEmpty()
+            episodeIndex != null -> existing?.pinnedEpisodes.orEmpty() + episodeIndex.coerceAtLeast(0)
+            else -> existing?.pinnedEpisodes.orEmpty()
+        }
         videos[video.id] = (existing ?: StoredMediaVideoEntry(title = video.title)).copy(
             title = video.title.ifBlank { existing?.title.orEmpty() },
             code = video.code.ifBlank { existing?.code.orEmpty() },
             coverUrl = video.coverUrl.ifBlank { existing?.coverUrl.orEmpty() },
             updatedAt = nowMs,
             pinned = existing?.pinned == true || pinned,
+            pinnedEpisodes = updatedPinnedEpisodes,
             videoJson = encoded.ifBlank { existing?.videoJson.orEmpty() }
         )
         persistLocked()
@@ -173,8 +250,42 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         if (videoId.isBlank()) return
         ensureLoadedLocked()
         val existing = videos[videoId] ?: return
-        if (existing.pinned == pinned) return
-        videos[videoId] = existing.copy(pinned = pinned)
+        val updatedEpisodes = if (pinned) {
+            val eps = existing.manifests.keys.ifEmpty { setOf(0) }
+            existing.pinnedEpisodes + eps
+        } else {
+            emptySet()
+        }
+        if (existing.pinned == pinned && existing.pinnedEpisodes == updatedEpisodes) return
+        videos[videoId] = existing.copy(
+            pinned = pinned,
+            pinnedEpisodes = updatedEpisodes
+        )
+        persistLocked()
+    }
+
+    @Synchronized
+    fun setPinned(videoId: String, episodeIndex: Int, pinned: Boolean) {
+        if (videoId.isBlank()) return
+        ensureLoadedLocked()
+        val epIdx = episodeIndex.coerceAtLeast(0)
+        val existing = videos[videoId] ?: return
+        val basePinnedEpisodes = if (existing.pinned && existing.pinnedEpisodes.isEmpty()) {
+            existing.manifests.keys.ifEmpty { setOf(0) }
+        } else {
+            existing.pinnedEpisodes
+        }
+        val updatedEpisodes = if (pinned) {
+            basePinnedEpisodes + epIdx
+        } else {
+            basePinnedEpisodes - epIdx
+        }
+        val anyPinned = updatedEpisodes.isNotEmpty()
+        if (existing.pinned == anyPinned && existing.pinnedEpisodes == updatedEpisodes) return
+        videos[videoId] = existing.copy(
+            pinned = anyPinned,
+            pinnedEpisodes = updatedEpisodes
+        )
         persistLocked()
     }
 
@@ -182,7 +293,19 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     fun isPinned(videoId: String): Boolean {
         if (videoId.isBlank()) return false
         ensureLoadedLocked()
-        return videos[videoId]?.pinned == true
+        val entry = videos[videoId] ?: return false
+        return entry.pinned || entry.pinnedEpisodes.isNotEmpty()
+    }
+
+    @Synchronized
+    fun isPinned(videoId: String, episodeIndex: Int): Boolean {
+        if (videoId.isBlank()) return false
+        ensureLoadedLocked()
+        val epIdx = episodeIndex.coerceAtLeast(0)
+        val entry = videos[videoId] ?: return false
+        if (epIdx in entry.pinnedEpisodes) return true
+        return entry.pinned && entry.pinnedEpisodes.isEmpty() &&
+            (entry.manifests.isEmpty() || epIdx in entry.manifests)
     }
 
     @Synchronized
@@ -211,7 +334,9 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         if (coverUrl.isBlank()) return false
         ensureLoadedLocked()
         return videos.any { (id, entry) ->
-            id != excludeVideoId && entry.pinned && entry.coverUrl == coverUrl
+            id != excludeVideoId &&
+                (entry.pinned || entry.pinnedEpisodes.isNotEmpty()) &&
+                entry.coverUrl == coverUrl
         }
     }
 
@@ -237,17 +362,20 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
             addAll(autoKeys)
             addAll(offlineKeys)
         }
-        val activeVideoIds = keyToVideo.entries
-            .asSequence()
-            .filter { it.key in allLive }
-            .map { it.value }
-            .toHashSet()
-        return activeVideoIds.filter { videoId ->
-            val entry = videos[videoId] ?: return@filter false
-            if (entry.manifests.isEmpty()) return@filter true
-            entry.manifests.values.none { manifest ->
-                manifest.segmentKeys.any { it in allLive }
+        val activeEpisodesByVideo = HashMap<String, MutableSet<Int>>()
+        for (key in allLive) {
+            val videoId = keyToVideo[key] ?: continue
+            val entry = videos[videoId] ?: continue
+            val epIdx = resolveEpisodeIndexLocked(key, videoId, entry)
+            activeEpisodesByVideo.getOrPut(videoId) { HashSet() }.add(epIdx)
+        }
+        return activeEpisodesByVideo.entries.mapNotNull { (videoId, liveEps) ->
+            val entry = videos[videoId] ?: return@mapNotNull null
+            val needsBackfill = liveEps.any { epIdx ->
+                val manifest = entry.manifests[epIdx]
+                manifest == null || manifest.segmentKeys.none { it in allLive }
             }
+            if (needsBackfill) videoId else null
         }
     }
 
@@ -293,7 +421,15 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         while (keyIter.hasNext()) {
             val entry = keyIter.next()
             if (entry.key !in allLiveKeys) {
+                keyToEpisode.remove(entry.key)
                 keyIter.remove()
+                dirty = true
+            }
+        }
+        val epIter = keyToEpisode.keys.iterator()
+        while (epIter.hasNext()) {
+            if (epIter.next() !in keyToVideo) {
+                epIter.remove()
                 dirty = true
             }
         }
@@ -301,18 +437,19 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         val videoIter = videos.entries.iterator()
         while (videoIter.hasNext()) {
             val (videoId, entry) = videoIter.next()
-            if (videoId !in activeVideoIds && !entry.pinned) {
+            if (videoId !in activeVideoIds && !entry.pinned && entry.pinnedEpisodes.isEmpty()) {
                 videoIter.remove()
                 dirty = true
             }
         }
         if (dirty) persistLocked()
 
-        val autoBytesByVideo = HashMap<String, Long>()
-        val offlineBytesByVideo = HashMap<String, Long>()
-        val countByVideo = HashMap<String, Int>()
-        val offlineKeysByVideo = HashMap<String, MutableSet<String>>()
-        val autoKeysByVideo = HashMap<String, MutableSet<String>>()
+        val autoBytesByGroup = HashMap<Pair<String, Int>, Long>()
+        val offlineBytesByGroup = HashMap<Pair<String, Int>, Long>()
+        val countByGroup = HashMap<Pair<String, Int>, Int>()
+        val offlineKeysByGroup = HashMap<Pair<String, Int>, MutableSet<String>>()
+        val autoKeysByGroup = HashMap<Pair<String, Int>, MutableSet<String>>()
+        val episodesByVideo = HashMap<String, MutableSet<Int>>()
         var unattributedAutoBytes = 0L
         var unattributedOfflineBytes = 0L
         var unattributedCount = 0
@@ -321,10 +458,14 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
             val (bytes, segs) = stats
             if (bytes <= 0L && segs <= 0) continue
             val videoId = keyToVideo[key]
-            if (videoId != null && videoId in videos) {
-                autoBytesByVideo[videoId] = (autoBytesByVideo[videoId] ?: 0L) + bytes
-                countByVideo[videoId] = (countByVideo[videoId] ?: 0) + segs
-                autoKeysByVideo.getOrPut(videoId) { HashSet() }.add(key)
+            val entry = if (videoId != null) videos[videoId] else null
+            if (videoId != null && entry != null) {
+                val epIdx = resolveEpisodeIndexLocked(key, videoId, entry)
+                val groupKey = videoId to epIdx
+                autoBytesByGroup[groupKey] = (autoBytesByGroup[groupKey] ?: 0L) + bytes
+                countByGroup[groupKey] = (countByGroup[groupKey] ?: 0) + segs
+                autoKeysByGroup.getOrPut(groupKey) { HashSet() }.add(key)
+                episodesByVideo.getOrPut(videoId) { HashSet() }.add(epIdx)
             } else {
                 unattributedAutoBytes += bytes
                 unattributedCount += segs
@@ -335,37 +476,46 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
             val (bytes, segs) = stats
             if (bytes <= 0L && segs <= 0) continue
             val videoId = keyToVideo[key]
-            if (videoId != null && videoId in videos) {
-                offlineBytesByVideo[videoId] = (offlineBytesByVideo[videoId] ?: 0L) + bytes
-                countByVideo[videoId] = (countByVideo[videoId] ?: 0) + segs
-                offlineKeysByVideo.getOrPut(videoId) { HashSet() }.add(key)
+            val entry = if (videoId != null) videos[videoId] else null
+            if (videoId != null && entry != null) {
+                val epIdx = resolveEpisodeIndexLocked(key, videoId, entry)
+                val groupKey = videoId to epIdx
+                offlineBytesByGroup[groupKey] = (offlineBytesByGroup[groupKey] ?: 0L) + bytes
+                countByGroup[groupKey] = (countByGroup[groupKey] ?: 0) + segs
+                offlineKeysByGroup.getOrPut(groupKey) { HashSet() }.add(key)
+                episodesByVideo.getOrPut(videoId) { HashSet() }.add(epIdx)
             } else {
                 unattributedOfflineBytes += bytes
                 unattributedCount += segs
             }
         }
 
-        val knownIds = LinkedHashSet<String>().apply {
-            addAll(autoBytesByVideo.keys)
-            addAll(offlineBytesByVideo.keys)
+        val knownGroups = LinkedHashSet<Pair<String, Int>>().apply {
+            addAll(autoBytesByGroup.keys)
+            addAll(offlineBytesByGroup.keys)
         }
+        val decodedVideos = HashMap<String, Video?>()
 
-        val items = knownIds.mapNotNull { videoId ->
+        val items = knownGroups.mapNotNull { groupKey ->
+            val (videoId, epIdx) = groupKey
             val entry = videos[videoId] ?: return@mapNotNull null
-            val autoBytes = autoBytesByVideo[videoId] ?: 0L
-            val offlineBytes = offlineBytesByVideo[videoId] ?: 0L
+            val autoBytes = autoBytesByGroup[groupKey] ?: 0L
+            val offlineBytes = offlineBytesByGroup[groupKey] ?: 0L
             val totalBytes = autoBytes + offlineBytes
-            val isPinned = entry.pinned || offlineBytes > 0L
-            val autoKeys = autoKeysByVideo[videoId].orEmpty()
-            val offlineKeys = offlineKeysByVideo[videoId].orEmpty()
+            val groupCountForVideo = episodesByVideo[videoId]?.size ?: 1
+            val isPinned = offlineBytes > 0L ||
+                epIdx in entry.pinnedEpisodes ||
+                (entry.pinned && entry.pinnedEpisodes.isEmpty() && groupCountForVideo <= 1)
+            val autoKeys = autoKeysByGroup[groupKey].orEmpty()
+            val offlineKeys = offlineKeysByGroup[groupKey].orEmpty()
 
-            val primaryManifest = selectPrimaryManifest(entry.manifests, autoKeys, offlineKeys)
-            val orderedSegments = primaryManifest?.segmentKeys.orEmpty()
+            val manifest = entry.manifests[epIdx]
+            val orderedSegments = manifest?.segmentKeys.orEmpty()
             val totalSegments = orderedSegments.size
             val cachedSegmentCount = if (orderedSegments.isNotEmpty()) {
                 orderedSegments.count { it in autoKeys || it in offlineKeys }
             } else {
-                countByVideo[videoId] ?: 0
+                countByGroup[groupKey] ?: 0
             }
             val coverageFraction = if (totalSegments > 0) {
                 (cachedSegmentCount.toFloat() / totalSegments.toFloat()).coerceIn(0f, 1f)
@@ -377,10 +527,26 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 autoKeys = autoKeys,
                 offlineKeys = offlineKeys
             )
-            val hasOfflineManifest = entry.manifests.values.any { it.mediaPlaylistRaw.isNotBlank() }
+            val hasOfflineManifest = manifest?.mediaPlaylistRaw?.isNotBlank() == true
+            val decodedVideo = decodedVideos.getOrPut(videoId) {
+                entry.videoJson.takeIf { it.isNotBlank() }?.let { raw ->
+                    runCatching { AppJson.decodeFromString(Video.serializer(), raw) }.getOrNull()
+                }
+            }
+            val maxEpIdx = maxOf(
+                epIdx,
+                episodesByVideo[videoId]?.maxOrNull() ?: 0,
+                entry.manifests.keys.maxOrNull() ?: 0
+            )
+            val epCount = maxOf(decodedVideo?.episodeCount ?: 1, maxEpIdx + 1)
+            val epLabel = decodedVideo?.episodes?.getOrNull(epIdx)?.name.orEmpty()
+            val epProgress = entry.episodeProgress[epIdx]
 
             CachedVideoMedia(
                 videoId = videoId,
+                episodeIndex = epIdx,
+                episodeCount = epCount,
+                episodeLabel = epLabel,
                 title = entry.title.ifBlank { videoId },
                 code = entry.code,
                 coverUrl = entry.coverUrl,
@@ -393,12 +559,15 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 coverageSlots = coverageSlots,
                 isPinned = isPinned,
                 hasOfflineManifest = hasOfflineManifest,
-                lastCachedAt = entry.updatedAt
+                lastCachedAt = entry.updatedAt,
+                watchedPositionMs = epProgress?.positionMs ?: 0L,
+                watchedDurationMs = epProgress?.durationMs ?: 0L
             )
         }.sortedWith(
             compareByDescending<CachedVideoMedia> { it.isPinned }
                 .thenByDescending { it.bytes }
                 .thenByDescending { it.lastCachedAt }
+                .thenBy { it.episodeIndex }
         ).toMutableList()
 
         val unattributedTotal = unattributedAutoBytes + unattributedOfflineBytes
@@ -438,13 +607,78 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     }
 
     @Synchronized
+    fun keysForEpisode(videoId: String, episodeIndex: Int, liveKeys: Set<String>): List<String> {
+        if (videoId.isBlank()) return keysForVideo(videoId, liveKeys)
+        ensureLoadedLocked()
+        val epIdx = episodeIndex.coerceAtLeast(0)
+        val entry = videos[videoId]
+        return keyToVideo.entries
+            .asSequence()
+            .filter { (key, vid) ->
+                vid == videoId &&
+                    key in liveKeys &&
+                    resolveEpisodeIndexLocked(key, videoId, entry) == epIdx
+            }
+            .map { it.key }
+            .toList()
+    }
+
+    @Synchronized
+    fun removeEpisode(videoId: String, episodeIndex: Int) {
+        if (videoId.isBlank()) return
+        ensureLoadedLocked()
+        val epIdx = episodeIndex.coerceAtLeast(0)
+        val entry = videos[videoId] ?: return
+        var changed = false
+
+        val iter = keyToVideo.entries.iterator()
+        while (iter.hasNext()) {
+            val (key, vid) = iter.next()
+            if (vid == videoId && resolveEpisodeIndexLocked(key, videoId, entry) == epIdx) {
+                iter.remove()
+                keyToEpisode.remove(key)
+                changed = true
+            }
+        }
+
+        val updatedManifests = entry.manifests.toMutableMap()
+        if (updatedManifests.remove(epIdx) != null) changed = true
+
+        val updatedProgress = entry.episodeProgress.toMutableMap()
+        if (updatedProgress.remove(epIdx) != null) changed = true
+
+        val basePinned = if (entry.pinned && entry.pinnedEpisodes.isEmpty()) {
+            entry.manifests.keys
+        } else {
+            entry.pinnedEpisodes
+        }
+        val updatedPinned = basePinned - epIdx
+        val anyRemainingKeys = keyToVideo.values.any { it == videoId }
+        if (!anyRemainingKeys && updatedManifests.isEmpty() && updatedPinned.isEmpty()) {
+            videos.remove(videoId)
+            changed = true
+        } else {
+            videos[videoId] = entry.copy(
+                manifests = updatedManifests,
+                episodeProgress = updatedProgress,
+                pinnedEpisodes = updatedPinned,
+                pinned = updatedPinned.isNotEmpty()
+            )
+            changed = true
+        }
+        if (changed) persistLocked()
+    }
+
+    @Synchronized
     fun removeVideo(videoId: String) {
         if (videoId.isBlank()) return
         ensureLoadedLocked()
         var changed = videos.remove(videoId) != null
         val iter = keyToVideo.entries.iterator()
         while (iter.hasNext()) {
-            if (iter.next().value == videoId) {
+            val entry = iter.next()
+            if (entry.value == videoId) {
+                keyToEpisode.remove(entry.key)
                 iter.remove()
                 changed = true
             }
@@ -460,6 +694,7 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         while (keyIter.hasNext()) {
             val entry = keyIter.next()
             if (entry.key !in remainingOfflineKeys) {
+                keyToEpisode.remove(entry.key)
                 keyIter.remove()
             }
         }
@@ -467,7 +702,7 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         val videoIter = videos.entries.iterator()
         while (videoIter.hasNext()) {
             val (videoId, entry) = videoIter.next()
-            if (videoId !in activeVideoIds && !entry.pinned) {
+            if (videoId !in activeVideoIds && !entry.pinned && entry.pinnedEpisodes.isEmpty()) {
                 videoIter.remove()
             }
         }
@@ -479,20 +714,34 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         loaded = true
         videos.clear()
         keyToVideo.clear()
+        keyToEpisode.clear()
         runCatching {
             if (indexFile.exists()) indexFile.delete()
         }
     }
 
-    private fun selectPrimaryManifest(
-        manifests: Map<Int, MediaManifestSnapshot>,
-        autoKeys: Set<String>,
-        offlineKeys: Set<String>
-    ): MediaManifestSnapshot? {
-        if (manifests.isEmpty()) return null
-        return manifests.values.maxByOrNull { m ->
-            m.segmentKeys.count { it in autoKeys || it in offlineKeys }
-        } ?: manifests.values.firstOrNull()
+    private fun resolveEpisodeIndexLocked(
+        cacheKey: String,
+        videoId: String,
+        entry: StoredMediaVideoEntry?
+    ): Int {
+        keyToEpisode[cacheKey]?.let { return it.coerceAtLeast(0) }
+        val scopePrefix = "$videoId#"
+        if (cacheKey.startsWith(scopePrefix)) {
+            cacheKey.removePrefix(scopePrefix)
+                .substringBefore(':')
+                .toIntOrNull()
+                ?.takeIf { it >= 0 }
+                ?.let { return it }
+        }
+        if (entry != null) {
+            for ((epIdx, manifest) in entry.manifests) {
+                if (cacheKey == manifest.mediaPlaylistUri || cacheKey in manifest.segmentKeys) {
+                    return epIdx.coerceAtLeast(0)
+                }
+            }
+        }
+        return 0
     }
 
     private fun ensureLoadedLocked() {
@@ -506,6 +755,7 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
             )
             videos.putAll(snapshot.videos)
             keyToVideo.putAll(snapshot.keyToVideo)
+            keyToEpisode.putAll(snapshot.keyToEpisode)
         }
     }
 
@@ -517,7 +767,8 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 MediaCacheIndexSnapshot.serializer(),
                 MediaCacheIndexSnapshot(
                     videos = videos.toMap(),
-                    keyToVideo = keyToVideo.toMap()
+                    keyToVideo = keyToVideo.toMap(),
+                    keyToEpisode = keyToEpisode.toMap()
                 )
             )
             temp.writeText(payload)
@@ -531,6 +782,8 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
 
     private companion object {
         const val TOUCH_THROTTLE_MS = 10_000L
+        const val PROGRESS_PERSIST_DELTA_MS = 3_000L
+        const val COMPLETED_CHECK_WINDOW_MS = 10_000L
     }
 }
 
