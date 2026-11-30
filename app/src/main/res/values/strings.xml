@@ -393,12 +393,15 @@
     <string name="storage_media_video_coverage_watch">%1$d/%2$d 片 · 已播 %3$d%%</string>
     <string name="storage_media_pin_cd">锁定缓存不被顶掉</string>
     <string name="storage_media_unpin_cd">解除缓存锁定</string>
+    <string name="storage_media_full_title">完整标题</string>
+    <string name="storage_media_copy_title">复制</string>
+    <string name="storage_media_play_video">播放</string>
     <string name="storage_media_pinned_toast">已锁定到独立离线池（不占自动缓存空间）</string>
     <string name="storage_media_unpinned_toast">已解除锁定并迁回自动缓存池</string>
     <string name="storage_media_unpin_failed">正在播放该视频，暂无法解除锁定</string>
     <string name="storage_media_clean_finished">清理已看完（%1$s）</string>
     <string name="storage_media_clean_finished_title">清理已看完视频缓存？</string>
-    <string name="storage_media_clean_finished_body">将清理 %1$d 部进度已达 90%% 以上且未锁定的自动缓存视频（约 %2$s），观看历史、收藏与已锁定视频都会保留。</string>
+    <string name="storage_media_clean_finished_body">将清理 %1$d 部剩余不足 10 秒且未锁定的自动缓存视频（约 %2$s），观看历史、收藏与已锁定视频都会保留。</string>
     <string name="storage_media_clean_finished_done">已清理 %1$d 部已看完视频（%2$s）</string>
     <string name="storage_media_video_clear_cd">清理该视频缓存</string>
     <string name="storage_media_video_confirm_title">清理该视频缓存？</string>
