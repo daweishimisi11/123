@@ -6,13 +6,17 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
+import coil.intercept.Interceptor
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
+import coil.request.ErrorResult
+import coil.request.ImageResult
 import com.av123.video.data.db.LegacyDataMigrator
 import com.av123.video.data.db.VideoHubDatabase
 import com.av123.video.data.net.DataSourceProbe
 import com.av123.video.data.net.ErrorReporter
 import com.av123.video.data.net.HttpClient
+import com.av123.video.data.playback.OfflineCoverStore
 import com.av123.video.data.playback.OfflineDownloadManager
 import com.av123.video.data.prefs.AppSettings
 import com.av123.video.data.prefs.SettingsStore
@@ -66,6 +70,11 @@ class VideoHubApp : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
             .okHttpClient(HttpClient.client)
+            // 忽略 CDN 的 no-cache/no-store/max-age=0 头，确保断网时仍可直接读出本地已缓存封面
+            .respectCacheHeaders(false)
+            .components {
+                add(OfflineCoverFallbackInterceptor(this@VideoHubApp))
+            }
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(0.25)
@@ -80,6 +89,30 @@ class VideoHubApp : Application(), ImageLoaderFactory {
             .crossfade(200)
             .networkCachePolicy(CachePolicy.ENABLED)
             .build()
+    }
+}
+
+/** 网络/Coil 磁盘缓存未命中时，回退读取锁定或离线下载持久化在 filesDir 的封面副本 */
+private class OfflineCoverFallbackInterceptor(
+    private val appContext: Context
+) : Interceptor {
+    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+        val request = chain.request
+        val result = chain.proceed(request)
+        if (result is ErrorResult) {
+            val url = request.data as? String
+            if (!url.isNullOrBlank() && (url.startsWith("http://") || url.startsWith("https://"))) {
+                val offlineFile = OfflineCoverStore.existingCoverFile(appContext, url)
+                if (offlineFile != null) {
+                    val fallbackRequest = request.newBuilder()
+                        .data(offlineFile)
+                        .memoryCacheKey(request.memoryCacheKey ?: MemoryCache.Key(url))
+                        .build()
+                    return chain.proceed(fallbackRequest)
+                }
+            }
+        }
+        return result
     }
 }
 

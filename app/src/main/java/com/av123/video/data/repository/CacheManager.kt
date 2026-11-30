@@ -133,6 +133,12 @@ class CacheManager(
                     if (it.name.endsWith(".exo")) offlineCount++
                 }
             }
+            val offlineCoverDir = File(context.filesDir, OFFLINE_COVER_DIR)
+            if (offlineCoverDir.exists()) {
+                offlineCoverDir.walkTopDown().filter { it.isFile }.forEach {
+                    offlineBytes += it.length()
+                }
+            }
         }
 
         CacheBreakdown(
@@ -193,6 +199,12 @@ class CacheManager(
     @androidx.annotation.OptIn(UnstableApi::class)
     suspend fun clearMediaVideo(videoId: String): Boolean = withContext(Dispatchers.IO) {
         MediaCache.clearVideo(context, videoId)
+    }
+
+    /** 清理未锁定的自动缓存分片与内存暂存（保留已锁定/手动离线缓存）；播放中则跳过 */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    suspend fun clearUnlockedMediaVideo(videoId: String): Boolean = withContext(Dispatchers.IO) {
+        MediaCache.clearUnlockedAutoVideo(context, videoId)
     }
 
     @androidx.annotation.OptIn(UnstableApi::class)
@@ -282,6 +294,7 @@ class CacheManager(
         private const val IMAGE_CACHE_DIR = "image-cache"
         private const val MEDIA_CACHE_DIR = "exo-media"
         private const val OFFLINE_CACHE_DIR = "offline-media"
+        private const val OFFLINE_COVER_DIR = "offline-covers"
         private const val WEBVIEW_CACHE_DIR = "WebView"
     }
 }

@@ -186,10 +186,69 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     }
 
     @Synchronized
+    fun getCoverUrl(videoId: String): String {
+        if (videoId.isBlank()) return ""
+        ensureLoadedLocked()
+        return videos[videoId]?.coverUrl.orEmpty()
+    }
+
+    @Synchronized
+    fun getMeta(videoId: String): MediaCacheVideoMeta? {
+        if (videoId.isBlank()) return null
+        ensureLoadedLocked()
+        val entry = videos[videoId] ?: return null
+        return MediaCacheVideoMeta(
+            videoId = videoId,
+            episodeIndex = 0,
+            title = entry.title,
+            code = entry.code,
+            coverUrl = entry.coverUrl
+        )
+    }
+
+    @Synchronized
+    fun isCoverUrlStillPinned(coverUrl: String, excludeVideoId: String = ""): Boolean {
+        if (coverUrl.isBlank()) return false
+        ensureLoadedLocked()
+        return videos.any { (id, entry) ->
+            id != excludeVideoId && entry.pinned && entry.coverUrl == coverUrl
+        }
+    }
+
+    @Synchronized
     fun getManifest(videoId: String, episodeIndex: Int): MediaManifestSnapshot? {
         if (videoId.isBlank()) return null
         ensureLoadedLocked()
         return videos[videoId]?.manifests?.get(episodeIndex)
+    }
+
+    /**
+     * 找出「已有存活分片但缺少有效清单快照（或现有清单 0 命中）」的影片 ID，
+     * 供运行时从本地已缓存的 `.m3u8` 零流量回填，避免覆盖率条缺失。
+     */
+    @Synchronized
+    fun videoIdsNeedingManifestBackfill(
+        autoKeys: Set<String>,
+        offlineKeys: Set<String>
+    ): List<String> {
+        ensureLoadedLocked()
+        if (videos.isEmpty()) return emptyList()
+        val allLive = HashSet<String>(autoKeys.size + offlineKeys.size).apply {
+            addAll(autoKeys)
+            addAll(offlineKeys)
+        }
+        val activeVideoIds = keyToVideo.entries
+            .asSequence()
+            .filter { it.key in allLive }
+            .map { it.value }
+            .toHashSet()
+        return activeVideoIds.filter { videoId ->
+            val entry = videos[videoId] ?: return@filter false
+            if (entry.manifests.isEmpty()) return@filter true
+            entry.manifests.values.none { manifest ->
+                manifest.segmentKeys.any { it in allLive }
+            }
+        }
     }
 
     @Synchronized

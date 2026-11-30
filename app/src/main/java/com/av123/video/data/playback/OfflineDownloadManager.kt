@@ -120,7 +120,11 @@ class OfflineDownloadManager(
                     code = video.code,
                     coverUrl = video.coverUrl
                 )
+                MediaCache.markDiskCacheUnlocked(video.id)
                 MediaCache.saveOfflineVideo(appContext, video, pinned = true)
+                if (video.coverUrl.isNotBlank()) {
+                    OfflineCoverStore.ensureCached(appContext, video.coverUrl)
+                }
                 val resolved = MediaCache.resolveAndSnapshotManifest(
                     context = appContext,
                     url = source.url,
@@ -163,6 +167,10 @@ class OfflineDownloadManager(
                     .setAllowCrossProtocolRedirects(true)
                     .setConnectTimeoutMs(TIMEOUT_MS)
                     .setReadTimeoutMs(TIMEOUT_MS)
+                    .setUserAgent(
+                        source.headers["User-Agent"]
+                            ?: com.av123.video.data.net.HttpClient.DEFAULT_USER_AGENT
+                    )
                     .setDefaultRequestProperties(source.headers)
                 val dataSourceFactory = MediaCache.offlineWriteDataSourceFactory(
                     context = appContext,

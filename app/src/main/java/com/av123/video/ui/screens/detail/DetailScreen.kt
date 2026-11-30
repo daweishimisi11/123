@@ -160,7 +160,8 @@ fun DetailScreen(
             historyRepository = container.historyRepository,
             favoriteRepository = container.favoriteRepository,
             videoId = videoId,
-            appContext = appContext
+            appContext = appContext,
+            onDiskCacheCommitted = { container.offlineDownloadManager.notifyCacheChanged() }
         )
     }
     val video by detailViewModel.video.collectAsStateWithLifecycle()
@@ -221,8 +222,40 @@ fun DetailScreen(
     ]
     var abLoopState by remember(videoId, selectedEpisodeIndex) { mutableStateOf(AbLoopState()) }
     var lastCoverageRefreshMs by remember(videoId, selectedEpisodeIndex) { mutableLongStateOf(0L) }
-    // 播放地址就绪但用户尚未点击播放前，预加载清单与起播位置对应的开头分片；
-    // 一旦开始播放协程自动取消，让 ExoPlayer 主链路直接接管。
+    // 清单快照单独解析：
+    // - 若尚未跨过真实播放门槛，仅写入内存临时池（零磁盘写入、不入存储页列表）；
+    // - 若已解锁闪存，则持久化快照确保每部已缓存影片都能生成分片覆盖率条。
+    LaunchedEffect(playback, selectedEpisodeIndex, video?.id) {
+        val source = playback ?: return@LaunchedEffect
+        val currentVideo = video
+        val meta = MediaCacheVideoMeta(
+            videoId = videoId,
+            episodeIndex = selectedEpisodeIndex,
+            title = currentVideo?.title.orEmpty(),
+            code = currentVideo?.code.orEmpty(),
+            coverUrl = currentVideo?.coverUrl.orEmpty()
+        )
+        if (MediaCache.isVideoDiskCacheUnlocked(appContext, videoId)) {
+            if (!MediaCache.hasManifestSnapshot(appContext, videoId, selectedEpisodeIndex)) {
+                MediaCache.resolveAndSnapshotManifest(
+                    context = appContext,
+                    url = source.url,
+                    headers = source.headers,
+                    videoMeta = meta
+                )
+                container.offlineDownloadManager.notifyCacheChanged()
+            }
+        } else {
+            MediaCache.resolveAndStageManifest(
+                context = appContext,
+                url = source.url,
+                headers = source.headers,
+                videoMeta = meta
+            )
+        }
+    }
+    // 播放地址就绪但用户尚未点击播放前，预加载起播位置对应的开头分片；
+    // 未达落盘门槛时只进内存临时池；一旦开始播放协程自动取消，让 ExoPlayer 主链路直接接管。
     LaunchedEffect(playback, playbackStarted, resumePositionMs, selectedEpisodeIndex, video?.id) {
         val source = playback ?: return@LaunchedEffect
         if (playbackStarted) return@LaunchedEffect
@@ -240,7 +273,9 @@ fun DetailScreen(
                 coverUrl = currentVideo?.coverUrl.orEmpty()
             )
         )
-        container.offlineDownloadManager.notifyCacheChanged()
+        if (MediaCache.isVideoDiskCacheUnlocked(appContext, videoId)) {
+            container.offlineDownloadManager.notifyCacheChanged()
+        }
     }
     var nextEpisodePrefetchTarget by remember(videoId) { mutableStateOf<Int?>(null) }
     LaunchedEffect(selectedEpisodeIndex) {
@@ -342,6 +377,7 @@ fun DetailScreen(
                 isCachePinned = MediaCache.isVideoPinned(appContext, videoId)
                 container.offlineDownloadManager.notifyCacheChanged()
                 if (ok) {
+                    detailViewModel.markDiskCacheCommitted()
                     snackbarHostState.showAppSnackbar(
                         message = resources.getString(R.string.storage_media_pinned_toast),
                         tone = SnackbarTone.Success
@@ -368,6 +404,7 @@ fun DetailScreen(
                     rangeStartMs = rangeStartMs,
                     rangeEndMs = rangeEndMs
                 )
+                detailViewModel.markDiskCacheCommitted()
                 isCachePinned = true
             }
         }

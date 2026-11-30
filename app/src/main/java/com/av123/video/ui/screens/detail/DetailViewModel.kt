@@ -9,6 +9,8 @@ import com.av123.video.data.model.Video
 import com.av123.video.data.net.AppError
 import com.av123.video.data.net.PlaybackValidator
 import com.av123.video.data.playback.MediaCache
+import com.av123.video.data.playback.MediaCacheVideoMeta
+import com.av123.video.data.playback.WatchThresholdTracker
 import com.av123.video.data.repository.DetailRepository
 import com.av123.video.data.repository.DetailResult
 import com.av123.video.data.repository.FavoriteGroup
@@ -38,8 +40,15 @@ class DetailViewModel(
     private val historyRepository: HistoryRepository,
     private val favoriteRepository: FavoriteRepository,
     private val videoId: String,
-    appContext: Context? = null
+    appContext: Context? = null,
+    private val onDiskCacheCommitted: () -> Unit = {}
 ) : ViewModel() {
+
+    private data class PendingProgress(
+        val episodeIndex: Int,
+        val positionMs: Long,
+        val durationMs: Long
+    )
 
     private val context = appContext?.applicationContext
 
@@ -133,6 +142,17 @@ class DetailViewModel(
     private var pendingDay: String = watchDayKey()
     private var pendingPlayMs: Long = 0L
 
+    /** 观看历史（10s）与闪存缓存（60s）写入门槛状态机 */
+    private val thresholdTracker = WatchThresholdTracker(
+        initialHistoryCommitted = false,
+        initialDiskCacheCommitted = context?.let {
+            MediaCache.isVideoDiskCacheUnlocked(it, videoId)
+        } == true
+    )
+    private var latestPlaybackProgress: PendingProgress? = null
+    private var pendingHistoryCommit = false
+    private var pendingDiskMetaUpdate = false
+
     init {
         // 先用首页缓存的列表条目或离线快照即时渲染封面/标题，消除详情页网络请求期间的黑屏等待；
         // 详情数据（简介/信息行/播放配置/选集列表）返回后同位置补全
@@ -161,17 +181,21 @@ class DetailViewModel(
     }
 
     /**
-     * 播放器周期性/退出时回传真实播放进度，写入观看历史：
-     * 历史列表展示进度条，再次进入同一影片时自动切回上次选集并从该位置续播。
+     * 播放器周期性/退出时回传真实播放进度：
+     * - 会话内选集位置始终保留以便切集续播；
+     * - 仅当真实播放累计达到历史记录门槛（10s）后才写入数据库，避免试看几秒退出产生历史条目。
      */
     fun savePlaybackProgress(episodeIndex: Int, positionMs: Long, durationMs: Long) {
-        // 记住这一集停留的位置：换走再换回来时从这儿续播；
-        // 播到片尾（STATE_ENDED 回传完整时长）时本会话内从头播，别记成 seek 到片尾的位置
         if (episodeIndex >= 0) {
             val ended = durationMs > 0L && positionMs >= durationMs
             episodePositions[episodeIndex] = if (ended) 0L else positionMs.coerceAtLeast(0L)
+            latestPlaybackProgress = PendingProgress(episodeIndex, positionMs, durationMs)
         }
-        val video = _video.value ?: return
+        if (!thresholdTracker.historyCommitted) return
+        val video = _video.value ?: run {
+            pendingHistoryCommit = true
+            return
+        }
         viewModelScope.launch {
             historyRepository.updateProgress(video, positionMs, durationMs, episodeIndex)
         }
@@ -179,7 +203,7 @@ class DetailViewModel(
 
     /**
      * 播放器墙钟增量回调（仅 isPlaying 且无错误期间）：暂停/缓冲/seek 不计时。
-     * 内存累计到约 30s 批量落库；跨过本地午夜时先落旧日期，剩余归新日期。
+     * 内存累计到约 30s 批量落库；同时驱动 10s 历史记录与 60s 闪存缓存转存门槛。
      */
     fun onPlayingElapsed(deltaMs: Long) {
         if (deltaMs <= 0L) return
@@ -190,6 +214,64 @@ class DetailViewModel(
         }
         pendingPlayMs += deltaMs
         if (pendingPlayMs >= flushIntervalMs) flushPending(pendingDay)
+
+        val advance = thresholdTracker.onElapsed(deltaMs)
+        if (advance.shouldCommitHistory) {
+            commitHistoryNow()
+        }
+        if (advance.shouldCommitDiskCache) {
+            commitDiskCacheNow()
+        }
+    }
+
+    private fun commitHistoryNow() {
+        val video = _video.value
+        if (video == null) {
+            pendingHistoryCommit = true
+            return
+        }
+        pendingHistoryCommit = false
+        val latest = latestPlaybackProgress
+        viewModelScope.launch {
+            historyRepository.addRecord(video)
+            if (latest != null) {
+                historyRepository.updateProgress(
+                    video,
+                    latest.positionMs,
+                    latest.durationMs,
+                    latest.episodeIndex
+                )
+            }
+        }
+    }
+
+    private fun commitDiskCacheNow() {
+        val ctx = context ?: return
+        val video = _video.value
+        if (video == null) pendingDiskMetaUpdate = true
+        val ep = _selectedEpisodeIndex.value
+        val source = _playback.value
+        val meta = MediaCacheVideoMeta(
+            videoId = videoId,
+            episodeIndex = ep,
+            title = video?.title.orEmpty(),
+            code = video?.code.orEmpty(),
+            coverUrl = video?.coverUrl.orEmpty()
+        )
+        viewModelScope.launch {
+            MediaCache.unlockAndCommitStaging(
+                context = ctx,
+                videoId = videoId,
+                videoMeta = meta,
+                fallbackSource = source
+            )
+            onDiskCacheCommitted()
+        }
+    }
+
+    /** 手动锁定缓存或离线下载触发时同步标记已解锁，避免重复触发 60s 转存 */
+    fun markDiskCacheCommitted() {
+        thresholdTracker.markDiskCacheCommitted()
     }
 
     /** 把指定日期的待写增量交给应用作用域异步落库并清零（不阻塞调用线程） */
@@ -204,14 +286,13 @@ class DetailViewModel(
         super.onCleared()
         // viewModelScope 已取消；剩余零头交给应用作用域，避免主线程 runBlocking
         flushPending(pendingDay)
+        // 未达到闪存门槛就离开详情页时释放内存临时缓冲，保持零磁盘残留
+        context?.let { MediaCache.clearMemoryStagingIfLocked(it, videoId) }
     }
 
-    /** 用户真正起播时写入观看历史，避免仅点进详情页未播放产生 0% 幽灵记录 */
+    /** 标记已点击播放（历史实际落库延后至真实播放满 10s 门槛时触发） */
     fun markPlaybackStarted() {
-        val video = _video.value ?: return
-        viewModelScope.launch {
-            historyRepository.addRecord(video)
-        }
+        // 占位扩展点：当前历史写入统一由 10s 真实播放门槛控制
     }
 
     /** 拉取（或重试拉取）详情数据；成功后补全页面 */
@@ -245,6 +326,7 @@ class DetailViewModel(
                     _video.value = it
                     _loadError.value = null
                     _relatedLoading.value = false
+                    if (pendingHistoryCommit) commitHistoryNow()
                 }
                 if (fallback == null) _loadError.value = result.error
             }
@@ -259,6 +341,23 @@ class DetailViewModel(
      */
     private fun applyDetail(result: DetailResult.Success) {
         _video.value = result.video
+        if (pendingHistoryCommit) commitHistoryNow()
+        if (pendingDiskMetaUpdate) {
+            pendingDiskMetaUpdate = false
+            commitDiskCacheNow()
+        }
+        val appCtx = context
+        val coverUrl = result.video.coverUrl
+        if (appCtx != null && coverUrl.isNotBlank()) {
+            // 详情页封面图可能是高分辨率独立地址（自动起播时不会长时间挂载封面 AsyncImage），
+            // 提前预热到 Coil 磁盘缓存以便断网回看时封面立即可见
+            runCatching {
+                val request = coil.request.ImageRequest.Builder(appCtx)
+                    .data(coverUrl)
+                    .build()
+                coil.Coil.imageLoader(appCtx).enqueue(request)
+            }
+        }
         if (result.relatedStatic.isNotEmpty()) {
             replaceRelated(result.relatedStatic, preserveExpanded = allRelated.isNotEmpty())
             _relatedLoading.value = false
