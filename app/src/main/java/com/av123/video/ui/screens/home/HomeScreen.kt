@@ -366,16 +366,16 @@ private fun HomeContent(
                 }
 
                 if (feed != null) {
-                    // 热门排行（两列网格）
+                    // 热门排行（两列网格 / 单列行）
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         SectionHeader(
                             title = hotTitle,
-                            // 仅当网页区块提供了 section__all 链接（如 /cn/trending）时显示
+                            // 仅当网页区块提供了 section__all 链接（如 /cn/hot）时显示
                             actionText = viewAllText.takeIf { feed.hotMorePath.isNotBlank() },
                             onActionClick = { onSectionMore(hotTitle, feed.hotMorePath) }
                         )
                     }
-                    items(feed.hot, key = { it.id }) { video ->
+                    items(feed.hot, key = { "hot_${it.id}" }) { video ->
                         HomeVideoItem(
                             video = video,
                             listLayout = listLayout,
@@ -384,7 +384,7 @@ private fun HomeContent(
                         )
                     }
 
-                    // 最新上架（横向滑动）
+                    // 最新上架（与热门排行一致的两列网格 / 单列行布局）
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         SectionHeader(
                             title = latestTitle,
@@ -392,8 +392,13 @@ private fun HomeContent(
                             onActionClick = { onSectionMore(latestTitle, feed.latestMorePath) }
                         )
                     }
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        LatestRow(feed.latest, onVideoClick, onVideoLongClick)
+                    items(feed.latest, key = { "latest_${it.id}" }) { video ->
+                        HomeVideoItem(
+                            video = video,
+                            listLayout = listLayout,
+                            onClick = { onVideoClick(video.id) },
+                            onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
+                        )
                     }
                 }
             } else if (pagedVideos != null) {
@@ -672,26 +677,6 @@ private fun FeaturedPager(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun LatestRow(
-    videos: List<Video>,
-    onVideoClick: (String) -> Unit,
-    onVideoLongClick: (Video) -> Unit
-) {
-    LazyRow(
-        contentPadding = PaddingValues(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        items(videos, key = { it.id }) { video ->
-            VideoCompactCard(
-                video = video,
-                onClick = { onVideoClick(video.id) },
-                onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
-            )
         }
     }
 }

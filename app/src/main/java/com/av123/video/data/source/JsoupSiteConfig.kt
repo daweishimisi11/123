@@ -143,6 +143,8 @@ data class JsoupSiteConfig(
     val hotKeywords: List<String> = listOf("热门", "推荐", "hot", "trending", "recommend"),
     val latestKeywords: List<String> = listOf("新发布", "最新", "最近", "new", "recent", "latest"),
     // —— 分页 / 搜索 / 详情 ——
+    /** 首页“热门排行”独立抓取路径（拼接在 localePath 之后，如 /hot -> /cn/hot）；留空则回退首页静态区块 */
+    val hotPath: String = "/hot",
     /** 分类名 -> 列表路径（拼接在 baseUrl + localePath 之后），如 "新发布" to "/new" */
     val categoryPaths: Map<String, String> = emptyMap(),
     /** 列表页页脚分页容器；解析不到则不显示换页组件 */

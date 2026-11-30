@@ -79,4 +79,33 @@ class AppLockGateTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("详情页计数:1").assertIsDisplayed()
     }
+
+    @Test
+    fun screenLockImmediateRelock_locksEvenWithLongTimeoutAndRestoresAfterUnlock() {
+        val lockState = AppLockState(initialUnlocked = true, relockAfterMs = 300_000L)
+        composeRule.setContent {
+            AppLockGate(enabled = true, relockAfterMs = 300_000L, lockState = lockState) {
+                var visits by remember { mutableIntStateOf(0) }
+                Button(onClick = { visits++ }) {
+                    Text("观看计数:$visits")
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("观看计数:0").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("观看计数:1").assertIsDisplayed()
+
+        // 模拟前台锁屏立即上锁（无视 5 分钟超时），切回解锁后恢复原状态
+        composeRule.runOnUiThread {
+            lockState.lockImmediately()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("应用已锁定").assertIsDisplayed()
+
+        composeRule.runOnUiThread {
+            lockState.unlock()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("观看计数:1").assertIsDisplayed()
+    }
 }

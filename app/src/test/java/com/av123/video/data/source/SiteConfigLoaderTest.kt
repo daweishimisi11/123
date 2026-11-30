@@ -51,8 +51,18 @@ class SiteConfigLoaderTest {
         assertEquals("https://123av.com/", config.baseUrl)
         assertEquals("/cn", config.localePath)
         assertEquals("keyword", config.searchQueryParam)
+        assertEquals("/hot", config.hotPath)
         assertEquals("/new", config.categoryPaths["新发布"])
         assertTrue(config.mediaHosts.contains("*.realpuremind.site"))
         assertTrue(config.allowDynamicMediaHosts)
+    }
+
+    @Test
+    fun validate_rejectsHotPathWithoutLeadingSlash() {
+        val config = SiteConfigLoader.decode("""{"hotPath":"hot"}""")
+
+        assertTrue(
+            SiteConfigLoader.validate(config).any { it.contains("hotPath") }
+        )
     }
 }

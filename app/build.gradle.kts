@@ -43,7 +43,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.av123.video.fork"
+        applicationId = "com.av123.video"
         minSdk = 26
         targetSdk = 36
         versionCode = appVersionCode

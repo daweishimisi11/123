@@ -203,6 +203,40 @@ class JsoupParserTest {
         assertTrue(feed.navGroups.isNotEmpty())
     }
 
+    @Test
+    fun parseHomeDocument_prefersDedicatedHotPageOverFallbackSorting() {
+        val homeHtml = """
+            <section class="section">
+              <h2 class="section__title">新发布</h2>
+              <a class="section__all" href="/cn/new">查看全部</a>
+              <div class="card">
+                <a class="card__cover" href="/cn/v/new-001"><img class="card__img" src="/uploads/new.jpg"></a>
+                <div class="card__title"><a href="/cn/v/new-001">NEW-001 — 新片</a></div>
+                <span class="card__views">999K</span>
+              </div>
+            </section>
+        """.trimIndent()
+        val hotHtml = """
+            <div class="card">
+              <a class="card__cover" href="/cn/v/hot-page-001"><img class="card__img" src="/uploads/h1.jpg"></a>
+              <div class="card__title"><a href="/cn/v/hot-page-001">HOT-001 — 榜单第一</a></div>
+            </div>
+            <div class="card">
+              <a class="card__cover" href="/cn/v/hot-page-002"><img class="card__img" src="/uploads/h2.jpg"></a>
+              <div class="card__title"><a href="/cn/v/hot-page-002">HOT-002 — 榜单第二</a></div>
+            </div>
+        """.trimIndent()
+
+        val feed = source.parseHomeDocument(parse(homeHtml), parse(hotHtml))
+
+        assertEquals(listOf("hot-page-001", "hot-page-002"), feed.hot.map { it.id })
+        assertEquals("/cn/hot", feed.hotMorePath)
+        assertEquals(listOf("new-001"), feed.latest.map { it.id })
+        assertEquals("/cn/new", feed.latestMorePath)
+        // 顶部分类不因 /cn/hot 额外注入“热门”空标签
+        assertEquals(listOf("全部", "新发布"), feed.categories)
+    }
+
     // ---------- 播放器剧集配置（转义还原，最易回归） ----------
 
     @Test

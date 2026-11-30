@@ -348,7 +348,10 @@ fun VideoPlayer(
                     reportProgress()
                     // 画中画窗口仍可见，保持播放、不记录“待恢复”状态
                     if (activity?.isInPictureInPictureMode == true) return@LifecycleEventObserver
-                    wasPlayingOnPause = player.playWhenReady
+                    // 若应用锁（如熄屏即时锁定）已先暂停播放器，保留之前记录的待恢复状态，避免被 false 覆盖
+                    if (!isAppLocked) {
+                        wasPlayingOnPause = player.playWhenReady
+                    }
                     player.playWhenReady = false
                 }
 

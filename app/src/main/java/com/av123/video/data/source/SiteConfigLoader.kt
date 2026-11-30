@@ -81,6 +81,9 @@ object SiteConfigLoader {
         if (base == null || base.scheme != "https" || base.host.isNullOrBlank()) {
             add("baseUrl 必须是合法 HTTPS 地址")
         }
+        if (config.hotPath.isNotBlank() && !config.hotPath.startsWith("/")) {
+            add("hotPath 必须以 / 开头")
+        }
         config.categoryPaths.forEach { (name, path) ->
             if (name.isBlank() || !path.startsWith("/")) {
                 add("categoryPaths 非法: $name=$path")

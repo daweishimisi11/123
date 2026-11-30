@@ -64,4 +64,19 @@ class AppLockPolicyTest {
         assertTrue(state.unlocked)
         assertTrue(state.hasUnlockedOnce)
     }
+
+    @Test
+    fun `lockImmediately locks regardless of background timeout and preserves unlock history`() {
+        val state = AppLockState(initialUnlocked = true, relockAfterMs = 300_000L)
+        state.markBackgrounded(nowMs = 10_000L)
+
+        // 熄屏/锁屏立即上锁，无视 5 分钟超时阈值
+        state.lockImmediately()
+
+        assertFalse(state.unlocked)
+        assertTrue(state.hasUnlockedOnce)
+        assertEquals(0L, state.backgroundedAt)
+        assertTrue(state.isLockedOrPendingRelock(nowMs = 10_001L))
+        assertTrue(state.evaluateOnResume(nowMs = 10_001L))
+    }
 }

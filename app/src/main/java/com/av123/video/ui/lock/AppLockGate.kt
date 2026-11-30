@@ -5,6 +5,12 @@ import com.av123.video.ui.util.rememberAppHaptics
 
 import com.av123.video.ui.theme.AppShapes
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.biometric.BiometricManager
@@ -64,6 +70,15 @@ private const val LOCK_AUTHENTICATORS =
 fun canAuthenticateAppLock(context: android.content.Context): Boolean =
     BiometricManager.from(context).canAuthenticate(LOCK_AUTHENTICATORS) ==
         BiometricManager.BIOMETRIC_SUCCESS
+
+/** 设备已亮屏且系统锁屏已解开时才拉起指纹弹窗，避免在熄屏或系统锁屏界面背后误弹出 */
+private fun isDeviceReadyForPrompt(context: Context): Boolean {
+    val powerManager = context.getSystemService(PowerManager::class.java)
+    if (powerManager?.isInteractive == false) return false
+    val keyguardManager = context.getSystemService(KeyguardManager::class.java)
+    if (keyguardManager?.isKeyguardLocked == true) return false
+    return true
+}
 
 /**
  * 拉起系统生物识别 / 设备凭据验证。回调均在主线程：
@@ -151,6 +166,12 @@ class AppLockState internal constructor(
         }
     }
 
+    /** 手机熄屏/锁屏时立即上锁（无视离开超时时间），保留 [hasUnlockedOnce] 以维持底层导航状态 */
+    fun lockImmediately() {
+        unlocked = false
+        backgroundedAt = 0L
+    }
+
     /** 回到前台时评估是否应重新上锁；返回 true 表示当前处于锁定态需要弹出验证 */
     fun evaluateOnResume(nowMs: Long = SystemClock.elapsedRealtime()): Boolean {
         if (!unlocked) return true
@@ -214,14 +235,23 @@ fun AppLockGate(
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() as? FragmentActivity }
-    // 认证触发计数：进入即 1（首次 ON_RESUME 可能已过），之后每次需要验证时 +1
-    var promptTick by remember { mutableIntStateOf(1) }
-
     val lifecycleOwner = LocalLifecycleOwner.current
+    // 认证触发计数：进入即 1（首次 ON_RESUME 可能已过），之后每次需要验证/解锁屏时 +1
+    var promptTick by remember { mutableIntStateOf(1) }
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    var isPromptShowing by remember { mutableStateOf(false) }
+
     DisposableEffect(lifecycleOwner, lockState) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    isResumed = false
+                }
+
                 Lifecycle.Event.ON_STOP -> {
+                    isPromptShowing = false
                     // 画中画仍属于前台可见播放，不算离开应用
                     if (activity?.isInPictureInPictureMode != true) {
                         lockState.markBackgrounded()
@@ -229,6 +259,7 @@ fun AppLockGate(
                 }
 
                 Lifecycle.Event.ON_RESUME -> {
+                    isResumed = true
                     if (lockState.evaluateOnResume()) {
                         promptTick++
                     }
@@ -241,22 +272,66 @@ fun AppLockGate(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val appContext = remember(context) { context.applicationContext }
+    DisposableEffect(appContext, lockState) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        // 前台锁屏/熄屏：无视离开超时阈值立即上锁，并复位弹窗标志等待解锁后重弹
+                        isPromptShowing = false
+                        lockState.lockImmediately()
+                    }
+
+                    Intent.ACTION_USER_PRESENT,
+                    Intent.ACTION_SCREEN_ON -> {
+                        if (!lockState.unlocked && isResumed && isDeviceReadyForPrompt(appContext)) {
+                            promptTick++
+                        }
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        ContextCompat.registerReceiver(
+            appContext,
+            receiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose { appContext.unregisterReceiver(receiver) }
+    }
+
     val title = stringResource(R.string.app_lock_prompt_title)
     val subtitle = stringResource(R.string.app_lock_unlock)
-    // 计数变化（进入、超时回前台）自动弹系统验证；已解锁时不弹
-    androidx.compose.runtime.LaunchedEffect(promptTick, activity, lockState.unlocked) {
-        if (lockState.unlocked) return@LaunchedEffect
-        val act = activity ?: return@LaunchedEffect
-        authenticateAppLock(
-            activity = act,
-            title = title,
-            subtitle = subtitle,
-            onSuccess = { lockState.unlock() },
-            onError = { _, _ ->
-                // 取消/报错：切到后台，避免停留在未验证界面；回前台自动重弹
-                act.moveTaskToBack(true)
-            }
-        )
+    val launchPrompt: () -> Unit = {
+        val act = activity
+        if (act != null && !lockState.unlocked && !isPromptShowing && isDeviceReadyForPrompt(act)) {
+            isPromptShowing = true
+            authenticateAppLock(
+                activity = act,
+                title = title,
+                subtitle = subtitle,
+                onSuccess = {
+                    isPromptShowing = false
+                    lockState.unlock()
+                },
+                onError = { _, _ ->
+                    isPromptShowing = false
+                    // 取消/报错：切到后台，避免停留在未验证界面；回前台自动重弹
+                    act.moveTaskToBack(true)
+                }
+            )
+        }
+    }
+
+    // 计数变化（进入、超时回前台、锁屏后再解锁）自动弹系统验证；已解锁/未聚焦/仍在系统锁屏时不弹
+    androidx.compose.runtime.LaunchedEffect(promptTick, activity, lockState.unlocked, isResumed) {
+        if (isResumed) launchPrompt()
     }
 
     CompositionLocalProvider(LocalAppLockState provides lockState) {
@@ -270,16 +345,7 @@ fun AppLockGate(
                     activity?.moveTaskToBack(true)
                 }
                 AppLockOverlay(
-                    onUnlockClick = {
-                        val act = activity ?: return@AppLockOverlay
-                        authenticateAppLock(
-                            activity = act,
-                            title = title,
-                            subtitle = subtitle,
-                            onSuccess = { lockState.unlock() },
-                            onError = { _, _ -> act.moveTaskToBack(true) }
-                        )
-                    },
+                    onUnlockClick = launchPrompt,
                     modifier = Modifier.pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) {

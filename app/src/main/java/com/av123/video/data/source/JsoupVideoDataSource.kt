@@ -51,12 +51,37 @@ class JsoupVideoDataSource(
 ) : VideoDataSource {
 
     override suspend fun fetchHomeFeed(): HomeFeed = withContext(Dispatchers.IO) {
-        val doc = fetchDoc(joinUrl(config.baseUrl, config.localePath))
-        parseHomeDocument(doc)
+        val homeUrl = joinUrl(config.baseUrl, config.localePath)
+        val hotRelativePath = buildHotSitePath()
+        val (doc, hotDoc) = if (hotRelativePath.isNotBlank()) {
+            coroutineScope {
+                val homeDeferred = async { fetchDoc(homeUrl) }
+                val hotDeferred = async {
+                    runCatchingCancellable {
+                        fetchDoc(joinUrl(config.baseUrl, hotRelativePath))
+                    }.getOrNull()
+                }
+                homeDeferred.await() to hotDeferred.await()
+            }
+        } else {
+            fetchDoc(homeUrl) to null
+        }
+        parseHomeDocument(doc, hotDoc)
+    }
+
+    private fun buildHotSitePath(): String {
+        val path = config.hotPath.trim()
+        if (path.isBlank()) return ""
+        val locale = config.localePath.trimEnd('/')
+        return if (locale.isNotBlank() && !path.startsWith("$locale/")) {
+            "$locale/${path.trimStart('/')}"
+        } else {
+            "/" + path.trimStart('/')
+        }
     }
 
     /** 首页文档解析（与网络请求分离，便于单元测试直接喂 HTML） */
-    internal fun parseHomeDocument(doc: Document): HomeFeed {
+    internal fun parseHomeDocument(doc: Document, hotDoc: Document? = null): HomeFeed {
         val featured = doc.select(config.featuredItem).mapNotNull { parseFeaturedItem(it) }
 
         val sections = doc.select(config.sectionSelector).map { sec ->
@@ -74,16 +99,32 @@ class JsoupVideoDataSource(
         val latestSection = sections.firstOrNull { it.matches(config.latestKeywords) }
 
         val all = (featured + sections.flatMap { it.videos }).distinctBy { it.id }
+        val hotPageVideos = hotDoc?.select(config.cardSelector)
+            ?.mapNotNull { parseCard(it, "热门") }
+            ?.distinctBy { it.id }
+            .orEmpty()
+        val hot = when {
+            hotPageVideos.isNotEmpty() -> hotPageVideos.take(6)
+            hotSection != null -> hotSection.videos.distinctBy { it.id }.take(6)
+            else -> all.sortedByDescending { it.views }.take(6)
+        }
+        val hotMorePath = when {
+            hotPageVideos.isNotEmpty() -> buildHotSitePath().ifBlank { hotSection?.morePath.orEmpty() }
+            else -> hotSection?.morePath.orEmpty()
+        }
+        val latest = (latestSection?.videos?.distinctBy { it.id }
+            ?: all.sortedByDescending { it.updatedAt })
+            .take(8)
+
         return HomeFeed(
             categories = listOf("全部") + all.map { it.category }
                 .filter { it.isNotBlank() }.distinct(),
             featured = featured,
-            hot = hotSection?.videos?.take(6) ?: all.sortedByDescending { it.views }.take(6),
-            latest = latestSection?.videos?.take(8)
-                ?: all.sortedByDescending { it.updatedAt }.take(8),
+            hot = hot,
+            latest = latest,
             byCategory = all.groupBy { it.category },
             navGroups = parseNav(doc),
-            hotMorePath = hotSection?.morePath.orEmpty(),
+            hotMorePath = hotMorePath,
             latestMorePath = latestSection?.morePath.orEmpty()
         )
     }

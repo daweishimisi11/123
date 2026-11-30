@@ -71,6 +71,16 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v0.4.0",
+        date = "2026-11-30 17:10",
+        highlights = listOf(
+            "应用包名（applicationId）统一调整为 com.av123.video（与源码命名空间保持一致）",
+            "首页「热门排行」改为并发抓取站点 /cn/hot 榜单并支持点击「查看全部」直达完整热门列表",
+            "首页「最新上架」改为与「热门排行」一致的双列网格 / 单列行自适应布局，并支持长按预览",
+            "应用锁新增前台锁屏/熄屏即时上锁：手机锁屏后无视离开超时时间，解锁手机回到应用立即要求身份验证"
+        )
+    ),
+    ChangelogEntry(
         version = "v0.3.1",
         date = "2026-11-30 16:00",
         highlights = listOf(
