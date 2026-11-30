@@ -203,4 +203,50 @@ class MediaCacheIndexTest {
         )
         assertEquals(emptyList<Int>(), selectSegmentIndicesInRange(emptyList(), 0L, 10_000L))
     }
+
+    @Test
+    fun `videoIdsNeedingManifestBackfill detects missing or zero-hit manifests`() {
+        val indexFile = File(tempFolder.root, "exo-media-index-backfill.json")
+        val store = MediaCacheIndexStore(indexFile)
+
+        store.record(
+            cacheKey = "v_no_manifest#0:/seg0.ts",
+            meta = MediaCacheVideoMeta(videoId = "v_no_manifest", title = "No Manifest")
+        )
+        store.saveManifest(
+            meta = MediaCacheVideoMeta(videoId = "v_good", title = "Good"),
+            manifest = MediaManifestSnapshot(
+                episodeIndex = 0,
+                mediaPlaylistUri = "https://example.com/good.m3u8",
+                mediaPlaylistRaw = "#EXTM3U\n#EXTINF:5.0,\nseg0.ts",
+                baseUri = "https://example.com/",
+                segmentKeys = listOf("v_good#0:/seg0.ts")
+            )
+        )
+        store.record(
+            cacheKey = "v_mismatch#0:/1080p_seg0.ts",
+            meta = MediaCacheVideoMeta(videoId = "v_mismatch", title = "Mismatch")
+        )
+        store.saveManifest(
+            meta = MediaCacheVideoMeta(videoId = "v_mismatch", title = "Mismatch"),
+            manifest = MediaManifestSnapshot(
+                episodeIndex = 0,
+                mediaPlaylistUri = "https://example.com/480p.m3u8",
+                mediaPlaylistRaw = "#EXTM3U\n#EXTINF:5.0,\n480p_seg0.ts",
+                baseUri = "https://example.com/",
+                segmentKeys = listOf("v_mismatch#0:/480p_seg0.ts")
+            )
+        )
+
+        val live = setOf(
+            "v_no_manifest#0:/seg0.ts",
+            "v_good#0:/seg0.ts",
+            "v_mismatch#0:/1080p_seg0.ts"
+        )
+        val candidates = store.videoIdsNeedingManifestBackfill(
+            autoKeys = live,
+            offlineKeys = emptySet()
+        ).toSet()
+        assertEquals(setOf("v_no_manifest", "v_mismatch"), candidates)
+    }
 }

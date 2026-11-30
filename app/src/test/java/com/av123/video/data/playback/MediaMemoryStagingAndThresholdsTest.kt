@@ -1,0 +1,151 @@
+package com.av123.video.data.playback
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MediaMemoryStagingAndThresholdsTest {
+
+    @Test
+    fun `staging cache stores and reads full and byte-range slices without touching disk`() {
+        val cache = MemoryMediaStagingCache(maxBytes = 1024L, maxEntryBytes = 512L)
+        val payload = byteArrayOf(10, 20, 30, 40, 50, 60)
+        val meta = MediaCacheVideoMeta(videoId = "v1", episodeIndex = 0, title = "Video 1")
+
+        val snapshot = MediaManifestSnapshot(
+            episodeIndex = 0,
+            mediaPlaylistUri = "https://cdn.example.com/v1/index.m3u8",
+            mediaPlaylistRaw = "#EXTM3U",
+            baseUri = "https://cdn.example.com/v1/",
+            segmentKeys = listOf("v1#0:/seg0.ts")
+        )
+        cache.putManifest(meta, snapshot)
+        assertTrue(
+            cache.putChunk(
+                StagedMediaChunk(
+                    videoId = "v1",
+                    episodeIndex = 0,
+                    cacheKey = "v1#0:/seg0.ts",
+                    uriString = "https://cdn.example.com/v1/seg0.ts",
+                    position = 0L,
+                    length = -1L,
+                    bytes = payload,
+                    videoMeta = meta
+                )
+            )
+        )
+
+        val full = cache.readSlice("v1#0:/seg0.ts", 0L, -1L)
+        assertNotNull(full)
+        assertArrayEquals(payload, full!!.second)
+
+        val sliced = cache.readSlice("v1#0:/seg0.ts", 2L, 3L)
+        assertNotNull(sliced)
+        assertArrayEquals(byteArrayOf(30, 40, 50), sliced!!.second)
+
+        assertNotNull(cache.getManifest("v1", 0))
+        assertEquals(6L, cache.currentUsedBytes())
+
+        val drained = cache.drainVideo("v1")
+        assertEquals(1, drained.manifests.size)
+        assertEquals(1, drained.chunks.size)
+        assertEquals(0L, cache.currentUsedBytes())
+        assertNull(cache.readSlice("v1#0:/seg0.ts", 0L, -1L))
+        assertFalse(cache.hasDataForVideo("v1"))
+    }
+
+    @Test
+    fun `staging cache evicts oldest chunks via LRU and clearVideo isolates per video`() {
+        val cache = MemoryMediaStagingCache(maxBytes = 10L, maxEntryBytes = 10L)
+        cache.putChunk(
+            StagedMediaChunk(
+                videoId = "v1",
+                episodeIndex = 0,
+                cacheKey = "k1",
+                uriString = "https://a/1.ts",
+                position = 0L,
+                length = -1L,
+                bytes = ByteArray(4)
+            )
+        )
+        cache.putChunk(
+            StagedMediaChunk(
+                videoId = "v2",
+                episodeIndex = 0,
+                cacheKey = "k2",
+                uriString = "https://a/2.ts",
+                position = 0L,
+                length = -1L,
+                bytes = ByteArray(4)
+            )
+        )
+        // 访问 k1 使其成为最近使用，接着写入 4B 触发淘汰最早未用的 k2
+        assertNotNull(cache.readSlice("k1", 0L, -1L))
+        cache.putChunk(
+            StagedMediaChunk(
+                videoId = "v1",
+                episodeIndex = 0,
+                cacheKey = "k3",
+                uriString = "https://a/3.ts",
+                position = 0L,
+                length = -1L,
+                bytes = ByteArray(4)
+            )
+        )
+
+        assertNotNull(cache.readSlice("k1", 0L, -1L))
+        assertNull(cache.readSlice("k2", 0L, -1L))
+        assertNotNull(cache.readSlice("k3", 0L, -1L))
+        assertEquals(8L, cache.currentUsedBytes())
+
+        cache.clearVideo("v1")
+        assertEquals(0L, cache.currentUsedBytes())
+        assertFalse(cache.hasDataForVideo("v1"))
+    }
+
+    @Test
+    fun `watch threshold tracker gates history at 10s and disk cache at 60s`() {
+        val tracker = WatchThresholdTracker()
+
+        assertEquals(ThresholdAdvanceResult(), tracker.onElapsed(0L))
+        assertEquals(ThresholdAdvanceResult(), tracker.onElapsed(9_999L))
+        assertFalse(tracker.historyCommitted)
+        assertFalse(tracker.diskCacheCommitted)
+
+        // 跨越 10 秒：仅触发一次历史入库
+        assertEquals(
+            ThresholdAdvanceResult(shouldCommitHistory = true, shouldCommitDiskCache = false),
+            tracker.onElapsed(1L)
+        )
+        assertTrue(tracker.historyCommitted)
+        assertFalse(tracker.diskCacheCommitted)
+
+        // 10s ~ 59.999s 不重复触发历史，也不解锁闪存
+        assertEquals(ThresholdAdvanceResult(), tracker.onElapsed(49_999L))
+        assertFalse(tracker.diskCacheCommitted)
+
+        // 跨越 60 秒：仅触发一次闪存转存
+        assertEquals(
+            ThresholdAdvanceResult(shouldCommitHistory = false, shouldCommitDiskCache = true),
+            tracker.onElapsed(1L)
+        )
+        assertTrue(tracker.diskCacheCommitted)
+
+        // 之后不再重复触发
+        assertEquals(ThresholdAdvanceResult(), tracker.onElapsed(30_000L))
+    }
+
+    @Test
+    fun `watch threshold tracker respects pre-unlocked disk cache`() {
+        val tracker = WatchThresholdTracker(initialDiskCacheCommitted = true)
+        assertEquals(
+            ThresholdAdvanceResult(shouldCommitHistory = true, shouldCommitDiskCache = false),
+            tracker.onElapsed(15_000L)
+        )
+        assertEquals(ThresholdAdvanceResult(), tracker.onElapsed(60_000L))
+    }
+}

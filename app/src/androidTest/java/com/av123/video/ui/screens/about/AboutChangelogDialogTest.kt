@@ -36,6 +36,7 @@ class AboutChangelogDialogTest {
 
         composeRule.onNodeWithText("更新日志").assertIsDisplayed()
         composeRule.onNodeWithText(APP_CHANGELOG[0].version).assertIsDisplayed()
+        composeRule.onNodeWithText(APP_CHANGELOG[0].date).assertIsDisplayed()
         composeRule.onNodeWithText(APP_CHANGELOG[1].version).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("全部版本").performClick()
         assertTrue(openedReleases)
