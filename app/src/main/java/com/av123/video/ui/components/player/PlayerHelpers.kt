@@ -188,16 +188,51 @@ internal fun FullscreenSystemUiSync(isFullscreen: Boolean) {
     val configuration = LocalConfiguration.current
     val activity = remember(context) { context.findActivity() }
 
-    // 全屏状态或屏幕方向变化时，重新同步系统栏与 Activity 方向
+    // 全屏状态或屏幕方向变化时，重新同步系统栏与 Activity 方向（画中画期间不改动方向与系统栏）
     LaunchedEffect(isFullscreen, configuration.orientation) {
-        activity?.let { setFullscreen(it, isFullscreen) }
+        activity?.let {
+            if (!it.isInPictureInPictureMode) {
+                setFullscreen(it, isFullscreen)
+            }
+        }
     }
 
-    // 播放器离开组合（退出页面）时恢复竖屏与系统栏，避免状态残留
+    // 播放器离开组合（退出页面）时恢复竖屏与系统栏，避免配置变更误恢复
     DisposableEffect(Unit) {
         onDispose {
-            activity?.let { setFullscreen(it, false) }
+            activity?.let {
+                if (!it.isChangingConfigurations) {
+                    setFullscreen(it, false)
+                }
+            }
         }
+    }
+}
+
+private const val PIP_MIN_ASPECT_RATIO = 0.42f
+private const val PIP_MAX_ASPECT_RATIO = 2.38f
+
+/**
+ * 将视频原始宽高归一化为 Android 画中画合法宽高比（[0.42, 2.38]，落在系统 [1/2.39, 2.39] 安全区内）。
+ * 宽高无效时回退默认 16:9。
+ */
+internal fun resolvePipAspectRatioPair(
+    videoWidth: Int,
+    videoHeight: Int,
+    pixelWidthHeightRatio: Float = 1f
+): Pair<Int, Int> {
+    if (videoWidth <= 0 || videoHeight <= 0) return 16 to 9
+    val ratioScale = if (pixelWidthHeightRatio > 0f && pixelWidthHeightRatio.isFinite()) {
+        pixelWidthHeightRatio
+    } else {
+        1f
+    }
+    val effectiveWidth = (videoWidth * ratioScale).roundToInt().coerceAtLeast(1)
+    val ratio = effectiveWidth.toFloat() / videoHeight.toFloat()
+    return when {
+        ratio < PIP_MIN_ASPECT_RATIO -> 42 to 100
+        ratio > PIP_MAX_ASPECT_RATIO -> 238 to 100
+        else -> effectiveWidth to videoHeight
     }
 }
 

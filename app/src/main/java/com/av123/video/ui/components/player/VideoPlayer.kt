@@ -10,6 +10,8 @@ import android.hardware.SensorManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Rational
+import android.view.View
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -261,6 +263,14 @@ fun VideoPlayer(
     var availableTracks by remember(player) { mutableStateOf<List<VideoTrack>>(emptyList()) }
     var selectedTrack by remember(player) { mutableStateOf<VideoTrack?>(null) }
     var activeTrackHeight by remember(player) { mutableIntStateOf(0) }
+    var videoAspectRatio by remember(player) {
+        val (w, h) = resolvePipAspectRatioPair(
+            videoWidth = player.videoSize.width,
+            videoHeight = player.videoSize.height,
+            pixelWidthHeightRatio = player.videoSize.pixelWidthHeightRatio
+        )
+        mutableStateOf(Rational(w, h))
+    }
     var showPlaybackStats by remember { mutableStateOf(false) }
     var abLoopState by remember(player) { mutableStateOf(AbLoopState()) }
     val currentAbLoopState by rememberUpdatedState(abLoopState)
@@ -337,9 +347,31 @@ fun VideoPlayer(
     val currentFullscreen by rememberUpdatedState(isFullscreen)
     val currentHasError by rememberUpdatedState(error != null)
     val currentPlaybackState by rememberUpdatedState(playbackState)
+    val currentIsPlaying by rememberUpdatedState(isPlaying)
+    val currentVideoAspectRatio by rememberUpdatedState(videoAspectRatio)
 
-    // 画中画：向 Activity 注册准入判断与模式变化监听（受用户设置开关控制）
-    DisposableEffect(mainActivity) {
+    // 播放/暂停；已播放结束（末集播完）时改为从头重播
+    fun togglePlayOrReplay() {
+        if (player.playbackState == Player.STATE_ENDED) {
+            player.seekTo(0)
+            player.playWhenReady = true
+        } else {
+            player.playWhenReady = !player.playWhenReady
+        }
+    }
+
+    val syncPipParams = {
+        mainActivity?.let { hostActivity ->
+            val eligible = currentPipEnabled &&
+                currentFullscreen &&
+                !currentHasError &&
+                currentPlaybackState != Player.STATE_ENDED
+            hostActivity.updatePipParams(eligible)
+        }
+    }
+
+    // 画中画：向 Activity 注册准入判断、源画面区域、视频比例与播放/暂停 RemoteAction
+    DisposableEffect(mainActivity, player, appLockState) {
         if (mainActivity != null) {
             mainActivity.pipModeChangedListener = { inPip ->
                 isInPip = inPip
@@ -353,12 +385,22 @@ fun VideoPlayer(
                 currentPipEnabled && currentFullscreen && !currentHasError &&
                     currentPlaybackState != Player.STATE_ENDED
             }
+            mainActivity.pipAspectRatioProvider = { currentVideoAspectRatio }
+            mainActivity.pipIsPlayingProvider = { currentIsPlaying }
+            mainActivity.pipTogglePlayListener = {
+                if (appLockState?.isLockedOrPendingRelock() != true) {
+                    togglePlayOrReplay()
+                }
+            }
             mainActivity.pipSourceRectProvider = {
-                val view = playerViewHolder[0]
-                if (view == null || !view.isAttachedToWindow) {
+                val playerView = playerViewHolder[0]
+                if (playerView == null || !playerView.isAttachedToWindow) {
                     null
                 } else {
-                    Rect().takeIf { view.getGlobalVisibleRect(it) }
+                    val targetView = playerView.videoSurfaceView?.takeIf {
+                        it.isAttachedToWindow && it.width > 0 && it.height > 0
+                    } ?: playerView
+                    Rect().takeIf { targetView.getGlobalVisibleRect(it) && it.width() > 0 && it.height() > 0 }
                 }
             }
         }
@@ -366,17 +408,18 @@ fun VideoPlayer(
             mainActivity?.let {
                 it.pipModeChangedListener = null
                 it.pipEligibilityProvider = { false }
+                it.pipAspectRatioProvider = null
+                it.pipIsPlayingProvider = { false }
+                it.pipTogglePlayListener = null
                 it.pipSourceRectProvider = null
                 it.updatePipParams(false)
             }
         }
     }
 
-    // 全屏播放态/开关变化时同步 PiP 自动进入参数（Android 12+ 手势 Home）
-    LaunchedEffect(isFullscreen, error, playbackState, uiConfig.pipEnabled) {
-        mainActivity?.updatePipParams(
-            uiConfig.pipEnabled && isFullscreen && error == null && playbackState != Player.STATE_ENDED
-        )
+    // 全屏播放态/视频尺寸/开关/播放状态变化时同步 PiP 参数与播放/暂停图标（含 PiP 内切换）
+    LaunchedEffect(isFullscreen, error, playbackState, uiConfig.pipEnabled, videoAspectRatio, isPlaying) {
+        syncPipParams()
     }
 
     // 监听播放器事件
@@ -441,6 +484,14 @@ fun VideoPlayer(
                 when {
                     tracksHeight > 0 -> activeTrackHeight = tracksHeight
                     videoSize.height > 0 -> activeTrackHeight = videoSize.height
+                }
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val (w, h) = resolvePipAspectRatioPair(
+                        videoWidth = videoSize.width,
+                        videoHeight = videoSize.height,
+                        pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio
+                    )
+                    videoAspectRatio = Rational(w, h)
                 }
             }
         }
@@ -605,16 +656,6 @@ fun VideoPlayer(
         }
     }
 
-    // 播放/暂停；已播放结束（末集播完）时改为从头重播
-    fun togglePlayOrReplay() {
-        if (player.playbackState == Player.STATE_ENDED) {
-            player.seekTo(0)
-            player.playWhenReady = true
-        } else {
-            player.playWhenReady = !player.playWhenReady
-        }
-    }
-
     val controlsCallbacks = remember(player, uiCallbacks, isFullscreen) {
         PlayerControlsCallbacks(
             onTitleBack = { fullscreenChangeCallback(false) },
@@ -664,6 +705,14 @@ fun VideoPlayer(
                 }
             }
     ) {
+        val pipLayoutListener = remember {
+            View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                if (mainActivity?.isInPictureInPictureMode != true) {
+                    syncPipParams()
+                }
+            }
+        }
+
         // 渲染层
         AndroidView(
             factory = { ctx ->
@@ -672,6 +721,9 @@ fun VideoPlayer(
                     this.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     this.keepScreenOn = keepScreenOn
                     this.player = player
+                    addOnLayoutChangeListener(pipLayoutListener)
+                    videoSurfaceView?.takeIf { it !== this }
+                        ?.addOnLayoutChangeListener(pipLayoutListener)
                 }.also { playerViewHolder[0] = it }
             },
             update = { playerView ->
@@ -679,6 +731,9 @@ fun VideoPlayer(
                 if (playerView.player !== player) playerView.player = player
             },
             onRelease = {
+                it.removeOnLayoutChangeListener(pipLayoutListener)
+                it.videoSurfaceView?.takeIf { surface -> surface !== it }
+                    ?.removeOnLayoutChangeListener(pipLayoutListener)
                 playerViewHolder[0] = null
                 it.keepScreenOn = false
                 it.player = null

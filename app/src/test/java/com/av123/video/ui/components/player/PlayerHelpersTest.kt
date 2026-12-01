@@ -362,4 +362,13 @@ class PlayerHelpersTest {
         assertEquals(0.5f, normalizeSystemBrightness(current = 8000, maxBrightness = null), 0.001f)
         assertEquals(0.01f, normalizeSystemBrightness(current = 0, maxBrightness = 255), 0.001f)
     }
+
+    @Test
+    fun `resolvePipAspectRatioPair clamps extreme ratios and preserves standard ratios`() {
+        assertEquals(16 to 9, resolvePipAspectRatioPair(videoWidth = 0, videoHeight = 0))
+        assertEquals(1920 to 1080, resolvePipAspectRatioPair(videoWidth = 1920, videoHeight = 1080))
+        assertEquals(4 to 3, resolvePipAspectRatioPair(videoWidth = 4, videoHeight = 3))
+        assertEquals(42 to 100, resolvePipAspectRatioPair(videoWidth = 9, videoHeight = 30))
+        assertEquals(238 to 100, resolvePipAspectRatioPair(videoWidth = 30, videoHeight = 9))
+    }
 }

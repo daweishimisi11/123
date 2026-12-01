@@ -1,11 +1,17 @@
 package com.av123.video
 
 import android.annotation.SuppressLint
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Rect
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -16,6 +22,7 @@ import android.util.Rational
 import android.webkit.WebView
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -61,16 +68,95 @@ class MainActivity : FragmentActivity() {
     @Volatile
     var pipSourceRectProvider: (() -> Rect?)? = null
 
-    private fun buildPipParams(eligible: Boolean): PictureInPictureParams {
+    /** 当前视频真实宽高比（已钳制到系统 PiP 合法范围），缺省回退 16:9 */
+    @Volatile
+    var pipAspectRatioProvider: (() -> Rational?)? = null
+
+    /** 当前是否正在播放，用于驱动画中画浮窗的播放/暂停按钮状态 */
+    @Volatile
+    var pipIsPlayingProvider: () -> Boolean = { false }
+
+    /** 用户点击画中画浮窗上的播放/暂停按钮时回调 */
+    @Volatile
+    var pipTogglePlayListener: (() -> Unit)? = null
+
+    private val pipActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_PIP_TOGGLE_PLAY) {
+                pipTogglePlayListener?.invoke()
+            }
+        }
+    }
+
+    private var lastPipParamsSnapshot: PipParamsSnapshot? = null
+
+    private data class PipParamsSnapshot(
+        val eligible: Boolean,
+        val isPlaying: Boolean,
+        val numerator: Int,
+        val denominator: Int,
+        val sourceRect: Rect?
+    )
+
+    private fun buildPipPlayPauseAction(isPlaying: Boolean): RemoteAction {
+        val iconRes = if (isPlaying) R.drawable.ic_pip_pause else R.drawable.ic_pip_play
+        val label = getString(if (isPlaying) R.string.common_pause else R.string.common_play)
+        val pendingIntent = PendingIntent.getBroadcast(
+            this,
+            PIP_REQUEST_CODE_TOGGLE_PLAY,
+            Intent(ACTION_PIP_TOGGLE_PLAY).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return RemoteAction(
+            Icon.createWithResource(this, iconRes),
+            label,
+            label,
+            pendingIntent
+        )
+    }
+
+    private fun buildPipParams(eligible: Boolean): Pair<PictureInPictureParams, PipParamsSnapshot> {
+        val rawRatio = pipAspectRatioProvider?.invoke()
+        val aspectRatio = if (rawRatio != null && rawRatio.numerator > 0 && rawRatio.denominator > 0) {
+            val value = rawRatio.toFloat()
+            when {
+                value < 0.42f -> Rational(42, 100)
+                value > 2.38f -> Rational(238, 100)
+                else -> rawRatio
+            }
+        } else {
+            Rational(16, 9)
+        }
+        // 已在 PiP 内时复用进入前的全屏源矩形，避免小窗自身尺寸反向覆盖退出动画起点
+        val sourceRect = if (isInPictureInPictureMode) {
+            lastPipParamsSnapshot?.sourceRect?.let(::Rect)
+        } else {
+            pipSourceRectProvider?.invoke()?.let(::Rect)
+        }
+        val isPlaying = pipIsPlayingProvider()
         val builder = PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(16, 9))
+            .setAspectRatio(aspectRatio)
+            .setActions(
+                if (eligible || isInPictureInPictureMode) {
+                    listOf(buildPipPlayPauseAction(isPlaying))
+                } else {
+                    emptyList()
+                }
+            )
         // 源区域提示：Android 12+ 无缝缩放动画的起点/终点
-        pipSourceRectProvider?.invoke()?.let { builder.setSourceRectHint(it) }
+        sourceRect?.let { builder.setSourceRectHint(it) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(eligible)
             builder.setSeamlessResizeEnabled(true)
         }
-        return builder.build()
+        val snapshot = PipParamsSnapshot(
+            eligible = eligible,
+            isPlaying = isPlaying,
+            numerator = aspectRatio.numerator,
+            denominator = aspectRatio.denominator,
+            sourceRect = sourceRect
+        )
+        return builder.build() to snapshot
     }
 
     /**
@@ -86,7 +172,9 @@ class MainActivity : FragmentActivity() {
             runCatching { pipEligibilityProvider() }.getOrDefault(false)
         ) {
             runCatching {
-                enterPictureInPictureMode(buildPipParams(eligible = true))
+                val (params, snapshot) = buildPipParams(eligible = true)
+                lastPipParamsSnapshot = snapshot
+                enterPictureInPictureMode(params)
             }.onFailure { AppLog.w(TAG_PIP, "进入画中画失败: ${it.message}") }
         }
     }
@@ -100,12 +188,16 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * 播放器全屏状态变化时注册/撤销 PiP 参数。
-     * Android 12+ 的 [PictureInPictureParams.Builder.setAutoEnterEnabled] 必须
-     * 在手势 Home 发生前通过 setPictureInPictureParams 注册才生效。
+     * 播放器全屏状态、视频布局尺寸或播放/暂停状态变化时同步 PiP 参数。
+     * - 进入 PiP 前刷新 [PictureInPictureParams.Builder.setAutoEnterEnabled] 与 `sourceRectHint`；
+     * - 进入 PiP 后同步更新浮窗上的播放/暂停 `RemoteAction` 图标。
      */
     fun updatePipParams(eligible: Boolean) {
-        runCatching { setPictureInPictureParams(buildPipParams(eligible)) }
+        val (params, snapshot) = buildPipParams(eligible)
+        if (snapshot == lastPipParamsSnapshot) return
+        if (runCatching { setPictureInPictureParams(params) }.isSuccess) {
+            lastPipParamsSnapshot = snapshot
+        }
     }
 
     /** 防截屏/录屏与最近任务预览：FLAG_SECURE 由设置页实时切换 */
@@ -153,6 +245,12 @@ class MainActivity : FragmentActivity() {
         }
 
         super.onCreate(savedInstanceState)
+        ContextCompat.registerReceiver(
+            this,
+            pipActionReceiver,
+            IntentFilter(ACTION_PIP_TOGGLE_PLAY),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         // 边到边布局，MD3 推荐
         enableEdgeToEdge()
         // 冷启动首帧就应用防截屏，避免启动阶段最近任务预览泄露内容
@@ -219,6 +317,11 @@ class MainActivity : FragmentActivity() {
             WebViewWarmer.warmUp(applicationContext)
         }, WEBVIEW_WARM_UP_DELAY_MS)
     }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(pipActionReceiver) }
+        super.onDestroy()
+    }
 }
 
 /**
@@ -252,6 +355,8 @@ private const val WEBVIEW_WARM_UP_DELAY_MS = 2_000L
 private const val SPLASH_SETTINGS_TIMEOUT_MS = 800L
 
 private const val TAG_PIP = "MainActivity"
+private const val ACTION_PIP_TOGGLE_PLAY = "com.av123.video.action.PIP_TOGGLE_PLAY"
+private const val PIP_REQUEST_CODE_TOGGLE_PLAY = 1001
 
 /**
  * 读取真实系统的明暗模式。
