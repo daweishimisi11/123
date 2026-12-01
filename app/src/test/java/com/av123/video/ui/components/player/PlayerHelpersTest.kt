@@ -350,4 +350,16 @@ class PlayerHelpersTest {
         assertEquals(8_000L, shouldTriggerAbLoopSeek(swapped, positionMs = 20_000L, isSeeking = false))
         assertEquals(8_000L, shouldTriggerAbLoopSeek(swapped, positionMs = 20_250L, isSeeking = false))
     }
+
+    @Test
+    fun `normalizeSystemBrightness handles OEM high max ranges without jumping to 100 percent`() {
+        assertEquals(128f / 255f, normalizeSystemBrightness(current = 128, maxBrightness = 255), 0.001f)
+        assertEquals(1024f / 2047f, normalizeSystemBrightness(current = 1024, maxBrightness = 2047), 0.001f)
+        assertEquals(2048f / 4095f, normalizeSystemBrightness(current = 2048, maxBrightness = 4095), 0.001f)
+        assertEquals(3000f / 10000f, normalizeSystemBrightness(current = 3000, maxBrightness = 10000), 0.001f)
+        assertEquals(1000f / 2047f, normalizeSystemBrightness(current = 1000, maxBrightness = null), 0.001f)
+        assertEquals(3000f / 4095f, normalizeSystemBrightness(current = 3000, maxBrightness = null), 0.001f)
+        assertEquals(0.5f, normalizeSystemBrightness(current = 8000, maxBrightness = null), 0.001f)
+        assertEquals(0.01f, normalizeSystemBrightness(current = 0, maxBrightness = 255), 0.001f)
+    }
 }

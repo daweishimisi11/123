@@ -1,10 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
 package com.av123.video.ui.components.player
-
-import com.av123.video.ui.icons.AppIcons
-
-import com.av123.video.ui.theme.AppShapes
-import com.av123.video.ui.theme.AppTypeScale
 
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
@@ -12,8 +6,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -25,8 +17,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,16 +27,16 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -64,18 +54,21 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.PlaybackException
 import com.av123.video.R
+import com.av123.video.data.prefs.formatPlaybackSpeed
+import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.AppTypeScale
 import com.av123.video.ui.theme.Motion
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -94,7 +87,7 @@ internal fun LongPressSpeedBadge(speed: Float) {
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
-            text = "${speed.formatSpeed()}X",
+            text = "${formatPlaybackSpeed(speed)}X",
             color = Color.White,
             fontSize = AppTypeScale.Label,
             fontWeight = FontWeight.Bold
@@ -120,6 +113,9 @@ private fun AnimatedFastForwardArrows(modifier: Modifier = Modifier) {
         ),
         label = "progress"
     )
+    val density = LocalDensity.current
+    val stepPx = remember(density) { with(density) { 5.dp.toPx() } }
+    val jitterPx = remember(density) { with(density) { 1.5.dp.toPx() } }
 
     Box(modifier = modifier, contentAlignment = Alignment.CenterStart) {
         repeat(2) { index ->
@@ -133,16 +129,13 @@ private fun AnimatedFastForwardArrows(modifier: Modifier = Modifier) {
                 tint = Color.White.copy(alpha = 0.3f + 0.7f * pulse),
                 modifier = Modifier
                     .size(13.dp)
-                    .offset(x = index.dp * 5f + (phase - 0.5f).dp * 1.5f)
+                    .graphicsLayer {
+                        translationX = index * stepPx + (phase - 0.5f) * jitterPx
+                    }
             )
         }
     }
 }
-
-/** 倍速文案去尾零：2.0 → "2"，1.5 → "1.5" */
-internal fun Float.formatSpeed(): String =
-    if (this % 1f == 0f) toInt().toString() else toString()
-
 
 /**
  * 拖动进度条时跟随小圆点显示目标时间的气泡：
@@ -437,6 +430,23 @@ internal fun ErrorOverlay(
             }
         }
     }
+}
+
+/**
+ * 隔离进度读取的缓冲健康胶囊包装：将 [PlaybackProgressState] 读取下沉到叶子节点。
+ */
+@Composable
+internal fun PlayerBufferHealthBadge(
+    progressState: PlaybackProgressState,
+    modifier: Modifier = Modifier
+) {
+    BufferHealthBadge(
+        bufferSeconds = computeBufferHealthSeconds(
+            positionMs = progressState.positionMs,
+            bufferedPositionMs = progressState.bufferedPositionMs
+        ),
+        modifier = modifier
+    )
 }
 
 /**

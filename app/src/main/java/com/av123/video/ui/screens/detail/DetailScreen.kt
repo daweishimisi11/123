@@ -1,27 +1,15 @@
 package com.av123.video.ui.screens.detail
 
-import com.av123.video.ui.icons.AppIcons
-
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,42 +17,31 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,66 +49,47 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.util.UnstableApi
-import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
+import com.av123.video.R
+import com.av123.video.data.model.InfoChip
+import com.av123.video.data.model.Video
+import com.av123.video.data.model.VideoVersionLink
 import com.av123.video.data.playback.EpisodeCoverageInfo
 import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaCacheVideoMeta
 import com.av123.video.data.playback.OfflineDownloadManager
 import com.av123.video.data.playback.OfflineDownloadMode
 import com.av123.video.data.playback.OfflineDownloadTask
-import com.av123.video.data.playback.SegmentCacheState
-import com.av123.video.data.prefs.VideoBackBufferSize
-import com.av123.video.ui.components.player.AbLoopState
-import com.av123.video.ui.components.player.BufferNetworkCategory
-import com.av123.video.ui.components.player.VideoPlayer
-import com.av123.video.ui.components.player.readBufferNetworkCategory
-import com.av123.video.R
-import com.av123.video.data.model.Episode
-import com.av123.video.data.model.InfoChip
-import com.av123.video.data.model.Video
-import com.av123.video.data.model.VideoInfoRow
-import com.av123.video.data.model.VideoVersionLink
-import com.av123.video.data.prefs.SeekGestureSensitivity
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.LoadingSkeleton
 import com.av123.video.ui.components.LoadingState
 import com.av123.video.ui.components.SnackbarTone
-import com.av123.video.ui.components.VideoGridCard
 import com.av123.video.ui.components.appErrorText
+import com.av123.video.ui.components.player.AbLoopState
+import com.av123.video.ui.components.player.BufferNetworkCategory
+import com.av123.video.ui.components.player.PlayerUiCallbacks
+import com.av123.video.ui.components.player.PlayerUiConfig
+import com.av123.video.ui.components.player.readBufferNetworkCategory
 import com.av123.video.ui.components.rememberTogglePopScale
-import com.av123.video.ui.components.shimmerPlaceholder
 import com.av123.video.ui.components.showAppSnackbar
+import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
-import androidx.compose.ui.platform.LocalResources
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val NEXT_EPISODE_PREFETCH_LEAD_MS = 45_000L
@@ -208,14 +166,18 @@ fun DetailScreen(
     val offlineTasks by container.offlineDownloadManager.tasks.collectAsStateWithLifecycle()
     val cacheRevision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()
     var episodeCoverage by remember(videoId, selectedEpisodeIndex) {
-        mutableStateOf(MediaCache.getEpisodeCoverage(appContext, videoId, selectedEpisodeIndex))
+        mutableStateOf(EpisodeCoverageInfo())
     }
     var isCachePinned by remember(videoId, selectedEpisodeIndex) {
-        mutableStateOf(MediaCache.isEpisodePinned(appContext, videoId, selectedEpisodeIndex))
+        mutableStateOf(false)
     }
     LaunchedEffect(videoId, selectedEpisodeIndex, cacheRevision, playback) {
-        episodeCoverage = MediaCache.getEpisodeCoverage(appContext, videoId, selectedEpisodeIndex)
-        isCachePinned = MediaCache.isEpisodePinned(appContext, videoId, selectedEpisodeIndex)
+        val (coverage, pinned) = withContext(Dispatchers.IO) {
+            MediaCache.getEpisodeCoverage(appContext, videoId, selectedEpisodeIndex) to
+                MediaCache.isEpisodePinned(appContext, videoId, selectedEpisodeIndex)
+        }
+        episodeCoverage = coverage
+        isCachePinned = pinned
     }
     val currentEpisodeTask = offlineTasks[
         OfflineDownloadManager.taskKey(videoId, selectedEpisodeIndex)
@@ -374,7 +336,9 @@ fun DetailScreen(
                 }
             } else {
                 val ok = container.cacheManager.pinMediaVideo(videoId, video, selectedEpisodeIndex)
-                isCachePinned = MediaCache.isEpisodePinned(appContext, videoId, selectedEpisodeIndex)
+                isCachePinned = withContext(Dispatchers.IO) {
+                    MediaCache.isEpisodePinned(appContext, videoId, selectedEpisodeIndex)
+                }
                 container.offlineDownloadManager.notifyCacheChanged()
                 if (ok) {
                     detailViewModel.markDiskCacheCommitted()
@@ -432,11 +396,7 @@ fun DetailScreen(
         }
     }
 
-    val configuration = LocalConfiguration.current
-    val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-    val detailTextMetrics = remember(configuration.screenWidthDp, isPortrait) {
-        resolveDetailTextMetrics(configuration.screenWidthDp, isPortrait)
-    }
+    val detailTextMetrics = rememberDetailTextMetrics()
 
     Scaffold(
         // 全屏时隐藏 TopAppBar。始终走同一个 Scaffold 分支：全屏切换只改播放区
@@ -526,6 +486,96 @@ fun DetailScreen(
                     .padding(padding)
                     .fillMaxSize()
             ) {
+                val playerUiConfig = remember(appSettings, episodeCoverage.slots, isCachePinned) {
+                    PlayerUiConfig(
+                        pipEnabled = appSettings.pipEnabled,
+                        autoPlayNext = appSettings.autoPlayNext,
+                        flipToExitEnabled = appSettings.flipToExitEnabled,
+                        showBufferHealth = appSettings.showBufferHealth,
+                        wifiBufferSize = appSettings.wifiBufferSize,
+                        cellularBufferSize = appSettings.cellularBufferSize,
+                        backBufferSize = appSettings.backBufferSize,
+                        seekGestureSensitivity = appSettings.seekGestureSensitivity,
+                        showSpeedButton = appSettings.showSpeedButton,
+                        showEpisodeButton = appSettings.showEpisodeButton,
+                        showTrackButton = appSettings.showTrackButton,
+                        speedOptions = appSettings.speedOptions,
+                        cachedSlots = episodeCoverage.slots,
+                        isCachePinned = isCachePinned
+                    )
+                }
+                val playerUiCallbacks = PlayerUiCallbacks(
+                    onFullscreenChange = { isFullscreen = it },
+                    onPlaybackReady = detailViewModel::onPlaybackReady,
+                    onPlaybackError = detailViewModel::onPlaybackError,
+                    onReResolve = { detailViewModel.retryResolve() },
+                    onSelectEpisode = detailViewModel::selectEpisode,
+                    onPlaybackProgress = { episodeIndex, positionMs, durationMs ->
+                        detailViewModel.savePlaybackProgress(episodeIndex, positionMs, durationMs)
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - lastCoverageRefreshMs >= 6_000L) {
+                            lastCoverageRefreshMs = nowMs
+                            container.offlineDownloadManager.notifyCacheChanged()
+                        }
+                        if (appSettings.autoPlayNext &&
+                            durationMs > 0L &&
+                            (durationMs - positionMs) in 1L..NEXT_EPISODE_PREFETCH_LEAD_MS
+                        ) {
+                            val nextIdx = episodeIndex + 1
+                            if (nextIdx < (video?.episodes?.size ?: 0) &&
+                                nextEpisodePrefetchTarget != nextIdx
+                            ) {
+                                nextEpisodePrefetchTarget = nextIdx
+                            }
+                        }
+                    },
+                    onPlayingElapsed = detailViewModel::onPlayingElapsed,
+                    onEpisodeEnded = {
+                        // 自动连播（可在"我的-播放设置"关闭）：存在下一集时切换，
+                        // 末集或开关关闭时不动作，播放器停留/显示重播
+                        val nextIndex = selectedEpisodeIndex + 1
+                        if (appSettings.autoPlayNext &&
+                            nextIndex < (video?.episodes?.size ?: 0)
+                        ) {
+                            detailViewModel.selectEpisode(nextIndex)
+                            scope.launch {
+                                snackbarHostState.showAppSnackbar(autoNextText)
+                            }
+                        }
+                    },
+                    onAutoPlayNextChange = { enabled ->
+                        scope.launch { container.settingsStore.setAutoPlayNext(enabled) }
+                    },
+                    onFlipToExitChange = { enabled ->
+                        scope.launch { container.settingsStore.setFlipToExitEnabled(enabled) }
+                    },
+                    onShowBufferHealthChange = { enabled ->
+                        scope.launch { container.settingsStore.setShowBufferHealth(enabled) }
+                    },
+                    onWifiBufferSizeChange = { size ->
+                        scope.launch { container.settingsStore.setWifiBufferSize(size) }
+                    },
+                    onCellularBufferSizeChange = { size ->
+                        scope.launch { container.settingsStore.setCellularBufferSize(size) }
+                    },
+                    onBackBufferSizeChange = { size ->
+                        scope.launch { container.settingsStore.setBackBufferSize(size) }
+                    },
+                    onShowSpeedButtonChange = { enabled ->
+                        scope.launch { container.settingsStore.setShowSpeedButton(enabled) }
+                    },
+                    onShowEpisodeButtonChange = { enabled ->
+                        scope.launch { container.settingsStore.setShowEpisodeButton(enabled) }
+                    },
+                    onShowTrackButtonChange = { enabled ->
+                        scope.launch { container.settingsStore.setShowTrackButton(enabled) }
+                    },
+                    onSpeedOptionsChange = { speeds ->
+                        scope.launch { container.settingsStore.setSpeedOptions(speeds) }
+                    },
+                    onTogglePinCache = onTogglePinCache,
+                    onAbLoopChanged = { abLoopState = it }
+                )
                 DetailContent(
                     video = video!!,
                     playbackUrl = playback?.url.orEmpty(),
@@ -536,9 +586,9 @@ fun DetailScreen(
                     isFullscreen = isFullscreen,
                     isFavorite = isFavorite,
                     selectedEpisodeIndex = selectedEpisodeIndex,
+                    startPositionMs = resumePositionMs,
                     onSelectEpisode = detailViewModel::selectEpisode,
                     onToggleFavorite = onToggleFavorite,
-                    onFullscreenChange = { isFullscreen = it },
                     onPlay = {
                         when (resolveDetailPlayAction(playback != null, resolveFailed)) {
                             DetailPlayClickAction.START_NOW -> {
@@ -571,91 +621,12 @@ fun DetailScreen(
                         container.videoRepository.rememberDetailPath(version.videoId, version.path)
                         onVideoClick(version.videoId)
                     },
-                    onPlaybackReady = detailViewModel::onPlaybackReady,
-                    onPlaybackError = detailViewModel::onPlaybackError,
-                    startPositionMs = resumePositionMs,
-                    onPlaybackProgress = { episodeIndex, positionMs, durationMs ->
-                        detailViewModel.savePlaybackProgress(episodeIndex, positionMs, durationMs)
-                        val nowMs = System.currentTimeMillis()
-                        if (nowMs - lastCoverageRefreshMs >= 6_000L) {
-                            lastCoverageRefreshMs = nowMs
-                            container.offlineDownloadManager.notifyCacheChanged()
-                        }
-                        if (appSettings.autoPlayNext &&
-                            durationMs > 0L &&
-                            (durationMs - positionMs) in 1L..NEXT_EPISODE_PREFETCH_LEAD_MS
-                        ) {
-                            val nextIdx = episodeIndex + 1
-                            if (nextIdx < (video?.episodes?.size ?: 0) &&
-                                nextEpisodePrefetchTarget != nextIdx
-                            ) {
-                                nextEpisodePrefetchTarget = nextIdx
-                            }
-                        }
-                    },
-                    onPlayingElapsed = detailViewModel::onPlayingElapsed,
-                    pipEnabled = appSettings.pipEnabled,
-                    autoPlayNext = appSettings.autoPlayNext,
-                    onAutoPlayNextChange = { enabled ->
-                        scope.launch { container.settingsStore.setAutoPlayNext(enabled) }
-                    },
-                    flipToExitEnabled = appSettings.flipToExitEnabled,
-                    onFlipToExitChange = { enabled ->
-                        scope.launch { container.settingsStore.setFlipToExitEnabled(enabled) }
-                    },
-                    showBufferHealth = appSettings.showBufferHealth,
-                    onShowBufferHealthChange = { enabled ->
-                        scope.launch { container.settingsStore.setShowBufferHealth(enabled) }
-                    },
-                    wifiBufferSize = appSettings.wifiBufferSize,
-                    onWifiBufferSizeChange = { size ->
-                        scope.launch { container.settingsStore.setWifiBufferSize(size) }
-                    },
-                    cellularBufferSize = appSettings.cellularBufferSize,
-                    onCellularBufferSizeChange = { size ->
-                        scope.launch { container.settingsStore.setCellularBufferSize(size) }
-                    },
-                    backBufferSize = appSettings.backBufferSize,
-                    onBackBufferSizeChange = { size ->
-                        scope.launch { container.settingsStore.setBackBufferSize(size) }
-                    },
-                    seekGestureSensitivity = appSettings.seekGestureSensitivity,
-                    showSpeedButton = appSettings.showSpeedButton,
-                    onShowSpeedButtonChange = { enabled ->
-                        scope.launch { container.settingsStore.setShowSpeedButton(enabled) }
-                    },
-                    showEpisodeButton = appSettings.showEpisodeButton,
-                    onShowEpisodeButtonChange = { enabled ->
-                        scope.launch { container.settingsStore.setShowEpisodeButton(enabled) }
-                    },
-                    showTrackButton = appSettings.showTrackButton,
-                    onShowTrackButtonChange = { enabled ->
-                        scope.launch { container.settingsStore.setShowTrackButton(enabled) }
-                    },
-                    speedOptions = appSettings.speedOptions,
-                    onSpeedOptionsChange = { speeds ->
-                        scope.launch { container.settingsStore.setSpeedOptions(speeds) }
-                    },
-                    cachedSlots = episodeCoverage.slots,
-                    isCachePinned = isCachePinned,
-                    onTogglePinCache = onTogglePinCache,
-                    onAbLoopChanged = { abLoopState = it },
+                    playerUiConfig = playerUiConfig,
+                    playerUiCallbacks = playerUiCallbacks,
                     episodeCoverage = episodeCoverage,
                     offlineTask = currentEpisodeTask,
-                    onOpenOfflineSheet = { showOfflineSheet = true },
-                    onEpisodeEnded = {
-                        // 自动连播（可在"我的-播放设置"关闭）：存在下一集时切换，
-                        // 末集或开关关闭时不动作，播放器停留/显示重播
-                        val nextIndex = selectedEpisodeIndex + 1
-                        if (appSettings.autoPlayNext &&
-                            nextIndex < (video?.episodes?.size ?: 0)
-                        ) {
-                            detailViewModel.selectEpisode(nextIndex)
-                            scope.launch {
-                                snackbarHostState.showAppSnackbar(autoNextText)
-                            }
-                        }
-                    }
+                    onTogglePinCache = onTogglePinCache,
+                    onOpenOfflineSheet = { showOfflineSheet = true }
                 )
                 // 详情数据就绪后延迟 500ms 再创建拦截 WebView：
                 // 首次创建 WebView 会初始化 Chromium 内核（主线程数百 ms），
@@ -814,12 +785,13 @@ fun DetailScreen(
     }
 }
 
+internal fun isCodeInfoRowLabel(label: String): Boolean =
+    label.contains("代码", ignoreCase = true) ||
+        label.contains("代碼", ignoreCase = true) ||
+        label.contains("code", ignoreCase = true)
+
 internal fun Video.detailCodeFromInfoRows(): String = infoRows
-    .firstOrNull { row ->
-        row.label.contains("代码", ignoreCase = true) ||
-            row.label.contains("代碼", ignoreCase = true) ||
-            row.label.contains("code", ignoreCase = true)
-    }
+    .firstOrNull { row -> isCodeInfoRowLabel(row.label) }
     ?.value
     ?.trim()
     .orEmpty()
@@ -864,9 +836,9 @@ private fun DetailContent(
     isFullscreen: Boolean,
     isFavorite: Boolean,
     selectedEpisodeIndex: Int,
+    startPositionMs: Long,
     onSelectEpisode: (Int) -> Unit,
     onToggleFavorite: () -> Unit,
-    onFullscreenChange: (Boolean) -> Unit,
     onPlay: () -> Unit,
     onRetry: () -> Unit,
     onChipClick: (InfoChip) -> Unit,
@@ -877,51 +849,13 @@ private fun DetailContent(
     onLoadMoreRelated: () -> Unit,
     onVideoClick: (String) -> Unit,
     onSwitchVersion: (VideoVersionLink) -> Unit,
-    onPlaybackReady: () -> Unit,
-    onPlaybackError: () -> Unit,
-    startPositionMs: Long,
-    onPlaybackProgress: (Int, Long, Long) -> Unit,
     modifier: Modifier = Modifier,
-    onPlayingElapsed: (Long) -> Unit = {},
-    pipEnabled: Boolean = true,
-    autoPlayNext: Boolean = true,
-    onAutoPlayNextChange: (Boolean) -> Unit = {},
-    flipToExitEnabled: Boolean = false,
-    onFlipToExitChange: (Boolean) -> Unit = {},
-    showBufferHealth: Boolean = false,
-    onShowBufferHealthChange: (Boolean) -> Unit = {},
-    wifiBufferSize: com.av123.video.data.prefs.VideoBufferSize =
-        com.av123.video.data.prefs.VideoBufferSize.DEFAULT_WIFI,
-    onWifiBufferSizeChange: (com.av123.video.data.prefs.VideoBufferSize) -> Unit = {},
-    cellularBufferSize: com.av123.video.data.prefs.VideoBufferSize =
-        com.av123.video.data.prefs.VideoBufferSize.DEFAULT_CELLULAR,
-    onCellularBufferSizeChange: (com.av123.video.data.prefs.VideoBufferSize) -> Unit = {},
-    backBufferSize: VideoBackBufferSize = VideoBackBufferSize.DEFAULT,
-    onBackBufferSizeChange: (VideoBackBufferSize) -> Unit = {},
-    seekGestureSensitivity: SeekGestureSensitivity = SeekGestureSensitivity.STANDARD,
-    showSpeedButton: Boolean = true,
-    onShowSpeedButtonChange: (Boolean) -> Unit = {},
-    showEpisodeButton: Boolean = true,
-    onShowEpisodeButtonChange: (Boolean) -> Unit = {},
-    showTrackButton: Boolean = true,
-    onShowTrackButtonChange: (Boolean) -> Unit = {},
-    speedOptions: List<Float> = com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS,
-    onSpeedOptionsChange: (List<Float>) -> Unit = {},
-    cachedSlots: List<SegmentCacheState> = emptyList(),
-    isCachePinned: Boolean = false,
-    onTogglePinCache: () -> Unit = {},
-    onAbLoopChanged: (AbLoopState) -> Unit = {},
-    episodeCoverage: EpisodeCoverageInfo = EpisodeCoverageInfo(
-        totalSegments = 0,
-        cachedSegments = 0,
-        totalDurationMs = 0L,
-        slots = emptyList(),
-        isPinned = false,
-        segmentDurationsMs = emptyList()
-    ),
+    playerUiConfig: PlayerUiConfig = PlayerUiConfig(),
+    playerUiCallbacks: PlayerUiCallbacks = PlayerUiCallbacks(),
+    episodeCoverage: EpisodeCoverageInfo = EpisodeCoverageInfo(),
     offlineTask: OfflineDownloadTask? = null,
-    onOpenOfflineSheet: () -> Unit = {},
-    onEpisodeEnded: () -> Unit = {}
+    onTogglePinCache: () -> Unit = {},
+    onOpenOfflineSheet: () -> Unit = {}
 ) {
     // 列表状态提升在全屏分支之外：进入全屏 LazyColumn 退出组合后，
     // 回到竖屏仍保持原滚动位置
@@ -940,43 +874,11 @@ private fun DetailContent(
             resolveFailed = resolveFailed,
             isFullscreen = isFullscreen,
             selectedEpisodeIndex = selectedEpisodeIndex,
-            onFullscreenChange = onFullscreenChange,
+            startPositionMs = startPositionMs,
             onPlayClick = onPlay,
             onRetry = onRetry,
-            onPlaybackReady = onPlaybackReady,
-            onPlaybackError = onPlaybackError,
-            startPositionMs = startPositionMs,
-            onPlaybackProgress = onPlaybackProgress,
-            onPlayingElapsed = onPlayingElapsed,
-            pipEnabled = pipEnabled,
-            autoPlayNext = autoPlayNext,
-            onAutoPlayNextChange = onAutoPlayNextChange,
-            flipToExitEnabled = flipToExitEnabled,
-            onFlipToExitChange = onFlipToExitChange,
-            showBufferHealth = showBufferHealth,
-            onShowBufferHealthChange = onShowBufferHealthChange,
-            wifiBufferSize = wifiBufferSize,
-            onWifiBufferSizeChange = onWifiBufferSizeChange,
-            cellularBufferSize = cellularBufferSize,
-            onCellularBufferSizeChange = onCellularBufferSizeChange,
-            backBufferSize = backBufferSize,
-            onBackBufferSizeChange = onBackBufferSizeChange,
-            seekGestureSensitivity = seekGestureSensitivity,
-            showSpeedButton = showSpeedButton,
-            onShowSpeedButtonChange = onShowSpeedButtonChange,
-            showEpisodeButton = showEpisodeButton,
-            onShowEpisodeButtonChange = onShowEpisodeButtonChange,
-            showTrackButton = showTrackButton,
-            onShowTrackButtonChange = onShowTrackButtonChange,
-            speedOptions = speedOptions,
-            onSpeedOptionsChange = onSpeedOptionsChange,
-            cachedSlots = cachedSlots,
-            isCachePinned = isCachePinned,
-            onTogglePinCache = onTogglePinCache,
-            onAbLoopChanged = onAbLoopChanged,
-            onEpisodeEnded = onEpisodeEnded,
-            episodes = video.episodes,
-            onSelectEpisode = onSelectEpisode,
+            playerUiConfig = playerUiConfig,
+            playerUiCallbacks = playerUiCallbacks,
             modifier = if (isFullscreen) {
                 Modifier.fillMaxSize()
             } else {
@@ -1008,7 +910,7 @@ private fun DetailContent(
                         onLoadMoreRelated = onLoadMoreRelated,
                         onVideoClick = onVideoClick,
                         onSwitchVersion = onSwitchVersion,
-                        isCachePinned = isCachePinned,
+                        isCachePinned = playerUiConfig.isCachePinned,
                         episodeCoverage = episodeCoverage,
                         offlineTask = offlineTask,
                         onTogglePinCache = onTogglePinCache,
@@ -1053,13 +955,7 @@ private fun DetailBody(
     onOpenOfflineSheet: () -> Unit = {}
 ) {
     val haptics = rememberAppHaptics()
-    val configuration = LocalConfiguration.current
-    val detailTextMetrics = remember(configuration.screenWidthDp, configuration.orientation) {
-        resolveDetailTextMetrics(
-            screenWidthDp = configuration.screenWidthDp,
-            isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-        )
-    }
+    val detailTextMetrics = rememberDetailTextMetrics()
     Column(Modifier.padding(16.dp)) {
         ExpandableTitle(
             text = video.title,
@@ -1233,7 +1129,7 @@ private fun DetailBody(
                         row = row,
                         onChipClick = onChipClick,
                         // 只有「代码」这一行支持长按复制
-                        onValueLongPress = if (row.label.contains("代码")) onCopyValue else null
+                        onValueLongPress = if (isCodeInfoRowLabel(row.label)) onCopyValue else null
                     )
                 }
             }

@@ -146,12 +146,16 @@ internal class NetworkAwareLoadControl(
 ) : LoadControl {
 
     private val evaluator = BufferLoadingEvaluator()
+    private val maxMinBufferMs = VideoBufferSize.entries.maxOf { it.minBufferMs }
+    private val maxMaxBufferMs = VideoBufferSize.entries.maxOf { it.maxBufferMs }
+    private val minPlaybackBufferMs = VideoBufferSize.entries.minOf { it.bufferForPlaybackMs }
+    private val minRebufferMs = VideoBufferSize.entries.minOf { it.bufferForPlaybackAfterRebufferMs }
     private val delegate = DefaultLoadControl.Builder()
         .setBufferDurationsMs(
-            /* minBufferMs = */ VideoBufferSize.ULTRA.minBufferMs,
-            /* maxBufferMs = */ VideoBufferSize.ULTRA.maxBufferMs,
-            /* bufferForPlaybackMs = */ VideoBufferSize.SMALL.bufferForPlaybackMs,
-            /* bufferForPlaybackAfterRebufferMs = */ VideoBufferSize.SMALL.bufferForPlaybackAfterRebufferMs
+            /* minBufferMs = */ maxMinBufferMs,
+            /* maxBufferMs = */ maxMaxBufferMs,
+            /* bufferForPlaybackMs = */ minPlaybackBufferMs,
+            /* bufferForPlaybackAfterRebufferMs = */ minRebufferMs
         )
         .setBackBuffer(
             /* backBufferDurationMs = */ backBufferSize.durationMs,

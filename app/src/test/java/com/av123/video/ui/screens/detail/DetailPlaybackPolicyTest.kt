@@ -66,4 +66,12 @@ class DetailPlaybackPolicyTest {
         assertTrue(standard.topBarHeightDp < tablet.topBarHeightDp)
         assertTrue(standard.videoTitleFontSp <= tablet.videoTitleFontSp)
     }
+
+    @Test
+    fun `isCodeInfoRowLabel matches simplified, traditional, and english labels`() {
+        assertTrue(isCodeInfoRowLabel("代码"))
+        assertTrue(isCodeInfoRowLabel("代碼"))
+        assertTrue(isCodeInfoRowLabel("Code"))
+        assertTrue(isCodeInfoRowLabel("VIDEO CODE"))
+    }
 }

@@ -1,14 +1,22 @@
 package com.av123.video.ui.components.player
 
 import android.app.Activity
+import android.content.Context
 import android.content.pm.ActivityInfo
+import android.content.res.Resources
 import android.media.AudioManager
 import android.os.Build
+import android.provider.Settings
 import android.view.WindowManager
+import java.util.Locale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -33,6 +41,21 @@ import kotlin.math.roundToLong
 
 /** 竖向滑动手势调节手势占屏幕高度的比例（滑过 75% 高度可覆盖全量程） */
 private const val VERTICAL_GESTURE_HEIGHT_FRACTION = 0.75f
+
+/**
+ * 播放器高频进度状态（200ms / 100ms 轮询刷新）：
+ * 封装为 @Stable 引用对象传给叶子组件，避免顶层 VideoPlayer 整树高频重组。
+ */
+@Stable
+internal class PlaybackProgressState(
+    initialPositionMs: Long = 0L,
+    initialDurationMs: Long = 0L,
+    initialBufferedPositionMs: Long = 0L
+) {
+    var positionMs by mutableLongStateOf(initialPositionMs)
+    var durationMs by mutableLongStateOf(initialDurationMs)
+    var bufferedPositionMs by mutableLongStateOf(initialBufferedPositionMs)
+}
 
 internal enum class VerticalGestureSide {
     BRIGHTNESS,
@@ -82,6 +105,37 @@ internal fun computeDraggedBrightness(
     val safeHeight = heightPx.coerceAtLeast(1f) * VERTICAL_GESTURE_HEIGHT_FRACTION
     val delta = -accumulatedDy / safeHeight
     return (startBrightness + delta).coerceIn(0.01f, 1.0f)
+}
+
+internal fun readSystemBrightnessFraction(context: Context): Float {
+    val current = runCatching {
+        Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
+    }.getOrNull() ?: return 0.5f
+    val systemResources = Resources.getSystem()
+    val maxResId = systemResources.getIdentifier(
+        "config_screenBrightnessSettingMaximum",
+        "integer",
+        "android"
+    )
+    val maxBrightness = if (maxResId != 0) {
+        runCatching { systemResources.getInteger(maxResId) }.getOrNull()?.takeIf { it > 0 }
+    } else {
+        null
+    }
+    return normalizeSystemBrightness(current = current, maxBrightness = maxBrightness)
+}
+
+internal fun normalizeSystemBrightness(current: Int, maxBrightness: Int?): Float {
+    if (current < 0) return 0.5f
+    val resolvedMax = when {
+        maxBrightness != null && maxBrightness > 0 && current <= maxBrightness ->
+            maxBrightness.toFloat()
+        current <= 255 -> 255f
+        current <= 2047 -> 2047f
+        current <= 4095 -> 4095f
+        else -> return 0.5f
+    }
+    return (current / resolvedMax).coerceIn(0.01f, 1f)
 }
 
 internal fun computeDraggedVolume(
@@ -156,16 +210,17 @@ private fun setFullscreen(activity: Activity, fullscreen: Boolean) {
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes.layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-        }
     } else {
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         controller.show(WindowInsetsCompat.Type.systemBars())
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes.layoutInDisplayCutoutMode =
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = if (fullscreen) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            } else {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
         }
     }
 }
@@ -198,8 +253,12 @@ internal fun parseVideoTracks(tracks: Tracks): List<VideoTrack> {
                 append("P")
                 if (bitrate > 0) {
                     append(" ")
-                    append(bitrate / 1_000_000)
-                    append("Mbps")
+                    if (bitrate < 1_000_000) {
+                        append(bitrate / 1_000)
+                        append("Kbps")
+                    } else {
+                        append(String.format(Locale.US, "%.1fMbps", bitrate / 1_000_000f))
+                    }
                 }
             }
             result.add(
@@ -214,8 +273,11 @@ internal fun parseVideoTracks(tracks: Tracks): List<VideoTrack> {
             )
         }
     }
-    // 按清晰度从高到低排列
-    return result.sortedByDescending { it.height }
+    // 按清晰度从高到低排列，同分辨率按码率从高到低排列
+    return result.sortedWith(
+        compareByDescending<VideoTrack> { it.height }
+            .thenByDescending { it.bitrate }
+    )
 }
 
 /** 将视频高度规范化为紧凑清晰度文案（如 480p / 720p / 1080p）；无效高度返回 null */

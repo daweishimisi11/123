@@ -133,6 +133,7 @@ class DetailViewModel(
      * 若缓存地址播放失败（签名过期等），需剔除缓存并回退为重新抓流。
      */
     private var playbackFromCache = false
+    private var hasStartedPlayback = false
 
     // —— 观看时长统计（墙钟口径，仅播放器 isPlaying 期间由 UI 回调增量）——
     /** 累计达到该阈值（ms）落一次库，避免每个轮询 tick 写库；退出/跨午夜兜底再落 */
@@ -168,15 +169,12 @@ class DetailViewModel(
             }
         }
         // 首集本会话已验证可用的播放地址（或离线快照）直接复用，跳过无头 WebView 抓流与“解析中”等待；
-        // 其他集的缓存命中在详情（含选集列表）到达后处理
+        // 其他集的缓存命中在详情（含选集列表）到达后处理；看门狗延后至用户真正点击起播时再启动
         val initialPlayback = videoRepository.getCachedPlayback(videoId, episodeIndex = 0)
             ?: context?.let { MediaCache.getOfflinePlaybackSource(it, videoId, episodeIndex = 0) }
         initialPlayback?.let { cached ->
             _playback.value = cached
             playbackFromCache = true
-            // 首集缓存命中与切集同口径：挂 5s 兜底，到点未进 READY 就作废重抓，
-            // 避免失效的缓存地址把播放器静默挂住
-            startCachedPlaybackWatchdog(episodeIndex = 0, url = cached.url)
         }
         viewModelScope.launch {
             // 先读历史续播信息（位置 + 上次选集），再拉详情：详情返回后若上次停留在
@@ -313,9 +311,13 @@ class DetailViewModel(
         context?.let { MediaCache.clearMemoryStagingIfLocked(it, videoId) }
     }
 
-    /** 标记已点击播放（历史实际落库延后至真实播放满 10s 门槛时触发） */
+    /** 标记已点击播放：若当前命中缓存地址，启动 5 秒起播兜底看门狗 */
     fun markPlaybackStarted() {
-        // 占位扩展点：当前历史写入统一由 10s 真实播放门槛控制
+        hasStartedPlayback = true
+        val current = _playback.value
+        if (playbackFromCache && current != null) {
+            startCachedPlaybackWatchdog(_selectedEpisodeIndex.value, current.url)
+        }
     }
 
     /** 拉取（或重试拉取）详情数据；成功后补全页面 */
@@ -351,7 +353,10 @@ class DetailViewModel(
                     _relatedLoading.value = false
                     if (pendingHistoryCommit) commitHistoryNow()
                 }
-                if (fallback == null) _loadError.value = result.error
+                if (fallback == null) {
+                    _loadError.value = result.error
+                    _relatedLoading.value = false
+                }
             }
         }
         _isLoading.value = false
@@ -464,7 +469,9 @@ class DetailViewModel(
         if (cached != null) {
             _playback.value = cached
             playbackFromCache = true
-            startCachedPlaybackWatchdog(episodeIndex = index, url = cached.url)
+            if (hasStartedPlayback) {
+                startCachedPlaybackWatchdog(episodeIndex = index, url = cached.url)
+            }
         } else {
             // 播放源置空 -> 播放区显示“解析中”，抓流 WebView 以新代次重建抓该集
             playbackFromCache = false
@@ -479,6 +486,7 @@ class DetailViewModel(
      * 就作废缓存并重新抓流。首集 init 命中与 [switchEpisode] 命中共用同一口径。
      */
     private fun startCachedPlaybackWatchdog(episodeIndex: Int, url: String) {
+        cachedPlaybackWatchdog?.cancel()
         cachedPlaybackWatchdog = viewModelScope.launch {
             delay(CACHED_PLAYBACK_TIMEOUT_MS)
             if (playbackFromCache && _playback.value?.url == url) {
