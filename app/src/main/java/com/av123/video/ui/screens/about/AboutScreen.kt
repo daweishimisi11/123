@@ -53,9 +53,7 @@ import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.rememberAppHaptics
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private const val REPO_URL = "https://github.com/daweishimisi11/123"
 private const val ISSUES_URL = "$REPO_URL/issues"
@@ -232,7 +230,7 @@ fun AboutSheet(onDismiss: () -> Unit) {
         haptics.tick()
         checking = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { UpdateChecker.check() }
+            val result = UpdateChecker.check()
             checking = false
             result.onSuccess { release ->
                 val latest = release.tag.removePrefix("v")

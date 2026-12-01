@@ -70,16 +70,11 @@ import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.formatDuration
+import com.av123.video.ui.util.formatRelativeDayTimestamp
 import coil.compose.AsyncImage
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 private val HistoryCardShape = AppShapes.Large
-private val HistoryClockFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
-private val HistoryEarlierFormat = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.getDefault())
 
 /**
  * 观看历史：日期分组 + 全部/未看完/已看完筛选 + 封面内进度与时长。
@@ -555,14 +550,7 @@ private fun HistoryItem(
     } else {
         ""
     }
-    val instant = Instant.ofEpochMilli(record.watchedAt).atZone(ZoneId.systemDefault())
-    val date = instant.toLocalDate()
-    val clock = instant.format(HistoryClockFormat)
-    val timeText = when {
-        date >= today -> stringResource(R.string.history_time_today, clock)
-        date == today.minusDays(1) -> stringResource(R.string.history_time_yesterday, clock)
-        else -> instant.format(HistoryEarlierFormat)
-    }
+    val timeText = formatRelativeDayTimestamp(record.watchedAt, today)
     val metaText = if (record.video.category.isBlank()) {
         timeText
     } else {

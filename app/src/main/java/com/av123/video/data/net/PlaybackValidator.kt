@@ -1,5 +1,6 @@
 package com.av123.video.data.net
 
+import com.av123.video.data.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -25,10 +26,10 @@ object PlaybackValidator {
 
     suspend fun isPlayable(url: String, headers: Map<String, String>): Boolean =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runCatchingCancellable {
                 val builder = Request.Builder().url(url).get()
                 headers.forEach { (key, value) -> builder.header(key, value) }
-                client.newCall(builder.build()).execute().use { response ->
+                client.newCall(builder.build()).awaitResponse().use { response ->
                     if (!response.isSuccessful) return@use false
                     val head = response.peekBody(PEEK_BYTES).string().trimStart()
                     head.startsWith("#EXTM3U")

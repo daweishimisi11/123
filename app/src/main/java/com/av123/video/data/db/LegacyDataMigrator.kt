@@ -59,7 +59,7 @@ class LegacyDataMigrator(
                 episodeIndex = f.episodeIndex
             )
         }
-        entities.forEach { database.historyDao().upsert(it) }
+        if (entities.isNotEmpty()) database.historyDao().upsertAll(entities)
         // 迁移后执行一次上限裁剪
         val count = database.historyDao().count()
         if (count > HISTORY_MAX) {
@@ -112,7 +112,8 @@ class LegacyDataMigrator(
             SearchKeywordEntity(keyword = value, searchedAt = timestamp)
         }.sortedByDescending { it.searchedAt }
         // 旧库可能超上限，只迁最新 SEARCH_MAX 条
-        entries.take(SEARCH_MAX).forEach { database.searchKeywordDao().upsert(it) }
+        val limited = entries.take(SEARCH_MAX)
+        if (limited.isNotEmpty()) database.searchKeywordDao().upsertAll(limited)
         store.edit { it.clear() }
     }
 

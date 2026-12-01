@@ -1,6 +1,32 @@
 package com.av123.video.ui.util
 
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import com.av123.video.R
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val ClockFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+private val EarlierDateTimeFormat = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.getDefault())
+
+/** 今天 / 昨天显示「今天 HH:mm」/「昨天 HH:mm」，更早显示 `MM-dd HH:mm`（历史页与诊断页共用） */
+@Composable
+fun formatRelativeDayTimestamp(
+    ms: Long,
+    today: LocalDate = LocalDate.now()
+): String {
+    val instant = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
+    val date = instant.toLocalDate()
+    val clock = instant.format(ClockFormat)
+    return when {
+        date >= today -> stringResource(R.string.history_time_today, clock)
+        date == today.minusDays(1) -> stringResource(R.string.history_time_yesterday, clock)
+        else -> instant.format(EarlierDateTimeFormat)
+    }
+}
 
 /** 相对时间：刚刚 / x分钟前 / x小时前 / x天前 */
 fun relativeTime(timestamp: Long): String {

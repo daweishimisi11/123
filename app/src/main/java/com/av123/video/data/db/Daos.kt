@@ -4,7 +4,11 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
+
+/** Android 低版本 SQLite 单条语句绑定参数上限为 999，批量 IN 删除按 500 分片防崩溃 */
+private const val SQLITE_IN_CHUNK_SIZE = 500
 
 @Dao
 interface HistoryDao {
@@ -29,7 +33,12 @@ interface HistoryDao {
     suspend fun delete(videoId: String)
 
     @Query("DELETE FROM watch_history WHERE videoId IN (:videoIds)")
-    suspend fun delete(videoIds: Collection<String>)
+    suspend fun deleteChunk(videoIds: Collection<String>)
+
+    @Transaction
+    suspend fun delete(videoIds: Collection<String>) {
+        videoIds.chunked(SQLITE_IN_CHUNK_SIZE).forEach { deleteChunk(it) }
+    }
 
     @Query("DELETE FROM watch_history")
     suspend fun clear()
@@ -89,7 +98,12 @@ interface FavoriteDao {
     suspend fun delete(videoId: String)
 
     @Query("DELETE FROM favorites WHERE videoId IN (:videoIds)")
-    suspend fun delete(videoIds: Collection<String>)
+    suspend fun deleteChunk(videoIds: Collection<String>)
+
+    @Transaction
+    suspend fun delete(videoIds: Collection<String>) {
+        videoIds.chunked(SQLITE_IN_CHUNK_SIZE).forEach { deleteChunk(it) }
+    }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(entities: List<FavoriteEntity>)
@@ -163,7 +177,12 @@ interface PageCacheDao {
     suspend fun detailKeysBeyond(keep: Int): List<String>
 
     @Query("DELETE FROM page_cache WHERE cacheKey IN (:cacheKeys)")
-    suspend fun deleteByKeys(cacheKeys: List<String>)
+    suspend fun deleteByKeysChunk(cacheKeys: List<String>)
+
+    @Transaction
+    suspend fun deleteByKeys(cacheKeys: List<String>) {
+        cacheKeys.chunked(SQLITE_IN_CHUNK_SIZE).forEach { deleteByKeysChunk(it) }
+    }
 
     @Query("SELECT COALESCE(SUM(LENGTH(CAST(payloadJson AS BLOB))), 0) FROM page_cache")
     suspend fun totalBytes(): Long
@@ -221,7 +240,12 @@ interface FavoriteGroupDao {
     suspend fun upsertItems(items: List<FavoriteGroupItemEntity>)
 
     @Query("DELETE FROM favorite_group_items WHERE groupId = :groupId AND videoId IN (:videoIds)")
-    suspend fun removeItems(groupId: Long, videoIds: Collection<String>)
+    suspend fun removeItemsChunk(groupId: Long, videoIds: Collection<String>)
+
+    @Transaction
+    suspend fun removeItems(groupId: Long, videoIds: Collection<String>) {
+        videoIds.chunked(SQLITE_IN_CHUNK_SIZE).forEach { removeItemsChunk(groupId, it) }
+    }
 }
 
 @Dao

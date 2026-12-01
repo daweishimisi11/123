@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import java.io.File
 
 enum class SiteConfigSource {
@@ -68,12 +67,6 @@ class SiteConfigStore(
     private val fetcher: suspend (url: String, etag: String?) -> SiteConfigHttpResult =
         ::fetchRemoteConfig
 ) {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-        explicitNulls = false
-    }
-
     private val _state = MutableStateFlow(
         SiteConfigState(config = bundled, source = SiteConfigSource.BUNDLED)
     )
@@ -99,20 +92,26 @@ class SiteConfigStore(
         if (!force && !isRefreshDue(snapshot)) return SiteConfigRefreshResult.Skipped
 
         val response = runCatchingCancellable { fetcher(url, snapshot.etag) }.getOrElse { error ->
-            return fail("远程配置请求失败: ${error.message ?: "未知错误"}")
+            return withContext(Dispatchers.IO) {
+                fail("远程配置请求失败: ${error.message ?: "未知错误"}")
+            }
         }
         return when {
             response.code == 304 -> {
-                markChecked()
+                withContext(Dispatchers.IO) { markChecked() }
                 SiteConfigRefreshResult.NotModified
             }
 
-            response.code !in 200..399 -> fail("远程配置 HTTP ${response.code}")
+            response.code !in 200..399 -> withContext(Dispatchers.IO) {
+                fail("远程配置 HTTP ${response.code}")
+            }
 
-            else -> accept(response.body, response.etag).fold(
+            else -> withContext(Dispatchers.IO) {
+                accept(response.body, response.etag)
+            }.fold(
                 onSuccess = { SiteConfigRefreshResult.Updated(it) },
                 onFailure = { error ->
-                    markChecked()
+                    withContext(Dispatchers.IO) { markChecked() }
                     SiteConfigRefreshResult.Failed(error.message ?: "配置校验失败")
                 }
             )
@@ -169,6 +168,7 @@ class SiteConfigStore(
         return System.currentTimeMillis() - last >= hours * 3_600_000L
     }
 
+    @Synchronized
     private fun markChecked() {
         val now = System.currentTimeMillis()
         readCache()?.let { cached ->
@@ -177,6 +177,7 @@ class SiteConfigStore(
         _state.value = _state.value.copy(lastCheckedAt = now)
     }
 
+    @Synchronized
     private fun fail(message: String): SiteConfigRefreshResult {
         // 失败也是一次“检查过”：记录时间，避免界面同时出现“未检查”和错误行
         markChecked()
@@ -187,7 +188,10 @@ class SiteConfigStore(
     private fun hydrateFromCache() {
         if (!cacheFile.isFile) return
         val cached = runCatching {
-            json.decodeFromString(CachedSiteConfig.serializer(), cacheFile.readText())
+            SiteConfigLoader.siteConfigJson.decodeFromString(
+                CachedSiteConfig.serializer(),
+                cacheFile.readText()
+            )
         }.getOrElse { error ->
             invalidate("缓存解析失败: ${error.message}")
             return
@@ -239,14 +243,19 @@ class SiteConfigStore(
 
     private fun readCache(): CachedSiteConfig? = runCatching {
         if (!cacheFile.isFile) return null
-        json.decodeFromString(CachedSiteConfig.serializer(), cacheFile.readText())
+        SiteConfigLoader.siteConfigJson.decodeFromString(
+            CachedSiteConfig.serializer(),
+            cacheFile.readText()
+        )
     }.getOrNull()
 
     private fun writeCache(cached: CachedSiteConfig) {
         val parent = cacheFile.absoluteFile.parentFile ?: return
         parent.mkdirs()
         val tmp = File(parent, "${cacheFile.name}.tmp")
-        tmp.writeText(json.encodeToString(CachedSiteConfig.serializer(), cached))
+        tmp.writeText(
+            SiteConfigLoader.siteConfigJson.encodeToString(CachedSiteConfig.serializer(), cached)
+        )
         if (!tmp.renameTo(cacheFile)) {
             cacheFile.writeText(tmp.readText())
             tmp.delete()

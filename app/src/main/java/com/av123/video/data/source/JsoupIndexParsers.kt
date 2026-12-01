@@ -1,32 +1,8 @@
 package com.av123.video.data.source
 
 import com.av123.video.data.model.ActressProfile
-import com.av123.video.data.model.CategoryPage
-import com.av123.video.data.model.Episode
-import com.av123.video.data.model.FilterSearchField
-import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.IndexEntry
-import com.av123.video.data.model.NavChannel
-import com.av123.video.data.model.NavChannelGroup
-import com.av123.video.data.model.Pagination
-import com.av123.video.data.model.Video
-import com.av123.video.data.model.FilterGroup
-import com.av123.video.data.model.FilterOption
-import com.av123.video.data.db.AppJson
-import com.av123.video.data.model.InfoChip
-import com.av123.video.data.model.VideoInfoRow
-import com.av123.video.data.net.HttpClient
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonPrimitive
-import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
-import org.jsoup.nodes.Element
-import java.net.URLEncoder
 
 /**
  * 解析索引聚合页的条目网格（.ggrid > a.gchip，类别页）：
@@ -68,9 +44,6 @@ internal fun JsoupVideoDataSource.parseIndexRows(doc: Document): List<IndexEntry
     }
 }
 
-/** background-image: url('...') 中提取图片地址的正则（兼容单/双引号/无引号） */
-private val bgImageUrlPattern = Regex("""url\(\s*['"]?([^'")]+)['"]?\s*\)""")
-
 /**
  * 解析索引聚合页的演员卡（.agrid > .actress，演员页）：
  * 名字与路径取 .actress__name（href 已含 /cn 前缀），头像取 .actress__avatar
@@ -89,11 +62,7 @@ internal fun JsoupVideoDataSource.parseActresses(doc: Document): List<IndexEntry
 
         val avatarStyle = card.selectFirst(config.indexActressAvatar)
             ?.attr("style")?.trim().orEmpty()
-        val avatarUrl = bgImageUrlPattern.find(avatarStyle)
-            ?.groupValues?.get(1)?.trim()
-            // 容错：去掉可能混入的引号/反引号包裹
-            ?.trim('\'', '"', '`')
-            .orEmpty()
+        val avatarUrl = extractCssBackgroundUrl(avatarStyle)
 
         // <span title="视频">…3,100</span>：title→数值
         val stats = card.select("${config.indexActressMeta} span")
@@ -150,10 +119,7 @@ internal fun JsoupVideoDataSource.parseActressProfile(
 
     val avatarStyle = hero.selectFirst(config.actressHeroAvatar)
         ?.attr("style")?.trim().orEmpty()
-    val avatarUrl = bgImageUrlPattern.find(avatarStyle)
-        ?.groupValues?.get(1)?.trim()
-        ?.trim('\'', '"', '`')
-        .orEmpty()
+    val avatarUrl = extractCssBackgroundUrl(avatarStyle)
 
     val stats = hero.select(config.actressHeroStatSelector).mapNotNull { stat ->
         val value = stat.selectFirst("b")?.text()?.trim().orEmpty()

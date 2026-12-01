@@ -36,7 +36,7 @@ class VideoRepositoryDetailCacheTest {
                 .sortedByDescending { it.cachedAt }
                 .drop(keep)
                 .map { it.cacheKey }
-        override suspend fun deleteByKeys(cacheKeys: List<String>) {
+        override suspend fun deleteByKeysChunk(cacheKeys: List<String>) {
             cacheKeys.forEach { entries.remove(it) }
         }
         override suspend fun totalBytes(): Long =
@@ -57,8 +57,15 @@ class VideoRepositoryDetailCacheTest {
 
     private class FakeDataSource(var detail: VideoDetail) : VideoDataSource {
         var detailCalls = 0
+        var failNextDetail = false
+        var lastRequestedDetailPath: String? = null
         override suspend fun fetchVideoDetail(reference: Video): VideoDetail {
             detailCalls++
+            lastRequestedDetailPath = reference.detailPath
+            if (failNextDetail) {
+                failNextDetail = false
+                throw java.io.IOException("transient error")
+            }
             return detail
         }
         // 仓库 init 会尝试拉首页，抛异常被其内部 runCatching 吞掉，其余方法本测试用不到
@@ -199,5 +206,28 @@ class VideoRepositoryDetailCacheTest {
         assertEquals(3, remaining.size)
         assertTrue(remaining.contains(PageCacheStore.detailKey("v4")))
         assertFalse(remaining.contains(PageCacheStore.detailKey("v0")))
+    }
+
+    @Test
+    fun rememberDetailPath_preservedAcrossFailedAttemptAndClearedAfterSuccess() = runBlocking {
+        repository.rememberDetailPath("v-alt", "/cn/v/v-alt-uncensored")
+        dataSource.failNextDetail = true
+        dataSource.detail = VideoDetail(
+            video = Video(id = "v-alt", title = "无码版", category = ""),
+            relatedStatic = emptyList()
+        )
+
+        val failed = repository.getVideo("v-alt")
+        assertTrue(failed is DetailResult.Failure)
+        assertEquals("/cn/v/v-alt-uncensored", dataSource.lastRequestedDetailPath)
+
+        // 失败重试时仍能拿到之前记住的精确路径
+        val retried = repository.refreshDetail("v-alt")
+        assertTrue(retried is DetailResult.Success)
+        assertEquals("/cn/v/v-alt-uncensored", dataSource.lastRequestedDetailPath)
+
+        // 成功后清理残留路径，再次强制刷新不再携带旧路径
+        repository.refreshDetail("v-alt")
+        assertEquals("", dataSource.lastRequestedDetailPath)
     }
 }

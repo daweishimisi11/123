@@ -5,6 +5,23 @@ import kotlin.math.min
 /** 内存临时缓冲上限（48 MB）：足够容纳起播后 1~2 分钟的 HLS 分片，达到落盘阈值后一次性转存至闪存 */
 internal const val DEFAULT_MEMORY_STAGING_MAX_BYTES = 48L * 1024L * 1024L
 internal const val DEFAULT_MEMORY_STAGING_MAX_ENTRY_BYTES = 24L * 1024L * 1024L
+private const val MIN_MEMORY_STAGING_MAX_BYTES = 8L * 1024L * 1024L
+internal const val DEFAULT_MEMORY_STAGING_MAX_MANIFESTS = 20
+
+/** 按 JVM 可用堆上限动态钳制内存暂存上限（上限 48 MB、最低保底 8 MB），防止低配设备 OOM */
+internal fun computeDefaultMemoryStagingMaxBytes(
+    heapMaxBytes: Long = Runtime.getRuntime().maxMemory()
+): Long {
+    val bounded = if (heapMaxBytes > 0L && heapMaxBytes < Long.MAX_VALUE) {
+        heapMaxBytes / 6L
+    } else {
+        DEFAULT_MEMORY_STAGING_MAX_BYTES
+    }
+    return minOf(
+        DEFAULT_MEMORY_STAGING_MAX_BYTES,
+        bounded.coerceAtLeast(MIN_MEMORY_STAGING_MAX_BYTES)
+    )
+}
 
 internal data class StagedSliceKey(
     val cacheKey: String,
@@ -40,11 +57,12 @@ internal data class DrainedVideoStaging(
  * - 未达标就退出详情页时通过 [clearVideo] 释放内存，超过 [maxBytes] 时按 LRU 自动淘汰。
  */
 internal class MemoryMediaStagingCache(
-    private val maxBytes: Long = DEFAULT_MEMORY_STAGING_MAX_BYTES,
-    private val maxEntryBytes: Long = DEFAULT_MEMORY_STAGING_MAX_ENTRY_BYTES
+    private val maxBytes: Long = computeDefaultMemoryStagingMaxBytes(),
+    private val maxEntryBytes: Long = DEFAULT_MEMORY_STAGING_MAX_ENTRY_BYTES,
+    private val maxManifests: Int = DEFAULT_MEMORY_STAGING_MAX_MANIFESTS
 ) {
     private val chunks = LinkedHashMap<StagedSliceKey, StagedMediaChunk>(32, 0.75f, true)
-    private val manifests = LinkedHashMap<Pair<String, Int>, StagedManifestEntry>()
+    private val manifests = LinkedHashMap<Pair<String, Int>, StagedManifestEntry>(32, 0.75f, true)
     private var usedBytes: Long = 0L
 
     @Synchronized
@@ -54,12 +72,20 @@ internal class MemoryMediaStagingCache(
     fun chunkCount(): Int = chunks.size
 
     @Synchronized
+    fun manifestCount(): Int = manifests.size
+
+    @Synchronized
     fun putManifest(meta: MediaCacheVideoMeta, snapshot: MediaManifestSnapshot) {
-        if (meta.videoId.isBlank()) return
+        if (meta.videoId.isBlank() || maxManifests <= 0) return
         manifests[meta.videoId to meta.episodeIndex] = StagedManifestEntry(
             videoMeta = meta,
             snapshot = snapshot
         )
+        val iter = manifests.entries.iterator()
+        while (manifests.size > maxManifests && iter.hasNext()) {
+            iter.next()
+            iter.remove()
+        }
     }
 
     @Synchronized

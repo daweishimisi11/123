@@ -394,6 +394,8 @@ class JsoupParserTest {
         assertEquals(1_500_000L, JsoupVideoDataSource.parseViews("1.5M次观看"))
         assertEquals(5800L, JsoupVideoDataSource.parseViews("5.8K"))
         assertEquals(12_000L, JsoupVideoDataSource.parseViews("1.2万"))
+        assertEquals(1_234L, JsoupVideoDataSource.parseViews("1,234 次观看"))
+        assertEquals(12_500L, JsoupVideoDataSource.parseViews("12,500 views"))
         assertEquals(300L, JsoupVideoDataSource.parseViews("300"))
         assertEquals(0L, JsoupVideoDataSource.parseViews(null))
         assertEquals(0L, JsoupVideoDataSource.parseViews(""))
@@ -410,6 +412,8 @@ class JsoupParserTest {
         requireNotNull(twoDaysAgo)
         assertTrue(kotlin.math.abs(now - twoDaysAgo - 2L * 86_400_000L) < 5_000L)
 
+        // 极端超长数字不抛 NumberFormatException
+        assertNull(JsoupVideoDataSource.parsePublishedAgo("99999999999999999999999 天前"))
         assertNull(JsoupVideoDataSource.parsePublishedAgo("刚刚"))
         assertNull(JsoupVideoDataSource.parsePublishedAgo(null))
     }

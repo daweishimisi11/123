@@ -4,16 +4,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.EventListener
 import okhttp3.Protocol
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.ResponseBody
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resumeWithException
 import kotlin.random.Random
 
 /** 拿到响应但状态码非 2xx/3xx 时抛出，供 [AppError] 归类为站点侧错误 */
@@ -140,7 +145,7 @@ object HttpClient {
             currentCoroutineContext().ensureActive()
 
             val response = try {
-                httpClient.newCall(request).execute()
+                httpClient.newCall(request).awaitResponse()
             } catch (e: IOException) {
                 lastError = e
                 if (attempt < MAX_ATTEMPTS - 1) delay(retryDelayMs(attempt))
@@ -227,3 +232,22 @@ object HttpClient {
         return base + Random.nextLong(0L, base / 2 + 1L)
     }
 }
+
+/** 挂起等待 OkHttp [Call] 响应，并在协程取消时立即取消底层请求 */
+internal suspend fun Call.awaitResponse(): Response =
+    suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onResponse(call: Call, response: Response) {
+                cont.resume(response) { _, value, _ ->
+                    runCatching { value.close() }
+                }
+            }
+
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) {
+                    cont.resumeWithException(e)
+                }
+            }
+        })
+    }

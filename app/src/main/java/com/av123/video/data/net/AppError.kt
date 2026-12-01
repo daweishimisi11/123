@@ -1,7 +1,6 @@
 package com.av123.video.data.net
 
 import java.io.IOException
-import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
@@ -58,7 +57,6 @@ data class AppError(
             is SocketTimeoutException -> AppError(AppErrorKind.TIMEOUT)
             is SSLException -> AppError(AppErrorKind.SSL)
             is ResponseTooLargeException -> AppError(AppErrorKind.RESPONSE_TOO_LARGE)
-            is ConnectException -> AppError(AppErrorKind.NETWORK)
             is IOException -> AppError(AppErrorKind.NETWORK)
             else -> AppError(AppErrorKind.UNKNOWN)
         }

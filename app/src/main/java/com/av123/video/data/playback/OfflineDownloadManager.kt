@@ -2,17 +2,22 @@ package com.av123.video.data.playback
 
 import android.content.Context
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import com.av123.video.data.model.Video
 import com.av123.video.data.repository.PlaybackSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,6 +77,7 @@ class OfflineDownloadManager(
 ) {
     private val appContext = context.applicationContext
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val jobLock = Any()
 
     private val _tasks = MutableStateFlow<Map<String, OfflineDownloadTask>>(emptyMap())
     val tasks: StateFlow<Map<String, OfflineDownloadTask>> = _tasks.asStateFlow()
@@ -97,7 +103,6 @@ class OfflineDownloadManager(
     ) {
         if (video.id.isBlank() || source.url.isBlank()) return
         val key = taskKey(video.id, episodeIndex)
-        activeJobs[key]?.cancel()
 
         val initial = OfflineDownloadTask(
             taskKey = key,
@@ -109,9 +114,8 @@ class OfflineDownloadManager(
             rangeEndMs = rangeEndMs,
             status = OfflineDownloadStatus.DOWNLOADING
         )
-        _tasks.update { it + (key to initial) }
 
-        val job = scope.launch(Dispatchers.IO) {
+        val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             try {
                 val meta = MediaCacheVideoMeta(
                     videoId = video.id,
@@ -185,40 +189,24 @@ class OfflineDownloadManager(
 
                 // 先把媒体清单本身写入 offlineCache
                 playlistSpecs.forEach { spec ->
-                    ensureActive()
-                    val ds = dataSourceFactory.createDataSource()
-                    val writer = CacheWriter(ds, spec, ByteArray(CacheWriter.DEFAULT_BUFFER_SIZE_BYTES), null)
-                    val handle = coroutineContext[Job]?.invokeOnCompletion { writer.cancel() }
-                    try {
-                        writer.cache()
-                    } finally {
-                        handle?.dispose()
-                    }
+                    cacheSpecWithRetry(dataSourceFactory = dataSourceFactory, spec = spec)
                 }
 
                 // 并发拉取目标分片（上限 3 并发），跳过已有分片实现断点续传
                 val doneCounter = AtomicInteger(0)
                 val bytesCounter = AtomicLong(0L)
+                val lastNotifyMs = AtomicLong(0L)
                 val semaphore = Semaphore(CONCURRENCY)
 
                 coroutineScope {
                     segmentSpecs.map { spec ->
                         async {
                             semaphore.withPermit {
-                                ensureActive()
-                                val ds = dataSourceFactory.createDataSource()
-                                val writer = CacheWriter(
-                                    ds,
-                                    spec,
-                                    ByteArray(CacheWriter.DEFAULT_BUFFER_SIZE_BYTES)
-                                ) { _, _, newBytes ->
-                                    if (newBytes > 0L) bytesCounter.addAndGet(newBytes)
-                                }
-                                val handle = coroutineContext[Job]?.invokeOnCompletion { writer.cancel() }
-                                try {
-                                    writer.cache()
-                                } finally {
-                                    handle?.dispose()
+                                cacheSpecWithRetry(
+                                    dataSourceFactory = dataSourceFactory,
+                                    spec = spec
+                                ) { newBytes ->
+                                    bytesCounter.addAndGet(newBytes)
                                 }
                                 val done = doneCounter.incrementAndGet().coerceAtMost(totalCount)
                                 val totalBytes = bytesCounter.get()
@@ -229,7 +217,13 @@ class OfflineDownloadManager(
                                         bytesDownloaded = totalBytes
                                     ))
                                 }
-                                notifyCacheChanged()
+                                val now = System.currentTimeMillis()
+                                val prev = lastNotifyMs.get()
+                                if (now - prev >= NOTIFY_THROTTLE_MS &&
+                                    lastNotifyMs.compareAndSet(prev, now)
+                                ) {
+                                    notifyCacheChanged()
+                                }
                             }
                         }
                     }.awaitAll()
@@ -253,38 +247,87 @@ class OfflineDownloadManager(
                         errorMessage = t.message ?: "缓存失败"
                     ))
                 }
+                notifyCacheChanged()
             } finally {
-                activeJobs.remove(key)
+                val currentJob = coroutineContext[Job]
+                if (currentJob != null) {
+                    activeJobs.remove(key, currentJob)
+                }
             }
         }
-        activeJobs[key] = job
+        synchronized(jobLock) {
+            _tasks.update { it + (key to initial) }
+            activeJobs.put(key, job)?.cancel()
+            job.start()
+        }
+    }
+
+    private suspend fun cacheSpecWithRetry(
+        dataSourceFactory: CacheDataSource.Factory,
+        spec: DataSpec,
+        maxRetries: Int = SEGMENT_MAX_RETRIES,
+        onBytesCached: ((Long) -> Unit)? = null
+    ) {
+        var attempt = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val ds = dataSourceFactory.createDataSource()
+            val buffer = ByteArray(CacheWriter.DEFAULT_BUFFER_SIZE_BYTES)
+            val listener = onBytesCached?.let { callback ->
+                CacheWriter.ProgressListener { _, _, newBytes ->
+                    if (newBytes > 0L) callback(newBytes)
+                }
+            }
+            val writer = CacheWriter(ds, spec, buffer, listener)
+            val handle = currentCoroutineContext()[Job]?.invokeOnCompletion { writer.cancel() }
+            try {
+                writer.cache()
+                return
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (attempt >= maxRetries) throw t
+                val backoffMs = SEGMENT_RETRY_BACKOFFS_MS.getOrElse(attempt) { 1_500L }
+                attempt++
+                delay(backoffMs)
+            } finally {
+                handle?.dispose()
+            }
+        }
     }
 
     fun pauseDownload(videoId: String, episodeIndex: Int) {
         val key = taskKey(videoId, episodeIndex)
-        activeJobs.remove(key)?.cancel()
-        _tasks.update { map ->
-            val current = map[key] ?: return@update map
-            if (current.status == OfflineDownloadStatus.DOWNLOADING) {
-                map + (key to current.copy(status = OfflineDownloadStatus.PAUSED))
-            } else {
-                map
+        synchronized(jobLock) {
+            activeJobs.remove(key)?.cancel()
+            _tasks.update { map ->
+                val current = map[key] ?: return@update map
+                if (current.status == OfflineDownloadStatus.DOWNLOADING) {
+                    map + (key to current.copy(status = OfflineDownloadStatus.PAUSED))
+                } else {
+                    map
+                }
             }
         }
     }
 
     fun cancelDownload(videoId: String, episodeIndex: Int) {
         val key = taskKey(videoId, episodeIndex)
-        activeJobs.remove(key)?.cancel()
-        _tasks.update { map ->
-            val current = map[key] ?: return@update map
-            map + (key to current.copy(status = OfflineDownloadStatus.CANCELLED))
+        synchronized(jobLock) {
+            activeJobs.remove(key)?.cancel()
+            _tasks.update { map ->
+                val current = map[key] ?: return@update map
+                map + (key to current.copy(status = OfflineDownloadStatus.CANCELLED))
+            }
         }
     }
 
     companion object {
         private const val CONCURRENCY = 3
         private const val TIMEOUT_MS = 10_000
+        private const val SEGMENT_MAX_RETRIES = 2
+        private val SEGMENT_RETRY_BACKOFFS_MS = longArrayOf(500L, 1_500L)
+        private const val NOTIFY_THROTTLE_MS = 1_000L
 
         fun taskKey(videoId: String, episodeIndex: Int): String = "$videoId#$episodeIndex"
     }

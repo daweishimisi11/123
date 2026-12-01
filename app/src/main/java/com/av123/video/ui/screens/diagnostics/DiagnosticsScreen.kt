@@ -1,28 +1,15 @@
 package com.av123.video.ui.screens.diagnostics
 
-import com.av123.video.ui.icons.AppIcons
-import com.av123.video.ui.util.rememberAppHaptics
-
-import android.app.ActivityManager
-import android.os.Process
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,13 +26,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.av123.video.LocalAppContainer
@@ -55,13 +37,11 @@ import com.av123.video.data.diagnostics.DiagnosticsMetricsSnapshot
 import com.av123.video.data.net.DataSourceProbeResult
 import com.av123.video.data.net.NetworkEnvironment
 import com.av123.video.data.repository.CacheUsage
+import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.util.formatRelativeDayTimestamp
+import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 
 /** 诊断页一屏的数据快照 */
 internal data class DiagnosticsData(
@@ -206,22 +186,5 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
 
 /** 诊断页时间：今天 / 昨天只显示时分，更早显示月-日 时:分，与历史页同一套口径 */
 @Composable
-private fun diagnosticStamp(ms: Long): String {
-    val date = Date(ms)
-    val target = Calendar.getInstance().apply { time = date }
-    val today = Calendar.getInstance()
-    val timeText = remember(date) {
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(date)
-    }
-    val sameDay = target.get(Calendar.YEAR) == today.get(Calendar.YEAR) &&
-        target.get(Calendar.DAY_OF_YEAR) == today.get(Calendar.DAY_OF_YEAR)
-    if (sameDay) return stringResource(R.string.history_time_today, timeText)
-    val yesterday = (today.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
-    val isYesterday = target.get(Calendar.YEAR) == yesterday.get(Calendar.YEAR) &&
-        target.get(Calendar.DAY_OF_YEAR) == yesterday.get(Calendar.DAY_OF_YEAR)
-    if (isYesterday) return stringResource(R.string.history_time_yesterday, timeText)
-    return remember(date) {
-        SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(date)
-    }
-}
+private fun diagnosticStamp(ms: Long): String = formatRelativeDayTimestamp(ms)
 
