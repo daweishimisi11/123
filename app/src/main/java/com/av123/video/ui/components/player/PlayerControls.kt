@@ -665,7 +665,8 @@ private fun FullscreenSystemStatusRow(
             Spacer(modifier = Modifier.width(3.dp))
             Text(
                 text = "$batteryLevel%",
-                color = Color.White.copy(alpha = 0.82f),
+                color = if (!charging && batteryLevel <= 15) Color(0xFFFF6B6B)
+                else Color.White.copy(alpha = 0.82f),
                 fontSize = AppTypeScale.Caption
             )
         }
@@ -758,7 +759,8 @@ private fun BatteryGlyph(level: Int, charging: Boolean) {
         level >= 35 -> AppIcons.Battery3Bar
         level >= 20 -> AppIcons.Battery2Bar
         level >= 10 -> AppIcons.Battery1Bar
-        else -> AppIcons.Battery0Bar
+        level >= 5 -> AppIcons.Battery0Bar
+        else -> AppIcons.BatteryAlert
     }
     Icon(
         imageVector = icon,
