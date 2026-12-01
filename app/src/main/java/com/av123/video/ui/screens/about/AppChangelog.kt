@@ -9,6 +9,17 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v0.5.0",
+        date = "2026-12-01 21:33",
+        highlights = listOf(
+            "播放器重构与体验修复：修复配置变更误释放、亮度调节归一化与缓冲看门狗误触发问题，恢复极低电量告警并优化画中画转场比例与播放控制按钮",
+            "详情页与抓流链路优化：拆分页面与解析模块，优化 WebView 抓流策略、请求头过滤与进度轮询隔离，显著提升起播与交互响应速度",
+            "缓存与离线下载并发加固：修复缓存索引与离线封面原子写盘、离线任务并发竞态并补全分片重试与刷新节流，动态钳制内存缓冲上限防 OOM",
+            "隐私安全与构建优化：全面拦截 Android 12+ 云备份及设备间迁移并禁用明文流量；精简多语言资源与调试元数据，剥离 Release 调试日志并强化签名校验",
+            "全局导航与 UI 性能全面提升：加固应用锁屏保护与路由参数编码，修复骨架屏动画空转、关注列表并发竞态与滑动行残留问题，配置 Compose 稳定模型减少重组"
+        )
+    ),
+    ChangelogEntry(
         version = "v0.4.1",
         date = "2026-11-30 19:38",
         highlights = listOf(
