@@ -4,10 +4,6 @@ import com.av123.video.ui.icons.AppIcons
 
 import com.av123.video.ui.theme.AppShapes
 
-import android.os.Build
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,21 +13,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -41,31 +30,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.av123.video.LocalAppContainer
 import com.av123.video.R
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.data.prefs.AppLockTimeout
@@ -77,18 +56,13 @@ import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
 import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.data.prefs.togglePlaybackSpeedOption
-import com.av123.video.data.repository.BackupImportResult
-import com.av123.video.data.repository.formatCacheSize
-import com.av123.video.ui.lock.authenticateAppLock
-import com.av123.video.ui.lock.canAuthenticateAppLock
-import com.av123.video.ui.util.findActivity
+import com.av123.video.ui.components.videoBackBufferSizeDesc
+import com.av123.video.ui.components.videoBackBufferSizeLabel
+import com.av123.video.ui.components.videoBackBufferSizeTierLabel
+import com.av123.video.ui.components.videoBufferSizeDesc
+import com.av123.video.ui.components.videoBufferSizeLabel
+import com.av123.video.ui.components.videoBufferSizeTierLabel
 import com.av123.video.ui.util.rememberAppHaptics
-import com.av123.video.ui.util.formatWatchDurationMs
-import androidx.fragment.app.FragmentActivity
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.time.LocalDate
 
 /** 头部用户卡片：头像 + 名称 + 数据统计（三格均可点） */
 @Composable
@@ -496,60 +470,6 @@ internal fun SeekSensitivitySheet(
         }
         Spacer(Modifier.height(24.dp))
     }
-}
-
-@Composable
-internal fun videoBufferSizeLabel(size: VideoBufferSize): String = when (size) {
-    VideoBufferSize.SMALL -> stringResource(R.string.profile_buffer_size_small)
-    VideoBufferSize.STANDARD -> stringResource(R.string.profile_buffer_size_standard)
-    VideoBufferSize.LARGE -> stringResource(R.string.profile_buffer_size_large)
-    VideoBufferSize.ULTRA -> stringResource(R.string.profile_buffer_size_ultra)
-}
-
-@Composable
-internal fun videoBufferSizeTierLabel(size: VideoBufferSize): String = when (size) {
-    VideoBufferSize.SMALL -> stringResource(R.string.profile_buffer_size_small_tier)
-    VideoBufferSize.STANDARD -> stringResource(R.string.profile_buffer_size_standard_tier)
-    VideoBufferSize.LARGE -> stringResource(R.string.profile_buffer_size_large_tier)
-    VideoBufferSize.ULTRA -> stringResource(R.string.profile_buffer_size_ultra_tier)
-}
-
-@Composable
-internal fun videoBufferSizeDesc(size: VideoBufferSize): String = when (size) {
-    VideoBufferSize.SMALL -> stringResource(R.string.profile_buffer_size_small_desc)
-    VideoBufferSize.STANDARD -> stringResource(R.string.profile_buffer_size_standard_desc)
-    VideoBufferSize.LARGE -> stringResource(R.string.profile_buffer_size_large_desc)
-    VideoBufferSize.ULTRA -> stringResource(R.string.profile_buffer_size_ultra_desc)
-}
-
-@Composable
-internal fun videoBackBufferSizeLabel(size: VideoBackBufferSize): String = when (size) {
-    VideoBackBufferSize.OFF -> stringResource(R.string.profile_back_buffer_off)
-    VideoBackBufferSize.FIFTEEN_SECONDS -> stringResource(R.string.profile_back_buffer_15s)
-    VideoBackBufferSize.THIRTY_SECONDS -> stringResource(R.string.profile_back_buffer_30s)
-    VideoBackBufferSize.SIXTY_SECONDS -> stringResource(R.string.profile_back_buffer_60s)
-    VideoBackBufferSize.ONE_TWENTY_SECONDS -> stringResource(R.string.profile_back_buffer_120s)
-    VideoBackBufferSize.ONE_EIGHTY_SECONDS -> stringResource(R.string.profile_back_buffer_180s)
-}
-
-@Composable
-internal fun videoBackBufferSizeTierLabel(size: VideoBackBufferSize): String = when (size) {
-    VideoBackBufferSize.OFF -> stringResource(R.string.profile_back_buffer_off_tier)
-    VideoBackBufferSize.FIFTEEN_SECONDS -> stringResource(R.string.profile_back_buffer_15s_tier)
-    VideoBackBufferSize.THIRTY_SECONDS -> stringResource(R.string.profile_back_buffer_30s_tier)
-    VideoBackBufferSize.SIXTY_SECONDS -> stringResource(R.string.profile_back_buffer_60s_tier)
-    VideoBackBufferSize.ONE_TWENTY_SECONDS -> stringResource(R.string.profile_back_buffer_120s_tier)
-    VideoBackBufferSize.ONE_EIGHTY_SECONDS -> stringResource(R.string.profile_back_buffer_180s_tier)
-}
-
-@Composable
-internal fun videoBackBufferSizeDesc(size: VideoBackBufferSize): String = when (size) {
-    VideoBackBufferSize.OFF -> stringResource(R.string.profile_back_buffer_off_desc)
-    VideoBackBufferSize.FIFTEEN_SECONDS -> stringResource(R.string.profile_back_buffer_15s_desc)
-    VideoBackBufferSize.THIRTY_SECONDS -> stringResource(R.string.profile_back_buffer_30s_desc)
-    VideoBackBufferSize.SIXTY_SECONDS -> stringResource(R.string.profile_back_buffer_60s_desc)
-    VideoBackBufferSize.ONE_TWENTY_SECONDS -> stringResource(R.string.profile_back_buffer_120s_desc)
-    VideoBackBufferSize.ONE_EIGHTY_SECONDS -> stringResource(R.string.profile_back_buffer_180s_desc)
 }
 
 /** 视频缓冲大小设置底部弹窗：配置 Wi-Fi / 数据流量向前预缓冲与内存回退缓冲 */

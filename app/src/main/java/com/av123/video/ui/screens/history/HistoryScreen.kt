@@ -156,7 +156,6 @@ fun HistoryScreen(
                             }
                         },
                         onDelete = {
-                            haptics.confirm()
                             viewModel.delete(selectedIds)
                             exitSelection()
                         }
@@ -274,7 +273,6 @@ fun HistoryScreen(
                                 },
                                 onDelete = {
                                     openRowId = null
-                                    haptics.confirm()
                                     viewModel.delete(record.video.id)
                                 }
                             )
@@ -598,18 +596,20 @@ private fun HistoryItem(
             modifier = Modifier.padding(9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            var imageLoaded by remember(record.video.coverUrl) { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .width(124.dp)
                     .height(70.dp)
                     .clip(AppShapes.Compact)
-                    .shimmerPlaceholder()
+                    .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
             ) {
                 if (record.video.coverUrl.isNotBlank()) {
                     AsyncImage(
                         model = record.video.coverUrl,
                         contentDescription = record.video.title,
                         contentScale = ContentScale.Crop,
+                        onSuccess = { imageLoaded = true },
                         modifier = Modifier.fillMaxSize()
                     )
                 }

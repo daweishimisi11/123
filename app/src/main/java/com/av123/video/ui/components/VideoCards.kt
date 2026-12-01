@@ -4,27 +4,20 @@ import com.av123.video.ui.icons.AppIcons
 
 import com.av123.video.ui.theme.AppShapes
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,30 +28,20 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,42 +49,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.scale as drawScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.MimeTypes
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
-import android.graphics.Path
-import android.graphics.RectF
-import android.os.Build
-import android.view.LayoutInflater
-import android.widget.FrameLayout
-import android.view.View
-import android.view.ViewOutlineProvider
 import coil.compose.AsyncImage
-import com.av123.video.R
 import com.av123.video.data.model.Video
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.theme.appCardContainerColor
@@ -150,6 +108,7 @@ fun VideoCover(
     modifier: Modifier = Modifier,
     ratio: Float = 16f / 9f
 ) {
+    var imageLoaded by remember(video.coverUrl) { mutableStateOf(false) }
     Box(
         modifier = modifier
             .aspectRatio(ratio)
@@ -159,13 +118,14 @@ fun VideoCover(
                     topEnd = AppShapes.CompactRadius
                 )
             )
-            .shimmerPlaceholder()
+            .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
     ) {
         if (video.coverUrl.isNotBlank()) {
             AsyncImage(
                 model = video.coverUrl,
                 contentDescription = video.title,
                 contentScale = ContentScale.Crop,
+                onSuccess = { imageLoaded = true },
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -218,7 +178,10 @@ internal fun PressableCard(
     )
     ElevatedCard(
         modifier = modifier
-            .scale(scale)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(shape)
             .combinedClickable(
                 interactionSource = interactionSource,
@@ -243,9 +206,6 @@ internal fun PressableCard(
         content = { content() }
     )
 }
-
-internal fun Modifier.scale(v: Float): Modifier =
-    this.drawScale(scaleX = v, scaleY = v)
 
 /** 网格视频卡片；[onLongClick] 非空时长按封面触发预览 */
 @Composable
@@ -294,18 +254,20 @@ fun VideoListRow(
             modifier = Modifier.padding(8.dp),
             verticalAlignment = Alignment.Top
         ) {
+            var imageLoaded by remember(video.coverUrl) { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .width(128.dp)
                     .aspectRatio(16f / 9f)
                     .clip(RoundedCornerShape(8.dp))
-                    .shimmerPlaceholder()
+                    .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
             ) {
                 if (video.coverUrl.isNotBlank()) {
                     AsyncImage(
                         model = video.coverUrl,
                         contentDescription = video.title,
                         contentScale = ContentScale.Crop,
+                        onSuccess = { imageLoaded = true },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -439,17 +401,19 @@ fun FeaturedCard(
         pressedElevation = 12.dp
     ) {
         Box {
+            var imageLoaded by remember(video.coverUrl) { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
-                    .shimmerPlaceholder()
+                    .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
             ) {
                 if (video.coverUrl.isNotBlank()) {
                     AsyncImage(
                         model = video.coverUrl,
                         contentDescription = video.title,
                         contentScale = ContentScale.Crop,
+                        onSuccess = { imageLoaded = true },
                         modifier = Modifier.fillMaxSize()
                     )
                 }

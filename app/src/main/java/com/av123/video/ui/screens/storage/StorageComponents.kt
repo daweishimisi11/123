@@ -1,0 +1,570 @@
+package com.av123.video.ui.screens.storage
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.av123.video.R
+import com.av123.video.data.playback.SegmentCacheState
+import com.av123.video.data.repository.CacheBreakdown
+import com.av123.video.data.repository.CacheKind
+import com.av123.video.data.repository.formatCacheSize
+import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.appCardContainerColor
+import com.av123.video.ui.util.rememberAppHaptics
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+internal fun percentText(bytes: Long, total: Long): String {
+    if (bytes <= 0L || total <= 0L) return "0%"
+    val percent = bytes.toDouble() / total * 100.0
+    return when {
+        percent >= 10.0 -> "${percent.roundToInt()}%"
+        percent >= 1.0 -> String.format(Locale.ROOT, "%.1f%%", percent)
+        else -> "<0.1%"
+    }
+}
+
+@Composable
+internal fun CacheKind.title(): String = when (this) {
+    CacheKind.MEDIA -> stringResource(R.string.storage_kind_media)
+    CacheKind.IMAGE -> stringResource(R.string.storage_kind_image)
+    CacheKind.PAGE -> stringResource(R.string.storage_kind_page)
+    CacheKind.OTHER -> stringResource(R.string.storage_kind_other)
+}
+
+internal fun CacheKind.icon(): ImageVector = when (this) {
+    CacheKind.MEDIA -> AppIcons.PlayArrowOutline
+    CacheKind.IMAGE -> AppIcons.ImageOutline
+    CacheKind.PAGE -> AppIcons.DescriptionOutline
+    CacheKind.OTHER -> AppIcons.LanguageOutline
+}
+
+/** 四类共用一套线性图标与配色：环、行首图标、图例三点一致 */
+@Composable
+internal fun CacheKind.shareColor(): Color {
+    val primary = MaterialTheme.colorScheme.primary
+    val surface = MaterialTheme.colorScheme.surface
+    return when (this) {
+        CacheKind.MEDIA -> primary
+        CacheKind.IMAGE -> lerp(primary, surface, 0.45f)
+        CacheKind.PAGE -> lerp(primary, surface, 0.68f)
+        // 第四类也用主题色系，避免灰图标看起来像没染色
+        CacheKind.OTHER -> MaterialTheme.colorScheme.tertiary
+    }
+}
+
+@Composable
+internal fun CacheKind.subtitle(breakdown: CacheBreakdown?): String {
+    if (breakdown == null) return stringResource(R.string.storage_dash)
+    val total = breakdown.totalBytes
+    val count = when (this) {
+        CacheKind.MEDIA -> if (breakdown.mediaClearable) {
+            stringResource(R.string.storage_media_sub, breakdown.mediaCount)
+        } else {
+            stringResource(R.string.storage_media_sub_busy, breakdown.mediaCount)
+        }
+        CacheKind.IMAGE -> stringResource(R.string.storage_image_sub, breakdown.imageCount)
+        CacheKind.PAGE -> stringResource(
+            R.string.storage_page_sub,
+            breakdown.pageStats.listLikeCount,
+            breakdown.pageStats.detailCount
+        )
+        CacheKind.OTHER -> stringResource(R.string.storage_other_sub)
+    }
+    return "$count · ${percentText(breakdown.bytesOf(this), total)}"
+}
+
+@Composable
+internal fun CacheKind.hint(): String = when (this) {
+    CacheKind.MEDIA -> stringResource(R.string.storage_hint_media)
+    CacheKind.IMAGE -> stringResource(R.string.storage_hint_image)
+    CacheKind.PAGE -> stringResource(R.string.storage_hint_page)
+    CacheKind.OTHER -> stringResource(R.string.storage_hint_other)
+}
+
+@Composable
+internal fun StorageCard(content: @Composable ColumnScope.() -> Unit) {
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = AppShapes.Large,
+        colors = CardDefaults.elevatedCardColors(containerColor = appCardContainerColor()),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(Modifier.padding(18.dp), content = content)
+    }
+}
+
+@Composable
+internal fun StorageListCard(content: @Composable ColumnScope.() -> Unit) {
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = AppShapes.Large,
+        colors = CardDefaults.elevatedCardColors(containerColor = appCardContainerColor()),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(content = content)
+    }
+}
+
+@Composable
+internal fun StorageDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 52.dp, end = 12.dp),
+        thickness = 0.8.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    )
+}
+
+@Composable
+internal fun CacheDonut(
+    breakdown: CacheBreakdown?,
+    onKindClick: (CacheKind) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val total = breakdown?.totalBytes ?: 0L
+    val colors = CacheKind.entries.associateWith { it.shareColor() }
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+    val scope = rememberCoroutineScope()
+    var pressedKind by remember { mutableStateOf<CacheKind?>(null) }
+    val pressed = remember { Animatable(0f) }
+    var rotationDeg by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    val dragScale by animateFloatAsState(
+        targetValue = if (isDragging) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMediumLow),
+        label = "donutDragScale"
+    )
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                val scale = (1f + pressed.value * 0.015f) * dragScale
+                scaleX = scale
+                scaleY = scale
+            }
+            .pointerInput(breakdown) {
+                // 环带拖动旋转：最终停在放手角度，但带着手势速度做一次弹性收尾
+                val padPx = 8.dp.toPx()
+                val strokePx = 40.dp.toPx()
+                var lastAngle = 0f
+                var lastTime = 0L
+                var angularVelocity = 0f
+                var rotationJob: Job? = null
+                fun angleOf(offset: Offset): Float {
+                    val dx = offset.x - size.width / 2f
+                    val dy = offset.y - size.height / 2f
+                    return Math.toDegrees(atan2(dy, dx).toDouble()).toFloat()
+                }
+                fun inRing(offset: Offset): Boolean {
+                    val dx = offset.x - size.width / 2f
+                    val dy = offset.y - size.height / 2f
+                    val radius = sqrt(dx * dx + dy * dy)
+                    val outer = size.width / 2f - padPx
+                    return radius >= outer - strokePx && radius <= outer
+                }
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        isDragging = inRing(offset)
+                        if (isDragging) {
+                            rotationJob?.cancel()
+                            lastAngle = angleOf(offset)
+                            lastTime = System.nanoTime()
+                            angularVelocity = 0f
+                        }
+                    },
+                    onDrag = { change, _ ->
+                        if (isDragging) {
+                            change.consume()
+                            val current = angleOf(change.position)
+                            var delta = current - lastAngle
+                            if (delta > 180f) delta -= 360f
+                            if (delta < -180f) delta += 360f
+                            val now = System.nanoTime()
+                            val elapsed = (now - lastTime) / 1_000_000_000f
+                            if (elapsed > 0.0001f) angularVelocity = delta / elapsed
+                            lastTime = now
+                            rotationDeg += delta
+                            lastAngle = current
+                        }
+                    },
+                    onDragEnd = {
+                        if (isDragging) {
+                            isDragging = false
+                            val releaseAngle = rotationDeg
+                            val releaseVelocity = angularVelocity.coerceIn(-900f, 900f)
+                            // 目标就是放手角度：靠速度产生过冲再收回，不回 12 点
+                            rotationJob = scope.launch {
+                                animate(
+                                    initialValue = releaseAngle,
+                                    targetValue = releaseAngle,
+                                    initialVelocity = releaseVelocity,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.42f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                ) { value, _ -> rotationDeg = value }
+                            }
+                        }
+                    },
+                    onDragCancel = { isDragging = false }
+                )
+            }
+            .pointerInput(breakdown) {
+                val padPx = 8.dp.toPx()
+                val strokePx = 40.dp.toPx()
+                detectTapGestures(
+                    onPress = press@ { offset ->
+                        val current = breakdown ?: return@press
+                        val kind = hitTestKind(
+                            offset = offset,
+                            size = size,
+                            padPx = padPx,
+                            strokePx = strokePx,
+                            rotationDeg = rotationDeg,
+                            breakdown = current
+                        ) ?: return@press
+                        pressedKind = kind
+                        scope.launch {
+                            pressed.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.5f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
+                        tryAwaitRelease()
+                        scope.launch {
+                            pressed.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.7f,
+                                    stiffness = Spring.StiffnessMedium
+                                )
+                            )
+                            if (pressed.value < 0.01f) pressedKind = null
+                        }
+                    },
+                    onTap = tap@ { offset ->
+                        val current = breakdown ?: return@tap
+                        hitTestKind(
+                            offset = offset,
+                            size = size,
+                            padPx = padPx,
+                            strokePx = strokePx,
+                            rotationDeg = rotationDeg,
+                            breakdown = current
+                        )?.let(onKindClick)
+                    }
+                )
+            }
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val pad = 8.dp.toPx()
+            val stroke = 40.dp.toPx()
+            val inset = pad + stroke / 2f
+            val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
+            val baseTopLeft = Offset(inset, inset)
+            if (total <= 0L) {
+                drawArc(
+                    color = trackColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = baseTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke)
+                )
+            } else {
+                val gap = 3f
+                var start = -90f + rotationDeg
+                CacheKind.entries.forEach { kind ->
+                    val bytes = breakdown?.bytesOf(kind) ?: 0L
+                    if (bytes <= 0L) return@forEach
+                    val sweep = bytes.toFloat() / total * 360f
+                    val isPressed = kind == pressedKind
+                    val pop = if (isPressed) pressed.value else 0f
+                    val mid = Math.toRadians((start + sweep / 2f).toDouble())
+                    val popPx = pop * 6.dp.toPx()
+                    drawArc(
+                        color = colors.getValue(kind).copy(
+                            alpha = if (pressedKind != null && !isPressed) 0.55f else 1f
+                        ),
+                        startAngle = start + gap / 2f,
+                        // 页面与网页缓存可能只占 0.1%，给一个最小可见角，精确数值仍由行内百分比给出
+                        sweepAngle = (sweep - gap).coerceAtLeast(1.5f),
+                        useCenter = false,
+                        topLeft = baseTopLeft + Offset(
+                            cos(mid).toFloat() * popPx,
+                            sin(mid).toFloat() * popPx
+                        ),
+                        size = arcSize,
+                        style = Stroke(width = stroke + pop * 2.dp.toPx())
+                    )
+                    start += sweep
+                }
+            }
+        }
+        Column(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (breakdown == null) {
+                Text(
+                    text = stringResource(R.string.storage_calculating),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                val text = formatCacheSize(breakdown.totalBytes)
+                Text(
+                    text = text.substringBeforeLast(' '),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = text.substringAfterLast(' '),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+/** 环带命中：返回点按角度所在的分类；中心留白与环外都不响应 */
+private fun hitTestKind(
+    offset: Offset,
+    size: IntSize,
+    padPx: Float,
+    strokePx: Float,
+    rotationDeg: Float,
+    breakdown: CacheBreakdown
+): CacheKind? {
+    val total = breakdown.totalBytes
+    if (total <= 0L) return null
+    val dx = offset.x - size.width / 2f
+    val dy = offset.y - size.height / 2f
+    val radius = sqrt(dx * dx + dy * dy)
+    val outer = size.width / 2f - padPx
+    if (radius < outer - strokePx || radius > outer) return null
+    val degrees = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat()
+    val fromTop = ((degrees + 90f - rotationDeg) % 360f + 360f) % 360f
+    var start = 0f
+    CacheKind.entries.forEach { kind ->
+        val bytes = breakdown.bytesOf(kind)
+        if (bytes <= 0L) return@forEach
+        val sweep = bytes.toFloat() / total * 360f
+        if (fromTop >= start && fromTop < start + sweep) return kind
+        start += sweep
+    }
+    return null
+}
+
+@Composable
+internal fun CacheCheckbox(checked: Boolean, enabled: Boolean, onToggle: () -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    val container by animateColorAsState(
+        targetValue = if (checked) primary else Color.Transparent,
+        animationSpec = tween(160),
+        label = "checkFill"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (checked) primary else MaterialTheme.colorScheme.outline,
+        animationSpec = tween(160),
+        label = "checkBorder"
+    )
+    val haptics = rememberAppHaptics()
+    val boxAlpha by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0.4f,
+        animationSpec = tween(160),
+        label = "checkEnabled"
+    )
+    val markAlpha by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = tween(160),
+        label = "checkMark"
+    )
+    val markScale by animateFloatAsState(
+        targetValue = if (checked) 1f else 0.6f,
+        animationSpec = tween(160),
+        label = "checkScale"
+    )
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .graphicsLayer { alpha = boxAlpha }
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Checkbox,
+                onValueChange = {
+                    haptics.tick()
+                    onToggle()
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(container)
+                .border(1.5.dp, borderColor, RoundedCornerShape(6.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = AppIcons.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier
+                    .size(14.dp)
+                    .graphicsLayer {
+                        alpha = markAlpha
+                        scaleX = markScale
+                        scaleY = markScale
+                    }
+            )
+        }
+    }
+}
+
+private val DASH_TITLE_PREFIX_REGEX = Regex("""^[A-Za-z0-9][A-Za-z0-9\-_]{1,40}\s*[—–]\s*""")
+private val CODE_PREFIX_REGEX = Regex("""^([A-Za-z0-9][A-Za-z0-9\-_]{1,40})\s*[—–]\s*""")
+private val UNCENSORED_TOKEN_REGEX = Regex("""(?:[-_\s]+(?:UNCENSORED|LEAKED))+""", RegexOption.IGNORE_CASE)
+private val FC2_PPV_PREFIX_REGEX = Regex("""^FC2[-_\s]*PPV[-_\s]*(\d+)""", RegexOption.IGNORE_CASE)
+
+/** 将完整番号精简为缓存列表友好的短番号：无码后缀缩为 `-U`，`FC2-PPV-123456` 缩为 `FC2-123456` */
+internal fun formatCompactCacheCode(
+    rawCode: String,
+    rawTitle: String,
+    videoId: String
+): String {
+    val candidate = rawCode.trim()
+        .ifBlank { CODE_PREFIX_REGEX.find(rawTitle.trim())?.groupValues?.getOrNull(1).orEmpty().trim() }
+        .ifBlank { videoId.trim() }
+    if (candidate.isBlank()) return ""
+
+    val isUncensored = UNCENSORED_TOKEN_REGEX.containsMatchIn(candidate) ||
+        videoId.contains("uncensored", ignoreCase = true)
+    var normalized = UNCENSORED_TOKEN_REGEX.replace(candidate.uppercase(Locale.ROOT), "")
+        .trim('-', '_', ' ')
+    normalized = FC2_PPV_PREFIX_REGEX.replace(normalized) { match ->
+        "FC2-${match.groupValues[1]}"
+    }
+    if (isUncensored && normalized.isNotBlank() && !normalized.endsWith("-U")) {
+        normalized = "$normalized-U"
+    }
+    return normalized
+}
+
+/** 剥离标题开头与番号重复的前缀（如 `CAWB-069-Uncensored-Leaked — `），让正文标题显示更多内容 */
+internal fun extractCleanCacheTitle(rawTitle: String, rawCode: String): String {
+    val trimmed = rawTitle.trim()
+    if (trimmed.isBlank()) return ""
+    val afterDash = DASH_TITLE_PREFIX_REGEX.replaceFirst(trimmed, "").trim()
+    if (afterDash.isNotBlank() && afterDash != trimmed) return afterDash
+    if (rawCode.isNotBlank() && trimmed.startsWith(rawCode, ignoreCase = true)) {
+        val rest = trimmed.substring(rawCode.length).trimStart(' ', '-', '—', '–', ':')
+        if (rest.isNotBlank()) return rest
+    }
+    return trimmed
+}
+
+/** 分段缓存覆盖率条：未缓存灰色，自动池随动态取色 primary，离线锁定用 tertiary */
+@Composable
+internal fun SegmentCoverageBar(
+    slots: List<SegmentCacheState>,
+    modifier: Modifier = Modifier
+) {
+    val uncachedColor = MaterialTheme.colorScheme.surfaceVariant
+    val autoColor = MaterialTheme.colorScheme.primary
+    val offlineColor = MaterialTheme.colorScheme.tertiary
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(4.dp)
+            .clip(CircleShape)
+    ) {
+        drawRect(color = uncachedColor)
+        if (slots.isEmpty()) return@Canvas
+        val n = slots.size
+        val slotWidth = size.width / n.toFloat()
+        var i = 0
+        while (i < n) {
+            val state = slots[i]
+            if (state == SegmentCacheState.UNCACHED) {
+                i++
+                continue
+            }
+            var j = i + 1
+            while (j < n && slots[j] == state) j++
+            val left = i * slotWidth
+            val right = j * slotWidth
+            drawRoundRect(
+                color = if (state == SegmentCacheState.OFFLINE_PINNED) offlineColor else autoColor,
+                topLeft = Offset(left, 0f),
+                size = Size((right - left).coerceAtLeast(1f), size.height),
+                cornerRadius = CornerRadius(size.height / 2f)
+            )
+            i = j
+        }
+    }
+}

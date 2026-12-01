@@ -6,7 +6,6 @@ import com.av123.video.ui.util.rememberAppHaptics
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,7 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -265,6 +264,7 @@ private fun averagePerActiveDay(stats: WatchStats): String =
 @Composable
 private fun WeekChartCard(week7: List<DayWatch>, last7DaysMs: Long) {
     val colorScheme = MaterialTheme.colorScheme
+    val weekdays = stringArrayResource(R.array.stats_weekdays)
     val today = remember { LocalDate.now() }
     val maxMs = remember(week7) { week7.maxOfOrNull { it.playMs } ?: 0L }
     val averageMs = last7DaysMs / 7L
@@ -341,7 +341,7 @@ private fun WeekChartCard(week7: List<DayWatch>, last7DaysMs: Long) {
                         text = if (isToday) {
                             stringResource(R.string.stats_weekday_today)
                         } else {
-                            weekdayLabel(day.date)
+                            weekdayLabel(day.date, weekdays)
                         },
                         modifier = Modifier.weight(1f),
                         textAlign = TextAlign.Center,
@@ -364,7 +364,7 @@ private fun WeekChartCard(week7: List<DayWatch>, last7DaysMs: Long) {
                     text = stringResource(
                         R.string.stats_chart_footer,
                         formatWatchDurationMs(averageMs),
-                        weekdayLabel(best.date),
+                        weekdayLabel(best.date, weekdays),
                         formatWatchDurationMs(best.playMs)
                     ),
                     style = MaterialTheme.typography.bodySmall,
@@ -743,8 +743,5 @@ private fun SkeletonBlock(modifier: Modifier, radius: Int) {
 }
 
 /** 周一~周日短标签：来自 strings.xml 的 stats_weekdays 数组（周一→周日顺序） */
-@Composable
-private fun weekdayLabel(date: LocalDate): String {
-    val labels = LocalContext.current.resources.getStringArray(R.array.stats_weekdays)
-    return labels[date.dayOfWeek.value - 1]
-}
+private fun weekdayLabel(date: LocalDate, weekdays: Array<String>): String =
+    weekdays[date.dayOfWeek.value - 1]

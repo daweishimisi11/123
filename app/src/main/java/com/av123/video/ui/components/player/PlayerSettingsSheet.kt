@@ -43,6 +43,12 @@ import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
 import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.data.prefs.togglePlaybackSpeedOption
+import com.av123.video.ui.components.videoBackBufferSizeDesc
+import com.av123.video.ui.components.videoBackBufferSizeLabel
+import com.av123.video.ui.components.videoBackBufferSizeTierLabel
+import com.av123.video.ui.components.videoBufferSizeDesc
+import com.av123.video.ui.components.videoBufferSizeLabel
+import com.av123.video.ui.components.videoBufferSizeTierLabel
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.AppTypeScale
@@ -141,7 +147,7 @@ internal fun SettingsSheet(
                         R.string.player_settings_buffer_compact_summary,
                         uiConfig.wifiBufferSize.maxSeconds,
                         uiConfig.cellularBufferSize.maxSeconds,
-                        backBufferShortLabel(uiConfig.backBufferSize)
+                        videoBackBufferSizeLabel(uiConfig.backBufferSize)
                     ),
                     onClick = { currentPage = PlayerSettingsPage.BUFFER }
                 )
@@ -349,9 +355,9 @@ private fun SettingsSheetBufferGroup(
         title = title,
         options = VideoBufferSize.entries,
         selected = selected,
-        labelOf = { bufferShortLabel(it) },
-        tierOf = { bufferTierLabel(it) },
-        descOf = { bufferDescLabel(it) },
+        labelOf = { videoBufferSizeLabel(it) },
+        tierOf = { videoBufferSizeTierLabel(it) },
+        descOf = { videoBufferSizeDesc(it) },
         onSelect = onSelect
     )
 }
@@ -366,9 +372,9 @@ private fun SettingsSheetBackBufferGroup(
         title = stringResource(R.string.profile_back_buffer_title),
         options = VideoBackBufferSize.entries,
         selected = selected,
-        labelOf = { backBufferShortLabel(it) },
-        tierOf = { backBufferTierLabel(it) },
-        descOf = { backBufferDescLabel(it) },
+        labelOf = { videoBackBufferSizeLabel(it) },
+        tierOf = { videoBackBufferSizeTierLabel(it) },
+        descOf = { videoBackBufferSizeDesc(it) },
         onSelect = onSelect
     )
 }
@@ -444,60 +450,6 @@ private fun <T> SettingsSheetOptionGroup(
         fontSize = AppTypeScale.Caption,
         lineHeight = 16.sp
     )
-}
-
-@Composable
-private fun backBufferShortLabel(size: VideoBackBufferSize): String = when (size) {
-    VideoBackBufferSize.OFF -> stringResource(R.string.profile_back_buffer_off)
-    VideoBackBufferSize.FIFTEEN_SECONDS -> stringResource(R.string.profile_back_buffer_15s)
-    VideoBackBufferSize.THIRTY_SECONDS -> stringResource(R.string.profile_back_buffer_30s)
-    VideoBackBufferSize.SIXTY_SECONDS -> stringResource(R.string.profile_back_buffer_60s)
-    VideoBackBufferSize.ONE_TWENTY_SECONDS -> stringResource(R.string.profile_back_buffer_120s)
-    VideoBackBufferSize.ONE_EIGHTY_SECONDS -> stringResource(R.string.profile_back_buffer_180s)
-}
-
-@Composable
-private fun backBufferTierLabel(size: VideoBackBufferSize): String = when (size) {
-    VideoBackBufferSize.OFF -> stringResource(R.string.profile_back_buffer_off_tier)
-    VideoBackBufferSize.FIFTEEN_SECONDS -> stringResource(R.string.profile_back_buffer_15s_tier)
-    VideoBackBufferSize.THIRTY_SECONDS -> stringResource(R.string.profile_back_buffer_30s_tier)
-    VideoBackBufferSize.SIXTY_SECONDS -> stringResource(R.string.profile_back_buffer_60s_tier)
-    VideoBackBufferSize.ONE_TWENTY_SECONDS -> stringResource(R.string.profile_back_buffer_120s_tier)
-    VideoBackBufferSize.ONE_EIGHTY_SECONDS -> stringResource(R.string.profile_back_buffer_180s_tier)
-}
-
-@Composable
-private fun backBufferDescLabel(size: VideoBackBufferSize): String = when (size) {
-    VideoBackBufferSize.OFF -> stringResource(R.string.profile_back_buffer_off_desc)
-    VideoBackBufferSize.FIFTEEN_SECONDS -> stringResource(R.string.profile_back_buffer_15s_desc)
-    VideoBackBufferSize.THIRTY_SECONDS -> stringResource(R.string.profile_back_buffer_30s_desc)
-    VideoBackBufferSize.SIXTY_SECONDS -> stringResource(R.string.profile_back_buffer_60s_desc)
-    VideoBackBufferSize.ONE_TWENTY_SECONDS -> stringResource(R.string.profile_back_buffer_120s_desc)
-    VideoBackBufferSize.ONE_EIGHTY_SECONDS -> stringResource(R.string.profile_back_buffer_180s_desc)
-}
-
-@Composable
-private fun bufferShortLabel(size: VideoBufferSize): String = when (size) {
-    VideoBufferSize.SMALL -> stringResource(R.string.profile_buffer_size_small)
-    VideoBufferSize.STANDARD -> stringResource(R.string.profile_buffer_size_standard)
-    VideoBufferSize.LARGE -> stringResource(R.string.profile_buffer_size_large)
-    VideoBufferSize.ULTRA -> stringResource(R.string.profile_buffer_size_ultra)
-}
-
-@Composable
-private fun bufferTierLabel(size: VideoBufferSize): String = when (size) {
-    VideoBufferSize.SMALL -> stringResource(R.string.profile_buffer_size_small_tier)
-    VideoBufferSize.STANDARD -> stringResource(R.string.profile_buffer_size_standard_tier)
-    VideoBufferSize.LARGE -> stringResource(R.string.profile_buffer_size_large_tier)
-    VideoBufferSize.ULTRA -> stringResource(R.string.profile_buffer_size_ultra_tier)
-}
-
-@Composable
-private fun bufferDescLabel(size: VideoBufferSize): String = when (size) {
-    VideoBufferSize.SMALL -> stringResource(R.string.profile_buffer_size_small_desc)
-    VideoBufferSize.STANDARD -> stringResource(R.string.profile_buffer_size_standard_desc)
-    VideoBufferSize.LARGE -> stringResource(R.string.profile_buffer_size_large_desc)
-    VideoBufferSize.ULTRA -> stringResource(R.string.profile_buffer_size_ultra_desc)
 }
 
 @Composable

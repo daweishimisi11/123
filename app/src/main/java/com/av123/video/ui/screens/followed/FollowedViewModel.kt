@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -64,18 +65,18 @@ class FollowedViewModel(
         val current = actresses.value
         loaded.clear()
         loaded.addAll(current.map { it.path })
-        current.forEach { loadActress(it, force = true) }
+        current.forEach { loadActress(it) }
     }
 
     /** 单个分区失败重试 */
     fun retry(path: String) {
-        actresses.value.firstOrNull { it.path == path }?.let { loadActress(it, force = true) }
+        actresses.value.firstOrNull { it.path == path }?.let { loadActress(it) }
     }
 
     /** 直接在关注页取消关注 */
     fun unfollow(path: String) {
         loaded.remove(path)
-        _feeds.value = _feeds.value - path
+        _feeds.update { it - path }
         viewModelScope.launch {
             followedActressRepository.unfollow(path)
         }
@@ -88,30 +89,35 @@ class FollowedViewModel(
         }
     }
 
-    private fun loadActress(actress: FollowedActress, force: Boolean = false) {
-        _feeds.value = _feeds.value +
-            (actress.path to (_feeds.value[actress.path] ?: ActressFeedState())
+    private fun loadActress(actress: FollowedActress) {
+        _feeds.update { current ->
+            current + (actress.path to (current[actress.path] ?: ActressFeedState())
                 .copy(loading = true, error = false))
+        }
         viewModelScope.launch {
             val result = fetchLock.withPermit {
                 runCatchingCancellable {
                     dataSource.fetchByPath(actress.path, actress.name, page = 1)
                 }
             }
-            _feeds.value = _feeds.value + (actress.path to result.fold(
-                onSuccess = { page ->
-                    ActressFeedState(videos = page.videos, loading = false, error = false)
-                },
-                onFailure = {
-                    // 保留已加载内容（手动刷新失败时不清空）
-                    val previous = _feeds.value[actress.path]
-                    ActressFeedState(
-                        videos = previous?.videos.orEmpty(),
-                        loading = false,
-                        error = previous?.videos.isNullOrEmpty()
-                    )
-                }
-            ))
+            if (actress.path !in loaded) return@launch
+            _feeds.update { current ->
+                if (actress.path !in loaded) return@update current
+                val previous = current[actress.path]
+                current + (actress.path to result.fold(
+                    onSuccess = { page ->
+                        ActressFeedState(videos = page.videos, loading = false, error = false)
+                    },
+                    onFailure = {
+                        // 保留已加载内容（手动刷新失败时不清空）
+                        ActressFeedState(
+                            videos = previous?.videos.orEmpty(),
+                            loading = false,
+                            error = previous?.videos.isNullOrEmpty()
+                        )
+                    }
+                ))
+            }
         }
     }
 

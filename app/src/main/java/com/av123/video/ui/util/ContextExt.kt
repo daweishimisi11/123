@@ -13,3 +13,8 @@ fun Context.findActivity(): Activity? {
     }
     return null
 }
+
+/** 获取当前应用版本号；读取失败时回退为 "0.1.0" */
+fun Context.appVersionName(): String =
+    runCatching { packageManager.getPackageInfo(packageName, 0).versionName }
+        .getOrNull().orEmpty().ifBlank { "0.1.0" }

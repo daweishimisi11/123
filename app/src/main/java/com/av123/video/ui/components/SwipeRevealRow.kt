@@ -18,6 +18,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +59,8 @@ fun SwipeRevealRow(
     val haptics = rememberAppHaptics()
     val deleteLabel = stringResource(R.string.common_delete)
     val scope = rememberCoroutineScope()
+    val currentRevealed by rememberUpdatedState(revealed)
+    val currentOnRevealedChange by rememberUpdatedState(onRevealedChange)
     val revealPx = with(LocalDensity.current) { RevealWidth.toPx() }
     val offset = remember { Animatable(0f) }
     val scheme = MaterialTheme.colorScheme
@@ -131,11 +134,11 @@ fun SwipeRevealRow(
                             detectHorizontalDragGestures(
                                 onDragEnd = {
                                     val open = offset.value < -revealPx * 0.5f
-                                    if (open && !revealed) haptics.tick()
-                                    if (open != revealed) onRevealedChange(open)
+                                    if (open && !currentRevealed) haptics.tick()
+                                    if (open != currentRevealed) currentOnRevealedChange(open)
                                     settle(open)
                                 },
-                                onDragCancel = { settle(revealed) }
+                                onDragCancel = { settle(currentRevealed) }
                             ) { change, dragAmount ->
                                 change.consume()
                                 scope.launch {

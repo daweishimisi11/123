@@ -47,6 +47,7 @@ import com.av123.video.ui.navigation.VideoHubApp
 import com.av123.video.ui.theme.VideoHubTheme
 import com.av123.video.ui.util.AppLog
 import com.av123.video.ui.util.findActivity
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FragmentActivity() {
 
@@ -277,11 +278,7 @@ class MainActivity : FragmentActivity() {
                 val view = LocalView.current
                 SideEffect {
                     val window = view.context.findActivity()?.window ?: return@SideEffect
-                    if (settings.secureScreenEnabled) {
-                        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    } else {
-                        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    }
+                    applySecureScreenFlag(settings.secureScreenEnabled)
                     val controller = WindowCompat.getInsetsController(window, view)
                     controller.isAppearanceLightStatusBars = !darkTheme
                     controller.isAppearanceLightNavigationBars = !darkTheme
@@ -331,8 +328,11 @@ class MainActivity : FragmentActivity() {
  * 后续详情页再创建 WebView 时无需重新初始化。
  */
 object WebViewWarmer {
+    private val warmedUp = AtomicBoolean(false)
+
     @SuppressLint("SetJavaScriptEnabled")
     fun warmUp(context: Context) {
+        if (!warmedUp.compareAndSet(false, true)) return
         runCatching {
             val webView = WebView(context.applicationContext).apply {
                 settings.javaScriptEnabled = true
