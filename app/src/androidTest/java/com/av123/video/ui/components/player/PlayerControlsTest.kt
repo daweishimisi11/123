@@ -24,12 +24,14 @@ class PlayerControlsTest {
         var bufferToggledTo: Boolean? = null
         composeRule.setContent {
             SettingsSheet(
-                autoPlayNext = true,
-                onAutoPlayNextChange = {},
-                flipToExitEnabled = false,
-                onFlipToExitChange = {},
-                showBufferHealth = false,
-                onShowBufferHealthChange = { bufferToggledTo = it },
+                uiConfig = PlayerUiConfig(
+                    autoPlayNext = true,
+                    flipToExitEnabled = false,
+                    showBufferHealth = false
+                ),
+                uiCallbacks = PlayerUiCallbacks(
+                    onShowBufferHealthChange = { bufferToggledTo = it }
+                ),
                 onShowStats = {},
                 onDismiss = {}
             )
@@ -51,18 +53,19 @@ class PlayerControlsTest {
         var backBufferPicked: com.av123.video.data.prefs.VideoBackBufferSize? = null
         composeRule.setContent {
             SettingsSheet(
-                autoPlayNext = true,
-                onAutoPlayNextChange = {},
-                flipToExitEnabled = false,
-                onFlipToExitChange = {},
-                showBufferHealth = false,
-                onShowBufferHealthChange = {},
-                wifiBufferSize = com.av123.video.data.prefs.VideoBufferSize.LARGE,
-                onWifiBufferSizeChange = { wifiPicked = it },
-                cellularBufferSize = com.av123.video.data.prefs.VideoBufferSize.SMALL,
-                onCellularBufferSizeChange = { cellularPicked = it },
-                backBufferSize = com.av123.video.data.prefs.VideoBackBufferSize.THIRTY_SECONDS,
-                onBackBufferSizeChange = { backBufferPicked = it },
+                uiConfig = PlayerUiConfig(
+                    autoPlayNext = true,
+                    flipToExitEnabled = false,
+                    showBufferHealth = false,
+                    wifiBufferSize = com.av123.video.data.prefs.VideoBufferSize.LARGE,
+                    cellularBufferSize = com.av123.video.data.prefs.VideoBufferSize.SMALL,
+                    backBufferSize = com.av123.video.data.prefs.VideoBackBufferSize.THIRTY_SECONDS
+                ),
+                uiCallbacks = PlayerUiCallbacks(
+                    onWifiBufferSizeChange = { wifiPicked = it },
+                    onCellularBufferSizeChange = { cellularPicked = it },
+                    onBackBufferSizeChange = { backBufferPicked = it }
+                ),
                 onShowStats = {},
                 onDismiss = {}
             )
@@ -176,18 +179,20 @@ class PlayerControlsTest {
 
         composeRule.setContent {
             SettingsSheet(
-                autoPlayNext = true,
-                onAutoPlayNextChange = {},
-                flipToExitEnabled = false,
-                onFlipToExitChange = {},
-                showSpeedButton = speedBtnVisible,
-                onShowSpeedButtonChange = { speedBtnVisible = it },
-                showEpisodeButton = episodeBtnVisible,
-                onShowEpisodeButtonChange = { episodeBtnVisible = it },
-                showTrackButton = trackBtnVisible,
-                onShowTrackButtonChange = { trackBtnVisible = it },
-                speedOptions = latestSpeeds,
-                onSpeedOptionsChange = { latestSpeeds = it },
+                uiConfig = PlayerUiConfig(
+                    autoPlayNext = true,
+                    flipToExitEnabled = false,
+                    showSpeedButton = speedBtnVisible,
+                    showEpisodeButton = episodeBtnVisible,
+                    showTrackButton = trackBtnVisible,
+                    speedOptions = latestSpeeds
+                ),
+                uiCallbacks = PlayerUiCallbacks(
+                    onShowSpeedButtonChange = { speedBtnVisible = it },
+                    onShowEpisodeButtonChange = { episodeBtnVisible = it },
+                    onShowTrackButtonChange = { trackBtnVisible = it },
+                    onSpeedOptionsChange = { latestSpeeds = it }
+                ),
                 onShowStats = {},
                 onDismiss = {}
             )
@@ -239,9 +244,11 @@ class PlayerControlsTest {
                 isFullscreen = true,
                 isPlaying = true,
                 isEnded = false,
-                position = 10_000L,
-                duration = 120_000L,
-                bufferedPosition = 30_000L,
+                progressState = PlaybackProgressState(
+                    initialPositionMs = 10_000L,
+                    initialDurationMs = 120_000L,
+                    initialBufferedPositionMs = 30_000L
+                ),
                 selectedSpeed = 1f,
                 availableTracks = emptyList(),
                 selectedTrack = null,
@@ -250,25 +257,13 @@ class PlayerControlsTest {
                     Episode(name = "2", url = "https://example.com/2")
                 ),
                 selectedEpisodeIndex = 0,
-                onTitleBack = {},
-                onTogglePlay = {},
-                onSeekBack = {},
-                onSeekForward = {},
-                onSeek = {},
-                onSeekDragStateChange = {},
-                onSpeedChange = {},
-                onTrackSelected = {},
-                onSelectEpisode = {},
-                onControlPopupVisibleChange = {},
-                onToggleFullscreen = {},
-                onShowPlaybackStats = {},
-                autoPlayNext = true,
-                onAutoPlayNextChange = {},
-                flipToExitEnabled = false,
-                onFlipToExitChange = {},
-                showSpeedButton = false,
-                showEpisodeButton = false,
-                showTrackButton = false
+                uiConfig = PlayerUiConfig(
+                    autoPlayNext = true,
+                    flipToExitEnabled = false,
+                    showSpeedButton = false,
+                    showEpisodeButton = false,
+                    showTrackButton = false
+                )
             )
         }
 

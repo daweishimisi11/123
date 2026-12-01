@@ -1,0 +1,75 @@
+package com.av123.video.ui.components.player
+
+import androidx.compose.runtime.Immutable
+import com.av123.video.data.playback.SegmentCacheState
+import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
+import com.av123.video.data.prefs.SeekGestureSensitivity
+import com.av123.video.data.prefs.VideoBackBufferSize
+import com.av123.video.data.prefs.VideoBufferSize
+
+/**
+ * 播放器 UI 配置聚合对象：收敛透传于详情页、播放区、播放器与控制层之间的设置项与缓存展示状态。
+ */
+@Immutable
+data class PlayerUiConfig(
+    val pipEnabled: Boolean = true,
+    val autoPlayNext: Boolean = true,
+    val flipToExitEnabled: Boolean = false,
+    val showBufferHealth: Boolean = false,
+    val wifiBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_WIFI,
+    val cellularBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_CELLULAR,
+    val backBufferSize: VideoBackBufferSize = VideoBackBufferSize.DEFAULT,
+    val seekGestureSensitivity: SeekGestureSensitivity = SeekGestureSensitivity.STANDARD,
+    val showSpeedButton: Boolean = true,
+    val showEpisodeButton: Boolean = true,
+    val showTrackButton: Boolean = true,
+    val speedOptions: List<Float> = DEFAULT_PLAYBACK_SPEEDS,
+    val cachedSlots: List<SegmentCacheState> = emptyList(),
+    val isCachePinned: Boolean = false
+)
+
+/**
+ * 播放器与外部业务层的交互回调聚合对象。
+ */
+@Immutable
+data class PlayerUiCallbacks(
+    val onFullscreenChange: (Boolean) -> Unit = {},
+    val onPlaybackReady: () -> Unit = {},
+    val onPlaybackError: () -> Unit = {},
+    val onReResolve: (() -> Unit)? = null,
+    val onSelectEpisode: (Int) -> Unit = {},
+    val onPlaybackProgress: (episodeIndex: Int, positionMs: Long, durationMs: Long) -> Unit = { _, _, _ -> },
+    val onPlayingElapsed: (deltaMs: Long) -> Unit = {},
+    val onEpisodeEnded: () -> Unit = {},
+    val onAutoPlayNextChange: (Boolean) -> Unit = {},
+    val onFlipToExitChange: (Boolean) -> Unit = {},
+    val onShowBufferHealthChange: (Boolean) -> Unit = {},
+    val onWifiBufferSizeChange: (VideoBufferSize) -> Unit = {},
+    val onCellularBufferSizeChange: (VideoBufferSize) -> Unit = {},
+    val onBackBufferSizeChange: (VideoBackBufferSize) -> Unit = {},
+    val onShowSpeedButtonChange: (Boolean) -> Unit = {},
+    val onShowEpisodeButtonChange: (Boolean) -> Unit = {},
+    val onShowTrackButtonChange: (Boolean) -> Unit = {},
+    val onSpeedOptionsChange: (List<Float>) -> Unit = {},
+    val onTogglePinCache: () -> Unit = {},
+    val onAbLoopChanged: (AbLoopState) -> Unit = {}
+)
+
+/**
+ * 播放器内部控制层回调聚合对象（由 [VideoPlayer] 提供给 [PlayerControls]）。
+ */
+@Immutable
+internal data class PlayerControlsCallbacks(
+    val onTitleBack: () -> Unit = {},
+    val onTogglePlay: () -> Unit = {},
+    val onSeek: (Long) -> Unit = {},
+    val onSeekDragStateChange: (Boolean) -> Unit = {},
+    val onSpeedChange: (Float) -> Unit = {},
+    val onTrackSelected: (VideoTrack?) -> Unit = {},
+    val onControlPopupVisibleChange: (Boolean) -> Unit = {},
+    val onToggleFullscreen: () -> Unit = {},
+    val onShowPlaybackStats: () -> Unit = {},
+    val onSetAbPointA: () -> Unit = {},
+    val onSetAbPointB: () -> Unit = {},
+    val onClearAbLoop: () -> Unit = {}
+)

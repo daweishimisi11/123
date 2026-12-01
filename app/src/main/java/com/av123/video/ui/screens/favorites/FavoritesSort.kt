@@ -8,6 +8,10 @@ import java.util.Locale
 /** 收藏内容排序：最近收藏（默认，与原顺序一致）/ 标题 */
 enum class FavoritesSort { RECENT, TITLE }
 
+private val chinaCollator = object : ThreadLocal<Collator>() {
+    override fun initialValue(): Collator = Collator.getInstance(Locale.CHINA)
+}
+
 /**
  * 排序纯函数，便于单测。
  * 标题用中文 Collator（拼音序），避免按 Unicode 码点把「阿」排在「白」后面。
@@ -16,7 +20,7 @@ fun sortFavorites(records: List<FavoriteRecord>, sort: FavoritesSort): List<Favo
     when (sort) {
         FavoritesSort.RECENT -> records.sortedByDescending { it.favoritedAt }
         FavoritesSort.TITLE -> {
-            val collator = Collator.getInstance(Locale.CHINA)
+            val collator = chinaCollator.get() ?: Collator.getInstance(Locale.CHINA)
             records.sortedWith { a, b -> collator.compare(a.video.title, b.video.title) }
         }
     }

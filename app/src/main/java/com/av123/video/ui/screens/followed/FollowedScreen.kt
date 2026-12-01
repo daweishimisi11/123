@@ -166,10 +166,14 @@ fun FollowedScreen(
         }
 
         // 已加载完成且没有新片的演员：不渲染分区，只在顶部汇总计数
-        val emptyCount = actresses.count { feeds[it.path].isLoadedEmpty() }
-        val sections = actresses.filter { actress ->
-            val feed = feeds[actress.path] ?: return@filter true
-            feed.loading || feed.error || feed.videos.isNotEmpty()
+        val emptyCount = remember(actresses, feeds) {
+            actresses.count { feeds[it.path].isLoadedEmpty() }
+        }
+        val sections = remember(actresses, feeds) {
+            actresses.filter { actress ->
+                val feed = feeds[actress.path] ?: return@filter true
+                feed.loading || feed.error || feed.videos.isNotEmpty()
+            }
         }
 
         LazyColumn(

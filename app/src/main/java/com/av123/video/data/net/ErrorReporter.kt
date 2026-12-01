@@ -1,5 +1,6 @@
 package com.av123.video.data.net
 
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -26,7 +27,8 @@ class ErrorReporter {
 
     private val _events = MutableSharedFlow<ErrorEvent>(
         replay = 0,
-        extraBufferCapacity = 8
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
     val events: SharedFlow<ErrorEvent> = _events.asSharedFlow()
 

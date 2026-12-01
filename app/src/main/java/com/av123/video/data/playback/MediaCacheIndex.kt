@@ -2,8 +2,13 @@ package com.av123.video.data.playback
 
 import com.av123.video.data.db.AppJson
 import com.av123.video.data.model.Video
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
@@ -105,12 +110,11 @@ private data class MediaCacheIndexSnapshot(
  */
 internal class MediaCacheIndexStore(private val indexFile: File) {
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var loaded = false
+    private var dirty = false
+    private var debounceJob: Job? = null
     private val videos = LinkedHashMap<String, StoredMediaVideoEntry>()
     private val keyToVideo = LinkedHashMap<String, String>()
     private val keyToEpisode = LinkedHashMap<String, Int>()
@@ -144,6 +148,13 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         )
         keyToVideo[cacheKey] = meta.videoId
         keyToEpisode[cacheKey] = epIdx
+        dirty = true
+        scheduleDebouncedPersistLocked()
+    }
+
+    @Synchronized
+    internal fun flushIfDirty() {
+        if (!dirty) return
         persistLocked()
     }
 
@@ -712,6 +723,9 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     @Synchronized
     fun clearAll() {
         loaded = true
+        dirty = false
+        debounceJob?.cancel()
+        debounceJob = null
         videos.clear()
         keyToVideo.clear()
         keyToEpisode.clear()
@@ -749,7 +763,7 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         loaded = true
         if (!indexFile.exists()) return
         runCatching {
-            val snapshot = json.decodeFromString(
+            val snapshot = AppJson.decodeFromString(
                 MediaCacheIndexSnapshot.serializer(),
                 indexFile.readText()
             )
@@ -759,11 +773,22 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         }
     }
 
+    private fun scheduleDebouncedPersistLocked() {
+        if (debounceJob?.isActive == true) return
+        debounceJob = ioScope.launch {
+            delay(RECORD_PERSIST_DEBOUNCE_MS)
+            flushIfDirty()
+        }
+    }
+
     private fun persistLocked() {
+        debounceJob?.cancel()
+        debounceJob = null
+        dirty = false
         runCatching {
             indexFile.parentFile?.mkdirs()
             val temp = File(indexFile.parentFile, "${indexFile.name}.tmp")
-            val payload = json.encodeToString(
+            val payload = AppJson.encodeToString(
                 MediaCacheIndexSnapshot.serializer(),
                 MediaCacheIndexSnapshot(
                     videos = videos.toMap(),
@@ -772,7 +797,6 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 )
             )
             temp.writeText(payload)
-            if (indexFile.exists()) indexFile.delete()
             if (!temp.renameTo(indexFile)) {
                 indexFile.writeText(payload)
                 temp.delete()
@@ -782,6 +806,7 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
 
     private companion object {
         const val TOUCH_THROTTLE_MS = 10_000L
+        const val RECORD_PERSIST_DEBOUNCE_MS = 2_500L
         const val PROGRESS_PERSIST_DELTA_MS = 3_000L
         const val COMPLETED_CHECK_WINDOW_MS = 10_000L
     }

@@ -25,7 +25,7 @@ class RetryLoadErrorHandlingPolicy(
         val errorCount = loadErrorInfo.errorCount
         if (errorCount <= 0 || errorCount > maxRetries) return C.TIME_UNSET
         if (!isRetryable(loadErrorInfo.exception)) return C.TIME_UNSET
-        val delay = baseDelayMs shl (errorCount - 1)
+        val delay = baseDelayMs shl (errorCount - 1).coerceAtMost(30)
         return delay.coerceAtMost(maxDelayMs)
     }
 

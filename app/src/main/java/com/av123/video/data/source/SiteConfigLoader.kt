@@ -22,7 +22,7 @@ object SiteConfigLoader {
 
     private const val TAG = "SiteConfig"
 
-    private val json = Json {
+    internal val siteConfigJson = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
         explicitNulls = false
@@ -60,7 +60,7 @@ object SiteConfigLoader {
     }
 
     internal fun decode(raw: String): SiteConfig =
-        json.decodeFromString(JsoupSiteConfig.serializer(), raw)
+        siteConfigJson.decodeFromString(JsoupSiteConfig.serializer(), raw)
 
     /** 配置契约校验：错误信息返回给诊断/测试，不在这里抛异常 */
     internal fun validate(config: SiteConfig): List<String> = buildList {

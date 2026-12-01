@@ -1,32 +1,11 @@
 package com.av123.video.data.source
 
-import com.av123.video.data.model.ActressProfile
-import com.av123.video.data.model.CategoryPage
-import com.av123.video.data.model.Episode
-import com.av123.video.data.model.FilterSearchField
-import com.av123.video.data.model.HomeFeed
-import com.av123.video.data.model.IndexEntry
-import com.av123.video.data.model.NavChannel
-import com.av123.video.data.model.NavChannelGroup
-import com.av123.video.data.model.Pagination
-import com.av123.video.data.model.Video
-import com.av123.video.data.model.FilterGroup
-import com.av123.video.data.model.FilterOption
 import com.av123.video.data.db.AppJson
-import com.av123.video.data.model.InfoChip
-import com.av123.video.data.model.VideoInfoRow
-import com.av123.video.data.net.HttpClient
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
-import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
-import org.jsoup.nodes.Element
-import java.net.URLEncoder
 
 internal data class PlayerData(
     val episodes: List<PlayerEpisode>,
@@ -40,6 +19,21 @@ private val playerJsonRegex = Regex("""player\(\s*JSON\.parse\('([^']+)'\)""")
 /** player(JSON.parse('...'), 数字id, '影片代号', ...) 中第三个参数的代号，如 'siro-5733' */
 private val playerCodeRegex =
     Regex("""player\(\s*JSON\.parse\('[^']*'\)\s*,\s*\d+\s*,\s*'([^']*)'""")
+
+/**
+ * 优先从详情页 `[x-data*=player]` 属性直接提取并解析，避免整棵 DOM 树序列化；
+ * 仅属性未命中时才回退到整页 `doc.html()`。
+ */
+internal fun JsoupVideoDataSource.parsePlayerData(doc: Document): PlayerData {
+    val xData = doc.selectFirst("[x-data*=player]")?.attr("x-data")
+    if (!xData.isNullOrBlank()) {
+        val fromAttr = parsePlayerData(xData)
+        if (fromAttr.episodes.isNotEmpty() || fromAttr.code.isNotBlank()) {
+            return fromAttr
+        }
+    }
+    return parsePlayerData(doc.html())
+}
 
 /**
  * 从详情页 HTML 提取 player(JSON.parse('...')) 里的剧集数组：
@@ -89,8 +83,4 @@ private fun unescapePlayerUrl(raw: String): String =
  * 故先取 url(...) 括号内全部内容，再剔除首尾的引号 / 反引号 / 空白。
  */
 internal fun parsePlayerBackground(doc: Document): String =
-    doc.selectFirst(".player")?.attr("style")
-        ?.let { Regex("""url\(\s*([^)]*)\)""").find(it)?.groupValues?.get(1) }
-        ?.trim()
-        ?.trim('\'', '"', '`')
-        .orEmpty()
+    extractCssBackgroundUrl(doc.selectFirst(".player")?.attr("style"))

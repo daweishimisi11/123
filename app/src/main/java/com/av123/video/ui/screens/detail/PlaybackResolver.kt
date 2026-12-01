@@ -26,6 +26,7 @@ import com.av123.video.data.model.Video
 import com.av123.video.data.source.HostAllowlist
 import com.av123.video.ui.util.AppLog
 import java.util.Collections
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val M3U8_TAG = "M3U8Interceptor"
@@ -115,6 +116,8 @@ private const val M3U8_HOOK_JS = """
 private val STRIP_REQUEST_HEADERS = setOf(
     "range", "accept-encoding", "connection", "content-length", "host"
 )
+private val M3U8_URL_REGEX = Regex("""https?://[^\s"'<>()\\]+""")
+private val RESP_SOURCE_URL_REGEX = Regex("""^(?:xhr|fetch)-resp\((https?://.+)\)$""")
 
 /**
  * P3.1 播放抓流服务：拥有无头 WebView 与完整状态机，Composable 只负责
@@ -147,7 +150,12 @@ internal class PlaybackResolver(
         .toSet()
 
     fun start() {
-        if (!started.compareAndSet(false, true) || primaryUrl.isBlank()) return
+        if (!started.compareAndSet(false, true)) return
+        if (primaryUrl.isBlank()) {
+            AppLog.w(M3U8_TAG, "抓流目标地址为空，无法解析: video=${video.id}")
+            onFailed()
+            return
+        }
         val primaryAllowed = if (targetUrl != null) {
             allowlist.isAllowedEmbedOrMedia(primaryUrl)
         } else {
@@ -315,7 +323,7 @@ internal class PlaybackResolver(
                     if (msg.contains("[M3U8-JS]")) {
                         AppLog.i(M3U8_TAG, "===== JS hook 发现 m3u8 =====\n$msg")
                         if (!webMessageSupported) {
-                            val m3u8Url = Regex("""https?://[^\s"'<>()\\]+""")
+                            val m3u8Url = M3U8_URL_REGEX
                                 .findAll(msg)
                                 .map { it.value }
                                 .firstOrNull { it.contains(".m3u8", ignoreCase = true) }
@@ -324,9 +332,8 @@ internal class PlaybackResolver(
                                     .trim()
                                     .substringBefore(": ")
                                     .trim()
-                                val requestUrl = Regex(
-                                    """^(?:xhr|fetch)-resp\((https?://.+)\)$"""
-                                ).find(source)?.groupValues?.get(1).orEmpty()
+                                val requestUrl = RESP_SOURCE_URL_REGEX
+                                    .find(source)?.groupValues?.get(1).orEmpty()
                                 reportCapturedFromJs(
                                     url = m3u8Url,
                                     source = source,
@@ -420,7 +427,7 @@ internal class PlaybackResolver(
                         if (reported.compareAndSet(false, true)) {
                             val capturedHeaders = buildMap {
                                 request?.requestHeaders?.forEach { (k, v) ->
-                                    if (k !in STRIP_REQUEST_HEADERS) put(k, v)
+                                    if (k.lowercase(Locale.ROOT) !in STRIP_REQUEST_HEADERS) put(k, v)
                                 }
                                 put("User-Agent", userAgent)
                             }
@@ -469,13 +476,16 @@ internal class PlaybackResolver(
     fun dispose() {
         if (!disposed.compareAndSet(false, true)) return
         mainHandler.removeCallbacksAndMessages(null)
-        if (webMessageSupported) {
-            webView?.let { view ->
+        webView?.let { view ->
+            if (webMessageSupported) {
                 runCatching { WebViewCompat.removeWebMessageListener(view, WEB_MESSAGE_OBJECT) }
             }
+            view.stopLoading()
+            view.onPause()
+            view.webChromeClient = null
+            view.webViewClient = WebViewClient()
+            view.destroy()
         }
-        webView?.stopLoading()
-        webView?.destroy()
         webView = null
     }
 }

@@ -258,31 +258,37 @@ class CacheManager(
      * - 非媒体部分自己就超过总额时，按「页面 → 图片 → 网页临时」的顺序让位。
      */
     @androidx.annotation.OptIn(UnstableApi::class)
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
     suspend fun applyDefaultBudget(
         budgetBytes: Long = DEFAULT_TOTAL_BUDGET_BYTES
     ): CacheBudgetApply = withContext(Dispatchers.IO) {
         val safeBudget = budgetBytes.coerceAtLeast(MIN_BUDGET_BYTES)
         val before = breakdown()
-        var current = before
-        fun nonMedia(b: CacheBreakdown): Long = b.imageBytes + b.pageBytes + b.otherBytes
-        if (nonMedia(current) > safeBudget) {
+        var pageBytes = before.pageBytes
+        var imageBytes = before.imageBytes
+        var otherBytes = before.otherBytes
+        fun nonMedia(): Long = pageBytes + imageBytes + otherBytes
+        if (nonMedia() > safeBudget) {
             pageCacheStore.clearAll()
-            current = breakdown()
+            pageBytes = 0L
         }
-        if (nonMedia(current) > safeBudget) {
+        if (nonMedia() > safeBudget) {
             runCatching { context.imageLoader.diskCache?.clear() }
-            current = breakdown()
+            imageBytes = 0L
         }
-        if (nonMedia(current) > safeBudget) {
+        if (nonMedia() > safeBudget) {
             clearOtherFiles()
-            current = breakdown()
+            otherBytes = 0L
         }
-        val mediaCap = (safeBudget - nonMedia(current)).coerceAtLeast(0L)
+        val mediaCap = (safeBudget - nonMedia()).coerceAtLeast(0L)
         MediaCache.setMaxBytes(mediaCap)
+        val trimmedBytes = ((before.pageBytes - pageBytes) +
+            (before.imageBytes - imageBytes) +
+            (before.otherBytes - otherBytes)).coerceAtLeast(0L)
         CacheBudgetApply(
             mediaCapBytes = mediaCap,
             deferred = MediaCache.isPlaybackActive,
-            trimmedBytes = (before.totalBytes - current.totalBytes).coerceAtLeast(0L)
+            trimmedBytes = trimmedBytes
         )
     }
 

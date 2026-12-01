@@ -48,6 +48,9 @@ class MediaCacheIndexTest {
             nowMs = 2000L
         )
 
+        // record() 采用防抖异步落盘，测试立即重建实例前需显式刷新待写脏数据
+        store.flushIfDirty()
+
         // 重新实例化验证持久化与汇总（包含未归类的历史分片）
         val reloaded = MediaCacheIndexStore(indexFile)
         val liveStats = mapOf(
@@ -248,5 +251,33 @@ class MediaCacheIndexTest {
             offlineKeys = emptySet()
         ).toSet()
         assertEquals(setOf("v_no_manifest", "v_mismatch"), candidates)
+    }
+
+    @Test
+    fun `record defers disk write until flushIfDirty and clearAll cancels pending dirty state`() {
+        val indexFile = File(tempFolder.root, "exo-media-index-debounce.json")
+        val store = MediaCacheIndexStore(indexFile)
+
+        store.record(
+            cacheKey = "v1#0:/seg0.ts",
+            meta = MediaCacheVideoMeta(videoId = "v1", title = "Debounced")
+        )
+        assertFalse(indexFile.exists())
+
+        store.flushIfDirty()
+        assertTrue(indexFile.exists())
+        val reloaded = MediaCacheIndexStore(indexFile)
+        assertEquals(
+            listOf("v1#0:/seg0.ts"),
+            reloaded.keysForVideo("v1", setOf("v1#0:/seg0.ts"))
+        )
+
+        store.record(
+            cacheKey = "v2#0:/seg0.ts",
+            meta = MediaCacheVideoMeta(videoId = "v2", title = "Pending")
+        )
+        store.clearAll()
+        store.flushIfDirty()
+        assertFalse(indexFile.exists())
     }
 }

@@ -3,7 +3,6 @@ package com.av123.video.ui.screens.detail
 import com.av123.video.data.source.HostAllowlist
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.net.URI
 import java.util.Locale
 
 /**
@@ -49,7 +48,7 @@ internal fun isAllowedCapturedMedia(
     val trustedResponse = !isTrustedResponseSource(message.source) ||
         (
             message.requestUrl.isNotBlank() &&
-                capturedOriginOf(message.requestUrl)
+                originOf(message.requestUrl)
                     ?.let { allowlist.isAllowedEmbed(it) } == true
             )
     return if (trustedSource && trustedResponse) {
@@ -71,10 +70,3 @@ internal fun isTrustedResponseSource(source: String): Boolean {
     val kind = source.substringBefore('(').trim().lowercase(Locale.ROOT)
     return kind == "xhr-resp" || kind == "fetch-resp"
 }
-
-private fun capturedOriginOf(url: String): String? =
-    runCatching { URI(url) }.getOrNull()?.let { uri ->
-        val scheme = uri.scheme ?: return@let null
-        val authority = uri.authority ?: return@let null
-        "$scheme://$authority"
-    }

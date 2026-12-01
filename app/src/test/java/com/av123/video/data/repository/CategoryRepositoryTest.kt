@@ -36,7 +36,7 @@ class CategoryRepositoryTest {
         override suspend fun getAllForHydration(): List<PageCacheEntity> =
             entries.values.filterNot { it.cacheKey.startsWith(PageCacheStore.DET_KEY_PREFIX) }
         override suspend fun detailKeysBeyond(keep: Int): List<String> = emptyList()
-        override suspend fun deleteByKeys(cacheKeys: List<String>) {
+        override suspend fun deleteByKeysChunk(cacheKeys: List<String>) {
             cacheKeys.forEach { entries.remove(it) }
         }
         override suspend fun totalBytes(): Long =

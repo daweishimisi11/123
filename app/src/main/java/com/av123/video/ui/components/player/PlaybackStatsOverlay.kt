@@ -101,24 +101,6 @@ internal fun PlaybackStatsOverlay(
         }
     }
 
-    val videoCells = listOf(
-        stringResource(R.string.player_stat_video_codec) to stats.videoCodec,
-        stringResource(R.string.player_stat_resolution) to stats.resolution,
-        stringResource(R.string.player_stat_frame_rate) to stats.frameRate,
-        stringResource(R.string.player_stat_video_bitrate) to stats.videoBitrate
-    )
-    val audioCells = listOf(
-        stringResource(R.string.player_stat_audio_codec) to stats.audioCodec,
-        stringResource(R.string.player_stat_audio_sample_rate) to stats.audioSampleRate,
-        stringResource(R.string.player_stat_audio_channels) to stats.audioChannels
-    )
-    val playbackCells = listOf(
-        stringResource(R.string.player_stat_cache_speed) to stats.cacheSpeed,
-        stringResource(R.string.player_stat_buffer_health) to stats.bufferHealth,
-        stringResource(R.string.player_stat_speed) to stats.speed,
-        stringResource(R.string.player_stat_state) to stats.state
-    )
-
     // 固定紧凑宽度 + 最大高度：比例协调，底部不越界，内容多时卡片内滚动
     BoxWithConstraints(
         modifier = modifier
@@ -146,30 +128,57 @@ internal fun PlaybackStatsOverlay(
                 PopupCloseButton(onClick = onDismiss)
             }
             Spacer(modifier = Modifier.height(5.dp))
-            StatGroup(
-                title = stringResource(R.string.player_stats_group_video),
-                cells = videoCells
+            StatGroupTitle(stringResource(R.string.player_stats_group_video))
+            StatPairRow(
+                leftLabel = stringResource(R.string.player_stat_video_codec),
+                leftValue = stats.videoCodec,
+                rightLabel = stringResource(R.string.player_stat_resolution),
+                rightValue = stats.resolution
+            )
+            StatPairRow(
+                leftLabel = stringResource(R.string.player_stat_frame_rate),
+                leftValue = stats.frameRate,
+                rightLabel = stringResource(R.string.player_stat_video_bitrate),
+                rightValue = stats.videoBitrate
             )
             Spacer(modifier = Modifier.height(4.dp))
             StatDivider()
             Spacer(modifier = Modifier.height(4.dp))
-            StatGroup(
-                title = stringResource(R.string.player_stats_group_audio),
-                cells = audioCells
+            StatGroupTitle(stringResource(R.string.player_stats_group_audio))
+            StatPairRow(
+                leftLabel = stringResource(R.string.player_stat_audio_codec),
+                leftValue = stats.audioCodec,
+                rightLabel = stringResource(R.string.player_stat_audio_sample_rate),
+                rightValue = stats.audioSampleRate
+            )
+            StatPairRow(
+                leftLabel = stringResource(R.string.player_stat_audio_channels),
+                leftValue = stats.audioChannels,
+                rightLabel = null,
+                rightValue = null
             )
             Spacer(modifier = Modifier.height(4.dp))
             StatDivider()
             Spacer(modifier = Modifier.height(4.dp))
-            StatGroup(
-                title = stringResource(R.string.player_stats_group_playback),
-                cells = playbackCells
+            StatGroupTitle(stringResource(R.string.player_stats_group_playback))
+            StatPairRow(
+                leftLabel = stringResource(R.string.player_stat_cache_speed),
+                leftValue = stats.cacheSpeed,
+                rightLabel = stringResource(R.string.player_stat_buffer_health),
+                rightValue = stats.bufferHealth
+            )
+            StatPairRow(
+                leftLabel = stringResource(R.string.player_stat_speed),
+                leftValue = stats.speed,
+                rightLabel = stringResource(R.string.player_stat_state),
+                rightValue = stats.state
             )
         }
     }
 }
 
 @Composable
-private fun StatGroup(title: String, cells: List<Pair<String, String>>) {
+private fun StatGroupTitle(title: String) {
     Text(
         text = title,
         color = Color.White.copy(alpha = 0.45f),
@@ -178,21 +187,32 @@ private fun StatGroup(title: String, cells: List<Pair<String, String>>) {
         fontWeight = FontWeight.Medium
     )
     Spacer(modifier = Modifier.height(2.dp))
-    cells.chunked(2).forEach { row ->
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            row.forEach { (label, value) ->
-                StatCell(
-                    label = label,
-                    value = value,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            repeat(2 - row.size) {
-                Spacer(modifier = Modifier.weight(1f))
-            }
+}
+
+@Composable
+private fun StatPairRow(
+    leftLabel: String,
+    leftValue: String,
+    rightLabel: String?,
+    rightValue: String?
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        StatCell(
+            label = leftLabel,
+            value = leftValue,
+            modifier = Modifier.weight(1f)
+        )
+        if (rightLabel != null && rightValue != null) {
+            StatCell(
+                label = rightLabel,
+                value = rightValue,
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            Spacer(modifier = Modifier.weight(1f))
         }
     }
 }

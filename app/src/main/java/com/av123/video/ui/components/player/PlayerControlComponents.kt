@@ -1,36 +1,8 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
 package com.av123.video.ui.components.player
 
-import com.av123.video.ui.icons.AppIcons
-
-import com.av123.video.ui.theme.AppShapes
-import com.av123.video.ui.theme.AppTypeScale
-
-import android.app.Activity
-import android.content.Context
-import android.content.Intent
-import android.content.pm.ActivityInfo
-import android.database.ContentObserver
-import android.graphics.Rect
-import android.media.AudioManager
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
-import android.provider.Settings
-import android.view.WindowManager
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -39,35 +11,27 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -77,15 +41,11 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -95,115 +55,105 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import androidx.core.net.toUri
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.media3.common.C
-import androidx.media3.common.Format
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.common.TrackSelectionOverride
-import androidx.media3.common.Tracks
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
-import com.av123.video.MainActivity
 import com.av123.video.R
 import com.av123.video.data.model.Episode
 import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.formatPlaybackSpeed
+import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.AppTypeScale
 import com.av123.video.ui.theme.Motion
-import com.av123.video.ui.util.AppLog
-import com.av123.video.ui.util.findActivity
 import com.av123.video.ui.util.formatDuration
 import com.av123.video.ui.util.rememberAppHaptics
-import kotlinx.coroutines.delay
-import java.util.Locale
-import kotlin.math.max
-import kotlin.math.min
+import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.time.Duration.Companion.milliseconds
 
+/**
+ * 隔离进度读取的时间显示文本：仅此叶子节点随 200ms 轮询重组。
+ */
 @Composable
-internal fun ControlCircleButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    size: Dp = 48.dp,
-    content: @Composable () -> Unit
+internal fun PlaybackTimeText(
+    progressState: PlaybackProgressState,
+    overridePositionMs: Long? = null
 ) {
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.58f))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        content()
+    val position = overridePositionMs ?: progressState.positionMs
+    val duration = progressState.durationMs
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = formatDuration(position),
+            color = Color.White,
+            fontSize = AppTypeScale.Label,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            text = " / ${formatDuration(duration)}",
+            color = Color.White.copy(alpha = 0.65f),
+            fontSize = AppTypeScale.Label
+        )
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PlayerProgressSlider(
-    position: Long,
-    duration: Long,
-    bufferedPosition: Long,
+    progressState: PlaybackProgressState,
+    overridePositionMs: Long? = null,
     onSeek: (Long) -> Unit,
     onDragStateChange: (Boolean) -> Unit = {},
     abLoopState: AbLoopState = AbLoopState(),
     cachedSlots: List<SegmentCacheState> = emptyList()
 ) {
-    val safeDuration = duration.coerceAtLeast(0L)
-    val sliderPosition = remember(position, safeDuration) {
-        if (safeDuration > 0) position.toFloat() / safeDuration.toFloat() else 0f
+    val position = overridePositionMs ?: progressState.positionMs
+    val safeDuration = progressState.durationMs.coerceAtLeast(0L)
+    val bufferedPosition = progressState.bufferedPositionMs
+    val sliderPosition = if (safeDuration > 0L) {
+        (position.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val bufferedFraction = if (safeDuration > 0L) {
+        (bufferedPosition.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
     }
     var draggingValue by remember { mutableFloatStateOf(-1f) }
     val isDragging = draggingValue >= 0f
     val currentValue = if (isDragging) draggingValue else sliderPosition
     val interactionSource = remember { MutableInteractionSource() }
+    val dragStateChangeCallback by rememberUpdatedState(onDragStateChange)
 
-    // 拖动状态上抛：父层据此暂停控制层自动隐藏计时
-    LaunchedEffect(isDragging) { onDragStateChange(isDragging) }
+    // 拖动状态上抛：父层据此暂停控制层自动隐藏计时；拖动被打断或组件销毁时强制复位
+    LaunchedEffect(isDragging) { dragStateChangeCallback(isDragging) }
+    LaunchedEffect(interactionSource) {
+        interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Cancel) {
+                draggingValue = -1f
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { dragStateChangeCallback(false) }
+    }
 
     // 气泡与进度条之间的间距、小圆点半径（与 thumbSize 14dp 对应）
     val bubbleGap = 6.dp
@@ -257,35 +207,48 @@ internal fun PlayerProgressSlider(
                                     inactiveTrackColor = Color.White.copy(alpha = 0.24f)
                                 )
                             )
-                            if (cachedSlots.isNotEmpty()) {
+                            val playFrac = currentValue.coerceIn(0f, 1f)
+                            if (bufferedFraction > playFrac || cachedSlots.isNotEmpty()) {
                                 val autoColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
                                 val offlineColor = Color(0xFF80CBC4).copy(alpha = 0.85f)
-                                val playFrac = currentValue.coerceIn(0f, 1f)
+                                val bufferedColor = Color.White.copy(alpha = 0.38f)
                                 Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val count = cachedSlots.size
-                                    val slotW = size.width / count.toFloat()
-                                    val playedX = playFrac * size.width
-                                    cachedSlots.forEachIndexed { index, state ->
-                                        if (state != SegmentCacheState.UNCACHED) {
-                                            val startX = index * slotW
-                                            val base = if (state == SegmentCacheState.OFFLINE_PINNED) {
-                                                offlineColor
-                                            } else {
-                                                autoColor
-                                            }
-                                            val color = if (startX + slotW <= playedX) {
-                                                base.copy(alpha = 0.3f)
-                                            } else {
-                                                base
-                                            }
-                                            drawRect(
-                                                color = color,
-                                                topLeft = Offset(startX, 0f),
-                                                size = Size(
-                                                    width = (slotW + 0.5f).coerceAtLeast(1f),
-                                                    height = size.height
+                                    // 实时内存缓冲进度条：仅绘制当前播放位置前方的缓冲区间，与 MiniSeekBar 视觉一致
+                                    if (bufferedFraction > playFrac) {
+                                        val startX = playFrac * size.width
+                                        val width = (bufferedFraction - playFrac) * size.width
+                                        drawRect(
+                                            color = bufferedColor,
+                                            topLeft = Offset(startX, 0f),
+                                            size = Size(width = width, height = size.height)
+                                        )
+                                    }
+                                    if (cachedSlots.isNotEmpty()) {
+                                        val count = cachedSlots.size
+                                        val slotW = size.width / count.toFloat()
+                                        val playedX = playFrac * size.width
+                                        cachedSlots.forEachIndexed { index, state ->
+                                            if (state != SegmentCacheState.UNCACHED) {
+                                                val startX = index * slotW
+                                                val base = if (state == SegmentCacheState.OFFLINE_PINNED) {
+                                                    offlineColor
+                                                } else {
+                                                    autoColor
+                                                }
+                                                val color = if (startX + slotW <= playedX) {
+                                                    base.copy(alpha = 0.3f)
+                                                } else {
+                                                    base
+                                                }
+                                                drawRect(
+                                                    color = color,
+                                                    topLeft = Offset(startX, 0f),
+                                                    size = Size(
+                                                        width = (slotW + 0.5f).coerceAtLeast(1f),
+                                                        height = size.height
+                                                    )
                                                 )
-                                            )
+                                            }
                                         }
                                     }
                                 }
@@ -434,7 +397,7 @@ internal fun SpeedPopupMenu(
             options.forEach { speed ->
                 PlayerOptionTile(
                     label = "${formatPlaybackSpeed(speed)}x",
-                    selected = kotlin.math.abs(speed - selected) < 0.001f,
+                    selected = abs(speed - selected) < 0.001f,
                     onClick = { onSelected(speed) },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -720,97 +683,6 @@ private fun PlayerOptionTile(
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1
             )
-        }
-    }
-}
-
-/**
- * 当前播放链接（m3u8）弹窗：链接为可点击超链接（拉起浏览器），
- * 支持一键复制，右上角 X 关闭。
- */
-@Composable
-internal fun PlaybackUrlContent(
-    url: String,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1_500L.milliseconds)
-            copied = false
-        }
-    }
-
-    fun openInBrowser() {
-        runCatching {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, url.toUri())
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .width(280.dp)
-            .clip(AppShapes.Large)
-            .background(Color.Black.copy(alpha = 0.86f))
-            .padding(16.dp)
-    ) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = stringResource(R.string.player_menu_url),
-                    color = Color.White,
-                    fontSize = AppTypeScale.Body,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                PopupCloseButton(onClick = onDismiss)
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            // 超链接样式（浅蓝 + 下划线），点击拉起浏览器播放
-            Text(
-                text = url,
-                color = Color(0xFF8AB4F8),
-                fontSize = AppTypeScale.Caption,
-                fontFamily = FontFamily.Monospace,
-                textDecoration = TextDecoration.Underline,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { openInBrowser() }
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(url))
-                        copied = true
-                    },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Icon(
-                        imageVector = AppIcons.ContentCopy,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (copied) stringResource(R.string.player_url_copied)
-                        else stringResource(R.string.player_url_copy),
-                        color = Color.White,
-                        fontSize = AppTypeScale.Label
-                    )
-                }
-            }
         }
     }
 }

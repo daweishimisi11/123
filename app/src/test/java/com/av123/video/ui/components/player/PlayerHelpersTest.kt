@@ -350,4 +350,25 @@ class PlayerHelpersTest {
         assertEquals(8_000L, shouldTriggerAbLoopSeek(swapped, positionMs = 20_000L, isSeeking = false))
         assertEquals(8_000L, shouldTriggerAbLoopSeek(swapped, positionMs = 20_250L, isSeeking = false))
     }
+
+    @Test
+    fun `normalizeSystemBrightness handles OEM high max ranges without jumping to 100 percent`() {
+        assertEquals(128f / 255f, normalizeSystemBrightness(current = 128, maxBrightness = 255), 0.001f)
+        assertEquals(1024f / 2047f, normalizeSystemBrightness(current = 1024, maxBrightness = 2047), 0.001f)
+        assertEquals(2048f / 4095f, normalizeSystemBrightness(current = 2048, maxBrightness = 4095), 0.001f)
+        assertEquals(3000f / 10000f, normalizeSystemBrightness(current = 3000, maxBrightness = 10000), 0.001f)
+        assertEquals(1000f / 2047f, normalizeSystemBrightness(current = 1000, maxBrightness = null), 0.001f)
+        assertEquals(3000f / 4095f, normalizeSystemBrightness(current = 3000, maxBrightness = null), 0.001f)
+        assertEquals(0.5f, normalizeSystemBrightness(current = 8000, maxBrightness = null), 0.001f)
+        assertEquals(0.01f, normalizeSystemBrightness(current = 0, maxBrightness = 255), 0.001f)
+    }
+
+    @Test
+    fun `resolvePipAspectRatioPair clamps extreme ratios and preserves standard ratios`() {
+        assertEquals(16 to 9, resolvePipAspectRatioPair(videoWidth = 0, videoHeight = 0))
+        assertEquals(1920 to 1080, resolvePipAspectRatioPair(videoWidth = 1920, videoHeight = 1080))
+        assertEquals(4 to 3, resolvePipAspectRatioPair(videoWidth = 4, videoHeight = 3))
+        assertEquals(42 to 100, resolvePipAspectRatioPair(videoWidth = 9, videoHeight = 30))
+        assertEquals(238 to 100, resolvePipAspectRatioPair(videoWidth = 30, videoHeight = 9))
+    }
 }

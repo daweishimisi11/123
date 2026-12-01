@@ -148,4 +148,38 @@ class MediaMemoryStagingAndThresholdsTest {
         )
         assertEquals(ThresholdAdvanceResult(), tracker.onElapsed(60_000L))
     }
+
+    @Test
+    fun `computeDefaultMemoryStagingMaxBytes clamps to heap fraction with 8MB floor and 48MB ceiling`() {
+        val mb = 1024L * 1024L
+        assertEquals(8L * mb, computeDefaultMemoryStagingMaxBytes(32L * mb))
+        assertEquals(32L * mb, computeDefaultMemoryStagingMaxBytes(192L * mb))
+        assertEquals(48L * mb, computeDefaultMemoryStagingMaxBytes(512L * mb))
+        assertEquals(48L * mb, computeDefaultMemoryStagingMaxBytes(Long.MAX_VALUE))
+    }
+
+    @Test
+    fun `staging cache evicts oldest manifests beyond capacity limit`() {
+        val cache = MemoryMediaStagingCache(maxBytes = 1024L, maxEntryBytes = 512L, maxManifests = 2)
+        fun put(id: String) {
+            cache.putManifest(
+                MediaCacheVideoMeta(videoId = id, episodeIndex = 0, title = id),
+                MediaManifestSnapshot(
+                    episodeIndex = 0,
+                    mediaPlaylistUri = "https://cdn.example.com/$id/index.m3u8",
+                    mediaPlaylistRaw = "#EXTM3U",
+                    baseUri = "https://cdn.example.com/$id/"
+                )
+            )
+        }
+        put("v1")
+        put("v2")
+        // 访问 v1 使其刷新为最近使用，再写入 v3 应淘汰 v2
+        assertNotNull(cache.getManifest("v1", 0))
+        put("v3")
+        assertEquals(2, cache.manifestCount())
+        assertNotNull(cache.getManifest("v1", 0))
+        assertNull(cache.getManifest("v2", 0))
+        assertNotNull(cache.getManifest("v3", 0))
+    }
 }

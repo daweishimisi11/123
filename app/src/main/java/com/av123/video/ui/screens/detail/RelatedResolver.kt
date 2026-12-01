@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -20,6 +21,7 @@ private const val RELATED_TAG = "RelatedExtract"
 private const val POLL_INTERVAL_MS = 600L
 private const val POLL_DEADLINE_MS = 9_000L
 private const val START_DELAY_MS = 2_500L
+private const val TOTAL_TIMEOUT_MS = START_DELAY_MS + POLL_DEADLINE_MS + 6_000L
 
 private const val EXTRACT_CARDS_JS = """
 (function() {
@@ -70,7 +72,6 @@ internal class RelatedResolver(
     private val started = AtomicBoolean(false)
     private val disposed = AtomicBoolean(false)
     private var webView: WebView? = null
-    private val allowedOrigins = setOfNotNull(originOf(pageUrl))
 
     fun start() {
         if (!started.compareAndSet(false, true) || pageUrl.isBlank()) return
@@ -146,6 +147,8 @@ internal class RelatedResolver(
                 domStorageEnabled = true
                 mediaPlaybackRequiresUserGesture = false
                 cacheMode = WebSettings.LOAD_DEFAULT
+                loadsImagesAutomatically = false
+                blockNetworkImage = true
                 hardenForHeadlessWebView()
             }
             webChromeClient = WebChromeClient()
@@ -170,6 +173,21 @@ internal class RelatedResolver(
                 ) {
                     AppLog.w(RELATED_TAG, "SSL 校验失败，拒绝加载: ${error?.url}")
                     handler?.cancel()
+                    reportFinished()
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                ) {
+                    if (request?.isForMainFrame == true) {
+                        AppLog.w(
+                            RELATED_TAG,
+                            "相关推荐主帧加载失败: ${error?.errorCode} ${error?.description} -> ${request.url}"
+                        )
+                        reportFinished()
+                    }
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -183,6 +201,12 @@ internal class RelatedResolver(
             mainHandler.postDelayed({
                 if (!disposed.get()) loadUrl(pageUrl)
             }, START_DELAY_MS)
+            mainHandler.postDelayed({
+                if (!delivered.get() && !disposed.get()) {
+                    AppLog.d(RELATED_TAG, "相关推荐总超时(${TOTAL_TIMEOUT_MS}ms)，静默放弃")
+                    reportFinished()
+                }
+            }, TOTAL_TIMEOUT_MS)
         }
         webView = view
     }
@@ -190,8 +214,13 @@ internal class RelatedResolver(
     fun dispose() {
         if (!disposed.compareAndSet(false, true)) return
         mainHandler.removeCallbacksAndMessages(null)
-        webView?.stopLoading()
-        webView?.destroy()
+        webView?.let { view ->
+            view.stopLoading()
+            view.onPause()
+            view.webChromeClient = null
+            view.webViewClient = WebViewClient()
+            view.destroy()
+        }
         webView = null
     }
 }

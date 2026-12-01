@@ -1,21 +1,9 @@
 package com.av123.video.ui.screens.detail
 
-import com.av123.video.ui.icons.AppIcons
-import com.av123.video.ui.util.rememberAppHaptics
-
-import com.av123.video.ui.theme.AppShapes
-import com.av123.video.ui.theme.AppTypeScale
-
-import android.content.Intent
-import androidx.compose.animation.AnimatedContent
+import android.content.res.Configuration
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -28,12 +16,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -41,32 +27,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RangeSlider
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -75,16 +53,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.media3.common.util.UnstableApi
-import com.av123.video.data.playback.EpisodeCoverageInfo
-import com.av123.video.data.playback.OfflineDownloadMode
-import com.av123.video.data.playback.OfflineDownloadStatus
-import com.av123.video.data.playback.OfflineDownloadTask
-import com.av123.video.data.repository.formatCacheSize
-import com.av123.video.ui.screens.storage.SegmentCoverageBar
-import com.av123.video.ui.util.formatDuration
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,10 +62,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import android.content.res.Configuration
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -105,38 +72,38 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.util.UnstableApi
 import coil.compose.AsyncImage
-import com.av123.video.LocalAppContainer
-import com.av123.video.data.playback.SegmentCacheState
-import com.av123.video.ui.components.player.AbLoopState
-import com.av123.video.ui.components.player.FullscreenSystemUiSync
-import com.av123.video.ui.components.player.VideoPlayer
 import com.av123.video.R
-import com.av123.video.ui.theme.Motion
 import com.av123.video.data.model.Episode
 import com.av123.video.data.model.InfoChip
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoInfoRow
 import com.av123.video.data.model.VideoVersionLink
-import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
-import com.av123.video.data.prefs.SeekGestureSensitivity
-import com.av123.video.data.prefs.VideoBackBufferSize
-import com.av123.video.data.prefs.VideoBufferSize
-import com.av123.video.ui.components.ErrorState
-import com.av123.video.ui.components.LoadingState
+import com.av123.video.data.playback.EpisodeCoverageInfo
+import com.av123.video.data.playback.OfflineDownloadMode
+import com.av123.video.data.playback.OfflineDownloadStatus
+import com.av123.video.data.playback.OfflineDownloadTask
+import com.av123.video.data.repository.formatCacheSize
 import com.av123.video.ui.components.VideoGridCard
-import com.av123.video.ui.components.appErrorText
-import com.av123.video.ui.components.rememberTogglePopScale
+import com.av123.video.ui.components.player.AbLoopState
+import com.av123.video.ui.components.player.FullscreenSystemUiSync
+import com.av123.video.ui.components.player.PlayerUiCallbacks
+import com.av123.video.ui.components.player.PlayerUiConfig
+import com.av123.video.ui.components.player.VideoPlayer
 import com.av123.video.ui.components.shimmerPlaceholder
-import kotlinx.coroutines.launch
-import kotlin.time.Duration.Companion.milliseconds
+import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.screens.storage.SegmentCoverageBar
+import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.AppTypeScale
+import com.av123.video.ui.theme.Motion
+import com.av123.video.ui.util.formatDuration
+import com.av123.video.ui.util.rememberAppHaptics
 
 /**
  * 详情页底部“相关推荐”：titleMedium 标题 + 2 列卡片网格。
@@ -668,44 +635,12 @@ internal fun PlayerArea(
     resolveFailed: Boolean,
     isFullscreen: Boolean,
     selectedEpisodeIndex: Int,
-    onFullscreenChange: (Boolean) -> Unit,
+    startPositionMs: Long,
     onPlayClick: () -> Unit,
     onRetry: () -> Unit,
-    onPlaybackReady: () -> Unit,
-    onPlaybackError: () -> Unit,
-    startPositionMs: Long,
-    onPlaybackProgress: (Int, Long, Long) -> Unit,
-    modifier: Modifier = Modifier,
-    onPlayingElapsed: (Long) -> Unit = {},
-    pipEnabled: Boolean = true,
-    autoPlayNext: Boolean = true,
-    onAutoPlayNextChange: (Boolean) -> Unit = {},
-    flipToExitEnabled: Boolean = false,
-    onFlipToExitChange: (Boolean) -> Unit = {},
-    showBufferHealth: Boolean = false,
-    onShowBufferHealthChange: (Boolean) -> Unit = {},
-    wifiBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_WIFI,
-    onWifiBufferSizeChange: (VideoBufferSize) -> Unit = {},
-    cellularBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_CELLULAR,
-    onCellularBufferSizeChange: (VideoBufferSize) -> Unit = {},
-    backBufferSize: VideoBackBufferSize = VideoBackBufferSize.DEFAULT,
-    onBackBufferSizeChange: (VideoBackBufferSize) -> Unit = {},
-    seekGestureSensitivity: SeekGestureSensitivity = SeekGestureSensitivity.STANDARD,
-    showSpeedButton: Boolean = true,
-    onShowSpeedButtonChange: (Boolean) -> Unit = {},
-    showEpisodeButton: Boolean = true,
-    onShowEpisodeButtonChange: (Boolean) -> Unit = {},
-    showTrackButton: Boolean = true,
-    onShowTrackButtonChange: (Boolean) -> Unit = {},
-    speedOptions: List<Float> = DEFAULT_PLAYBACK_SPEEDS,
-    onSpeedOptionsChange: (List<Float>) -> Unit = {},
-    onEpisodeEnded: () -> Unit = {},
-    episodes: List<Episode> = emptyList(),
-    onSelectEpisode: (Int) -> Unit = {},
-    cachedSlots: List<SegmentCacheState> = emptyList(),
-    isCachePinned: Boolean = false,
-    onTogglePinCache: () -> Unit = {},
-    onAbLoopChanged: (AbLoopState) -> Unit = {}
+    playerUiConfig: PlayerUiConfig = PlayerUiConfig(),
+    playerUiCallbacks: PlayerUiCallbacks = PlayerUiCallbacks(),
+    modifier: Modifier = Modifier
 ) {
     val playerTitle = video.detailHeaderTitle()
 
@@ -721,47 +656,15 @@ internal fun PlayerArea(
             headers = playbackHeaders,
             title = playerTitle,
             isFullscreen = isFullscreen,
-            onFullscreenChange = onFullscreenChange,
-            onPlaybackReady = onPlaybackReady,
-            onPlaybackError = onPlaybackError,
-            onReResolve = onRetry,
             startPositionMs = startPositionMs,
             episodeIndex = selectedEpisodeIndex,
             videoId = video.id,
             videoTitle = video.title,
             videoCode = video.code,
             videoCoverUrl = video.coverUrl,
-            episodes = episodes,
-            onSelectEpisode = onSelectEpisode,
-            onPlaybackProgress = onPlaybackProgress,
-            onPlayingElapsed = onPlayingElapsed,
-            pipEnabled = pipEnabled,
-            autoPlayNext = autoPlayNext,
-            onAutoPlayNextChange = onAutoPlayNextChange,
-            flipToExitEnabled = flipToExitEnabled,
-            onFlipToExitChange = onFlipToExitChange,
-            showBufferHealth = showBufferHealth,
-            onShowBufferHealthChange = onShowBufferHealthChange,
-            wifiBufferSize = wifiBufferSize,
-            onWifiBufferSizeChange = onWifiBufferSizeChange,
-            cellularBufferSize = cellularBufferSize,
-            onCellularBufferSizeChange = onCellularBufferSizeChange,
-            backBufferSize = backBufferSize,
-            onBackBufferSizeChange = onBackBufferSizeChange,
-            seekGestureSensitivity = seekGestureSensitivity,
-            showSpeedButton = showSpeedButton,
-            onShowSpeedButtonChange = onShowSpeedButtonChange,
-            showEpisodeButton = showEpisodeButton,
-            onShowEpisodeButtonChange = onShowEpisodeButtonChange,
-            showTrackButton = showTrackButton,
-            onShowTrackButtonChange = onShowTrackButtonChange,
-            speedOptions = speedOptions,
-            onSpeedOptionsChange = onSpeedOptionsChange,
-            cachedSlots = cachedSlots,
-            isCachePinned = isCachePinned,
-            onTogglePinCache = onTogglePinCache,
-            onAbLoopChanged = onAbLoopChanged,
-            onEpisodeEnded = onEpisodeEnded,
+            episodes = video.episodes,
+            uiConfig = playerUiConfig,
+            uiCallbacks = playerUiCallbacks,
             modifier = modifier.background(Color.Black)
         )
     } else {

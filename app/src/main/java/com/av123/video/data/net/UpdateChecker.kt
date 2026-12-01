@@ -1,6 +1,11 @@
 package com.av123.video.data.net
 
 import android.os.SystemClock
+import com.av123.video.data.runCatchingCancellable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -22,10 +27,17 @@ object UpdateChecker {
     /** 同一份结果在 30 秒内复用，避免连点把限流打满 */
     private const val CACHE_WINDOW_MS = 30_000L
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
+    private val ENTRY_REGEX = Regex("""<entry>([\s\S]*?)</entry>""")
+    private val TITLE_REGEX = Regex("""<title>([^<]+)</title>""")
+    private val ALTERNATE_LINK_REGEX = Regex("""<link[^>]*rel="alternate"[^>]*href="([^"]+)"""")
+    private val TAG_LINK_REGEX = Regex("""href="([^"]*/releases/tag/[^"]+)"""")
+
+    private val client: OkHttpClient by lazy {
+        HttpClient.client.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
 
     @Volatile
     private var cached: Pair<Long, Release>? = null
@@ -33,69 +45,74 @@ object UpdateChecker {
     /** 只要 tag 与 Release 页地址；更新说明不在应用内展示 */
     data class Release(val tag: String, val pageUrl: String)
 
-    fun check(): Result<Release> {
+    suspend fun check(): Result<Release> = withContext(Dispatchers.IO) {
         cached?.let { (at, release) ->
             if (SystemClock.elapsedRealtime() - at < CACHE_WINDOW_MS) {
-                return Result.success(release)
+                return@withContext Result.success(release)
             }
         }
-        val result = runCatching { fetchApiWithRetry() }
-            .recoverCatching { fetchAtom() }
+        val first = runCatchingCancellable { fetchApiWithRetry() }
+        val result = if (first.isSuccess) {
+            first
+        } else {
+            runCatchingCancellable { fetchAtom() }
+        }
         result.onSuccess { cached = SystemClock.elapsedRealtime() to it }
-        return result
+        result
     }
 
-    private fun fetchApiWithRetry(): Release {
+    private suspend fun fetchApiWithRetry(): Release {
         var lastError: Throwable? = null
         repeat(2) { attempt ->
             try {
                 return fetchApi()
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (t: Throwable) {
                 lastError = t
-                if (attempt == 0) Thread.sleep(400)
+                if (attempt == 0) delay(400)
             }
         }
         throw lastError ?: IllegalStateException("update check failed")
     }
 
-    private fun fetchApi(): Release {
+    private suspend fun fetchApi(): Release {
         val request = Request.Builder()
             .url(API)
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", USER_AGENT)
             .build()
-        client.newCall(request).execute().use { response ->
+        client.newCall(request).awaitResponse().use { response ->
             if (!response.isSuccessful) error("HTTP ${response.code}")
             val json = JSONObject(response.body.string())
-            return Release(
-                tag = json.optString("tag_name"),
-                pageUrl = json.optString("html_url")
-            )
+            val tag = json.optString("tag_name").trim()
+            require(tag.isNotBlank()) { "empty tag" }
+            val pageUrl = json.optString("html_url").trim()
+                .ifBlank { "https://github.com/$REPO/releases/tag/$tag" }
+            return Release(tag = tag, pageUrl = pageUrl)
         }
     }
 
     /** 兜底：releases.atom 的第一条就是最新版本，不受 API 限流约束 */
-    private fun fetchAtom(): Release {
+    private suspend fun fetchAtom(): Release {
         val request = Request.Builder()
             .url(ATOM)
             .header("Accept", "application/atom+xml")
             .header("User-Agent", USER_AGENT)
             .build()
-        client.newCall(request).execute().use { response ->
+        client.newCall(request).awaitResponse().use { response ->
             if (!response.isSuccessful) error("HTTP ${response.code}")
             val xml = response.body.string()
             // 先切出第一条 entry 再在段内找链接：<title> 之前是 rel="alternate" 的 Release 页，
             // 之后是 <content> 里的 compare 链接（compare/v0.1.4...v0.1.5），
             // 直接取「title 之后的第一个 href」会跳到两版对比页
-            val entry = Regex("""<entry>([\s\S]*?)</entry>""").find(xml)
+            val entry = ENTRY_REGEX.find(xml)
                 ?.groupValues?.get(1) ?: error("no release entry")
-            val tag = Regex("""<title>([^<]+)</title>""").find(entry)
+            val tag = TITLE_REGEX.find(entry)
                 ?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
                 ?: error("empty tag")
-            val pageUrl = Regex("""<link[^>]*rel="alternate"[^>]*href="([^"]+)"""")
-                .find(entry)?.groupValues?.get(1)
-                ?: Regex("""href="([^"]*/releases/tag/[^"]+)"""")
-                    .find(entry)?.groupValues?.get(1)
+            val pageUrl = ALTERNATE_LINK_REGEX.find(entry)?.groupValues?.get(1)
+                ?: TAG_LINK_REGEX.find(entry)?.groupValues?.get(1)
                 ?: "https://github.com/$REPO/releases/tag/$tag"
             return Release(tag = tag, pageUrl = pageUrl)
         }

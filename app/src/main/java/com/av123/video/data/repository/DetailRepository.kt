@@ -59,6 +59,7 @@ class DetailRepository(
      */
     suspend fun getVideo(videoId: String): DetailResult {
         pageCacheStore.getDetail(videoId)?.let { (cachedDetail, cachedAt) ->
+            pendingDetailPaths.remove(videoId)
             val stale = System.currentTimeMillis() - cachedAt > DETAIL_STALE_MS
             return DetailResult.Success(
                 video = cachedDetail.video,
@@ -95,7 +96,7 @@ class DetailRepository(
         reportFailureSnackbar: Boolean
     ): DetailResult {
         val cached = cachedVideoProvider(videoId)
-        val pendingPath = pendingDetailPaths.remove(videoId).orEmpty()
+        val pendingPath = pendingDetailPaths[videoId].orEmpty()
         val detail = try {
             dataSource.fetchVideoDetail(
                 cached ?: Video(id = videoId, title = videoId, category = "", detailPath = pendingPath)
@@ -116,6 +117,9 @@ class DetailRepository(
         }
         // 页面存在但解析不出任何内容（结构变更/被反爬拦截），按解析失败处理
         return if (merged != null) {
+            if (pendingPath.isNotEmpty()) {
+                pendingDetailPaths.remove(videoId, pendingPath)
+            }
             // 静态推荐与详情来自同一份文档：去自身/去重后保留完整池（硬上限截断），
             // 与详情一起落盘；UI 先渲染一页，“加载更多”纯本地展开、无需再请求网络。
             // 池非空时 UI 不再创建无头 WebView 兜底

@@ -80,6 +80,7 @@ class CategoryRepository(
     val channelPages: StateFlow<Map<String, CategoryPageState>> = _channelPages.asStateFlow()
 
     /** 在途加载任务去重：同一页请求复用；目标页码或筛选变化时取消旧任务，防止直接点末页被后台刷新吞掉 */
+    private val inFlightLock = Any()
     private val inFlightCategories = ConcurrentHashMap<String, Pair<Int, Job>>()
     private val inFlightChannels =
         ConcurrentHashMap<String, Triple<Int, Map<String, String>, Job>>()
@@ -136,17 +137,17 @@ class CategoryRepository(
      * 返回加载任务，调用方可 join 等待完成（下拉刷新场景需要，不能靠观察 isLoading
      * 瞬时跳变判断结束——空页可能毫秒级返回，StateFlow 合并会丢掉中间状态）。
      */
-    fun loadCategoryPage(category: String, page: Int): Job {
+    fun loadCategoryPage(category: String, page: Int): Job = synchronized(inFlightLock) {
         val current = inFlightCategories[category]
         if (current != null && current.second.isActive) {
-            if (current.first == page) return current.second
+            if (current.first == page) return@synchronized current.second
             current.second.cancel()
         }
-        lateinit var job: Job
-        job = launchCategoryPage(category, page)
-        inFlightCategories[category] = page to job
-        job.invokeOnCompletion { inFlightCategories.remove(category, page to job) }
-        return job
+        val job = launchCategoryPage(category, page)
+        val entry = page to job
+        inFlightCategories[category] = entry
+        job.invokeOnCompletion { inFlightCategories.remove(category, entry) }
+        job
     }
 
     private fun launchCategoryPage(category: String, page: Int): Job = scope.launch {
@@ -228,18 +229,17 @@ class CategoryRepository(
         label: String,
         page: Int,
         queryParams: Map<String, String> = emptyMap()
-    ): Job {
+    ): Job = synchronized(inFlightLock) {
         val current = inFlightChannels[path]
         if (current != null && current.third.isActive) {
-            if (current.first == page && current.second == queryParams) return current.third
+            if (current.first == page && current.second == queryParams) return@synchronized current.third
             current.third.cancel()
         }
-        lateinit var job: Job
-        job = launchChannelPage(path, label, page, queryParams)
+        val job = launchChannelPage(path, label, page, queryParams)
         val entry = Triple(page, queryParams, job)
         inFlightChannels[path] = entry
         job.invokeOnCompletion { inFlightChannels.remove(path, entry) }
-        return job
+        job
     }
 
     /**

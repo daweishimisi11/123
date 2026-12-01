@@ -28,15 +28,22 @@ val keystoreProperties = Properties().apply {
 }
 
 fun signingValue(envName: String, propName: String): String? =
-    System.getenv(envName) ?: keystoreProperties.getProperty(propName)
+    System.getenv(envName)?.takeIf { it.isNotBlank() }
+        ?: keystoreProperties.getProperty(propName)?.takeIf { it.isNotBlank() }
 
 val releaseStoreFilePath = signingValue("KEYSTORE_PATH", "storeFile")
 // 路径解析：绝对路径（本地 keystore.properties）直接用；
 // 相对路径先按仓库根找，再按 app 模块目录找（CI 上 jks 解码在 app/ 下）
 val releaseStoreFile = releaseStoreFilePath?.let { path ->
-    rootProject.file(path).takeIf { it.exists() } ?: file(path).takeIf { it.exists() }
+    rootProject.file(path).takeIf { it.isFile } ?: file(path).takeIf { it.isFile }
 }
-val hasReleaseSigning = releaseStoreFile != null
+val releaseStorePassword = signingValue("KEYSTORE_PASSWORD", "storePassword")
+val releaseKeyAlias = signingValue("KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = signingValue("KEY_PASSWORD", "keyPassword")
+val hasReleaseSigning = releaseStoreFile != null &&
+    releaseStorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null
 
 android {
     namespace = "com.av123.video"
@@ -56,9 +63,9 @@ android {
         create("release") {
             if (hasReleaseSigning) {
                 storeFile = releaseStoreFile
-                storePassword = signingValue("KEYSTORE_PASSWORD", "storePassword")
-                keyAlias = signingValue("KEY_ALIAS", "keyAlias")
-                keyPassword = signingValue("KEY_PASSWORD", "keyPassword")
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
             }
         }
     }
@@ -97,15 +104,42 @@ android {
         buildConfig = true
     }
 
+    // 仅打包中英文资源，剔除第三方依赖带入的数十种无用语言包
+    // AGP 9.4 会直接传给 aapt2 -c，后者不认 "zh-CN"，需使用 Android BCP-47 写法 "b+zh+CN"
+    androidResources {
+        localeFilters += listOf("zh", "b+zh+CN", "en")
+    }
+
+    // 剔除多余元数据与 kotlinx-coroutines 调试探针文件
+    packaging {
+        resources {
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/LICENSE*",
+                "/META-INF/NOTICE*",
+                "DebugProbesKt.bin"
+            )
+        }
+    }
+
     // 把导出的 Room schema 放进 androidTest assets，迁移测试可直接读取
     sourceSets {
         getByName("androidTest").assets.srcDir("$projectDir/schemas")
     }
 }
 
+composeCompiler {
+    // 纳入不可变数据模型包为稳定类型，减少列表滚动与状态更新时的无效重组
+    stabilityConfigurationFiles.add(
+        layout.projectDirectory.file("compose_compiler_config.conf")
+    )
+}
+
 ksp {
     // 导出 Room schema，后续迁移测试与版本演进依赖它
     arg("room.schemaLocation", "$projectDir/schemas")
+    // 生成纯 Kotlin 的 Room DAO 实现，配合 KSP 提升类型空安全与编译效率
+    arg("room.generateKotlin", "true")
 }
 
 dependencies {

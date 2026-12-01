@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +32,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -43,10 +44,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -67,7 +70,7 @@ private const val LOCK_AUTHENTICATORS =
  * 设备是否具备应用锁认证条件（已录入强生物识别或设置了屏幕锁）。
  * 开启应用锁开关前必须先过此判定，避免开启后无法解锁。
  */
-fun canAuthenticateAppLock(context: android.content.Context): Boolean =
+fun canAuthenticateAppLock(context: Context): Boolean =
     BiometricManager.from(context).canAuthenticate(LOCK_AUTHENTICATORS) ==
         BiometricManager.BIOMETRIC_SUCCESS
 
@@ -219,18 +222,23 @@ fun AppLockGate(
 ) {
     // 曾处于关闭状态说明是运行期刚通过设置页认证开启，本次进程保持已解锁直到下次切后台超时
     var unlockedByRuntimeEnable by remember { mutableStateOf(false) }
-    lockState.relockAfterMs = relockAfterMs
+    SideEffect {
+        lockState.relockAfterMs = relockAfterMs
+    }
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            unlockedByRuntimeEnable = true
+            lockState.unlock()
+        } else if (unlockedByRuntimeEnable && !lockState.hasUnlockedOnce) {
+            lockState.unlock()
+        }
+    }
 
     if (!enabled) {
-        unlockedByRuntimeEnable = true
-        lockState.unlock()
         CompositionLocalProvider(LocalAppLockState provides null) {
             content()
         }
         return
-    }
-    if (unlockedByRuntimeEnable && !lockState.hasUnlockedOnce) {
-        lockState.unlock()
     }
 
     val context = LocalContext.current
@@ -303,7 +311,7 @@ fun AppLockGate(
             filter,
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
-        onDispose { appContext.unregisterReceiver(receiver) }
+        onDispose { runCatching { appContext.unregisterReceiver(receiver) } }
     }
 
     val title = stringResource(R.string.app_lock_prompt_title)
@@ -330,14 +338,31 @@ fun AppLockGate(
     }
 
     // 计数变化（进入、超时回前台、锁屏后再解锁）自动弹系统验证；已解锁/未聚焦/仍在系统锁屏时不弹
-    androidx.compose.runtime.LaunchedEffect(promptTick, activity, lockState.unlocked, isResumed) {
+    LaunchedEffect(promptTick, activity, lockState.unlocked, isResumed) {
         if (isResumed) launchPrompt()
     }
 
     CompositionLocalProvider(LocalAppLockState provides lockState) {
         Box(modifier = Modifier.fillMaxSize()) {
             if (lockState.hasUnlockedOnce) {
-                content()
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (!lockState.unlocked) {
+                                Modifier
+                                    .clearAndSetSemantics {}
+                                    .focusProperties {
+                                        canFocus = false
+                                        onEnter = { cancelFocusChange() }
+                                    }
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
+                    content()
+                }
             }
             if (!lockState.unlocked) {
                 // 超时重锁后拦截系统返回键，避免误把底层导航栈弹出

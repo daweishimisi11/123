@@ -58,8 +58,7 @@ data class DataSourceProbeResult(
  *   返回当前公网 IP、归属地与运营商。
  *
  * 两项检测并发执行，互不影响：站点挂了仍能取到 IP，反之亦然。
- * 全部使用 HTTPS（应用网络安全配置默认禁止明文），不依赖额外 HTTP 库，
- * 复用项目已有的 Jsoup 发请求。
+ * 全部使用 HTTPS（应用网络安全配置默认禁止明文），复用统一 [HttpClient]。
  */
 class DataSourceProbe(
     private val siteUrl: String,
@@ -106,13 +105,14 @@ class DataSourceProbe(
     }
 
     private suspend fun fetchIpInfo(): IpProbe = withContext(Dispatchers.IO) {
+        val ipTimeoutMs = minOf(timeoutMs, IP_PROBE_TIMEOUT_MS)
         var lastKind: ProbeFailureKind? = null
         for (provider in IP_PROVIDERS) {
             val result = runCatchingCancellable {
                 val body = HttpClient.getString(
                     url = provider,
                     headers = mapOf("User-Agent" to userAgent),
-                    timeoutMs = timeoutMs
+                    timeoutMs = ipTimeoutMs
                 )
                 parseIpJson(provider, body)
             }
@@ -126,7 +126,7 @@ class DataSourceProbe(
     /** 设备侧解析一次域名，仅用于代理连接时补 DNS 读数；IP 字面量或失败返回 null */
     private fun measureDnsMs(url: String): Long? {
         val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return null
-        if (host.isBlank() || host.matches(Regex("""\d{1,3}(\.\d{1,3}){3}"""))) return null
+        if (host.isBlank() || host.contains(':') || IPV4_REGEX.matches(host)) return null
         return runCatching {
             val start = System.nanoTime()
             java.net.InetAddress.getAllByName(host)
@@ -137,13 +137,8 @@ class DataSourceProbe(
     /** 按不同服务商的字段结构解析；ip 字段缺失视为失败，尝试下一个服务商 */
     private fun parseIpJson(url: String, body: String): IpProbe? {
         val json = JSONObject(body)
-        val ip = when {
-            url.startsWith(IPWHOIS_BASE) -> json.optString("ip")
-            url.startsWith(IPAPI_BASE) -> json.optString("ip")
-            url.startsWith(IPIFY_BASE) -> json.optString("ip")
-            else -> ""
-        }
-        if (ip.isNullOrBlank()) return null
+        val ip = json.optString("ip")
+        if (ip.isBlank()) return null
 
         val locationParts: List<String>
         var isp = ""
@@ -199,5 +194,7 @@ class DataSourceProbe(
         const val IPIFY_BASE = "https://api.ipify.org/?format=json"
 
         val IP_PROVIDERS = listOf(IPWHOIS_BASE, IPAPI_BASE, IPIFY_BASE)
+        const val IP_PROBE_TIMEOUT_MS = 4_000
+        val IPV4_REGEX = Regex("""\d{1,3}(\.\d{1,3}){3}""")
     }
 }

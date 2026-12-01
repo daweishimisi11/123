@@ -157,7 +157,7 @@ class AppContainer(context: Context) {
 
     val videoRepository: VideoRepository =
         VideoRepository(videoSite, appScope, errorReporter, pageCacheStore)
-    val backupRepository: BackupRepository = BackupRepository(database)
+    val backupRepository: BackupRepository by lazy { BackupRepository(database) }
     val cacheManager: CacheManager = CacheManager(appContext, pageCacheStore)
     val historyRepository: HistoryRepository =
         HistoryRepository(database.historyDao(), database.watchDailyDao(), appScope)
@@ -167,11 +167,12 @@ class AppContainer(context: Context) {
         FollowedActressRepository(database.followedActressDao())
     val searchHistoryRepository: SearchHistoryRepository =
         SearchHistoryRepository(database.searchKeywordDao())
-    val dataSourceProbe: DataSourceProbe = DataSourceProbe(siteUrl = siteBaseUrl)
+    val dataSourceProbe: DataSourceProbe by lazy { DataSourceProbe(siteUrl = siteBaseUrl) }
     val settingsStore: SettingsStore = SettingsStore(appContext)
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    val offlineDownloadManager: OfflineDownloadManager =
+    val offlineDownloadManager: OfflineDownloadManager by lazy {
         OfflineDownloadManager(appContext, appScope)
+    }
 
     /**
      * 全局设置热流：DataStore 只订阅一次并在 App 进程内保持活跃，
@@ -190,6 +191,8 @@ class AppContainer(context: Context) {
             LegacyDataMigrator(appContext, database).migrateIfNeeded()
         }
         appScope.launch {
+            // 错开首页首帧与图片加载，避免启动期扫盘争抢 I/O
+            delay(1_500)
             // 按用户设置的自动缓存总额预算下发视频分片 LRU 上限（并在设置变化时同步更新）
             settingsStore.settings
                 .map { it.cacheBudgetPreset.bytes }

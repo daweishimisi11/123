@@ -32,7 +32,7 @@ class FavoriteRepositoryTest {
         override suspend fun delete(videoId: String) {
             state.value = state.value.filterNot { it.videoId == videoId }
         }
-        override suspend fun delete(videoIds: Collection<String>) {
+        override suspend fun deleteChunk(videoIds: Collection<String>) {
             state.value = state.value.filterNot { it.videoId in videoIds }
         }
         override suspend fun upsertAll(entities: List<FavoriteEntity>) {
@@ -78,7 +78,7 @@ class FavoriteRepositoryTest {
             val keys = items.map { it.groupId to it.videoId }.toSet()
             itemsState.value = itemsState.value.filterNot { (it.groupId to it.videoId) in keys } + items
         }
-        override suspend fun removeItems(groupId: Long, videoIds: Collection<String>) {
+        override suspend fun removeItemsChunk(groupId: Long, videoIds: Collection<String>) {
             itemsState.value = itemsState.value.filterNot {
                 it.groupId == groupId && it.videoId in videoIds
             }

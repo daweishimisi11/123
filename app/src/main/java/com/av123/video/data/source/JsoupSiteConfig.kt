@@ -1,32 +1,6 @@
 package com.av123.video.data.source
 
-import com.av123.video.data.model.ActressProfile
-import com.av123.video.data.model.CategoryPage
-import com.av123.video.data.model.Episode
-import com.av123.video.data.model.FilterSearchField
-import com.av123.video.data.model.HomeFeed
-import com.av123.video.data.model.IndexEntry
-import com.av123.video.data.model.NavChannel
-import com.av123.video.data.model.NavChannelGroup
-import com.av123.video.data.model.Pagination
-import com.av123.video.data.model.Video
-import com.av123.video.data.model.FilterGroup
-import com.av123.video.data.model.FilterOption
-import com.av123.video.data.db.AppJson
-import com.av123.video.data.model.InfoChip
-import com.av123.video.data.model.VideoInfoRow
-import com.av123.video.data.net.HttpClient
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonPrimitive
-import org.jsoup.Jsoup
-import org.jsoup.nodes.Document
-import org.jsoup.nodes.Element
-import java.net.URLEncoder
 
 /**
  * 网页站点配置。选择器默认值对应常见的 BEM 风格列表页
@@ -178,5 +152,11 @@ data class JsoupSiteConfig(
     val detailSynopsisSelector: String = ""
 )
 
-/** 解析 style="background-image:url(...)" 的地址（第 2 组），全局复用避免重复编译 */
-internal val BACKGROUND_IMAGE_URL_REGEX = Regex("""url\(\s*(['"]?)([^'")]+)\1\s*\)""")
+private val cssBackgroundUrlRegex = Regex("""url\(\s*([^)]*)\)""")
+
+/** 从 CSS `style="background-image:url(...)"` 提取图片 URL，兼容单/双引号、反引号与无引号写法 */
+internal fun extractCssBackgroundUrl(style: String?): String =
+    style?.let { cssBackgroundUrlRegex.find(it)?.groupValues?.get(1) }
+        ?.trim()
+        ?.trim('\'', '"', '`')
+        .orEmpty()

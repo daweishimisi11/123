@@ -3,48 +3,34 @@ package com.av123.video.ui.screens.profile
 import com.av123.video.ui.icons.AppIcons
 
 import android.os.Build
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,9 +40,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -67,16 +50,20 @@ import com.av123.video.LocalAppContainer
 import com.av123.video.ui.screens.about.AboutSheet
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
-import com.av123.video.data.prefs.AppLockTimeout
 import com.av123.video.data.prefs.DarkMode
-import com.av123.video.data.prefs.VideoBufferSize
 import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.data.repository.BackupImportResult
 import com.av123.video.data.repository.formatCacheSize
+import com.av123.video.ui.components.AppSnackbarHost
+import com.av123.video.ui.components.SnackbarTone
+import com.av123.video.ui.components.showAppSnackbar
+import com.av123.video.ui.components.videoBackBufferSizeLabel
+import com.av123.video.ui.components.videoBufferSizeLabel
 import com.av123.video.ui.lock.AppLockToggleAction
 import com.av123.video.ui.lock.authenticateAppLock
 import com.av123.video.ui.lock.canAuthenticateAppLock
 import com.av123.video.ui.lock.resolveAppLockToggleAction
+import com.av123.video.ui.util.appVersionName
 import com.av123.video.ui.util.findActivity
 import com.av123.video.ui.util.formatWatchDurationMs
 import com.av123.video.ui.util.rememberAppHaptics
@@ -113,6 +100,9 @@ fun ProfileScreen(
     val todayWatchMs by container.historyRepository.observeDayPlayMs()
         .collectAsStateWithLifecycle(initialValue = 0L)
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val floatingNavBar = settings.floatingNavBar
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var showDarkModeSheet by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showAboutSheet by remember { mutableStateOf(false) }
@@ -145,11 +135,12 @@ fun ProfileScreen(
                     } ?: error("无法写入文件")
                 }
             }.isSuccess
-            Toast.makeText(
-                context,
-                if (exported) R.string.profile_export_success else R.string.profile_export_failed,
-                Toast.LENGTH_SHORT
-            ).show()
+            snackbarHostState.showAppSnackbar(
+                message = resources.getString(
+                    if (exported) R.string.profile_export_success else R.string.profile_export_failed
+                ),
+                tone = if (exported) SnackbarTone.Success else SnackbarTone.Error
+            )
         }
     }
 
@@ -166,25 +157,33 @@ fun ProfileScreen(
                 }
                 container.backupRepository.importJson(text)
             }.getOrElse { BackupImportResult.Failure(it.message ?: "读取失败") }
-            val message = when (result) {
-                is BackupImportResult.Success -> resources.getString(R.string.profile_import_success)
-                is BackupImportResult.Failure -> resources.getString(
-                    R.string.profile_import_failed,
-                    result.message
+            when (result) {
+                is BackupImportResult.Success -> snackbarHostState.showAppSnackbar(
+                    message = resources.getString(R.string.profile_import_success),
+                    tone = SnackbarTone.Success,
+                    duration = SnackbarDuration.Long
+                )
+                is BackupImportResult.Failure -> snackbarHostState.showAppSnackbar(
+                    message = resources.getString(R.string.profile_import_failed, result.message),
+                    tone = SnackbarTone.Error,
+                    duration = SnackbarDuration.Long
                 )
             }
-            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
     }
 
     val dynamicColorSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val versionName = remember {
-        runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "0.1.0"
-    }
+    val versionName = remember(context) { context.appVersionName() }
 
     Scaffold(
+        snackbarHost = {
+            AppSnackbarHost(
+                snackbarHostState,
+                modifier = Modifier.padding(
+                    bottom = LocalBottomBarInset.current + if (floatingNavBar) navBarBottom else 0.dp
+                )
+            )
+        },
         topBar = {
             TopAppBar(
                 title = {
