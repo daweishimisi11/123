@@ -62,6 +62,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.util.UnstableApi
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
+import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.InfoChip
 import com.av123.video.data.model.Video
@@ -71,6 +72,7 @@ import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaCacheVideoMeta
 import com.av123.video.data.playback.OfflineDownloadManager
 import com.av123.video.data.playback.OfflineDownloadMode
+import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.ErrorState
@@ -112,7 +114,9 @@ fun DetailScreen(
     /** 全屏状态上抛：双栏外壳据此隐藏左栏/底栏让右栏铺满；紧凑态为 null */
     onFullscreenStateChange: ((Boolean) -> Unit)? = null,
     /** 从存储空间等入口直达播放：解析就绪后自动开始播放 */
-    autoPlay: Boolean = false
+    autoPlay: Boolean = false,
+    /** 跳转全局离线与下载管理页 */
+    onOpenDownloads: () -> Unit = {}
 ) {
     val container = LocalAppContainer.current
     val appContext = LocalContext.current.applicationContext
@@ -144,6 +148,7 @@ fun DetailScreen(
     val playback by detailViewModel.playback.collectAsStateWithLifecycle()
     // 播放地址解析是否失败（超时/播放页不可达），失败后封面展示重试入口
     val resolveFailed by detailViewModel.resolveFailed.collectAsStateWithLifecycle()
+    val resolveError by detailViewModel.resolveError.collectAsStateWithLifecycle()
     // 拦截 WebView 代次：重试时 +1，驱动隐藏 WebView 销毁重建
     val captureEpoch by detailViewModel.captureEpoch.collectAsStateWithLifecycle()
     // 上次播放位置：起播后续播
@@ -329,6 +334,9 @@ fun DetailScreen(
                 val ok = container.cacheManager.unpinMediaVideo(storageKey, selectedEpisodeIndex)
                 if (ok) {
                     isCachePinned = false
+                    if (currentEpisodeTask?.status == OfflineDownloadStatus.COMPLETED) {
+                        container.offlineDownloadManager.removeTask(storageKey, selectedEpisodeIndex)
+                    }
                     container.offlineDownloadManager.notifyCacheChanged()
                     snackbarHostState.showAppSnackbar(
                         message = resources.getString(R.string.storage_media_unpinned_toast)
@@ -356,6 +364,33 @@ fun DetailScreen(
                         message = resources.getString(R.string.detail_offline_pin_empty)
                     )
                 }
+            }
+        }
+    }
+
+    val onDeleteEpisodeCache: () -> Unit = {
+        haptics.confirm()
+        scope.launch {
+            val deleted = container.cacheManager.clearMediaVideo(
+                videoId = storageKey,
+                episodeIndex = selectedEpisodeIndex
+            )
+            if (deleted) {
+                container.offlineDownloadManager.removeTask(storageKey, selectedEpisodeIndex)
+                isCachePinned = false
+                episodeCoverage = withContext(Dispatchers.IO) {
+                    MediaCache.getEpisodeCoverage(appContext, storageKey, selectedEpisodeIndex)
+                }
+                container.offlineDownloadManager.notifyCacheChanged()
+                snackbarHostState.showAppSnackbar(
+                    message = resources.getString(R.string.detail_offline_deleted_toast),
+                    tone = SnackbarTone.Success
+                )
+            } else {
+                snackbarHostState.showAppSnackbar(
+                    message = resources.getString(R.string.storage_media_video_busy),
+                    tone = SnackbarTone.Error
+                )
             }
         }
     }
@@ -588,6 +623,7 @@ fun DetailScreen(
                     playbackStarted = playbackStarted,
                     playPending = playPending,
                     resolveFailed = resolveFailed,
+                    resolveError = resolveError,
                     isFullscreen = isFullscreen,
                     isFavorite = isFavorite,
                     selectedEpisodeIndex = selectedEpisodeIndex,
@@ -666,7 +702,7 @@ fun DetailScreen(
                             video = video!!,
                             epoch = captureEpoch,
                             onCaptured = detailViewModel::onPlaybackCaptured,
-                            onFailed = { detailViewModel.onResolveFailed() },
+                            onFailed = detailViewModel::onResolveFailed,
                             targetUrl = episodeTargetUrl
                         )
                     }
@@ -694,7 +730,8 @@ fun DetailScreen(
                 onRetry = detailViewModel::loadDetail,
                 modifier = Modifier
                     .padding(padding)
-                    .fillMaxSize()
+                    .fillMaxSize(),
+                error = loadError
             )
             else -> Box(
                 modifier = Modifier
@@ -764,7 +801,9 @@ fun DetailScreen(
             onResumeTask = requestStartOfflineDownload,
             onCancelTask = {
                 container.offlineDownloadManager.cancelDownload(storageKey, selectedEpisodeIndex)
-            }
+            },
+            onDeleteEpisodeCache = onDeleteEpisodeCache,
+            onOpenDownloads = onOpenDownloads
         )
     }
 
@@ -845,6 +884,7 @@ private fun DetailContent(
     playbackStarted: Boolean,
     playPending: Boolean,
     resolveFailed: Boolean,
+    resolveError: DiagnosticLogEntry? = null,
     isFullscreen: Boolean,
     isFavorite: Boolean,
     selectedEpisodeIndex: Int,
@@ -884,6 +924,7 @@ private fun DetailContent(
             playbackStarted = playbackStarted,
             playPending = playPending,
             resolveFailed = resolveFailed,
+            resolveError = resolveError,
             isFullscreen = isFullscreen,
             selectedEpisodeIndex = selectedEpisodeIndex,
             startPositionMs = startPositionMs,

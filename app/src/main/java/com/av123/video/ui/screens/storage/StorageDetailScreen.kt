@@ -169,6 +169,12 @@ fun StorageDetailScreen(
                     episodeIndex = target.episodeIndex.takeIf { target.isKnownVideo }
                 )
             }.getOrDefault(false)
+            if (cleared) {
+                container.offlineDownloadManager.removeTask(
+                    target.videoId,
+                    target.episodeIndex.takeIf { target.isKnownVideo }
+                )
+            }
             container.offlineDownloadManager.notifyCacheChanged()
             refreshMediaDetails()
             deletingVideoKey = null
@@ -190,7 +196,11 @@ fun StorageDetailScreen(
             val ok = if (target.isPinned) {
                 runCatching {
                     container.cacheManager.unpinMediaVideo(target.videoId, target.episodeIndex)
-                }.getOrDefault(false)
+                }.getOrDefault(false).also { unpinned ->
+                    if (unpinned) {
+                        container.offlineDownloadManager.removeTask(target.videoId, target.episodeIndex)
+                    }
+                }
             } else {
                 runCatching {
                     container.cacheManager.pinMediaVideo(target.videoId, episodeIndex = target.episodeIndex)
@@ -744,7 +754,7 @@ private fun StorageCachedVideosCard(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CachedVideoMediaRow(
+internal fun CachedVideoMediaRow(
     item: CachedVideoMedia,
     watchPercent: Int,
     effectiveEpisodeCount: Int,

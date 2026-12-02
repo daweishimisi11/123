@@ -213,6 +213,7 @@ private fun CompactShell() {
                                 Routes.detail(videoId = targetVideoId, siteId = targetSiteId)
                             )
                         },
+                        onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
                         paneCloseButton = false,
                         onFullscreenStateChange = { detailFullscreen = it }
                     )
@@ -372,6 +373,7 @@ private fun ExpandedShell() {
                             Routes.detail(videoId = targetVideoId, siteId = targetSiteId)
                         )
                     },
+                    onOpenDownloads = { listNav.navigate(Routes.DOWNLOADS) },
                     paneCloseButton = true,
                     onFullscreenStateChange = { detailFullscreen = it }
                 )

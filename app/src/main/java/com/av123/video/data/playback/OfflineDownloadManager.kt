@@ -6,7 +6,11 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
+import com.av123.video.data.diagnostics.DiagnosticLogStore
+import com.av123.video.data.diagnostics.DiagnosticStage
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
+import com.av123.video.data.net.AppError
 import com.av123.video.data.repository.PlaybackSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -55,7 +59,14 @@ data class OfflineDownloadTask(
     val totalSegments: Int = 0,
     val bytesDownloaded: Long = 0L,
     val status: OfflineDownloadStatus = OfflineDownloadStatus.DOWNLOADING,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val siteId: String = DEFAULT_SITE_ID,
+    val rawVideoId: String = videoId,
+    val code: String = "",
+    val coverUrl: String = "",
+    val episodeLabel: String = "",
+    val episodeCount: Int = 1,
+    val updatedAtMs: Long = System.currentTimeMillis()
 ) {
     val progress: Float
         get() = if (totalSegments <= 0) 0f else (completedSegments.toFloat() / totalSegments).coerceIn(0f, 1f)
@@ -75,8 +86,18 @@ class OfflineDownloadManager(
     context: Context,
     private val scope: CoroutineScope
 ) {
+    private data class DownloadJobParams(
+        val video: Video,
+        val episodeIndex: Int,
+        val source: PlaybackSource,
+        val mode: OfflineDownloadMode,
+        val rangeStartMs: Long?,
+        val rangeEndMs: Long?
+    )
+
     private val appContext = context.applicationContext
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val jobParams = ConcurrentHashMap<String, DownloadJobParams>()
     private val jobLock = Any()
 
     private val _tasks = MutableStateFlow<Map<String, OfflineDownloadTask>>(emptyMap())
@@ -104,6 +125,8 @@ class OfflineDownloadManager(
         if (video.id.isBlank() || source.url.isBlank()) return
         val storageId = MediaCache.storageKey(video.siteId, video.id)
         val key = taskKey(storageId, episodeIndex)
+        val normalizedSite = video.siteId.ifBlank { DEFAULT_SITE_ID }
+        val episodeLabel = video.episodes.getOrNull(episodeIndex)?.name.orEmpty()
 
         val initial = OfflineDownloadTask(
             taskKey = key,
@@ -113,7 +136,21 @@ class OfflineDownloadManager(
             mode = mode,
             rangeStartMs = rangeStartMs,
             rangeEndMs = rangeEndMs,
-            status = OfflineDownloadStatus.DOWNLOADING
+            status = OfflineDownloadStatus.DOWNLOADING,
+            siteId = normalizedSite,
+            rawVideoId = video.id,
+            code = video.code,
+            coverUrl = video.coverUrl,
+            episodeLabel = episodeLabel,
+            episodeCount = video.episodeCount.coerceAtLeast(1)
+        )
+        jobParams[key] = DownloadJobParams(
+            video = video,
+            episodeIndex = episodeIndex,
+            source = source,
+            mode = mode,
+            rangeStartMs = rangeStartMs,
+            rangeEndMs = rangeEndMs
         )
 
         val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
@@ -175,15 +212,22 @@ class OfflineDownloadManager(
                     map + (key to current.copy(totalSegments = totalCount))
                 }
 
+                val routedHeaders = com.av123.video.data.net.HttpClient.siteHeaderRouter
+                    ?.invoke(source.url)
+                    .orEmpty()
+                val effectiveHeaders = buildMap {
+                    putAll(routedHeaders)
+                    putAll(source.headers)
+                }
                 val httpFactory = DefaultHttpDataSource.Factory()
                     .setAllowCrossProtocolRedirects(true)
                     .setConnectTimeoutMs(TIMEOUT_MS)
                     .setReadTimeoutMs(TIMEOUT_MS)
                     .setUserAgent(
-                        source.headers["User-Agent"]
+                        effectiveHeaders["User-Agent"]
                             ?: com.av123.video.data.net.HttpClient.DEFAULT_USER_AGENT
                     )
-                    .setDefaultRequestProperties(source.headers)
+                    .setDefaultRequestProperties(effectiveHeaders)
                 val dataSourceFactory = MediaCache.offlineWriteDataSourceFactory(
                     context = appContext,
                     upstreamFactory = httpFactory,
@@ -243,6 +287,20 @@ class OfflineDownloadManager(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                val appErr = AppError.from(t)
+                DiagnosticLogStore.record(
+                    stage = DiagnosticStage.OFFLINE_DOWNLOAD,
+                    summary = "离线缓存失败: ${appErr.detailMessage ?: t.message ?: appErr.kind.name}",
+                    siteId = video.siteId,
+                    videoId = video.id,
+                    episodeIndex = episodeIndex,
+                    requestUrl = appErr.requestUrl ?: source.url,
+                    httpCode = appErr.httpCode,
+                    errorCodeName = appErr.exceptionName.orEmpty(),
+                    requestHeaders = source.headers,
+                    responseSnippet = appErr.responseSnippet.orEmpty(),
+                    stackTrace = appErr.stackTrace.orEmpty()
+                )
                 _tasks.update { map ->
                     val current = map[key] ?: return@update map
                     map + (key to current.copy(
@@ -314,13 +372,63 @@ class OfflineDownloadManager(
         }
     }
 
+    fun resumeDownload(videoId: String, episodeIndex: Int): Boolean {
+        val key = taskKey(videoId, episodeIndex)
+        val params = jobParams[key]
+        if (params != null) {
+            startDownload(
+                video = params.video,
+                episodeIndex = params.episodeIndex,
+                source = params.source,
+                mode = params.mode,
+                rangeStartMs = params.rangeStartMs,
+                rangeEndMs = params.rangeEndMs
+            )
+            return true
+        }
+        val task = _tasks.value[key] ?: return false
+        val video = MediaCache.getOfflineVideoSnapshot(appContext, videoId) ?: return false
+        val source = MediaCache.getOfflinePlaybackSource(appContext, videoId, episodeIndex) ?: return false
+        startDownload(
+            video = video,
+            episodeIndex = episodeIndex,
+            source = source,
+            mode = task.mode,
+            rangeStartMs = task.rangeStartMs,
+            rangeEndMs = task.rangeEndMs
+        )
+        return true
+    }
+
     fun cancelDownload(videoId: String, episodeIndex: Int) {
         val key = taskKey(videoId, episodeIndex)
         synchronized(jobLock) {
             activeJobs.remove(key)?.cancel()
+            jobParams.remove(key)
             _tasks.update { map ->
                 val current = map[key] ?: return@update map
                 map + (key to current.copy(status = OfflineDownloadStatus.CANCELLED))
+            }
+        }
+    }
+
+    fun removeTask(videoId: String, episodeIndex: Int? = null) {
+        synchronized(jobLock) {
+            if (episodeIndex != null) {
+                val key = taskKey(videoId, episodeIndex)
+                activeJobs.remove(key)?.cancel()
+                jobParams.remove(key)
+                _tasks.update { it - key }
+            } else {
+                val prefix = "$videoId#"
+                val keys = _tasks.value.keys.filter { it.startsWith(prefix) }
+                keys.forEach { key ->
+                    activeJobs.remove(key)?.cancel()
+                    jobParams.remove(key)
+                }
+                if (keys.isNotEmpty()) {
+                    _tasks.update { it - keys.toSet() }
+                }
             }
         }
     }

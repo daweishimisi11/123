@@ -2,6 +2,11 @@ package com.av123.video.ui.screens.detail
 
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoInfoRow
+import com.av123.video.data.playback.EpisodeCoverageInfo
+import com.av123.video.data.playback.OfflineDownloadMode
+import com.av123.video.data.playback.OfflineDownloadStatus
+import com.av123.video.data.playback.OfflineDownloadTask
+import com.av123.video.data.playback.SegmentCacheState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -73,5 +78,72 @@ class DetailPlaybackPolicyTest {
         assertTrue(isCodeInfoRowLabel("代碼"))
         assertTrue(isCodeInfoRowLabel("Code"))
         assertTrue(isCodeInfoRowLabel("VIDEO CODE"))
+    }
+
+    @Test
+    fun `resolveDetailOfflineUiState differentiates active, failed, partial, and completed offline states`() {
+        val emptyCoverage = EpisodeCoverageInfo()
+        assertEquals(
+            DetailOfflineUiState.NOT_STARTED,
+            resolveDetailOfflineUiState(emptyCoverage, isPinned = false, offlineTask = null)
+        )
+
+        val downloadingTask = OfflineDownloadTask(
+            taskKey = "v#0",
+            videoId = "v",
+            episodeIndex = 0,
+            title = "t",
+            mode = OfflineDownloadMode.FULL_EPISODE,
+            status = OfflineDownloadStatus.DOWNLOADING
+        )
+        assertEquals(
+            DetailOfflineUiState.DOWNLOADING,
+            resolveDetailOfflineUiState(emptyCoverage, isPinned = true, offlineTask = downloadingTask)
+        )
+        assertEquals(
+            DetailOfflineUiState.PAUSED,
+            resolveDetailOfflineUiState(
+                emptyCoverage,
+                isPinned = true,
+                offlineTask = downloadingTask.copy(status = OfflineDownloadStatus.PAUSED)
+            )
+        )
+        assertEquals(
+            DetailOfflineUiState.FAILED,
+            resolveDetailOfflineUiState(
+                emptyCoverage,
+                isPinned = true,
+                offlineTask = downloadingTask.copy(status = OfflineDownloadStatus.FAILED)
+            )
+        )
+
+        val partialCoverage = EpisodeCoverageInfo(
+            totalSegments = 10,
+            cachedSegments = 4,
+            slots = List(4) { SegmentCacheState.OFFLINE_PINNED } + List(6) { SegmentCacheState.UNCACHED },
+            isPinned = true
+        )
+        assertEquals(
+            DetailOfflineUiState.PARTIAL_OFFLINE,
+            resolveDetailOfflineUiState(
+                partialCoverage,
+                isPinned = true,
+                offlineTask = downloadingTask.copy(
+                    mode = OfflineDownloadMode.TIME_RANGE,
+                    status = OfflineDownloadStatus.COMPLETED
+                )
+            )
+        )
+
+        val fullOfflineCoverage = EpisodeCoverageInfo(
+            totalSegments = 10,
+            cachedSegments = 10,
+            slots = List(10) { SegmentCacheState.OFFLINE_PINNED },
+            isPinned = true
+        )
+        assertEquals(
+            DetailOfflineUiState.COMPLETED_FULL,
+            resolveDetailOfflineUiState(fullOfflineCoverage, isPinned = true, offlineTask = null)
+        )
     }
 }

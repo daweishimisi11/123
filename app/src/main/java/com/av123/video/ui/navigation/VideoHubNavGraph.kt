@@ -20,6 +20,7 @@ import com.av123.video.ui.screens.channels.ChannelScreen
 import com.av123.video.ui.screens.channels.ChannelsScreen
 import com.av123.video.ui.screens.detail.DetailScreen
 import com.av123.video.ui.screens.diagnostics.DiagnosticsScreen
+import com.av123.video.ui.screens.downloads.DownloadsScreen
 import com.av123.video.ui.screens.favorites.FavoritesScreen
 import com.av123.video.ui.screens.followed.FollowedScreen
 import com.av123.video.ui.screens.history.HistoryScreen
@@ -40,6 +41,7 @@ object Routes {
     const val SEARCH = "search"
     const val FAVORITES = "favorites"
     const val FOLLOWED = "followed"
+    const val DOWNLOADS = "downloads"
     const val STATS = "stats"
     const val DIAGNOSTICS = "diagnostics"
     const val STORAGE = "storage"
@@ -124,6 +126,7 @@ internal fun NavGraphBuilder.listDestinations(
                     restoreState = true
                 }
             },
+            onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
             onOpenStats = { navController.navigate(Routes.STATS) },
             onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
             onOpenStorage = { navController.navigate(Routes.STORAGE) },
@@ -153,6 +156,17 @@ internal fun NavGraphBuilder.listDestinations(
             onOpenChannel = { siteId, title, channelPath ->
                 navController.navigate(Routes.channel(title, channelPath, siteId))
             }
+        )
+    }
+    composable(
+        route = Routes.DOWNLOADS,
+        enterTransition = { horizontalEnter() },
+        popExitTransition = { horizontalPopExit() }
+    ) {
+        DownloadsScreen(
+            onBack = { navController.popBackStack() },
+            onVideoClick = onPlayVideoClick,
+            onOpenStorage = { navController.navigate(Routes.STORAGE) }
         )
     }
     composable(
@@ -262,6 +276,7 @@ internal fun NavGraphBuilder.detailDestination(
     onChannelClick: (siteId: String, title: String, path: String) -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
     onSwitchVersionNavigate: (siteId: String, videoId: String) -> Unit = onVideoClick,
+    onOpenDownloads: () -> Unit = {},
     paneCloseButton: Boolean,
     onFullscreenStateChange: ((Boolean) -> Unit)?
 ) {
@@ -293,7 +308,8 @@ internal fun NavGraphBuilder.detailDestination(
             onSwitchVersionNavigate = onSwitchVersionNavigate,
             paneCloseButton = paneCloseButton,
             onFullscreenStateChange = onFullscreenStateChange,
-            autoPlay = autoPlay
+            autoPlay = autoPlay,
+            onOpenDownloads = onOpenDownloads
         )
     }
 }

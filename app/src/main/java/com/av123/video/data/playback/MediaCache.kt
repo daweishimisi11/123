@@ -286,6 +286,17 @@ object MediaCache {
         val autoKeys = auto.keys
         val offlineKeys = offline.keys
         val cachedCount = manifest.segmentKeys.count { it in autoKeys || it in offlineKeys }
+        var cachedBytes = 0L
+        for (key in manifest.segmentKeys) {
+            val spans = when {
+                key in offlineKeys -> offline.getCachedSpans(key)
+                key in autoKeys -> auto.getCachedSpans(key)
+                else -> null
+            }
+            if (spans != null) {
+                for (span in spans) cachedBytes += span.length
+            }
+        }
         val slots = buildCoverageSlots(
             segmentKeys = manifest.segmentKeys,
             autoKeys = autoKeys,
@@ -298,7 +309,8 @@ object MediaCache {
             slots = slots,
             isPinned = store.isPinned(videoId, episodeIndex) ||
                 manifest.segmentKeys.any { it in offlineKeys },
-            segmentDurationsMs = manifest.segmentDurationsMs
+            segmentDurationsMs = manifest.segmentDurationsMs,
+            cachedBytes = cachedBytes
         )
     }
 
@@ -1291,10 +1303,17 @@ data class EpisodeCoverageInfo(
     val totalDurationMs: Long = 0L,
     val slots: List<SegmentCacheState> = emptyList(),
     val isPinned: Boolean = false,
-    val segmentDurationsMs: List<Long> = emptyList()
+    val segmentDurationsMs: List<Long> = emptyList(),
+    val cachedBytes: Long = 0L
 ) {
     val coveragePercent: Int
         get() = if (totalSegments <= 0) 0 else (cachedSegments * 100 / totalSegments).coerceIn(0, 100)
+
+    val isFullyCached: Boolean
+        get() = totalSegments > 0 && cachedSegments >= totalSegments
+
+    val isFullyOffline: Boolean
+        get() = isFullyCached && (isPinned || slots.all { it == SegmentCacheState.OFFLINE_PINNED })
 }
 
 @UnstableApi

@@ -50,6 +50,7 @@ import com.av123.video.LocalAppContainer
 import com.av123.video.ui.screens.about.AboutSheet
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
+import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.prefs.DarkMode
 import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.data.repository.BackupImportResult
@@ -80,6 +81,7 @@ fun ProfileScreen(
     onOpenFavorites: () -> Unit,
     onOpenFollowed: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenDownloads: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenStorage: () -> Unit,
@@ -114,11 +116,26 @@ fun ProfileScreen(
     var showSpeedOptionsSheet by remember { mutableStateOf(false) }
     var showImportConfirm by remember { mutableStateOf(false) }
     var cacheSizeBytes by remember { mutableStateOf<Long?>(null) }
+    var offlineStats by remember { mutableStateOf(0 to 0L) }
+    val offlineTasks by container.offlineDownloadManager.tasks.collectAsStateWithLifecycle()
+    val offlineRevision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()
+    val activeDownloadCount = remember(offlineTasks) {
+        offlineTasks.values.count {
+            it.status == OfflineDownloadStatus.DOWNLOADING ||
+                it.status == OfflineDownloadStatus.PAUSED ||
+                it.status == OfflineDownloadStatus.FAILED
+        }
+    }
     // 从存储空间页清完缓存退回时，副标题的体积要跟着更新
     val resumeTick = rememberResumeTick()
 
-    LaunchedEffect(resumeTick) {
+    LaunchedEffect(resumeTick, offlineRevision) {
         cacheSizeBytes = runCatching { container.cacheManager.sizeBytes() }.getOrNull()
+        offlineStats = runCatching {
+            val items = container.cacheManager.mediaVideos()
+                .filter { it.isPinned || it.offlineBytes > 0L }
+            items.size to items.sumOf { it.bytes }
+        }.getOrDefault(0 to 0L)
     }
     val cacheSummary = cacheSizeBytes?.let { formatCacheSize(it) }
 
@@ -269,6 +286,41 @@ fun ProfileScreen(
                             )
                         },
                         onClick = onOpenFollowed
+                    )
+                    SettingsDivider()
+                    val (offlineCount, offlineBytes) = offlineStats
+                    val downloadsSubtitle = when {
+                        activeDownloadCount > 0 && offlineCount > 0 -> stringResource(
+                            R.string.profile_downloads_subtitle_both,
+                            activeDownloadCount,
+                            offlineCount,
+                            formatCacheSize(offlineBytes)
+                        )
+                        activeDownloadCount > 0 -> stringResource(
+                            R.string.profile_downloads_subtitle_active,
+                            activeDownloadCount
+                        )
+                        offlineCount > 0 -> stringResource(
+                            R.string.profile_downloads_subtitle_offline,
+                            offlineCount,
+                            formatCacheSize(offlineBytes)
+                        )
+                        else -> stringResource(R.string.profile_downloads_subtitle_empty)
+                    }
+                    SettingsItem(
+                        icon = AppIcons.FileDownload,
+                        iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        title = stringResource(R.string.profile_downloads_title),
+                        subtitle = downloadsSubtitle,
+                        trailing = {
+                            Icon(
+                                AppIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        onClick = onOpenDownloads
                     )
                     SettingsDivider()
                     SettingsItem(
