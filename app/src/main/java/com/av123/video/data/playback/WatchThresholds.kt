@@ -1,10 +1,24 @@
 package com.av123.video.data.playback
 
-/** 写入观看历史与首页「继续观看」的最低真实播放时长门槛（10 秒） */
-internal const val HISTORY_RECORD_THRESHOLD_MS = 10_000L
+/** 写入观看历史与首页「继续观看」的最低真实播放时长门槛（5 秒） */
+internal const val HISTORY_RECORD_THRESHOLD_MS = 5_000L
+
+/** 首页「继续观看」展示的最高进度阈值（达到 95% 视为已播完，不再挂在继续观看） */
+internal const val CONTINUE_WATCHING_MAX_PROGRESS = 0.95f
 
 /** 从内存临时缓冲转存到闪存缓存池（`exo-media`）的最低真实播放时长门槛（60 秒） */
 internal const val DISK_CACHE_THRESHOLD_MS = 60_000L
+
+/**
+ * 统一的「继续观看」准入判断：
+ * 凡已写入观看历史（即满足 5 秒真实观看门槛）、拥有有效播放进度与总时长且尚未播完（`< 95%`）均应展示，
+ * 不再限制 `progress >= 1%`，避免长片看满 5 秒后仍被继续观看过滤掉。
+ */
+internal fun isContinueWatchingEligible(
+    positionMs: Long,
+    durationMs: Long,
+    progress: Float = if (durationMs <= 0L) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+): Boolean = positionMs > 0L && durationMs > 0L && progress < CONTINUE_WATCHING_MAX_PROGRESS
 
 internal data class ThresholdAdvanceResult(
     val shouldCommitHistory: Boolean = false,

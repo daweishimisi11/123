@@ -7,6 +7,7 @@ import com.av123.video.data.model.CategoryPage
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.Video
+import com.av123.video.data.source.VideoCodeNormalizer
 import kotlinx.serialization.Serializable
 
 /** 页面缓存构成：首页 / 列表页 / 详情页各自的条数与字节数 */
@@ -47,7 +48,14 @@ class PageCacheStore(private val dao: PageCacheDao) {
     suspend fun getAll(): List<PageCacheEntity> = dao.getAll()
 
     /** 冷启动水合：只取首页/列表页，避免把详情缓存整包读进内存 */
-    suspend fun getForHydration(): List<PageCacheEntity> = dao.getAllForHydration()
+    suspend fun getForHydration(): List<PageCacheEntity> =
+        dao.getAllForHydration().map { entity ->
+            if (!isFeedKey(entity.cacheKey)) entity
+            else {
+                val normalizedFeed = decodeFeed(entity.payloadJson) ?: return@map entity
+                entity.copy(payloadJson = AppJson.encodeToString(HomeFeed.serializer(), normalizedFeed))
+            }
+        }
 
     /** 详情缓存按最近使用保留上限，淘汰更早的条目 */
     suspend fun pruneDetailCache(maxEntries: Int = DETAIL_CACHE_MAX_ENTRIES) {
@@ -99,9 +107,12 @@ class PageCacheStore(private val dao: PageCacheDao) {
 
     suspend fun getFeed(siteId: String = DEFAULT_SITE_ID): HomeFeed? =
         (dao.get(feedKey(siteId)) ?: if (normalizeSite(siteId) == DEFAULT_SITE_ID) dao.get(FEED_KEY) else null)
-            ?.let { entity ->
-                runCatching { AppJson.decodeFromString<HomeFeed>(entity.payloadJson) }.getOrNull()
-            }
+            ?.let { entity -> decodeFeed(entity.payloadJson) }
+
+    internal fun decodeFeed(json: String): HomeFeed? =
+        runCatching { AppJson.decodeFromString<HomeFeed>(json) }
+            .getOrNull()
+            ?.let(::normalizeHomeFeed)
 
     suspend fun putFeed(feed: HomeFeed) {
         dao.upsert(
@@ -115,14 +126,18 @@ class PageCacheStore(private val dao: PageCacheDao) {
 
     internal suspend fun getList(cacheKey: String): Pair<CachedListPage, Long>? =
         dao.get(cacheKey)?.let { entity ->
-            runCatching {
-                AppJson.decodeFromString(CachedListPage.serializer(), entity.payloadJson)
-            }.getOrNull()?.let { it to entity.cachedAt }
+            decodeList(entity.payloadJson)?.let { it to entity.cachedAt }
         }
 
     /** 反序列化列表页缓存载荷（损坏返回 null，调用方按无缓存处理） */
     internal fun decodeList(json: String): CachedListPage? =
-        runCatching { AppJson.decodeFromString(CachedListPage.serializer(), json) }.getOrNull()
+        runCatching { AppJson.decodeFromString(CachedListPage.serializer(), json) }
+            .getOrNull()
+            ?.let { cached ->
+                val normalizedVideos = cached.page.videos.map(VideoCodeNormalizer::normalizeVideoPresentation)
+                if (normalizedVideos == cached.page.videos) cached
+                else cached.copy(page = cached.page.copy(videos = normalizedVideos))
+            }
 
     suspend fun putList(cacheKey: String, label: String?, page: CategoryPage) {
         // 完全空页不写缓存：无映射的分类（如首页"精选"）会返回空 CategoryPage，
@@ -162,9 +177,27 @@ class PageCacheStore(private val dao: PageCacheDao) {
         return entity?.let { row ->
             runCatching {
                 AppJson.decodeFromString(CachedDetail.serializer(), row.payloadJson)
-            }.getOrNull()?.let { it to row.cachedAt }
+            }.getOrNull()?.let { detail ->
+                val normalized = detail.copy(
+                    video = VideoCodeNormalizer.normalizeVideoPresentation(detail.video),
+                    related = detail.related.map(VideoCodeNormalizer::normalizeVideoPresentation)
+                )
+                normalized to row.cachedAt
+            }
         }
     }
+
+    private fun normalizeHomeFeed(feed: HomeFeed): HomeFeed = feed.copy(
+        featured = feed.featured.map(VideoCodeNormalizer::normalizeVideoPresentation),
+        hot = feed.hot.map(VideoCodeNormalizer::normalizeVideoPresentation),
+        latest = feed.latest.map(VideoCodeNormalizer::normalizeVideoPresentation),
+        byCategory = feed.byCategory.mapValues { (_, list) ->
+            list.map(VideoCodeNormalizer::normalizeVideoPresentation)
+        },
+        extraSections = feed.extraSections.map { section ->
+            section.copy(videos = section.videos.map(VideoCodeNormalizer::normalizeVideoPresentation))
+        }
+    )
 
     /** 写详情页缓存（合并后的完整影片 + 相关推荐），覆盖同影片旧缓存 */
     suspend fun putDetail(

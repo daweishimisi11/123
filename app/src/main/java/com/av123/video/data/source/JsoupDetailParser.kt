@@ -102,29 +102,31 @@ internal fun JsoupVideoDataSource.parseDetailDocument(
     val alternateVersions = parseAlternateVersions(doc, resolvedUrl, reference.id)
 
     if (title.isBlank() && rows.isEmpty() && player.episodes.isEmpty()) return null
-    return Video(
-        id = reference.id,
-        title = title.ifBlank { reference.title.ifBlank { reference.id } },
-        category = type.ifBlank { reference.category },
-        coverUrl = cover,
-        sourcePageUrl = resolvedUrl,
-        // 首集 iframe 播放页地址：真实 m3u8 由该页 JS 发起请求，交给 WebView 拦截
-        embedUrl = player.episodes.firstOrNull()?.url.orEmpty(),
-        // 全部选集（集名 + 各集 iframe 播放页），供详情页选集切换；首集与 embedUrl 相同
-        episodes = player.episodes.map { Episode(it.name, it.url) },
-        detailPath = reference.detailPath,
-        code = code,
-        year = year,
-        synopsis = synopsis,
-        infoRows = rows,
-        alternateVersions = alternateVersions,
-        episodeCount = player.episodes.size.coerceAtLeast(1),
-        durationText = reference.durationText,
-        views = JsoupVideoDataSource.parseViews(viewsText),
-        viewsText = viewsText?.trim().orEmpty(),
-        publishedAgo = publishedAgo?.trim().orEmpty(),
-        updatedAt = JsoupVideoDataSource.parsePublishedAgo(publishedAgo) ?: reference.updatedAt,
-        siteId = config.id
+    return VideoCodeNormalizer.normalizeVideoPresentation(
+        Video(
+            id = reference.id,
+            title = title.ifBlank { reference.title.ifBlank { reference.id } },
+            category = type.ifBlank { reference.category },
+            coverUrl = cover,
+            sourcePageUrl = resolvedUrl,
+            // 首集 iframe 播放页地址：真实 m3u8 由该页 JS 发起请求，交给 WebView 拦截
+            embedUrl = player.episodes.firstOrNull()?.url.orEmpty(),
+            // 全部选集（集名 + 各集 iframe 播放页），供详情页选集切换；首集与 embedUrl 相同
+            episodes = player.episodes.map { Episode(it.name, it.url) },
+            detailPath = reference.detailPath,
+            code = code,
+            year = year,
+            synopsis = synopsis,
+            infoRows = rows,
+            alternateVersions = alternateVersions,
+            episodeCount = player.episodes.size.coerceAtLeast(1),
+            durationText = reference.durationText,
+            views = JsoupVideoDataSource.parseViews(viewsText),
+            viewsText = viewsText?.trim().orEmpty(),
+            publishedAgo = publishedAgo?.trim().orEmpty(),
+            updatedAt = JsoupVideoDataSource.parsePublishedAgo(publishedAgo) ?: reference.updatedAt,
+            siteId = config.id
+        )
     )
 }
 

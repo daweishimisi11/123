@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Collections
 
 class LtxJavParsersTest {
 
@@ -18,7 +19,7 @@ class LtxJavParsersTest {
         ) { "Missing fixture: fixtures/ltxjav/$name" }
 
     @Test
-    fun parseHomeFeed_skipsNewVideos_keepsRestoredAndUncensored_extractsLazySrcAndChips() {
+    fun parseHomeFeed_skipsNewVideosAndUncensored_keepsRestored_extractsLazySrcAndChips() {
         val html = readFixture("home.html")
         val feed = LtxJavParsers.parseHomeFeed(html, baseUrl)
 
@@ -27,24 +28,20 @@ class LtxJavParsersTest {
         assertTrue(feed.hot.isEmpty())
         assertTrue(feed.latest.isEmpty())
 
-        assertEquals(2, feed.extraSections.size)
+        assertEquals(1, feed.extraSections.size)
         val restored = feed.extraSections[0]
         assertEquals("Jasna LTX Restored", restored.title)
         assertEquals("/videos?category=ltx-restored", restored.morePath)
         assertEquals("xv-1087", restored.videos.first().id)
+        assertEquals("XV-1087-L", restored.videos.first().code)
+        assertTrue(restored.videos.first().title.startsWith("XV-1087-L "))
         assertEquals("https://ltxjav.com/thumbnail/xv-1087/cover.webp", restored.videos.first().coverUrl)
 
-        val uncensored = feed.extraSections[1]
-        assertEquals("Uncensored", uncensored.title)
-        assertEquals("/videos?category=uncensored", uncensored.morePath)
-        assertEquals("91kcm-145", uncensored.videos.first().id)
-        assertEquals("https://ltxjav.com/thumbnail/91kcm-145/thumbnail.webp", uncensored.videos.first().coverUrl)
-
-        // Ensure #vidsRow New Videos card ssni-935 is NOT present in home sections
+        // Ensure #vidsRow (ssni-935) and #uncensoredRow (91kcm-145) are NOT present in home sections
         val allHomeIds = feed.allVideos.map { it.id }.toSet()
         assertFalse("ssni-935" in allHomeIds)
+        assertFalse("91kcm-145" in allHomeIds)
         assertTrue("xv-1087" in allHomeIds)
-        assertTrue("91kcm-145" in allHomeIds)
 
         assertEquals("全部", feed.categories.first())
         assertTrue("Drama" in feed.categories)
@@ -77,12 +74,13 @@ class LtxJavParsersTest {
         assertEquals(LTXJAV_SITE_ID, page.siteId)
         assertEquals(2, page.videos.size)
         assertEquals("ssni-935", page.videos[0].id)
-        assertEquals("SSNI-935", page.videos[0].code)
+        assertEquals("SSNI-935-L", page.videos[0].code)
+        assertTrue(page.videos[0].title.startsWith("SSNI-935-L "))
         assertEquals("https://ltxjav.com/embed/ssni-935", page.videos[0].embedUrl)
         assertEquals(305, page.totalCount)
         assertNotNull(page.pagination)
-        assertEquals(1, page.pagination!!.currentPage)
-        assertEquals(10, page.pagination!!.totalPages)
+        assertEquals(1, page.pagination?.currentPage)
+        assertEquals(10, page.pagination?.totalPages)
 
         assertTrue(page.filters.none { it.key == "duration" })
         val catFilter = page.filters.first { it.key == "cat" }
@@ -133,9 +131,9 @@ class LtxJavParsersTest {
             mediaJsonText = mediaJson
         )
         assertNotNull(detailPage.actressProfile)
-        assertEquals("Yua Mikami", detailPage.actressProfile!!.name)
-        assertEquals("三上悠亜", detailPage.actressProfile!!.japaneseName)
-        assertEquals("Yua Mikami (三上悠亜)", detailPage.actressProfile!!.displayName())
+        assertEquals("Yua Mikami", detailPage.actressProfile?.name)
+        assertEquals("三上悠亜", detailPage.actressProfile?.japaneseName)
+        assertEquals("Yua Mikami (三上悠亜)", detailPage.actressProfile?.displayName())
         assertEquals(2, detailPage.pagination?.totalPages)
         assertEquals("tek-071", detailPage.videos.single().id)
     }
@@ -147,7 +145,8 @@ class LtxJavParsersTest {
         assertNotNull(video)
         video!!
         assertEquals(LTXJAV_SITE_ID, video.siteId)
-        assertEquals("SNOS-461", video.code)
+        assertEquals("SNOS-461-L", video.code)
+        assertTrue(video.title.startsWith("SNOS-461-L "))
         assertEquals("https://ltxjav.com/embed/snos-461", video.embedUrl)
         assertEquals("https://media6.ltxjav.com/poster/snos-461/cover.jpg", video.coverUrl)
         assertEquals(2026, video.year)
@@ -257,5 +256,103 @@ class LtxJavParsersTest {
         assertEquals("CustomAgent/1.0", source.headers["User-Agent"])
         assertEquals("https://ltxjav.com/video/snos-461", capturedEmbedHeaders["Referer"])
         assertEquals("https://ltxjav.com", capturedEmbedHeaders["Origin"])
+    }
+
+    @Test
+    fun dataSource_fetchHomeFeed_usesLtxRestoredListOrder_andFallsBackToHtml() = runBlocking {
+        val homeHtml = readFixture("home.html")
+        val videosJson = readFixture("videos-list.json")
+        val requested = Collections.synchronizedList(mutableListOf<String>())
+
+        val dsFromJson = LtxJavVideoDataSource(
+            configProvider = { JsoupSiteConfig(id = LTXJAV_SITE_ID, version = 3, baseUrl = baseUrl) },
+            httpGet = { url, _ ->
+                requested += url
+                when {
+                    url.contains("/videos/list?category=ltx-restored&sort=newest&page=1") -> videosJson
+                    else -> homeHtml
+                }
+            }
+        )
+        val feedJson = dsFromJson.fetchHomeFeed()
+        assertTrue(requested.any { it.contains("/videos/list?category=ltx-restored&sort=newest&page=1") })
+        assertEquals(1, feedJson.extraSections.size)
+        assertEquals(listOf("ssni-935", "fc2-ppv-2744998"), feedJson.extraSections.single().videos.map { it.id })
+        assertEquals(listOf("SSNI-935-L", "FC2-PPV-2744998-L"), feedJson.extraSections.single().videos.map { it.code })
+
+        // JSON 失败时回退到 /videos?category=ltx-restored HTML
+        val categoryHtml = readFixture("category-videos.html")
+        val fallbackRequested = Collections.synchronizedList(mutableListOf<String>())
+        val dsFallbackHtml = LtxJavVideoDataSource(
+            configProvider = { JsoupSiteConfig(id = LTXJAV_SITE_ID, version = 3, baseUrl = baseUrl) },
+            httpGet = { url, _ ->
+                fallbackRequested += url
+                when {
+                    url.contains("/videos/list") -> error("json failed")
+                    url.contains("/videos?category=ltx-restored") -> categoryHtml
+                    else -> homeHtml
+                }
+            }
+        )
+        val feedFallback = dsFallbackHtml.fetchHomeFeed()
+        assertTrue(fallbackRequested.any { it.endsWith("/videos?category=ltx-restored") })
+        assertEquals(1, feedFallback.extraSections.size)
+        assertTrue(feedFallback.extraSections.single().videos.isNotEmpty())
+    }
+
+    @Test
+    fun dataSource_fetchVideoAndIdolDetail_mergesJapaneseNamesFromJaLocale_andKeepsNonRestoredWithoutL() = runBlocking {
+        val detailHtml = readFixture("video-detail.html")
+        val jaVideoHtml = detailHtml.replace("\n            Kanna Seto", "\n            瀬戸環奈")
+        val idolHtmlNoAlias = readFixture("idol-detail.html")
+            .replace("Also known as: 三上悠亜", "")
+        val jaIdolHtml = readFixture("idol-detail.html")
+            .replace("Yua Mikami</h1>", "三上悠亜</h1>")
+
+        val ds = LtxJavVideoDataSource(
+            configProvider = { JsoupSiteConfig(id = LTXJAV_SITE_ID, version = 3, baseUrl = baseUrl) },
+            httpGet = { url, _ ->
+                when {
+                    url.endsWith("/ja/video/snos-461") -> jaVideoHtml
+                    url.endsWith("/video/snos-461") -> detailHtml
+                    url.endsWith("/video/snis-488") -> detailHtml
+                        .replace("[Jasna LTX Restored SNOS-461]", "[SNIS-488]")
+                        .replace("SNOS-461", "SNIS-488")
+                    url.endsWith("/ja/idol/yua-mikami") -> jaIdolHtml
+                    url.endsWith("/idol/yua-mikami") -> idolHtmlNoAlias
+                    else -> ""
+                }
+            }
+        )
+
+        val videoDetail = ds.fetchVideoDetail(
+            com.av123.video.data.model.Video(
+                id = "snos-461",
+                title = "",
+                category = "",
+                detailPath = "/video/snos-461",
+                siteId = LTXJAV_SITE_ID
+            )
+        )
+        val actressChip = videoDetail.video!!.infoRows.first { it.label == "女优" }.chips.single()
+        assertEquals("Kanna Seto", actressChip.text)
+        assertEquals("瀬戸環奈", actressChip.japaneseName)
+        assertEquals("Kanna Seto (瀬戸環奈)", actressChip.displayText())
+
+        val nonRestoredDetail = ds.fetchVideoDetail(
+            com.av123.video.data.model.Video(
+                id = "snis-488",
+                title = "",
+                category = "",
+                detailPath = "/video/snis-488",
+                siteId = LTXJAV_SITE_ID
+            )
+        )
+        assertEquals("SNIS-488", nonRestoredDetail.video?.code)
+        assertFalse(nonRestoredDetail.video?.title.orEmpty().contains("-L"))
+
+        val idolPage = ds.fetchByPath("/idol/yua-mikami", "Yua Mikami", 1)
+        assertEquals("三上悠亜", idolPage.actressProfile?.japaneseName)
+        assertEquals("Yua Mikami (三上悠亜)", idolPage.actressProfile?.displayName())
     }
 }

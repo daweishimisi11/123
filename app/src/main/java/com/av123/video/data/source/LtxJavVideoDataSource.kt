@@ -22,10 +22,10 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * LtxJav 数据源实现：
- * - 首页仅保留 `Jasna LTX Restored` 与 `Uncensored` 两个附加推荐区（跳过 `New Videos`）
+ * - 首页仅保留 `Jasna LTX Restored` 推荐区（并发抓 `/videos/list?category=ltx-restored&sort=newest&page=1`，HTML `/videos?category=ltx-restored` 与 `#restoredRow` 兜底）
  * - 分类/筛选列表走 JSON `/videos/list`（32 条/页）
  * - 搜索走 `/search/list?q=`（无服务端分页，强约束 `pagination = null`）
- * - 女优列表 `/idols/list`、个人页 `/idol/{slug}` + `/idol/media`
+ * - 女优列表 `/idols/list`、个人页 `/idol/{slug}` + `/idol/media`（并发补全 `/ja/idol/{slug}` 日文原名）
  * - 播放地址通过 1 次轻量 `GET /embed/{slug}` 正则直出 `playlist.m3u8`
  */
 class LtxJavVideoDataSource(
@@ -127,12 +127,56 @@ class LtxJavVideoDataSource(
 
     override suspend fun fetchHomeFeed(): HomeFeed = withContext(Dispatchers.IO) {
         val baseUrl = config.baseUrl
-        val html = httpGet(SiteUrls.resolve(baseUrl, "/"), emptyMap())
+        val (html, restoredBody) = coroutineScope {
+            val homeDeferred = async { httpGet(SiteUrls.resolve(baseUrl, "/"), emptyMap()) }
+            val restoredDeferred = async {
+                runCatchingCancellable {
+                    httpGet(
+                        SiteUrls.resolve(baseUrl, "/videos/list?category=ltx-restored&sort=newest&page=1"),
+                        JSON_HEADERS
+                    )
+                }.getOrNull()
+            }
+            homeDeferred.await() to restoredDeferred.await()
+        }
         val chipMap = LtxJavParsers.parseTopChipMap(html)
         if (chipMap.isNotEmpty()) {
             categoryPathCache.putAll(chipMap)
         }
-        LtxJavParsers.parseHomeFeed(html, baseUrl)
+        var restoredVideos = parseRestoredFeedResponse(restoredBody, baseUrl)
+        if (restoredVideos.isEmpty()) {
+            val fallbackHtml = runCatchingCancellable {
+                httpGet(SiteUrls.resolve(baseUrl, "/videos?category=ltx-restored"), emptyMap())
+            }.getOrNull()
+            restoredVideos = parseRestoredFeedResponse(fallbackHtml, baseUrl)
+        }
+        LtxJavParsers.parseHomeFeed(
+            html = html,
+            baseUrl = baseUrl,
+            restoredVideosOverride = restoredVideos
+        )
+    }
+
+    private fun parseRestoredFeedResponse(body: String?, baseUrl: String): List<Video> {
+        val trimmed = body?.trim().orEmpty()
+        if (trimmed.isBlank()) return emptyList()
+        return runCatchingCancellable {
+            if (trimmed.startsWith("<")) {
+                LtxJavParsers.parseVideosHtml(
+                    html = trimmed,
+                    baseUrl = baseUrl,
+                    page = 1,
+                    requestPathAndQuery = "/videos?category=ltx-restored"
+                ).videos
+            } else {
+                LtxJavParsers.parseVideosListJson(
+                    jsonText = trimmed,
+                    baseUrl = baseUrl,
+                    page = 1,
+                    requestPathAndQuery = "/videos?category=ltx-restored"
+                ).videos
+            }
+        }.getOrDefault(emptyList())
     }
 
     override suspend fun fetchByCategory(category: String, page: Int): CategoryPage {
@@ -183,12 +227,27 @@ class LtxJavVideoDataSource(
             ?.let(::toRelativePathAndQuery)
             ?: "/video/$slug"
         val url = SiteUrls.resolve(baseUrl, detailPath)
-        val html = httpGet(url, emptyMap())
+        val pathOnly = detailPath.substringBefore('?')
+        val jaUrl = if (!pathOnly.startsWith("/ja/", ignoreCase = true)) {
+            SiteUrls.resolve(baseUrl, "/ja/video/$slug")
+        } else {
+            null
+        }
+        val (html, jaHtml) = if (jaUrl != null && !jaUrl.equals(url, ignoreCase = true)) {
+            coroutineScope {
+                val mainDeferred = async { httpGet(url, emptyMap()) }
+                val jaDeferred = async { runCatchingCancellable { httpGet(jaUrl, emptyMap()) }.getOrNull() }
+                mainDeferred.await() to jaDeferred.await()
+            }
+        } else {
+            httpGet(url, emptyMap()) to null
+        }
         val parsed = LtxJavParsers.parseVideoDetail(
             html = html,
             baseUrl = baseUrl,
             videoId = slug,
-            requestPath = detailPath
+            requestPath = detailPath,
+            jaHtml = jaHtml
         ) ?: return@withContext VideoDetail(video = null)
         val mergedVideo = if (parsed.coverUrl.isBlank() && reference.coverUrl.isNotBlank()) {
             parsed.copy(coverUrl = reference.coverUrl)
@@ -325,6 +384,15 @@ class LtxJavVideoDataSource(
             val profilePath = if (!needMediaApi && page > 1) "$pathOnly?page=$page" else pathOnly
             httpGet(SiteUrls.resolve(baseUrl, profilePath), emptyMap())
         }
+        val jaProfileDeferred = if (slug.isNotBlank() && page == 1 && !pathOnly.startsWith("/ja/", ignoreCase = true)) {
+            async {
+                runCatchingCancellable {
+                    httpGet(SiteUrls.resolve(baseUrl, "/ja/idol/$slug"), emptyMap())
+                }.getOrNull()
+            }
+        } else {
+            null
+        }
         val mediaDeferred = if (needMediaApi) {
             async {
                 runCatchingCancellable {
@@ -344,6 +412,7 @@ class LtxJavVideoDataSource(
         }
 
         val profileHtml = profileDeferred.await()
+        val jaProfileHtml = jaProfileDeferred?.await()
         val mediaJson = mediaDeferred?.await()
         val html = if (needMediaApi && mediaJson == null && page > 1) {
             httpGet(SiteUrls.resolve(baseUrl, "$pathOnly?page=$page"), emptyMap())
@@ -357,7 +426,8 @@ class LtxJavVideoDataSource(
             baseUrl = baseUrl,
             page = page,
             requestPathAndQuery = reqPath,
-            mediaJsonText = mediaJson
+            mediaJsonText = mediaJson,
+            jaHtml = jaProfileHtml
         )
     }
 

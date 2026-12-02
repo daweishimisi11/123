@@ -462,21 +462,24 @@ class JsoupVideoDataSource(
     ): Video {
         // 列表标题常见形态：“CODE — 描述文字”，取破折号前的编号；取不到则用路径 slug
         val code = TITLE_CODE_REGEX.find(rawTitle)?.groupValues?.get(1)
-        return Video(
-            id = slug.ifBlank { absHref.ifBlank { rawTitle.hashCode().toString() } },
-            code = code ?: slug.uppercase(),
-            title = rawTitle.ifBlank { slug },
-            category = category,
-            coverUrl = cover,
-            previewUrl = preview,
-            sourcePageUrl = absHref,
-            detailPath = href,
-            durationText = durationText?.trim().orEmpty(),
-            views = parseViews(viewsText),
-            viewsText = viewsText?.trim().orEmpty(),
-            publishedAgo = publishedAgo?.trim().orEmpty(),
-            updatedAt = parsePublishedAgo(publishedAgo) ?: System.currentTimeMillis(),
-            siteId = config.id
+        val resolvedId = slug.ifBlank { absHref.ifBlank { rawTitle.hashCode().toString() } }
+        return VideoCodeNormalizer.normalizeVideoPresentation(
+            Video(
+                id = resolvedId,
+                code = code ?: slug.uppercase(),
+                title = rawTitle.ifBlank { slug },
+                category = category,
+                coverUrl = cover,
+                previewUrl = preview,
+                sourcePageUrl = absHref,
+                detailPath = href,
+                durationText = durationText?.trim().orEmpty(),
+                views = parseViews(viewsText),
+                viewsText = viewsText?.trim().orEmpty(),
+                publishedAgo = publishedAgo?.trim().orEmpty(),
+                updatedAt = parsePublishedAgo(publishedAgo) ?: System.currentTimeMillis(),
+                siteId = config.id
+            )
         )
     }
 
@@ -558,7 +561,7 @@ class JsoupVideoDataSource(
 
     companion object {
         internal val POSITIVE_INT_REGEX = Regex("""[\d,]+""")
-        private val TITLE_CODE_REGEX = Regex("""^([A-Za-z0-9][A-Za-z0-9\-]{1,19})\s*[—–-]\s*""")
+        private val TITLE_CODE_REGEX = Regex("""^([A-Za-z0-9][A-Za-z0-9\-]{1,45}?)\s*(?:[—–]|(?<=\s)-)\s*""")
         private val VIEWS_NUM_REGEX = Regex("""[\d,.]+""")
         private val AGO_DAYS_ZH_REGEX = Regex("""(\d+)\s*天""")
         private val AGO_HOURS_ZH_REGEX = Regex("""(\d+)\s*小时""")

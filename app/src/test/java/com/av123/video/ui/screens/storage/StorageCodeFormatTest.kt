@@ -43,6 +43,30 @@ class StorageCodeFormatTest {
                 "fc2-ppv-123456-uncensored-leaked"
             )
         )
+        assertEquals(
+            "SSNI-935-L",
+            formatCompactCacheCode(
+                "SSNI-935-L",
+                "SSNI-935-L She Came So Hard",
+                "ltxjav:ssni-935"
+            )
+        )
+        assertEquals(
+            "SSNI-935-L",
+            formatCompactCacheCode(
+                "",
+                "[Jasna LTX Restored SSNI-935] She Came So Hard",
+                "ltxjav:ssni-935"
+            )
+        )
+        assertEquals(
+            "FC2-2744998-L",
+            formatCompactCacheCode(
+                "FC2-PPV-2744998-L",
+                "FC2-PPV-2744998-L Farewell Party",
+                "ltxjav:fc2-ppv-2744998"
+            )
+        )
     }
 
     @Test
@@ -50,6 +74,10 @@ class StorageCodeFormatTest {
         assertEquals(
             "可爱少女",
             extractCleanCacheTitle("CAWB-069-Uncensored-Leaked — 可爱少女", "CAWB-069-Uncensored-Leaked")
+        )
+        assertEquals(
+            "She Came So Hard",
+            extractCleanCacheTitle("[Jasna LTX Restored SSNI-935] She Came So Hard", "SSNI-935-L")
         )
         assertEquals(
             "【初体验/首次拍摄】",

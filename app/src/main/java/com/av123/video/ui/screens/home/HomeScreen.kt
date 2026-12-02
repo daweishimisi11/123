@@ -87,6 +87,7 @@ import com.av123.video.R
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.WatchRecord
 import com.av123.video.data.playback.MediaStorageKeys
+import com.av123.video.data.playback.isContinueWatchingEligible
 import com.av123.video.data.prefs.VideoLayout
 import com.av123.video.ui.components.BrandLogo
 import com.av123.video.ui.components.EmptyState
@@ -119,12 +120,12 @@ fun HomeScreen(
     val appSettings by container.appSettingsState.collectAsStateWithLifecycle()
     val listLayout = appSettings.settings.videoLayout == VideoLayout.LIST
     val refreshTick by viewModel.refreshFinishTick.collectAsStateWithLifecycle()
-    // “继续观看”：有进度（>0）且未看完（<95%）的最近 10 条历史。
+    // “继续观看”：已达到 5 秒写入门槛且未播完（<95%）的最近 10 条历史。
     // map 必须 remember，否则每次重组都会新建 Flow，collect 反复重订阅
     val continueWatchingFlow = remember(container.historyRepository) {
         container.historyRepository.records.map { records ->
             records
-                .filter { it.positionMs > 0L && it.progress in 0.01f..0.95f }
+                .filter { isContinueWatchingEligible(it.positionMs, it.durationMs, it.progress) }
                 .take(CONTINUE_WATCHING_MAX)
         }
     }

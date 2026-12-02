@@ -1,6 +1,7 @@
 package com.av123.video.data.source
 
 import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.model.Video
 import java.util.Locale
 
 /**
@@ -9,12 +10,32 @@ import java.util.Locale
 object VideoCodeNormalizer {
 
     private val VERSION_SUFFIX_REGEX = Regex(
-        """-(?:uncensored-leaked|uncensored-leak|uncensored|censored|leaked|leak|chinese-subtitle|ch-sub|cn-sub|eng-sub|sub)$""",
+        """(?:-(?:uncensored-leaked|uncensored-leak|uncensored|censored|leaked|leak|chinese-subtitle|ch-sub|cn-sub|eng-sub|sub)|(?<=\d)-[ul])$""",
         RegexOption.IGNORE_CASE
     )
     private val FC2_SHORT_REGEX = Regex("""^fc2-(\d+)$""", RegexOption.IGNORE_CASE)
     private val FC2_PPV_REGEX = Regex("""^fc2-ppv-(\d+)$""", RegexOption.IGNORE_CASE)
     private val NON_ALNUM_SEP = Regex("""[\s_]+""")
+    private val LTX_RESTORED_PREFIX_REGEX = Regex(
+        """^\[Jasna\s+LTX\s+Restored\s+([^\]]+)\]""",
+        RegexOption.IGNORE_CASE
+    )
+    private val LTX_NORMALIZED_CODE_PREFIX_REGEX = Regex(
+        """^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-L(?:\s|$)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val DISPLAY_UNCENSORED_SUFFIX_REGEX = Regex(
+        """([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)-(?:uncensored-leaked|uncensored-leak|uncensored)(?![A-Za-z0-9-])""",
+        RegexOption.IGNORE_CASE
+    )
+    private val VIDEO_UNCENSORED_ID_REGEX = Regex(
+        """-(?:uncensored-leaked|uncensored-leak|uncensored)$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val CODE_UNCENSORED_TAIL_REGEX = Regex(
+        """-(?:uncensored-leaked|uncensored-leak|uncensored)$""",
+        RegexOption.IGNORE_CASE
+    )
 
     /**
      * 将任意番号/slug（如 `SNOS-461`、`ipx-589-uncensored-leaked`、`FC2_PPV_4025269`）
@@ -93,5 +114,132 @@ object VideoCodeNormalizer {
             siteId == DEFAULT_SITE_ID -> "有码版"
             else -> "有码版"
         }
+    }
+
+    /** 判断 LTX 影片是否带有 `Jasna LTX Restored` 修复标记（含已归一为 `-L` 的幂等态）。 */
+    fun isLtxRestoredPresentation(video: Video): Boolean {
+        if (video.siteId != LTXJAV_SITE_ID) return false
+        val trimmedTitle = video.title.trim()
+        return LTX_RESTORED_PREFIX_REGEX.containsMatchIn(trimmedTitle) ||
+            trimmedTitle.contains("Jasna LTX Restored", ignoreCase = true) ||
+            video.code.trim().endsWith("-L", ignoreCase = true) ||
+            LTX_NORMALIZED_CODE_PREFIX_REGEX.containsMatchIn(trimmedTitle)
+    }
+
+    /** 从 `[Jasna LTX Restored CODE]` 前缀中提取原始番号，未命中返回空串。 */
+    fun extractLtxRestoredCode(rawTitle: String): String =
+        LTX_RESTORED_PREFIX_REGEX.find(rawTitle.trim())
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.trim()
+            .orEmpty()
+
+    /**
+     * 归一化用于界面展示的番号文本：
+     * - LTX 修复版（[isLtxRestored] = true）统一为 `CODE-L`，非修复版保持原样；
+     * - 123av `-Uncensored-Leaked` / `-Uncensored-Leak` / `-Uncensored` 统一简写为 `CODE-U`；
+     * - 幂等：重复调用结果不变。
+     */
+    fun normalizeDisplayCode(
+        rawCode: String,
+        isLtxRestored: Boolean = false,
+        siteId: String = DEFAULT_SITE_ID,
+        videoId: String = ""
+    ): String {
+        val trimmed = rawCode.trim()
+        if (trimmed.isBlank()) return ""
+        var upper = CODE_UNCENSORED_TAIL_REGEX.replace(trimmed, "-U")
+            .uppercase(Locale.ROOT)
+        if (isLtxRestored) {
+            upper = upper.removeSuffix("-L").trimEnd('-')
+            if (upper.isNotBlank()) upper = "$upper-L"
+        } else if (siteId != LTXJAV_SITE_ID &&
+            VIDEO_UNCENSORED_ID_REGEX.containsMatchIn(videoId.trim()) &&
+            !upper.endsWith("-U") &&
+            !upper.endsWith("-L")
+        ) {
+            upper = "$upper-U"
+        }
+        return upper
+    }
+
+    /**
+     * 归一化用于界面展示的标题文本：
+     * - `[Jasna LTX Restored CODE] ...` -> `CODE-L ...`（无该字样保持原样不加 `-L`）；
+     * - `CODE-Uncensored-Leaked ...` -> `CODE-U ...`；
+     * - 幂等：重复调用结果不变。
+     */
+    fun normalizeDisplayTitle(rawTitle: String, siteId: String = DEFAULT_SITE_ID): String {
+        val trimmed = rawTitle.trim()
+        if (trimmed.isBlank()) return ""
+        LTX_RESTORED_PREFIX_REGEX.find(trimmed)?.let { match ->
+            val innerCode = match.groupValues[1].trim()
+            val normalizedCode = normalizeDisplayCode(
+                rawCode = innerCode,
+                isLtxRestored = true,
+                siteId = LTXJAV_SITE_ID
+            )
+            val rest = trimmed.substring(match.range.last + 1).trimStart()
+            return if (rest.isBlank()) normalizedCode else "$normalizedCode $rest"
+        }
+        if (siteId == LTXJAV_SITE_ID && !trimmed.contains("uncensored", ignoreCase = true)) {
+            return trimmed
+        }
+        return DISPLAY_UNCENSORED_SUFFIX_REGEX.replace(trimmed) { match ->
+            "${match.groupValues[1].uppercase(Locale.ROOT)}-U"
+        }
+    }
+
+    /**
+     * 幂等归一化 [Video] 的标题、番号与详情信息行番号展示字段，不改动 `id` / `siteId` 等主键。
+     */
+    fun normalizeVideoPresentation(video: Video): Video {
+        val isLtxRestored = isLtxRestoredPresentation(video)
+        val normalizedTitle = normalizeDisplayTitle(video.title, video.siteId)
+        val rawCode = video.code.ifBlank { extractLtxRestoredCode(video.title) }
+        val normalizedCode = normalizeDisplayCode(
+            rawCode = rawCode,
+            isLtxRestored = isLtxRestored,
+            siteId = video.siteId,
+            videoId = video.id
+        )
+        val normalizedRows = if (video.infoRows.isEmpty()) {
+            video.infoRows
+        } else {
+            var rowsChanged = false
+            val updated = video.infoRows.map { row ->
+                val isCodeRow = row.label.contains("代码", ignoreCase = true) ||
+                    row.label.contains("代碼", ignoreCase = true) ||
+                    row.label.contains("code", ignoreCase = true) ||
+                    row.label == "番号"
+                if (!isCodeRow || row.value.isBlank()) {
+                    row
+                } else {
+                    val normVal = normalizeDisplayCode(
+                        rawCode = row.value,
+                        isLtxRestored = isLtxRestored,
+                        siteId = video.siteId,
+                        videoId = video.id
+                    )
+                    if (normVal == row.value) row
+                    else {
+                        rowsChanged = true
+                        row.copy(value = normVal)
+                    }
+                }
+            }
+            if (rowsChanged) updated else video.infoRows
+        }
+        if (normalizedTitle == video.title &&
+            normalizedCode == video.code &&
+            normalizedRows === video.infoRows
+        ) {
+            return video
+        }
+        return video.copy(
+            title = normalizedTitle,
+            code = normalizedCode,
+            infoRows = normalizedRows
+        )
     }
 }

@@ -53,7 +53,11 @@ internal object LtxJavParsers {
         return result
     }
 
-    fun parseHomeFeed(html: String, baseUrl: String): HomeFeed {
+    fun parseHomeFeed(
+        html: String,
+        baseUrl: String,
+        restoredVideosOverride: List<Video> = emptyList()
+    ): HomeFeed {
         val doc = Jsoup.parse(html, baseUrl)
         val chipLinks = doc.select("#topChipsRow a[href]")
         val categories = buildList {
@@ -63,11 +67,11 @@ internal object LtxJavParsers {
                 .forEach(::add)
         }
 
-        // LTX 首页按产品约定隐藏 #vidsRow（New Videos），仅保留 Restored 与 Uncensored
-        val restoredVideos = doc.select("#restoredRow a.vid-card")
-            .mapNotNull { parseVideoCard(it, baseUrl) }
-        val uncensoredVideos = doc.select("#uncensoredRow a.vid-card")
-            .mapNotNull { parseVideoCard(it, baseUrl) }
+        // LTX 首页仅保留 Jasna LTX Restored 区块（优先使用 /videos/list?category=ltx-restored&sort=newest&page=1 原序），移除 Uncensored 与 New Videos
+        val restoredVideos = restoredVideosOverride.ifEmpty {
+            doc.select("#restoredRow a.vid-card")
+                .mapNotNull { parseVideoCard(it, baseUrl) }
+        }
 
         val extraSections = buildList {
             if (restoredVideos.isNotEmpty()) {
@@ -76,16 +80,6 @@ internal object LtxJavParsers {
                         title = "Jasna LTX Restored",
                         videos = restoredVideos,
                         morePath = "/videos?category=ltx-restored",
-                        siteId = LTXJAV_SITE_ID
-                    )
-                )
-            }
-            if (uncensoredVideos.isNotEmpty()) {
-                add(
-                    HomeSection(
-                        title = "Uncensored",
-                        videos = uncensoredVideos,
-                        morePath = "/videos?category=uncensored",
                         siteId = LTXJAV_SITE_ID
                     )
                 )
@@ -330,15 +324,16 @@ internal object LtxJavParsers {
         baseUrl: String,
         page: Int,
         requestPathAndQuery: String,
-        mediaJsonText: String? = null
+        mediaJsonText: String? = null,
+        jaHtml: String? = null
     ): CategoryPage {
         val doc = Jsoup.parse(html, baseUrl)
         val rawH1 = doc.selectFirst("h1.idol-name")?.text()?.trim().orEmpty()
         val rawAlias = doc.selectFirst("#aliasOf")?.text()?.trim().orEmpty()
         val slug = extractActressSlugFromPath(requestPathAndQuery).orEmpty()
 
-        val japaneseName: String
         val englishName: String
+        var japaneseName: String
         if (hasJapaneseScript(rawH1)) {
             japaneseName = normalizeJapaneseKana(rawH1)
             val strippedAlias = rawAlias.replace(jaAliasPrefixRegex, "").trim()
@@ -350,6 +345,9 @@ internal object LtxJavParsers {
         } else {
             englishName = rawH1.ifBlank { slug }
             japaneseName = extractLtxAliasJapaneseName(rawAlias)
+        }
+        if (japaneseName.isBlank() && !jaHtml.isNullOrBlank()) {
+            japaneseName = extractJapaneseNameFromIdolHtml(jaHtml)
         }
 
         val avatarImg = doc.selectFirst("img[src*=\"/avatars/\"], img[data-src*=\"/avatars/\"]")
@@ -436,7 +434,8 @@ internal object LtxJavParsers {
         html: String,
         baseUrl: String,
         videoId: String,
-        requestPath: String = "/video/$videoId"
+        requestPath: String = "/video/$videoId",
+        jaHtml: String? = null
     ): Video? {
         val doc = Jsoup.parse(html, baseUrl)
         val deckMain = doc.selectFirst("div.deck-main")
@@ -464,6 +463,10 @@ internal object LtxJavParsers {
         val (viewsText, publishedAgo) = splitViewsAndAgo(statsText)
         val views = parseViewCount(viewsText)
 
+        val jaActressNames = jaHtml?.takeIf { it.isNotBlank() }
+            ?.let(::parseVideoDetailActressJapaneseNames)
+            .orEmpty()
+
         val infoRows = mutableListOf<VideoInfoRow>()
         val actressChips = main.select(".idol-row a[href*=\"/idol/\"]").mapNotNull { link ->
             val name = link.selectFirst("div.text-sm.font-bold")?.text()?.trim()
@@ -471,7 +474,11 @@ internal object LtxJavParsers {
                 ?: link.text().trim()
             val path = normalizeRelativePath(link.attr("href"))
             if (name.isBlank() || path.isBlank()) null
-            else InfoChip(text = name, path = path)
+            else {
+                val actressSlug = extractActressSlugFromPath(path)?.lowercase(Locale.ROOT)
+                val jaName = actressSlug?.let(jaActressNames::get).orEmpty()
+                InfoChip(text = name, path = path, japaneseName = jaName)
+            }
         }
         if (actressChips.isNotEmpty()) {
             infoRows += VideoInfoRow(
@@ -530,24 +537,53 @@ internal object LtxJavParsers {
 
         val cleanPath = normalizeRelativePath(requestPath).ifBlank { "/video/$videoId" }
         val resolvedCode = codeValue.ifBlank { extractCodeFromTitle(title, videoId) }
-        return Video(
-            id = videoId,
-            title = title,
-            category = inferCategoryFromTitle(title),
-            coverUrl = coverUrl,
-            sourcePageUrl = SiteUrls.resolve(baseUrl, cleanPath),
-            embedUrl = embedUrl,
-            episodeCount = 1,
-            episodes = listOf(Episode(name = "默认播放源", url = embedUrl)),
-            code = resolvedCode,
-            detailPath = cleanPath,
-            views = views,
-            viewsText = viewsText,
-            publishedAgo = publishedAgo,
-            year = releaseYear,
-            infoRows = infoRows,
-            siteId = LTXJAV_SITE_ID
+        return VideoCodeNormalizer.normalizeVideoPresentation(
+            Video(
+                id = videoId,
+                title = title,
+                category = inferCategoryFromTitle(title),
+                coverUrl = coverUrl,
+                sourcePageUrl = SiteUrls.resolve(baseUrl, cleanPath),
+                embedUrl = embedUrl,
+                episodeCount = 1,
+                episodes = listOf(Episode(name = "默认播放源", url = embedUrl)),
+                code = resolvedCode,
+                detailPath = cleanPath,
+                views = views,
+                viewsText = viewsText,
+                publishedAgo = publishedAgo,
+                year = releaseYear,
+                infoRows = infoRows,
+                siteId = LTXJAV_SITE_ID
+            )
         )
+    }
+
+    private fun parseVideoDetailActressJapaneseNames(jaHtml: String): Map<String, String> =
+        buildMap {
+            val jaDoc = Jsoup.parse(jaHtml)
+            val root = jaDoc.selectFirst("div.deck-main") ?: jaDoc.body()
+            root.select(".idol-row a[href*=\"/idol/\"]").forEach { link ->
+                val path = normalizeRelativePath(link.attr("href"))
+                val slug = extractActressSlugFromPath(path)?.lowercase(Locale.ROOT) ?: return@forEach
+                val rawName = link.selectFirst("div.text-sm.font-bold")?.text()?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: link.text().trim()
+                val normalized = normalizeJapaneseKana(rawName)
+                if (normalized.isNotBlank() && hasJapaneseScript(normalized)) {
+                    put(slug, normalized)
+                }
+            }
+        }
+
+    private fun extractJapaneseNameFromIdolHtml(jaHtml: String): String {
+        val jaDoc = Jsoup.parse(jaHtml)
+        val rawJaH1 = jaDoc.selectFirst("h1.idol-name")?.text()?.trim().orEmpty()
+        if (rawJaH1.isNotBlank() && hasJapaneseScript(rawJaH1)) {
+            return normalizeJapaneseKana(rawJaH1)
+        }
+        val rawJaAlias = jaDoc.selectFirst("#aliasOf")?.text()?.trim().orEmpty()
+        return extractLtxAliasJapaneseName(rawJaAlias)
     }
 
     fun parseRelatedVideosFromDetailHtml(html: String, baseUrl: String): List<Video> {
@@ -589,20 +625,22 @@ internal object LtxJavParsers {
         val (viewsText, publishedAgo) = splitViewsAndAgo(statsText)
         val views = parseViewCount(viewsText)
 
-        return Video(
-            id = slug,
-            title = title,
-            category = inferCategoryFromTitle(title),
-            coverUrl = coverUrl,
-            sourcePageUrl = SiteUrls.resolve(baseUrl, "/video/$slug"),
-            embedUrl = SiteUrls.resolve(baseUrl, "/embed/$slug"),
-            code = extractCodeFromTitle(title, slug),
-            detailPath = "/video/$slug",
-            durationText = durationText,
-            views = views,
-            viewsText = viewsText,
-            publishedAgo = publishedAgo,
-            siteId = LTXJAV_SITE_ID
+        return VideoCodeNormalizer.normalizeVideoPresentation(
+            Video(
+                id = slug,
+                title = title,
+                category = inferCategoryFromTitle(title),
+                coverUrl = coverUrl,
+                sourcePageUrl = SiteUrls.resolve(baseUrl, "/video/$slug"),
+                embedUrl = SiteUrls.resolve(baseUrl, "/embed/$slug"),
+                code = extractCodeFromTitle(title, slug),
+                detailPath = "/video/$slug",
+                durationText = durationText,
+                views = views,
+                viewsText = viewsText,
+                publishedAgo = publishedAgo,
+                siteId = LTXJAV_SITE_ID
+            )
         )
     }
 
@@ -615,20 +653,22 @@ internal object LtxJavParsers {
         val viewsText = normalizeViewsLabel(rawViews)
         val views = dto.views.contentOrNull?.toLongOrNull() ?: parseViewCount(viewsText)
         val code = dto.code.trim().ifBlank { extractCodeFromTitle(title, slug) }
-        return Video(
-            id = slug,
-            title = title,
-            category = dto.category.ifBlank { inferCategoryFromTitle(title) },
-            coverUrl = coverUrl,
-            sourcePageUrl = SiteUrls.resolve(baseUrl, "/video/$slug"),
-            embedUrl = SiteUrls.resolve(baseUrl, "/embed/$slug"),
-            code = code,
-            detailPath = "/video/$slug",
-            durationText = dto.dur.trim(),
-            views = views,
-            viewsText = viewsText,
-            publishedAgo = dto.ago.trim(),
-            siteId = LTXJAV_SITE_ID
+        return VideoCodeNormalizer.normalizeVideoPresentation(
+            Video(
+                id = slug,
+                title = title,
+                category = dto.category.ifBlank { inferCategoryFromTitle(title) },
+                coverUrl = coverUrl,
+                sourcePageUrl = SiteUrls.resolve(baseUrl, "/video/$slug"),
+                embedUrl = SiteUrls.resolve(baseUrl, "/embed/$slug"),
+                code = code,
+                detailPath = "/video/$slug",
+                durationText = dto.dur.trim(),
+                views = views,
+                viewsText = viewsText,
+                publishedAgo = dto.ago.trim(),
+                siteId = LTXJAV_SITE_ID
+            )
         )
     }
 

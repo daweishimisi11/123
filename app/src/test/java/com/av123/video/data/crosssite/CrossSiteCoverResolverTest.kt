@@ -5,6 +5,7 @@ import com.av123.video.data.db.CoverMappingEntity
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.HttpResponse
+import com.av123.video.data.playback.OfflineCoverStore
 import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.SiteConfigBundle
@@ -14,12 +15,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.file.Files
 
 class CrossSiteCoverResolverTest {
 
@@ -328,6 +331,138 @@ class CrossSiteCoverResolverTest {
             assertTrue(resolved.isCoverResolvedFromPeer)
         } finally {
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun `unifies 123av uncensored variant to standard 123av cover and shares mapping with ltxjav`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeCoverMappingDao()
+            val requestedUrls = mutableListOf<String>()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    requestedUrls += url
+                    HttpResponse(
+                        code = 200,
+                        body = """
+                            <html>
+                              <head><meta property="og:image" content="https://img.123.example/ipx-589-std.jpg" /></head>
+                              <body><h1>IPX-589</h1></body>
+                            </html>
+                        """.trimIndent(),
+                        headers = emptyMap()
+                    )
+                }
+            )
+
+            val leaked123 = Video(
+                id = "ipx-589-uncensored-leaked",
+                code = "IPX-589-U",
+                title = "IPX-589-U",
+                category = "",
+                coverUrl = "https://img.123.example/ipx-589-leak.jpg",
+                siteId = DEFAULT_SITE_ID
+            )
+            val resolved123 = resolver.resolveCover(leaked123)
+            assertEquals("https://img.123.example/ipx-589-std.jpg", resolved123.coverUrl)
+            assertEquals("https://img.123.example/ipx-589-leak.jpg", resolved123.fallbackCoverUrl)
+            assertEquals(listOf("https://123av.example/cn/v/ipx-589"), requestedUrls)
+
+            // LTX version reuses cached standard 123av cover with zero extra HTTP requests
+            val ltx = Video(
+                id = "ipx-589",
+                code = "IPX-589-L",
+                title = "IPX-589-L",
+                category = "LTX Restored",
+                coverUrl = "https://ltx.example/ipx-589.webp",
+                siteId = LTXJAV_SITE_ID
+            )
+            val resolvedLtx = resolver.resolveCover(ltx)
+            assertEquals("https://img.123.example/ipx-589-std.jpg", resolvedLtx.coverUrl)
+            assertEquals(1, requestedUrls.size)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `offline cover store reuses canonical 123av cover across variants and cleans redundant ltx copy`() {
+        val dir = Files.createTempDirectory("offline-cover-test").toFile()
+        try {
+            val ltxUrl = "https://ltxjav.com/thumbnail/snos-461/cover.webp"
+            val std123Url = "https://img.123.example/snos-461.jpg"
+            val leak123Url = "https://img.123.example/snos-461-leak.jpg"
+            val ltxBytes = byteArrayOf(1, 2, 3)
+            val stdBytes = byteArrayOf(9, 8, 7, 6)
+
+            // 1. 先存在旧版遗留的 LTX SHA-256 封面文件
+            val legacyLtxFile = OfflineCoverStore.coverFileForUrl(dir, ltxUrl)
+            legacyLtxFile.writeBytes(ltxBytes)
+            assertEquals(legacyLtxFile, OfflineCoverStore.resolveExistingCoverFile(dir, ltxUrl))
+
+            // 2. 先按 LTX 兜底入规范池，随后 123av 标准封面就位时升级并清理冗余 LTX 副本
+            assertTrue(
+                OfflineCoverStore.ensureCachedInDir(
+                    dir = dir,
+                    coverUrl = ltxUrl,
+                    codeOrId = "SNOS-461-L",
+                    isStandard123Cover = false,
+                    byteFetcher = { ltxBytes }
+                )
+            )
+            assertFalse(OfflineCoverStore.hasStandard123CoverInDir(dir, "SNOS-461"))
+
+            assertTrue(
+                OfflineCoverStore.ensureCachedInDir(
+                    dir = dir,
+                    coverUrl = std123Url,
+                    codeOrId = "SNOS-461",
+                    isStandard123Cover = true,
+                    fallbackCoverUrl = ltxUrl,
+                    byteFetcher = { stdBytes }
+                )
+            )
+            assertTrue(OfflineCoverStore.hasStandard123CoverInDir(dir, "SNOS-461"))
+            assertFalse(legacyLtxFile.exists())
+
+            val canonical = OfflineCoverStore.canonicalCoverFile(dir, "SNOS-461")
+            assertArrayEquals(stdBytes, canonical.readBytes())
+
+            // 3. 同主番号的 -U 与 LTX 封面不再触发下载，且直接命中同一份 123av 规范文件
+            var fetchCount = 0
+            assertTrue(
+                OfflineCoverStore.ensureCachedInDir(
+                    dir = dir,
+                    coverUrl = leak123Url,
+                    codeOrId = "SNOS-461-U",
+                    isStandard123Cover = true,
+                    byteFetcher = {
+                        fetchCount++
+                        byteArrayOf(4, 5)
+                    }
+                )
+            )
+            assertTrue(
+                OfflineCoverStore.ensureCachedInDir(
+                    dir = dir,
+                    coverUrl = ltxUrl,
+                    codeOrId = "SNOS-461-L",
+                    isStandard123Cover = false,
+                    byteFetcher = {
+                        fetchCount++
+                        ltxBytes
+                    }
+                )
+            )
+            assertEquals(0, fetchCount)
+            assertEquals(canonical, OfflineCoverStore.resolveExistingCoverFile(dir, ltxUrl))
+            assertEquals(canonical, OfflineCoverStore.resolveExistingCoverFile(dir, leak123Url))
+        } finally {
+            dir.deleteRecursively()
         }
     }
 }

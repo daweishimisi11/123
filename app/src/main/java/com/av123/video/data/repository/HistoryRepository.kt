@@ -8,6 +8,7 @@ import com.av123.video.data.db.WatchDailyEntity
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.WatchRecord
+import com.av123.video.data.source.VideoCodeNormalizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -166,7 +167,8 @@ internal fun HistoryEntity.toRecord(): WatchRecord {
     val decoded = runCatching {
         AppJson.decodeFromString(Video.serializer(), videoJson)
     }.getOrNull() ?: Video(id = videoId, title = videoId, category = "", siteId = siteId)
-    val resolvedVideo = if (decoded.siteId.isBlank()) decoded.copy(siteId = siteId) else decoded
+    val withSite = if (decoded.siteId.isBlank()) decoded.copy(siteId = siteId) else decoded
+    val resolvedVideo = VideoCodeNormalizer.normalizeVideoPresentation(withSite)
     return WatchRecord(
         video = resolvedVideo,
         positionMs = positionMs,

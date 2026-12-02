@@ -681,4 +681,35 @@ class JsoupParserTest {
         assertFalse(matchesExactActressName("苍井葵", "葵"))
         assertFalse(matchesExactActressName("Aoi Tsukasa", "aoi"))
     }
+
+    @Test
+    fun parseCardAndDetail_normalizes123UncensoredLeakedToShortU() {
+        val cardHtml = """
+            <div class="card">
+              <a class="card__cover" href="/cn/v/cawb-069-uncensored-leaked">
+                <img class="card__img" src="https://cdn.example.com/covers/cawb.jpg">
+              </a>
+              <div class="card__title"><a href="/cn/v/cawb-069-uncensored-leaked">CAWB-069-Uncensored-Leaked — 可爱少女</a></div>
+            </div>
+        """.trimIndent()
+        val listVideo = source.parseCategoryDocument(parse(cardHtml), "无码", 1).videos.single()
+        assertEquals("cawb-069-uncensored-leaked", listVideo.id)
+        assertEquals("CAWB-069-U", listVideo.code)
+        assertEquals("CAWB-069-U — 可爱少女", listVideo.title)
+
+        val detailHtml = """
+            <html><body>
+            <h1 class="watch__title">CAWB-069-Uncensored-Leaked — 可爱少女</h1>
+            <div class="watch__info-row"><dt>代码</dt><dd>CAWB-069-Uncensored-Leaked</dd></div>
+            </body></html>
+        """.trimIndent()
+        val detail = source.parseDetailDocument(
+            Jsoup.parse(detailHtml, "https://123av.com/"),
+            Video(id = "cawb-069-uncensored-leaked", title = "", category = ""),
+            resolvedUrl = "https://123av.com/cn/v/cawb-069-uncensored-leaked"
+        )!!
+        assertEquals("CAWB-069-U", detail.code)
+        assertEquals("CAWB-069-U — 可爱少女", detail.title)
+        assertEquals("CAWB-069-U", detail.infoRows.single().value)
+    }
 }

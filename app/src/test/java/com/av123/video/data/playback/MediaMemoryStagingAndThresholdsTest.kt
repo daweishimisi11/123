@@ -108,15 +108,16 @@ class MediaMemoryStagingAndThresholdsTest {
     }
 
     @Test
-    fun `watch threshold tracker gates history at 10s and disk cache at 60s`() {
+    fun `watch threshold tracker gates history at 5s and disk cache at 60s`() {
+        assertEquals(5_000L, HISTORY_RECORD_THRESHOLD_MS)
         val tracker = WatchThresholdTracker()
 
         assertEquals(ThresholdAdvanceResult(), tracker.onElapsed(0L))
-        assertEquals(ThresholdAdvanceResult(), tracker.onElapsed(9_999L))
+        assertEquals(ThresholdAdvanceResult(), tracker.onElapsed(4_999L))
         assertFalse(tracker.historyCommitted)
         assertFalse(tracker.diskCacheCommitted)
 
-        // 跨越 10 秒：仅触发一次历史入库
+        // 跨越 5 秒：仅触发一次历史入库
         assertEquals(
             ThresholdAdvanceResult(shouldCommitHistory = true, shouldCommitDiskCache = false),
             tracker.onElapsed(1L)
@@ -124,8 +125,8 @@ class MediaMemoryStagingAndThresholdsTest {
         assertTrue(tracker.historyCommitted)
         assertFalse(tracker.diskCacheCommitted)
 
-        // 10s ~ 59.999s 不重复触发历史，也不解锁闪存
-        assertEquals(ThresholdAdvanceResult(), tracker.onElapsed(49_999L))
+        // 5s ~ 59.999s 不重复触发历史，也不解锁闪存
+        assertEquals(ThresholdAdvanceResult(), tracker.onElapsed(54_999L))
         assertFalse(tracker.diskCacheCommitted)
 
         // 跨越 60 秒：仅触发一次闪存转存
@@ -137,6 +138,16 @@ class MediaMemoryStagingAndThresholdsTest {
 
         // 之后不再重复触发
         assertEquals(ThresholdAdvanceResult(), tracker.onElapsed(30_000L))
+    }
+
+    @Test
+    fun `continue watching eligibility includes long videos after 5s and excludes completed`() {
+        // 2 小时影片播放 5 秒（进度 < 1%）依然应进入「继续观看」
+        assertTrue(isContinueWatchingEligible(positionMs = 5_000L, durationMs = 7_200_000L))
+        assertFalse(isContinueWatchingEligible(positionMs = 0L, durationMs = 7_200_000L))
+        assertFalse(isContinueWatchingEligible(positionMs = 5_000L, durationMs = 0L))
+        assertFalse(isContinueWatchingEligible(positionMs = 95_000L, durationMs = 100_000L))
+        assertTrue(isContinueWatchingEligible(positionMs = 94_000L, durationMs = 100_000L))
     }
 
     @Test

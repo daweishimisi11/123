@@ -3,6 +3,7 @@ package com.av123.video.data.playback
 import com.av123.video.data.db.AppJson
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
+import com.av123.video.data.source.VideoCodeNormalizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -132,8 +133,14 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         ensureLoadedLocked()
         val epIdx = meta.episodeIndex.coerceAtLeast(0)
         val existingEntry = videos[meta.videoId]
-        val resolvedTitle = meta.title.ifBlank { existingEntry?.title.orEmpty() }
-        val resolvedCode = meta.code.ifBlank { existingEntry?.code.orEmpty() }
+        val (siteId, rawId) = MediaStorageKeys.parseStorageKey(meta.videoId)
+        val rawTitle = meta.title.ifBlank { existingEntry?.title.orEmpty() }
+        val rawCode = meta.code.ifBlank { existingEntry?.code.orEmpty() }
+        val normalizedProbe = VideoCodeNormalizer.normalizeVideoPresentation(
+            Video(id = rawId, title = rawTitle, category = "", code = rawCode, siteId = siteId)
+        )
+        val resolvedTitle = normalizedProbe.title
+        val resolvedCode = normalizedProbe.code
         val resolvedCover = meta.coverUrl.ifBlank { existingEntry?.coverUrl.orEmpty() }
         val sameKey = keyToVideo[cacheKey] == meta.videoId && keyToEpisode[cacheKey] == epIdx
         val sameMeta = existingEntry != null &&
@@ -183,9 +190,19 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 keyToEpisode[segKey] = epIdx
             }
         }
-        videos[meta.videoId] = (existing ?: StoredMediaVideoEntry(title = meta.title)).copy(
-            title = meta.title.ifBlank { existing?.title.orEmpty() },
-            code = meta.code.ifBlank { existing?.code.orEmpty() },
+        val (siteId, rawId) = MediaStorageKeys.parseStorageKey(meta.videoId)
+        val normalizedProbe = VideoCodeNormalizer.normalizeVideoPresentation(
+            Video(
+                id = rawId,
+                title = meta.title.ifBlank { existing?.title.orEmpty() },
+                category = "",
+                code = meta.code.ifBlank { existing?.code.orEmpty() },
+                siteId = siteId
+            )
+        )
+        videos[meta.videoId] = (existing ?: StoredMediaVideoEntry(title = normalizedProbe.title)).copy(
+            title = normalizedProbe.title,
+            code = normalizedProbe.code,
             coverUrl = meta.coverUrl.ifBlank { existing?.coverUrl.orEmpty() },
             updatedAt = nowMs,
             manifests = updatedManifests
@@ -240,18 +257,19 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     ) {
         if (video.id.isBlank()) return
         ensureLoadedLocked()
-        val storageId = MediaStorageKeys.storageKey(video.siteId, video.id)
+        val normalizedVideo = VideoCodeNormalizer.normalizeVideoPresentation(video)
+        val storageId = MediaStorageKeys.storageKey(normalizedVideo.siteId, normalizedVideo.id)
         val existing = videos[storageId]
-        val encoded = runCatching { AppJson.encodeToString(Video.serializer(), video) }.getOrNull().orEmpty()
+        val encoded = runCatching { AppJson.encodeToString(Video.serializer(), normalizedVideo) }.getOrNull().orEmpty()
         val updatedPinnedEpisodes = when {
             !pinned -> existing?.pinnedEpisodes.orEmpty()
             episodeIndex != null -> existing?.pinnedEpisodes.orEmpty() + episodeIndex.coerceAtLeast(0)
             else -> existing?.pinnedEpisodes.orEmpty()
         }
-        videos[storageId] = (existing ?: StoredMediaVideoEntry(title = video.title)).copy(
-            title = video.title.ifBlank { existing?.title.orEmpty() },
-            code = video.code.ifBlank { existing?.code.orEmpty() },
-            coverUrl = video.coverUrl.ifBlank { existing?.coverUrl.orEmpty() },
+        videos[storageId] = (existing ?: StoredMediaVideoEntry(title = normalizedVideo.title)).copy(
+            title = normalizedVideo.title.ifBlank { existing?.title.orEmpty() },
+            code = normalizedVideo.code.ifBlank { existing?.code.orEmpty() },
+            coverUrl = normalizedVideo.coverUrl.ifBlank { existing?.coverUrl.orEmpty() },
             updatedAt = nowMs,
             pinned = existing?.pinned == true || pinned,
             pinnedEpisodes = updatedPinnedEpisodes,
@@ -344,14 +362,65 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         )
     }
 
+    internal data class CoverLookupInfo(
+        val storageId: String,
+        val siteId: String,
+        val normalizedCode: String,
+        val isCoverResolvedFromPeer: Boolean
+    )
+
     @Synchronized
-    fun isCoverUrlStillPinned(coverUrl: String, excludeVideoId: String = ""): Boolean {
-        if (coverUrl.isBlank()) return false
+    fun findCoverInfoByUrl(primaryUrl: String, fallbackUrl: String = ""): CoverLookupInfo? {
+        if (primaryUrl.isBlank() && fallbackUrl.isBlank()) return null
+        ensureLoadedLocked()
+        for ((storageId, entry) in videos) {
+            val decoded = entry.videoJson.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { AppJson.decodeFromString(Video.serializer(), raw) }.getOrNull()
+            }
+            val matches = (primaryUrl.isNotBlank() &&
+                (entry.coverUrl == primaryUrl || decoded?.coverUrl == primaryUrl || decoded?.fallbackCoverUrl == primaryUrl)) ||
+                (fallbackUrl.isNotBlank() &&
+                    (entry.coverUrl == fallbackUrl || decoded?.coverUrl == fallbackUrl || decoded?.fallbackCoverUrl == fallbackUrl))
+            if (matches) {
+                val (parsedSite, rawId) = MediaStorageKeys.parseStorageKey(storageId)
+                val siteId = decoded?.siteId?.ifBlank { parsedSite } ?: parsedSite
+                val normCode = VideoCodeNormalizer.normalizeCode(
+                    entry.code.ifBlank { decoded?.code.orEmpty() }.ifBlank { rawId }
+                )
+                return CoverLookupInfo(
+                    storageId = storageId,
+                    siteId = siteId,
+                    normalizedCode = normCode,
+                    isCoverResolvedFromPeer = decoded?.isCoverResolvedFromPeer == true
+                )
+            }
+        }
+        return null
+    }
+
+    @Synchronized
+    fun isCoverUrlStillPinned(coverUrl: String, excludeVideoId: String = ""): Boolean =
+        isCoverStillPinned(coverUrl = coverUrl, normalizedCode = "", excludeVideoId = excludeVideoId)
+
+    @Synchronized
+    fun isCoverStillPinned(
+        coverUrl: String,
+        normalizedCode: String = "",
+        excludeVideoId: String = ""
+    ): Boolean {
+        if (coverUrl.isBlank() && normalizedCode.isBlank()) return false
         ensureLoadedLocked()
         return videos.any { (id, entry) ->
-            id != excludeVideoId &&
-                (entry.pinned || entry.pinnedEpisodes.isNotEmpty()) &&
-                entry.coverUrl == coverUrl
+            if (id == excludeVideoId) return@any false
+            if (!entry.pinned && entry.pinnedEpisodes.isEmpty()) return@any false
+            val matchesUrl = coverUrl.isNotBlank() && entry.coverUrl == coverUrl
+            val matchesCode = if (normalizedCode.isNotBlank()) {
+                val (_, rawId) = MediaStorageKeys.parseStorageKey(id)
+                VideoCodeNormalizer.normalizeCode(entry.code.ifBlank { rawId }) == normalizedCode
+            } else {
+                false
+            }
+            matchesUrl || matchesCode
         }
     }
 
@@ -400,7 +469,9 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         ensureLoadedLocked()
         val raw = videos[videoId]?.videoJson.orEmpty()
         if (raw.isBlank()) return null
-        return runCatching { AppJson.decodeFromString(Video.serializer(), raw) }.getOrNull()
+        return runCatching { AppJson.decodeFromString(Video.serializer(), raw) }
+            .getOrNull()
+            ?.let(VideoCodeNormalizer::normalizeVideoPresentation)
     }
 
     @Synchronized
@@ -545,7 +616,9 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
             val hasOfflineManifest = manifest?.mediaPlaylistRaw?.isNotBlank() == true
             val decodedVideo = decodedVideos.getOrPut(videoId) {
                 entry.videoJson.takeIf { it.isNotBlank() }?.let { raw ->
-                    runCatching { AppJson.decodeFromString(Video.serializer(), raw) }.getOrNull()
+                    runCatching { AppJson.decodeFromString(Video.serializer(), raw) }
+                        .getOrNull()
+                        ?.let(VideoCodeNormalizer::normalizeVideoPresentation)
                 }
             }
             val maxEpIdx = maxOf(
@@ -558,14 +631,23 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
             val epProgress = entry.episodeProgress[epIdx]
             val (parsedSite, parsedRawId) = MediaStorageKeys.parseStorageKey(videoId)
             val resolvedSiteId = decodedVideo?.siteId?.ifBlank { parsedSite } ?: parsedSite
+            val normalizedPresentation = VideoCodeNormalizer.normalizeVideoPresentation(
+                Video(
+                    id = parsedRawId,
+                    title = entry.title.ifBlank { parsedRawId },
+                    category = "",
+                    code = entry.code,
+                    siteId = resolvedSiteId
+                )
+            )
 
             CachedVideoMedia(
                 videoId = videoId,
                 episodeIndex = epIdx,
                 episodeCount = epCount,
                 episodeLabel = epLabel,
-                title = entry.title.ifBlank { parsedRawId },
-                code = entry.code,
+                title = normalizedPresentation.title.ifBlank { parsedRawId },
+                code = normalizedPresentation.code,
                 coverUrl = entry.coverUrl,
                 bytes = totalBytes,
                 autoBytes = autoBytes,
@@ -775,10 +857,48 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 MediaCacheIndexSnapshot.serializer(),
                 indexFile.readText()
             )
-            videos.putAll(snapshot.videos)
+            snapshot.videos.forEach { (id, entry) ->
+                videos[id] = normalizeStoredEntry(id, entry)
+            }
             keyToVideo.putAll(snapshot.keyToVideo)
             keyToEpisode.putAll(snapshot.keyToEpisode)
         }
+    }
+
+    private fun normalizeStoredEntry(
+        storageId: String,
+        entry: StoredMediaVideoEntry
+    ): StoredMediaVideoEntry {
+        val (siteId, rawId) = MediaStorageKeys.parseStorageKey(storageId)
+        val normalizedJson = if (entry.videoJson.isBlank()) {
+            entry.videoJson
+        } else {
+            runCatching { AppJson.decodeFromString(Video.serializer(), entry.videoJson) }
+                .getOrNull()
+                ?.let { decoded ->
+                    val normalized = VideoCodeNormalizer.normalizeVideoPresentation(decoded)
+                    if (normalized == decoded) entry.videoJson
+                    else AppJson.encodeToString(Video.serializer(), normalized)
+                }
+                ?: entry.videoJson
+        }
+        val probe = VideoCodeNormalizer.normalizeVideoPresentation(
+            Video(
+                id = rawId,
+                title = entry.title,
+                category = "",
+                code = entry.code,
+                siteId = siteId
+            )
+        )
+        if (probe.title == entry.title && probe.code == entry.code && normalizedJson == entry.videoJson) {
+            return entry
+        }
+        return entry.copy(
+            title = probe.title,
+            code = probe.code,
+            videoJson = normalizedJson
+        )
     }
 
     private fun scheduleDebouncedPersistLocked() {

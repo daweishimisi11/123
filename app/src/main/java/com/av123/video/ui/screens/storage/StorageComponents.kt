@@ -58,6 +58,7 @@ import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.data.repository.CacheBreakdown
 import com.av123.video.data.repository.CacheKind
 import com.av123.video.data.repository.formatCacheSize
+import com.av123.video.data.source.VideoCodeNormalizer
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.appCardContainerColor
@@ -488,44 +489,68 @@ internal fun CacheCheckbox(checked: Boolean, enabled: Boolean, onToggle: () -> U
 
 private val DASH_TITLE_PREFIX_REGEX = Regex("""^[A-Za-z0-9][A-Za-z0-9\-_]{1,40}\s*[—–]\s*""")
 private val CODE_PREFIX_REGEX = Regex("""^([A-Za-z0-9][A-Za-z0-9\-_]{1,40})\s*[—–]\s*""")
+private val LTX_CODE_SPACE_PREFIX_REGEX = Regex("""^([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-L)(?:\s|$)""", RegexOption.IGNORE_CASE)
 private val UNCENSORED_TOKEN_REGEX = Regex("""(?:[-_\s]+(?:UNCENSORED|LEAKED))+""", RegexOption.IGNORE_CASE)
 private val FC2_PPV_PREFIX_REGEX = Regex("""^FC2[-_\s]*PPV[-_\s]*(\d+)""", RegexOption.IGNORE_CASE)
 
-/** 将完整番号精简为缓存列表友好的短番号：无码后缀缩为 `-U`，`FC2-PPV-123456` 缩为 `FC2-123456` */
+/** 将完整番号精简为缓存列表友好的短番号：无码后缀缩为 `-U`、保留 `-L` 修复后缀、`FC2-PPV-123456` 缩为 `FC2-123456` */
 internal fun formatCompactCacheCode(
     rawCode: String,
     rawTitle: String,
     videoId: String
 ): String {
+    val ltxRestoredFromTitle = VideoCodeNormalizer.extractLtxRestoredCode(rawTitle)
+    val normalizedTitle = VideoCodeNormalizer.normalizeDisplayTitle(rawTitle)
+    val cleanId = videoId.trim().substringAfter(':')
     val candidate = rawCode.trim()
-        .ifBlank { CODE_PREFIX_REGEX.find(rawTitle.trim())?.groupValues?.getOrNull(1).orEmpty().trim() }
-        .ifBlank { videoId.trim() }
+        .ifBlank { ltxRestoredFromTitle.takeIf { it.isNotBlank() }?.let { "$it-L" }.orEmpty() }
+        .ifBlank { LTX_CODE_SPACE_PREFIX_REGEX.find(normalizedTitle)?.groupValues?.getOrNull(1).orEmpty().trim() }
+        .ifBlank { CODE_PREFIX_REGEX.find(normalizedTitle)?.groupValues?.getOrNull(1).orEmpty().trim() }
+        .ifBlank { cleanId }
     if (candidate.isBlank()) return ""
 
-    val isUncensored = UNCENSORED_TOKEN_REGEX.containsMatchIn(candidate) ||
-        videoId.contains("uncensored", ignoreCase = true)
+    val isLtxRestored = ltxRestoredFromTitle.isNotBlank() ||
+        candidate.endsWith("-L", ignoreCase = true) ||
+        LTX_CODE_SPACE_PREFIX_REGEX.containsMatchIn(normalizedTitle)
+    val isUncensored = !isLtxRestored && (
+        UNCENSORED_TOKEN_REGEX.containsMatchIn(candidate) ||
+            cleanId.contains("uncensored", ignoreCase = true) ||
+            candidate.endsWith("-U", ignoreCase = true)
+        )
     var normalized = UNCENSORED_TOKEN_REGEX.replace(candidate.uppercase(Locale.ROOT), "")
         .trim('-', '_', ' ')
     normalized = FC2_PPV_PREFIX_REGEX.replace(normalized) { match ->
         "FC2-${match.groupValues[1]}"
     }
-    if (isUncensored && normalized.isNotBlank() && !normalized.endsWith("-U")) {
+    if (isLtxRestored && normalized.isNotBlank() && !normalized.endsWith("-L")) {
+        normalized = "$normalized-L"
+    } else if (isUncensored && normalized.isNotBlank() && !normalized.endsWith("-U") && !normalized.endsWith("-L")) {
         normalized = "$normalized-U"
     }
     return normalized
 }
 
-/** 剥离标题开头与番号重复的前缀（如 `CAWB-069-Uncensored-Leaked — `），让正文标题显示更多内容 */
+/** 剥离标题开头与番号重复的前缀（如 `CAWB-069-U — ` / `SSNI-935-L `），让正文标题显示更多内容 */
 internal fun extractCleanCacheTitle(rawTitle: String, rawCode: String): String {
-    val trimmed = rawTitle.trim()
-    if (trimmed.isBlank()) return ""
-    val afterDash = DASH_TITLE_PREFIX_REGEX.replaceFirst(trimmed, "").trim()
-    if (afterDash.isNotBlank() && afterDash != trimmed) return afterDash
-    if (rawCode.isNotBlank() && trimmed.startsWith(rawCode, ignoreCase = true)) {
-        val rest = trimmed.substring(rawCode.length).trimStart(' ', '-', '—', '–', ':')
+    val normalizedTitle = VideoCodeNormalizer.normalizeDisplayTitle(rawTitle)
+    if (normalizedTitle.isBlank()) return ""
+    val afterDash = DASH_TITLE_PREFIX_REGEX.replaceFirst(normalizedTitle, "").trim()
+    if (afterDash.isNotBlank() && afterDash != normalizedTitle) return afterDash
+    val codeCandidates = listOf(
+        VideoCodeNormalizer.normalizeDisplayCode(rawCode, isLtxRestored = normalizedTitle.contains("-L", ignoreCase = true)),
+        rawCode.trim()
+    ).filter { it.isNotBlank() }.distinct()
+    for (candidate in codeCandidates) {
+        if (normalizedTitle.startsWith(candidate, ignoreCase = true)) {
+            val rest = normalizedTitle.substring(candidate.length).trimStart(' ', '-', '—', '–', ':')
+            if (rest.isNotBlank()) return rest
+        }
+    }
+    LTX_CODE_SPACE_PREFIX_REGEX.find(normalizedTitle)?.let { match ->
+        val rest = normalizedTitle.substring(match.range.last + 1).trimStart(' ', '-', '—', '–', ':')
         if (rest.isNotBlank()) return rest
     }
-    return trimmed
+    return normalizedTitle
 }
 
 /** 分段缓存覆盖率条：未缓存灰色，自动池随动态取色 primary，离线锁定用 tertiary */

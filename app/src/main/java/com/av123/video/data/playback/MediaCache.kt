@@ -19,10 +19,13 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser
+import com.av123.video.data.db.VideoHubDatabase
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.HttpClient
 import com.av123.video.data.repository.PlaybackSource
+import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.VideoCodeNormalizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +33,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -406,7 +410,9 @@ object MediaCache {
         val auto = get(appContext)
         val offline = getOffline(appContext)
         val store = getIndexStore(appContext)
-        val coverUrl = store.getCoverUrl(videoId)
+        val meta = store.getMeta(videoId)
+        val coverUrl = meta?.coverUrl.orEmpty()
+        val normCode = resolveNormalizedCodeForStorageKey(videoId, meta?.code.orEmpty())
         for (key in store.keysForVideo(videoId, auto.keys)) {
             runCatching { auto.removeResource(key) }
         }
@@ -417,9 +423,7 @@ object MediaCache {
         memoryStaging.clearVideo(videoId)
         if (videoId.isNotBlank()) {
             store.removeVideo(videoId)
-            if (coverUrl.isNotBlank() && !store.isCoverUrlStillPinned(coverUrl, excludeVideoId = videoId)) {
-                OfflineCoverStore.deleteCover(appContext, coverUrl)
-            }
+            deleteCoverIfUnused(appContext, store, coverUrl, normCode, excludeVideoId = videoId)
         }
         return true
     }
@@ -432,7 +436,9 @@ object MediaCache {
         val auto = get(appContext)
         val offline = getOffline(appContext)
         val store = getIndexStore(appContext)
-        val coverUrl = store.getCoverUrl(videoId)
+        val meta = store.getMeta(videoId)
+        val coverUrl = meta?.coverUrl.orEmpty()
+        val normCode = resolveNormalizedCodeForStorageKey(videoId, meta?.code.orEmpty())
         for (key in store.keysForEpisode(videoId, episodeIndex, auto.keys)) {
             runCatching { auto.removeResource(key) }
         }
@@ -440,11 +446,8 @@ object MediaCache {
             runCatching { offline.removeResource(key) }
         }
         store.removeEpisode(videoId, episodeIndex)
-        if (!store.isPinned(videoId) &&
-            coverUrl.isNotBlank() &&
-            !store.isCoverUrlStillPinned(coverUrl, excludeVideoId = videoId)
-        ) {
-            OfflineCoverStore.deleteCover(appContext, coverUrl)
+        if (!store.isPinned(videoId)) {
+            deleteCoverIfUnused(appContext, store, coverUrl, normCode, excludeVideoId = videoId)
         }
         return true
     }
@@ -541,24 +544,102 @@ object MediaCache {
         }
         val coverUrl = video?.coverUrl?.takeIf { it.isNotBlank() } ?: store.getCoverUrl(videoId)
         val fallbackCoverUrl = video?.fallbackCoverUrl.orEmpty()
-        ensureOfflineCoversCached(appContext, coverUrl, fallbackCoverUrl)
+        val normCode = resolveNormalizedCodeForStorageKey(videoId, video?.code.orEmpty())
+        val resolvedSiteId = video?.siteId?.ifBlank { parseStorageKey(videoId).first }
+            ?: parseStorageKey(videoId).first
+        ensureOfflineCoversCached(
+            context = appContext,
+            primaryCoverUrl = coverUrl,
+            fallbackCoverUrl = fallbackCoverUrl,
+            normalizedCode = normCode,
+            siteId = resolvedSiteId,
+            isCoverResolvedFromPeer = video?.isCoverResolvedFromPeer == true
+        )
         true
     }
 
-    /** 持久化离线封面：优先缓存主封面（含已升级的 123av 封面），主封面失败时回退缓存原站封面 */
+    /**
+     * 持久化离线封面：按主番号统一复用 123av 标准封面，命中本地规范封面或 `cover_mappings` 时直接复用，
+     * 避免同主番号多份存盘或重复下载 LTX 封面；123av 主封面失败时才回退缓存原站封面。
+     */
     fun ensureOfflineCoversCached(
         context: Context,
         primaryCoverUrl: String,
-        fallbackCoverUrl: String = ""
+        fallbackCoverUrl: String = "",
+        normalizedCode: String = "",
+        siteId: String = "",
+        isCoverResolvedFromPeer: Boolean? = null
     ) {
         val appContext = context.applicationContext
+        val store = getIndexStore(appContext)
+        val lookup = if (normalizedCode.isBlank() || siteId.isBlank() || isCoverResolvedFromPeer == null) {
+            store.findCoverInfoByUrl(primaryCoverUrl, fallbackCoverUrl)
+        } else {
+            null
+        }
+        val effectiveCode = VideoCodeNormalizer.normalizeCode(
+            normalizedCode.ifBlank { lookup?.normalizedCode.orEmpty() }
+        )
+        val effectiveSiteId = siteId.ifBlank { lookup?.siteId ?: DEFAULT_SITE_ID }
+        val resolvedFromPeer = isCoverResolvedFromPeer ?: (lookup?.isCoverResolvedFromPeer == true)
+        val isPrimary123 = effectiveSiteId != LTXJAV_SITE_ID || resolvedFromPeer
+
+        if (effectiveCode.isNotBlank() && OfflineCoverStore.hasStandard123Cover(appContext, effectiveCode)) {
+            if (primaryCoverUrl.isNotBlank()) OfflineCoverStore.mapUrlToCode(appContext, primaryCoverUrl, effectiveCode)
+            if (fallbackCoverUrl.isNotBlank()) OfflineCoverStore.mapUrlToCode(appContext, fallbackCoverUrl, effectiveCode)
+            if (!isPrimary123) {
+                OfflineCoverStore.ensureCached(
+                    context = appContext,
+                    coverUrl = primaryCoverUrl,
+                    codeOrId = effectiveCode,
+                    isStandard123Cover = false,
+                    fallbackCoverUrl = fallbackCoverUrl
+                )
+                return
+            }
+        }
+
+        if (!isPrimary123 && effectiveCode.isNotBlank()) {
+            val mapped123Url = runCatching {
+                runBlocking(Dispatchers.IO) {
+                    VideoHubDatabase.get(appContext).coverMappingDao().get(effectiveCode)
+                }
+            }.getOrNull()
+                ?.takeIf { !it.isNegativeHit && it.coverUrl123av.isNotBlank() }
+                ?.coverUrl123av
+                .orEmpty()
+            if (mapped123Url.isNotBlank() &&
+                OfflineCoverStore.ensureCached(
+                    context = appContext,
+                    coverUrl = mapped123Url,
+                    codeOrId = effectiveCode,
+                    isStandard123Cover = true,
+                    fallbackCoverUrl = primaryCoverUrl
+                )
+            ) {
+                return
+            }
+        }
+
         val primaryCached = if (primaryCoverUrl.isNotBlank()) {
-            OfflineCoverStore.ensureCached(appContext, primaryCoverUrl)
+            OfflineCoverStore.ensureCached(
+                context = appContext,
+                coverUrl = primaryCoverUrl,
+                codeOrId = effectiveCode,
+                isStandard123Cover = isPrimary123,
+                fallbackCoverUrl = fallbackCoverUrl
+            )
         } else {
             false
         }
         if (!primaryCached && fallbackCoverUrl.isNotBlank() && fallbackCoverUrl != primaryCoverUrl) {
-            OfflineCoverStore.ensureCached(appContext, fallbackCoverUrl)
+            OfflineCoverStore.ensureCached(
+                context = appContext,
+                coverUrl = fallbackCoverUrl,
+                codeOrId = effectiveCode,
+                isStandard123Cover = false,
+                fallbackCoverUrl = primaryCoverUrl
+            )
         }
     }
 
@@ -576,7 +657,9 @@ object MediaCache {
         val auto = get(appContext)
         val offline = getOffline(appContext)
         val store = getIndexStore(appContext)
-        val coverUrl = store.getCoverUrl(videoId)
+        val meta = store.getMeta(videoId)
+        val coverUrl = meta?.coverUrl.orEmpty()
+        val normCode = resolveNormalizedCodeForStorageKey(videoId, meta?.code.orEmpty())
         val offlineKeys = if (episodeIndex != null) {
             store.keysForEpisode(videoId, episodeIndex, offline.keys)
         } else {
@@ -597,13 +680,28 @@ object MediaCache {
         } else {
             store.setPinned(videoId, false)
         }
-        if (!store.isPinned(videoId) &&
-            coverUrl.isNotBlank() &&
-            !store.isCoverUrlStillPinned(coverUrl, excludeVideoId = videoId)
-        ) {
-            OfflineCoverStore.deleteCover(appContext, coverUrl)
+        if (!store.isPinned(videoId)) {
+            deleteCoverIfUnused(appContext, store, coverUrl, normCode, excludeVideoId = videoId)
         }
         true
+    }
+
+    private fun resolveNormalizedCodeForStorageKey(storageKey: String, code: String): String {
+        val rawId = parseStorageKey(storageKey).second
+        return VideoCodeNormalizer.normalizeCode(code.ifBlank { rawId })
+    }
+
+    private fun deleteCoverIfUnused(
+        appContext: Context,
+        store: MediaCacheIndexStore,
+        coverUrl: String,
+        normalizedCode: String,
+        excludeVideoId: String
+    ) {
+        if (coverUrl.isBlank() && normalizedCode.isBlank()) return
+        if (!store.isCoverStillPinned(coverUrl = coverUrl, normalizedCode = normalizedCode, excludeVideoId = excludeVideoId)) {
+            OfflineCoverStore.deleteCover(appContext, coverUrl, normalizedCode)
+        }
     }
 
     fun getOfflineVideoSnapshot(context: Context, videoId: String): Video? =
