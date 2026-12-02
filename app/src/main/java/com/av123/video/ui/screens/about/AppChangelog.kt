@@ -9,6 +9,17 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.1.1",
+        date = "2026-12-03 01:05",
+        highlights = listOf(
+            "统一 LtxJav 修复版（`-L`）与 123av 无码流出（`-U`）的标题与番号展示规范，非 LTX 修复版保持原样；同步兼容历史、收藏、页面缓存及离线存储索引旧数据展示",
+            "LtxJav 视频详情页与女优个人页并发请求 `/ja/video/{slug}` 与 `/ja/idol/{slug}`，补全女优日文原名与双语名称展示",
+            "LtxJav 首页移除 `Uncensored` 区块，并发拉取 `/videos/list?category=ltx-restored&sort=newest&page=1`（HTML `/videos?category=ltx-restored` 兜底）并按 `ltx-restored` 原序展示",
+            "按归一化主番号统一复用 `123av` 标准封面，同主番号衍生版本不再重复下载或保存冗余 LTX 封面副本",
+            "将观看历史写入与首页「继续观看」门槛统一调整为 5 秒，长片看满 5 秒后即可正常进入「继续观看」"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.1.0",
         date = "2026-12-02 15:58",
         highlights = listOf(
