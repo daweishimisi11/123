@@ -33,6 +33,15 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import com.av123.video.R
+import com.av123.video.data.diagnostics.DiagnosticLogEntry
+import com.av123.video.data.diagnostics.DiagnosticLogStore
+import com.av123.video.data.diagnostics.DiagnosticStage
+import com.av123.video.data.net.HttpClient
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import com.av123.video.data.prefs.SeekGestureSensitivity
 import com.av123.video.ui.util.findActivity
 
@@ -391,6 +400,142 @@ internal fun extractHttpResponseCode(error: Throwable?): Int? =
         .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
         .firstOrNull()
         ?.responseCode
+
+internal data class PlaybackErrorDetails(
+    val userMessage: String,
+    val technicalLine: String,
+    val httpCode: Int? = null,
+    val failingUrl: String = "",
+    val requestHeaders: Map<String, String> = emptyMap(),
+    val responseSnippet: String = "",
+    val errorCodeName: String = "",
+    val stackTrace: String = ""
+)
+
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun describePlaybackError(
+    context: Context,
+    error: PlaybackException?,
+    fallbackUrl: String = "",
+    fallbackHeaders: Map<String, String> = emptyMap()
+): PlaybackErrorDetails {
+    if (error == null) {
+        return PlaybackErrorDetails(
+            userMessage = context.getString(R.string.error_unknown),
+            technicalLine = ""
+        )
+    }
+    val causes = generateSequence<Throwable>(error) { it.cause }.toList()
+    val httpStatusEx = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+    val httpSourceEx = causes.filterIsInstance<HttpDataSource.HttpDataSourceException>().firstOrNull()
+    val rootCause = causes.lastOrNull() ?: error
+
+    val httpCode = httpStatusEx?.responseCode
+    val failingUrl = httpSourceEx?.dataSpec?.uri?.toString().orEmpty().ifBlank { fallbackUrl }
+    val requestHeaders = buildMap {
+        putAll(fallbackHeaders)
+        httpSourceEx?.dataSpec?.httpRequestHeaders?.let(::putAll)
+    }
+    val responseSnippet = httpStatusEx?.responseBody
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { bytes ->
+            runCatching { bytes.decodeToString() }.getOrDefault("")
+                .replace(Regex("""[\u0000-\u0008\u000B\u000C\u000E-\u001F]"""), " ")
+                .trim()
+                .take(400)
+        }
+        .orEmpty()
+
+    val userMessage = when {
+        httpCode == 401 || httpCode == 403 ->
+            context.getString(R.string.player_error_http_forbidden, httpCode)
+        httpCode == 404 || httpCode == 410 ->
+            context.getString(R.string.player_error_http_not_found, httpCode)
+        httpCode == 429 ->
+            context.getString(R.string.player_error_http_too_many, httpCode)
+        httpCode != null && httpCode in 500..599 ->
+            context.getString(R.string.player_error_http_server, httpCode)
+        httpCode != null ->
+            context.getString(R.string.player_error_http_other, httpCode)
+        causes.any { it is UnknownHostException } ->
+            context.getString(R.string.player_error_dns)
+        causes.any { it is SSLException } ->
+            context.getString(R.string.player_error_ssl)
+        causes.any { it is SocketTimeoutException } ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+            context.getString(R.string.error_timeout)
+        causes.any { it is ConnectException } ->
+            context.getString(R.string.player_error_connect)
+        error.errorCode in 2000..2999 -> {
+            val detail = rootCause.message?.trim().orEmpty()
+            if (detail.isNotBlank()) {
+                "${context.getString(R.string.error_network)}（${rootCause::class.java.simpleName}: ${detail.take(80)}）"
+            } else {
+                context.getString(R.string.error_network)
+            }
+        }
+        error.errorCode in 3000..3999 -> context.getString(R.string.error_parse)
+        error.errorCode in 4000..4999 -> context.getString(R.string.player_error_decoder)
+        else -> context.getString(R.string.error_unknown)
+    }
+
+    val host = runCatching { java.net.URI(failingUrl).host.orEmpty() }.getOrDefault("")
+    val causeName = rootCause::class.java.simpleName
+    val technicalLine = buildList {
+        add("${error.errorCodeName} (${error.errorCode})")
+        if (httpCode != null) add("HTTP $httpCode")
+        else if (causeName.isNotBlank() && causeName != "ExoPlaybackException") add(causeName)
+        if (host.isNotBlank()) add(host)
+    }.joinToString(" · ")
+
+    return PlaybackErrorDetails(
+        userMessage = userMessage,
+        technicalLine = technicalLine,
+        httpCode = httpCode,
+        failingUrl = failingUrl,
+        requestHeaders = requestHeaders,
+        responseSnippet = responseSnippet,
+        errorCodeName = "${error.errorCodeName} (${error.errorCode})",
+        stackTrace = error.stackTraceToString()
+    )
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun recordPlaybackErrorLog(
+    context: Context,
+    error: PlaybackException,
+    storageVideoKey: String,
+    episodeIndex: Int,
+    playbackUrl: String,
+    playbackHeaders: Map<String, String>
+): DiagnosticLogEntry {
+    val routed = HttpClient.siteHeaderRouter?.invoke(playbackUrl).orEmpty()
+    val mergedHeaders = buildMap {
+        putAll(routed)
+        putAll(playbackHeaders)
+    }
+    val details = describePlaybackError(
+        context = context,
+        error = error,
+        fallbackUrl = playbackUrl,
+        fallbackHeaders = mergedHeaders
+    )
+    val siteId = storageVideoKey.substringBefore(':', "").takeIf { ':' in storageVideoKey }.orEmpty()
+    val cleanVideoId = storageVideoKey.substringAfter(':')
+    return DiagnosticLogStore.record(
+        stage = DiagnosticStage.PLAYBACK_PLAYER,
+        summary = details.userMessage,
+        siteId = siteId,
+        videoId = cleanVideoId,
+        episodeIndex = episodeIndex,
+        requestUrl = details.failingUrl.ifBlank { playbackUrl },
+        httpCode = details.httpCode,
+        errorCodeName = details.errorCodeName,
+        requestHeaders = details.requestHeaders,
+        responseSnippet = details.responseSnippet,
+        stackTrace = details.stackTrace
+    )
+}
 
 /**
  * 判断播放错误层点击重试时是否应重建抓流源而非重复 prepare 同一失效 URL：

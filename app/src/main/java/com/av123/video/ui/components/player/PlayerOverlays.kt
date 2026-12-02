@@ -14,6 +14,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,11 +40,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,15 +63,20 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.PlaybackException
 import com.av123.video.R
+import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.prefs.formatPlaybackSpeed
+import com.av123.video.ui.components.DiagnosticLogDialog
+import com.av123.video.ui.components.copyDiagnosticText
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.AppTypeScale
 import com.av123.video.ui.theme.Motion
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -322,26 +332,53 @@ private fun BrightnessSunIcon(modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * 播放异常 → 归一化用户文案。不直接展示 [PlaybackException.getLocalizedMessage]
- * （可能包含英文栈信息/CDN 地址），按错误码区间映射到全局统一错误文案。
- * Media3 错误码分段：2xxx=IO/网络、3xxx=解析，其余（解码/DRM 等）走通用失败。
- */
-private fun playbackErrorText(context: Context, error: PlaybackException?): String = when {
-    error == null -> context.getString(R.string.error_unknown)
-    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
-        context.getString(R.string.error_timeout)
-    error.errorCode in 2000..2999 -> context.getString(R.string.error_network)
-    error.errorCode in 3000..3999 -> context.getString(R.string.error_parse)
-    else -> context.getString(R.string.error_unknown)
-}
-
 @Composable
 internal fun ErrorOverlay(
     error: PlaybackException?,
     onRetry: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playbackUrl: String = "",
+    playbackHeaders: Map<String, String> = emptyMap(),
+    diagnosticEntry: DiagnosticLogEntry? = null
 ) {
+    val context = LocalContext.current
+    val details = remember(error, playbackUrl, playbackHeaders) {
+        describePlaybackError(
+            context = context,
+            error = error,
+            fallbackUrl = playbackUrl,
+            fallbackHeaders = playbackHeaders
+        )
+    }
+    var showDetailDialog by remember { mutableStateOf(false) }
+    var copied by remember(error) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(2_000L)
+            copied = false
+        }
+    }
+    val copyableText = remember(diagnosticEntry, details, error) {
+        diagnosticEntry?.formatForCopy() ?: buildString {
+            appendLine("===== 播放失败排查日志 =====")
+            appendLine("原因: ${details.userMessage}")
+            if (details.technicalLine.isNotBlank()) appendLine("错误码: ${details.technicalLine}")
+            if (details.failingUrl.isNotBlank()) appendLine("请求URL: ${details.failingUrl}")
+            if (details.requestHeaders.isNotEmpty()) {
+                appendLine("请求头:")
+                details.requestHeaders.forEach { (k, v) -> appendLine("  $k: $v") }
+            }
+            if (details.responseSnippet.isNotBlank()) {
+                appendLine("响应片段:")
+                appendLine(details.responseSnippet)
+            }
+            if (details.stackTrace.isNotBlank()) {
+                appendLine("异常堆栈:")
+                appendLine(details.stackTrace)
+            }
+        }.trimEnd()
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -362,8 +399,8 @@ internal fun ErrorOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     // 全屏横屏时也保持卡片宽度，不铺满整块画面
-                    .widthIn(max = 360.dp)
-                    .fillMaxWidth(0.82f)
+                    .widthIn(max = 380.dp)
+                    .fillMaxWidth(0.86f)
                     .clip(AppShapes.ExtraLarge)
                     .background(Color(0xFF17181D).copy(alpha = 0.96f))
                     .border(
@@ -373,11 +410,11 @@ internal fun ErrorOverlay(
                     )
                     // 详情页播放器高度有限：极端字号下仍可滚动到重试按钮
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 18.dp)
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
@@ -386,10 +423,10 @@ internal fun ErrorOverlay(
                         imageVector = AppIcons.Error,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = stringResource(R.string.player_error_title),
                     color = Color.White,
@@ -398,37 +435,101 @@ internal fun ErrorOverlay(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = playbackErrorText(LocalContext.current, error),
-                    color = Color.White.copy(alpha = 0.68f),
+                    text = details.userMessage,
+                    color = Color.White.copy(alpha = 0.84f),
                     fontSize = AppTypeScale.Body,
                     lineHeight = 18.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
-                Spacer(modifier = Modifier.height(16.dp))
-                Button(
-                    onClick = onRetry,
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 9.dp)
-                ) {
-                    Icon(
-                        imageVector = AppIcons.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+                val techLine = diagnosticEntry?.shortTechnicalLine().orEmpty()
+                    .ifBlank { details.technicalLine }
+                if (techLine.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = stringResource(R.string.player_retry),
-                        fontSize = AppTypeScale.Body,
-                        fontWeight = FontWeight.Medium
+                        text = techLine,
+                        color = Color.White.copy(alpha = 0.50f),
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = onRetry,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.player_retry),
+                            fontSize = AppTypeScale.Body,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            copyDiagnosticText(context, copyableText)
+                            copied = true
+                        },
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = Color.White.copy(alpha = 0.92f)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        if (copied) {
+                            Icon(
+                                imageVector = AppIcons.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        Text(
+                            text = stringResource(
+                                if (copied) R.string.common_log_copied else R.string.common_copy_log
+                            ),
+                            fontSize = AppTypeScale.Body
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = { showDetailDialog = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.common_view_details),
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 12.sp
                     )
                 }
             }
         }
+    }
+
+    if (showDetailDialog) {
+        DiagnosticLogDialog(
+            logText = copyableText,
+            onDismiss = { showDetailDialog = false }
+        )
     }
 }
 

@@ -134,7 +134,9 @@ data class AppSettingsState(
 
 class AppContainer(context: Context) {
 
-    private val appContext = context.applicationContext
+    private val appContext = context.applicationContext.also {
+        com.av123.video.data.diagnostics.DiagnosticLogStore.init(it)
+    }
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Room 数据库 + 首页/列表磁盘缓存 */

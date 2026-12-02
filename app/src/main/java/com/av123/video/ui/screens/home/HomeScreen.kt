@@ -200,7 +200,12 @@ fun HomeScreen(
         when {
             ui.isLoading -> LoadingState(modifier, listLayout = listLayout)
             ui.error != null && ui.feed == null ->
-                ErrorState(message = appErrorText(ui.error!!), onRetry = viewModel::refresh, modifier = modifier)
+                ErrorState(
+                    message = appErrorText(ui.error!!),
+                    onRetry = viewModel::refresh,
+                    modifier = modifier,
+                    error = ui.error
+                )
             else -> PullToRefreshBox(
                 isRefreshing = ui.isRefreshing,
                 onRefresh = {

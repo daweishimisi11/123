@@ -122,7 +122,7 @@ class SearchRepository(
                 }
                 .onFailure { throwable ->
                     val error = AppError.from(throwable)
-                    DiagnosticsMetrics.recordLoadFailure(error.kind)
+                    DiagnosticsMetrics.recordLoadFailure(error, siteId = targetSite)
                     var hadContent = false
                     _state.update {
                         hadContent = it.videos.isNotEmpty()

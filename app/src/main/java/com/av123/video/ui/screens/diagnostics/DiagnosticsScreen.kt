@@ -16,7 +16,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -34,11 +36,18 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
+import com.av123.video.data.diagnostics.DiagnosticLogEntry
+import com.av123.video.data.diagnostics.DiagnosticLogStore
 import com.av123.video.data.diagnostics.DiagnosticsMetrics
 import com.av123.video.data.diagnostics.DiagnosticsMetricsSnapshot
 import com.av123.video.data.net.DataSourceProbeResult
 import com.av123.video.data.net.NetworkEnvironment
+import com.av123.video.data.net.SiteProbe
 import com.av123.video.data.repository.CacheUsage
+import com.av123.video.ui.components.AppSnackbarHost
+import com.av123.video.ui.components.DiagnosticLogDialog
+import com.av123.video.ui.components.copyDiagnosticText
+import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.util.formatRelativeDayTimestamp
 import com.av123.video.ui.util.rememberAppHaptics
@@ -46,7 +55,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.runtime.rememberCoroutineScope
 
 /** 诊断页一屏的数据快照 */
 @Immutable
@@ -70,10 +81,15 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     val container = LocalAppContainer.current
     val context = LocalContext.current
     val configState by container.siteConfigStore.state.collectAsStateWithLifecycle()
+    val logEntries by DiagnosticLogStore.entries.collectAsStateWithLifecycle()
 
     var epoch by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var data by remember { mutableStateOf<DiagnosticsData?>(null) }
+    var inspectedEntry by remember { mutableStateOf<DiagnosticLogEntry?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val copiedToastText = stringResource(R.string.common_log_copied)
 
     LaunchedEffect(epoch) {
         loading = true
@@ -114,6 +130,18 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                     }
                 },
                 actions = {
+                    if (data != null) {
+                        TextButton(
+                            onClick = {
+                                haptics.tick()
+                                val report = buildDiagnosticsReport(data!!, configState.bundle.sites.joinToString(" · ") { "${it.id}@${it.version}" })
+                                copyDiagnosticText(context, report, "网络诊断报告")
+                                scope.launch { snackbarHostState.showAppSnackbar(copiedToastText) }
+                            }
+                        ) {
+                            Text(stringResource(R.string.diagnostics_logs_copy_report))
+                        }
+                    }
                     IconButton(
                         onClick = {
                             haptics.confirm()
@@ -130,6 +158,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                 windowInsets = WindowInsets(0, 0, 0, 0)
             )
         },
+        snackbarHost = { AppSnackbarHost(snackbarHostState) },
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { padding ->
         val snapshot = data
@@ -196,11 +225,55 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                 )
             }
             item { RuntimeDiagnosticsCard(runtimeText) }
+            item {
+                RecentLogsDiagnosticsCard(
+                    entries = logEntries,
+                    onCopyAll = {
+                        copyDiagnosticText(context, DiagnosticLogStore.formatAllForCopy())
+                        scope.launch { snackbarHostState.showAppSnackbar(copiedToastText) }
+                    },
+                    onCopyEntry = { entry ->
+                        copyDiagnosticText(context, entry.formatForCopy())
+                        scope.launch { snackbarHostState.showAppSnackbar(copiedToastText) }
+                    },
+                    onInspectEntry = { entry -> inspectedEntry = entry },
+                    onClear = DiagnosticLogStore::clear
+                )
+            }
             item { NetworkDiagnosticsCard(result = snapshot.result, env = snapshot.env) }
             item { DeviceEnvironmentCard(env = snapshot.env, checkedAtText = checkedAtText) }
         }
     }
+
+    inspectedEntry?.let { entry ->
+        DiagnosticLogDialog(
+            logText = entry.formatForCopy(),
+            onDismiss = { inspectedEntry = null }
+        )
+    }
 }
+
+private fun buildDiagnosticsReport(
+    snapshot: DiagnosticsData,
+    configVersionText: String
+): String = buildString {
+    appendLine("===== 网络与系统诊断报告 =====")
+    appendLine("App 版本: ${snapshot.env.appVersionName} · Android ${snapshot.env.androidRelease} · ${snapshot.env.model}")
+    appendLine("WebView: ${snapshot.env.webViewPackage}")
+    appendLine("网络类型: ${snapshot.env.networkType} ${snapshot.env.cellularDownMbps?.let { "($it Mbps)" }.orEmpty()}")
+    appendLine("站点配置: $configVersionText")
+    appendLine("抓流统计: ${snapshot.metrics.captureSuccesses}/${snapshot.metrics.captureAttempts} · 加载失败=${snapshot.metrics.failureTotal}")
+    snapshot.siteResults.forEach { result ->
+        val status = when (val s = result.site) {
+            is SiteProbe.Ok -> "OK HTTP ${s.httpCode} (${s.latencyMs}ms)"
+            is SiteProbe.HttpError -> "HTTP_ERROR ${s.httpCode} (${s.latencyMs}ms)"
+            is SiteProbe.Failed -> "FAILED ${s.kind}"
+        }
+        appendLine("站点探测: ${result.siteUrl} -> $status")
+    }
+    appendLine()
+    append(DiagnosticLogStore.formatAllForCopy())
+}.trimEnd()
 
 /** 诊断页时间：今天 / 昨天只显示时分，更早显示月-日 时:分，与历史页同一套口径 */
 @Composable

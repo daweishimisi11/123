@@ -18,10 +18,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,11 +34,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.Context
 import com.av123.video.R
+import com.av123.video.data.diagnostics.DiagnosticLogStore
 import com.av123.video.data.net.AppError
 import com.av123.video.data.net.AppErrorKind
+import kotlinx.coroutines.delay
 
 /** 骨架屏样式：列表页与详情页各一套，加载完成后不发生整页重排 */
 enum class LoadingSkeleton { List, Detail }
@@ -152,13 +161,77 @@ fun appErrorText(context: Context, error: AppError): String = when (error.kind) 
 fun appErrorText(error: AppError): String =
     appErrorText(LocalContext.current, error)
 
-/** 错误态（错误图标 + 归一化文案 + 重试） */
+internal fun appErrorTechnicalSummary(error: AppError): String = buildList {
+    error.exceptionName?.takeIf { it.isNotBlank() }?.let(::add)
+    error.httpCode?.let { add("HTTP $it") }
+    val host = error.requestUrl?.let { url ->
+        runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
+    }.orEmpty()
+    if (host.isNotBlank()) add(host)
+}.joinToString(" · ")
+
+internal fun appErrorLogText(context: Context, error: AppError): String {
+    val matched = DiagnosticLogStore.entries.value.firstOrNull { entry ->
+        (error.requestUrl != null && entry.requestUrl == error.requestUrl) ||
+            (error.httpCode != null && entry.httpCode == error.httpCode)
+    }
+    if (matched != null) return matched.formatForCopy()
+    return buildString {
+        appendLine("===== 页面加载失败日志 =====")
+        appendLine("原因: ${appErrorText(context, error)}")
+        val tech = appErrorTechnicalSummary(error)
+        if (tech.isNotBlank()) appendLine("摘要: $tech")
+        if (!error.detailMessage.isNullOrBlank()) appendLine("详情: ${error.detailMessage}")
+        if (!error.requestUrl.isNullOrBlank()) appendLine("请求URL: ${error.requestUrl}")
+        if (!error.responseSnippet.isNullOrBlank()) {
+            appendLine("响应片段:")
+            appendLine(error.responseSnippet)
+        }
+        if (!error.stackTrace.isNullOrBlank()) {
+            appendLine("异常堆栈:")
+            appendLine(error.stackTrace)
+        }
+    }.trimEnd()
+}
+
+/** 错误态（错误图标 + 归一化文案 + 具体技术摘要 + 重试 + 查看/复制日志） */
 @Composable
 fun ErrorState(
     message: String,
     onRetry: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    error: AppError? = null
 ) {
+    val context = LocalContext.current
+    val logEntries by DiagnosticLogStore.entries.collectAsStateWithLifecycle()
+    val hasDiagnosticInfo = error != null || logEntries.isNotEmpty()
+    var showDetailDialog by remember { mutableStateOf(false) }
+    var copied by remember(error, message) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(2_000L)
+            copied = false
+        }
+    }
+    val technicalLine = remember(error) {
+        error?.let { err ->
+            val summary = appErrorTechnicalSummary(err)
+            val detail = err.detailMessage?.trim().orEmpty()
+            when {
+                summary.isNotBlank() && detail.isNotBlank() && !summary.contains(detail) ->
+                    "$summary · ${detail.take(80)}"
+                summary.isNotBlank() -> summary
+                detail.isNotBlank() -> detail.take(100)
+                else -> ""
+            }
+        }.orEmpty()
+    }
+    val logText = remember(error, message, logEntries) {
+        error?.let { appErrorLogText(context, it) }
+            ?: logEntries.firstOrNull()?.formatForCopy()
+            ?: message
+    }
+
     Column(
         modifier = modifier.padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -177,14 +250,66 @@ fun ErrorState(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
+        if (technicalLine.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = technicalLine,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         Spacer(Modifier.height(16.dp))
         val haptics = rememberAppHaptics()
-        Button(
-            onClick = {
-                haptics.confirm()
-                onRetry()
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = {
+                    haptics.confirm()
+                    onRetry()
+                }
+            ) { Text(stringResource(R.string.common_retry)) }
+            if (hasDiagnosticInfo) {
+                OutlinedButton(
+                    onClick = {
+                        haptics.tick()
+                        copyDiagnosticText(context, logText)
+                        copied = true
+                    }
+                ) {
+                    if (copied) {
+                        Icon(
+                            imageVector = AppIcons.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        stringResource(
+                            if (copied) R.string.common_log_copied else R.string.common_copy_log
+                        )
+                    )
+                }
             }
-        ) { Text(stringResource(R.string.common_retry)) }
+        }
+        if (hasDiagnosticInfo) {
+            Spacer(Modifier.height(4.dp))
+            TextButton(onClick = { showDetailDialog = true }) {
+                Text(stringResource(R.string.common_view_details))
+            }
+        }
+    }
+
+    if (showDetailDialog) {
+        DiagnosticLogDialog(
+            logText = logText,
+            onDismiss = { showDetailDialog = false }
+        )
     }
 }
 

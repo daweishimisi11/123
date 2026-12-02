@@ -21,6 +21,9 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.av123.video.BuildConfig
+import com.av123.video.data.diagnostics.DiagnosticLogEntry
+import com.av123.video.data.diagnostics.DiagnosticLogStore
+import com.av123.video.data.diagnostics.DiagnosticStage
 import com.av123.video.data.diagnostics.DiagnosticsMetrics
 import com.av123.video.data.model.Video
 import com.av123.video.data.source.HostAllowlist
@@ -129,7 +132,7 @@ internal class PlaybackResolver(
     private val video: Video,
     private val epoch: Int,
     private val onCaptured: (url: String, headers: Map<String, String>) -> Unit,
-    private val onFailed: () -> Unit,
+    private val onFailed: (DiagnosticLogEntry?) -> Unit,
     private val allowlist: HostAllowlist,
     private val targetUrl: String? = null,
     private val sendSiteReferer: Boolean = true
@@ -150,11 +153,26 @@ internal class PlaybackResolver(
         .filter { allowlist.isAllowedNavigation(it) }
         .toSet()
 
+    @Volatile
+    private var lastHttpStatus: Int? = null
+    @Volatile
+    private var lastHttpErrorUrl: String = ""
+    @Volatile
+    private var lastNetworkErrorDetail: String = ""
+    private val pageTrace = Collections.synchronizedList(mutableListOf<String>())
+
     fun start() {
         if (!started.compareAndSet(false, true)) return
         if (primaryUrl.isBlank()) {
             AppLog.w(M3U8_TAG, "抓流目标地址为空，无法解析: video=${video.id}")
-            onFailed()
+            val entry = DiagnosticLogStore.record(
+                stage = DiagnosticStage.PLAYBACK_WEBVIEW_CAPTURE,
+                summary = "抓流目标地址为空，无法解析",
+                siteId = video.siteId,
+                videoId = video.id,
+                pageUrl = detailUrl
+            )
+            onFailed(entry)
             return
         }
         val primaryAllowed = if (targetUrl != null) {
@@ -164,7 +182,15 @@ internal class PlaybackResolver(
         }
         if (!primaryAllowed) {
             AppLog.w(M3U8_TAG, "抓流目标不在白名单: $primaryUrl")
-            onFailed()
+            val entry = DiagnosticLogStore.record(
+                stage = DiagnosticStage.PLAYBACK_WEBVIEW_CAPTURE,
+                summary = "抓流目标域名不在站点白名单内",
+                siteId = video.siteId,
+                videoId = video.id,
+                requestUrl = primaryUrl,
+                pageUrl = detailUrl
+            )
+            onFailed(entry)
             return
         }
         DiagnosticsMetrics.recordCaptureAttempt()
@@ -183,7 +209,25 @@ internal class PlaybackResolver(
         fun reportFailed(reason: String) {
             if (!captured.get() && failureReported.compareAndSet(false, true)) {
                 AppLog.w(M3U8_TAG, "播放地址解析失败: $reason")
-                postCallback(onFailed)
+                val detailedSummary = buildString {
+                    append(reason)
+                    if (lastNetworkErrorDetail.isNotBlank() && !reason.contains(lastNetworkErrorDetail)) {
+                        append("（$lastNetworkErrorDetail）")
+                    } else if (lastHttpStatus != null) {
+                        append("（HTTP $lastHttpStatus）")
+                    }
+                }
+                val entry = DiagnosticLogStore.record(
+                    stage = DiagnosticStage.PLAYBACK_WEBVIEW_CAPTURE,
+                    summary = detailedSummary,
+                    siteId = video.siteId,
+                    videoId = video.id,
+                    requestUrl = lastHttpErrorUrl.ifBlank { primaryUrl },
+                    pageUrl = detailUrl,
+                    httpCode = lastHttpStatus,
+                    responseSnippet = pageTrace.joinToString("\n")
+                )
+                postCallback { onFailed(entry) }
             }
         }
 
@@ -250,17 +294,7 @@ internal class PlaybackResolver(
                 }
                 if (!reported.compareAndSet(false, true)) return
                 markCaptured()
-                val capturedHeaders = buildMap {
-                    if (sendSiteReferer && primaryUrl.isNotBlank()) {
-                        put("Referer", primaryUrl)
-                        runCatching { java.net.URI(primaryUrl) }.getOrNull()?.let { uri ->
-                            if (uri.scheme != null && uri.authority != null) {
-                                put("Origin", "${uri.scheme}://${uri.authority}")
-                            }
-                        }
-                    }
-                    put("User-Agent", userAgent)
-                }
+                val capturedHeaders = buildCapturedHeaders(userAgent, null)
                 AppLog.i(
                     M3U8_TAG,
                     "JS hook 抓到的播放地址回调 Media3/ExoPlayer: $url\n请求头: $capturedHeaders"
@@ -383,10 +417,18 @@ internal class PlaybackResolver(
                     request: WebResourceRequest?,
                     errorResponse: WebResourceResponse?
                 ) {
+                    val status = errorResponse?.statusCode
+                    val reqUrl = request?.url?.toString().orEmpty()
+                    if (status != null && (request?.isForMainFrame == true || reqUrl.contains(".m3u8", ignoreCase = true))) {
+                        lastHttpStatus = status
+                        lastHttpErrorUrl = reqUrl
+                    }
+                    if (pageTrace.size < 12) {
+                        pageTrace.add("HTTP $status ${errorResponse?.reasonPhrase.orEmpty()} -> $reqUrl")
+                    }
                     AppLog.w(
                         M3U8_TAG,
-                        "HTTP ${errorResponse?.statusCode} ${errorResponse?.reasonPhrase} " +
-                            "-> ${request?.url}"
+                        "HTTP $status ${errorResponse?.reasonPhrase} -> $reqUrl"
                     )
                 }
 
@@ -395,6 +437,11 @@ internal class PlaybackResolver(
                     handler: SslErrorHandler?,
                     error: SslError?
                 ) {
+                    lastNetworkErrorDetail = "SSL 校验失败 (${error?.primaryError})"
+                    lastHttpErrorUrl = error?.url.orEmpty()
+                    if (pageTrace.size < 12) {
+                        pageTrace.add("SSL error=${error?.primaryError} -> ${error?.url}")
+                    }
                     AppLog.w(M3U8_TAG, "SSL 校验失败，拒绝加载: ${error?.url}")
                     handler?.cancel()
                 }
@@ -405,10 +452,15 @@ internal class PlaybackResolver(
                     error: WebResourceError?
                 ) {
                     if (request?.isForMainFrame == true) {
+                        val desc = "${error?.errorCode} ${error?.description}".trim()
+                        lastNetworkErrorDetail = desc
+                        lastHttpErrorUrl = request.url.toString()
+                        if (pageTrace.size < 12) {
+                            pageTrace.add("MainFrameError $desc -> ${request.url}")
+                        }
                         AppLog.w(
                             M3U8_TAG,
-                            "主帧加载失败: ${error?.errorCode} ${error?.description} " +
-                                "-> ${request.url}"
+                            "主帧加载失败: $desc -> ${request.url}"
                         )
                         fallbackToDetailPage("播放页主帧加载失败(${error?.description})")
                     }
@@ -426,14 +478,7 @@ internal class PlaybackResolver(
                         markCaptured()
                         AppLog.i(M3U8_TAG, "===== 拦截到 m3u8 播放链接 =====\n$url")
                         if (reported.compareAndSet(false, true)) {
-                            val capturedHeaders = buildMap {
-                                request?.requestHeaders?.forEach { (k, v) ->
-                                    val lower = k.lowercase(Locale.ROOT)
-                                    val skipReferer = !sendSiteReferer && (lower == "referer" || lower == "origin")
-                                    if (lower !in STRIP_REQUEST_HEADERS && !skipReferer) put(k, v)
-                                }
-                                put("User-Agent", userAgent)
-                            }
+                            val capturedHeaders = buildCapturedHeaders(userAgent, request?.requestHeaders)
                             AppLog.i(M3U8_TAG, "播放地址回调 Media3/ExoPlayer，请求头: $capturedHeaders")
                             postCallback { onCaptured(url, capturedHeaders) }
                         }
@@ -474,6 +519,26 @@ internal class PlaybackResolver(
             }, failAt)
         }
         webView = view
+    }
+
+    private fun buildCapturedHeaders(
+        userAgent: String,
+        rawRequestHeaders: Map<String, String>?
+    ): Map<String, String> = buildMap {
+        rawRequestHeaders?.forEach { (k, v) ->
+            val lower = k.lowercase(Locale.ROOT)
+            val skipReferer = !sendSiteReferer && (lower == "referer" || lower == "origin")
+            if (lower !in STRIP_REQUEST_HEADERS && !skipReferer) put(k, v)
+        }
+        if (sendSiteReferer && primaryUrl.isNotBlank()) {
+            if (keys.none { it.equals("Referer", ignoreCase = true) }) {
+                put("Referer", primaryUrl)
+            }
+            if (keys.none { it.equals("Origin", ignoreCase = true) }) {
+                originOf(primaryUrl)?.let { put("Origin", it) }
+            }
+        }
+        put("User-Agent", userAgent)
     }
 
     fun dispose() {

@@ -42,23 +42,54 @@ enum class AppErrorKind {
 /**
  * 全局统一错误描述。
  * [httpCode] 仅在 [kind] 为 [AppErrorKind.HTTP_CLIENT]/[AppErrorKind.HTTP_SERVER] 时存在。
+ * 附加的诊断字段默认值为 null，用于页面错误态展示具体原因并一键复制问题日志。
  */
 data class AppError(
     val kind: AppErrorKind,
-    val httpCode: Int? = null
+    val httpCode: Int? = null,
+    val detailMessage: String? = null,
+    val requestUrl: String? = null,
+    val exceptionName: String? = null,
+    val responseSnippet: String? = null,
+    val stackTrace: String? = null
 ) {
     companion object {
-        fun from(throwable: Throwable): AppError = when (throwable) {
+        fun from(throwable: Throwable): AppError {
+            val requestUrl = (throwable as? HttpRequestException)?.url
+                ?: (throwable as? HttpStatusException)?.url
+                ?: generateSequence(throwable) { it.cause }
+                    .filterIsInstance<HttpRequestException>()
+                    .firstOrNull()
+                    ?.url
+            val actual = (throwable as? HttpRequestException)?.cause ?: throwable
+            val kindAndCode = classify(actual)
+            val detail = generateSequence(actual) { it.cause }
+                .mapNotNull { it.message?.trim()?.takeIf(String::isNotBlank) }
+                .lastOrNull()
+                ?: actual.message
+            val snippet = (actual as? HttpStatusException)?.responseSnippet?.takeIf { it.isNotBlank() }
+            return AppError(
+                kind = kindAndCode.first,
+                httpCode = kindAndCode.second,
+                detailMessage = detail,
+                requestUrl = requestUrl?.takeIf { it.isNotBlank() },
+                exceptionName = actual::class.java.simpleName.ifBlank { actual::class.java.name },
+                responseSnippet = snippet,
+                stackTrace = actual.stackTraceToString().take(2_400)
+            )
+        }
+
+        private fun classify(throwable: Throwable): Pair<AppErrorKind, Int?> = when (throwable) {
             is HttpStatusException -> when (throwable.code) {
-                in 400..499 -> AppError(AppErrorKind.HTTP_CLIENT, throwable.code)
-                else -> AppError(AppErrorKind.HTTP_SERVER, throwable.code)
+                in 400..499 -> AppErrorKind.HTTP_CLIENT to throwable.code
+                else -> AppErrorKind.HTTP_SERVER to throwable.code
             }
-            is UnknownHostException -> AppError(AppErrorKind.DNS)
-            is SocketTimeoutException -> AppError(AppErrorKind.TIMEOUT)
-            is SSLException -> AppError(AppErrorKind.SSL)
-            is ResponseTooLargeException -> AppError(AppErrorKind.RESPONSE_TOO_LARGE)
-            is IOException -> AppError(AppErrorKind.NETWORK)
-            else -> AppError(AppErrorKind.UNKNOWN)
+            is UnknownHostException -> AppErrorKind.DNS to null
+            is SocketTimeoutException -> AppErrorKind.TIMEOUT to null
+            is SSLException -> AppErrorKind.SSL to null
+            is ResponseTooLargeException -> AppErrorKind.RESPONSE_TOO_LARGE to null
+            is IOException -> AppErrorKind.NETWORK to null
+            else -> AppErrorKind.UNKNOWN to null
         }
     }
 }

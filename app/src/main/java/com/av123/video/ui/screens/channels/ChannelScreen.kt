@@ -479,7 +479,8 @@ fun ChannelScreen(
                             ErrorState(
                                 message = appErrorText(state.error!!),
                                 onRetry = viewModel::retry,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize(),
+                                error = state.error
                             )
                         state.videos.isEmpty() -> ChannelEmptyWithPagination(
                             state = state,
@@ -511,7 +512,8 @@ fun ChannelScreen(
                 ErrorState(
                     message = appErrorText(state.error!!),
                     onRetry = viewModel::retry,
-                    modifier = modifier
+                    modifier = modifier,
+                    error = state.error
                 )
             !hasContent -> ChannelEmptyWithPagination(
                 state = state,

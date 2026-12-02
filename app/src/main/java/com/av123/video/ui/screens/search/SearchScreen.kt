@@ -287,7 +287,8 @@ fun SearchScreen(
                         ErrorState(
                             message = ui.error?.let { appErrorText(it) }.orEmpty(),
                             onRetry = { viewModel.search(ui.keyword, ui.page) },
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize(),
+                            error = ui.error
                         )
 
                     // 尚未发起搜索：有历史展示搜索历史（输入中按关键词过滤），无历史展示引导提示

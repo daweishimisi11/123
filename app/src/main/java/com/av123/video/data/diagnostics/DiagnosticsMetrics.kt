@@ -1,5 +1,6 @@
 package com.av123.video.data.diagnostics
 
+import com.av123.video.data.net.AppError
 import com.av123.video.data.net.AppErrorKind
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -24,6 +25,20 @@ object DiagnosticsMetrics {
 
     fun recordLoadFailure(kind: AppErrorKind) {
         failures.getOrPut(kind) { AtomicInteger() }.incrementAndGet()
+    }
+
+    fun recordLoadFailure(
+        error: AppError,
+        siteId: String = "",
+        videoId: String = ""
+    ) {
+        recordLoadFailure(error.kind)
+        DiagnosticLogStore.recordAppError(
+            error = error,
+            stage = DiagnosticStage.NETWORK_REQUEST,
+            siteId = siteId,
+            videoId = videoId
+        )
     }
 
     fun snapshot(): DiagnosticsMetricsSnapshot = DiagnosticsMetricsSnapshot(

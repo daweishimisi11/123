@@ -22,7 +22,17 @@ import kotlin.coroutines.resumeWithException
 import kotlin.random.Random
 
 /** 拿到响应但状态码非 2xx/3xx 时抛出，供 [AppError] 归类为站点侧错误 */
-class HttpStatusException(val code: Int) : IOException("HTTP $code")
+class HttpStatusException(
+    val code: Int,
+    val url: String = "",
+    val responseSnippet: String = ""
+) : IOException("HTTP $code")
+
+/** HTTP 请求在重试耗尽后仍因底层 IO 失败，保留目标 [url] 供诊断日志排查 */
+class HttpRequestException(
+    val url: String,
+    override val cause: IOException
+) : IOException(cause.message ?: "网络请求失败", cause)
 
 /** 响应体超过大小上限：非网络问题、重试无意义，单独归类供 UI 给出不劝重试的文案 */
 class ResponseTooLargeException : IOException("响应体超过大小上限")
@@ -190,7 +200,8 @@ object HttpClient {
                 )
             }
         }
-        throw lastError ?: IOException("网络请求失败")
+        val error = lastError ?: IOException("网络请求失败")
+        throw HttpRequestException(url, error)
     }
 
     private fun readBodyCapped(body: ResponseBody?): String {
@@ -235,7 +246,13 @@ object HttpClient {
         timeoutMs: Int? = null
     ): String {
         val response = execute(url, headers, timeoutMs)
-        if (response.code !in 200..399) throw HttpStatusException(response.code)
+        if (response.code !in 200..399) {
+            throw HttpStatusException(
+                code = response.code,
+                url = url,
+                responseSnippet = response.body.trim().take(400)
+            )
+        }
         return response.body
     }
 

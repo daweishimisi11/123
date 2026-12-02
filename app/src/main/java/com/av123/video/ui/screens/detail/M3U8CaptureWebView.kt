@@ -5,6 +5,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import com.av123.video.LocalAppContainer
+import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.model.Video
 import com.av123.video.data.source.HostAllowlist
 
@@ -20,7 +21,7 @@ internal fun M3U8CaptureWebView(
     video: Video,
     epoch: Int,
     onCaptured: (url: String, headers: Map<String, String>) -> Unit,
-    onFailed: () -> Unit,
+    onFailed: (DiagnosticLogEntry?) -> Unit,
     targetUrl: String? = null
 ) {
     val context = LocalContext.current

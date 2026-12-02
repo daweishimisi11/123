@@ -176,7 +176,7 @@ class DetailRepository(
             throw e
         } catch (e: Exception) {
             val error = AppError.from(e)
-            DiagnosticsMetrics.recordLoadFailure(error.kind)
+            DiagnosticsMetrics.recordLoadFailure(error, siteId = siteId, videoId = videoId)
             if (cached != null && reportFailureSnackbar) errorReporter.report(error)
             return DetailResult.Failure(error, cached)
         }
@@ -196,8 +196,8 @@ class DetailRepository(
             pageCacheStore.putDetail(merged.id, merged, related, merged.siteId)
             DetailResult.Success(merged, related)
         } else {
-            val error = AppError(AppErrorKind.PARSE)
-            DiagnosticsMetrics.recordLoadFailure(error.kind)
+            val error = AppError(AppErrorKind.PARSE, detailMessage = "详情页面结构未匹配到视频信息")
+            DiagnosticsMetrics.recordLoadFailure(error, siteId = siteId, videoId = videoId)
             DetailResult.Failure(error, null)
         }
     }

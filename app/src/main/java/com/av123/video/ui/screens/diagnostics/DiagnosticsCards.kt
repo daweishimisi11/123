@@ -11,17 +11,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -36,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.av123.video.R
+import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.net.AppErrorKind
 import com.av123.video.data.net.DataSourceProbeResult
 import com.av123.video.data.net.IpProbe
@@ -50,6 +56,7 @@ import com.av123.video.ui.icons.AppIconSize
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.appCardContainerColor
+import com.av123.video.ui.util.formatRelativeDayTimestamp
 import com.av123.video.ui.util.rememberAppHaptics
 import java.io.File
 
@@ -686,3 +693,147 @@ internal val NetworkType.icon: ImageVector
         NetworkType.OTHER -> AppIcons.DeviceHub
         NetworkType.NONE -> AppIcons.WifiOff
     }
+
+/** 最近问题排查日志卡：支持单条查看详情/复制、一键复制全部日志与清空 */
+@Composable
+internal fun RecentLogsDiagnosticsCard(
+    entries: List<DiagnosticLogEntry>,
+    onCopyAll: () -> Unit,
+    onCopyEntry: (DiagnosticLogEntry) -> Unit,
+    onInspectEntry: (DiagnosticLogEntry) -> Unit,
+    onClear: () -> Unit
+) {
+    val haptics = rememberAppHaptics()
+    DiagnosticsCard(
+        title = stringResource(R.string.diagnostics_section_logs),
+        trailing = if (entries.isNotEmpty()) {
+            {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            haptics.tick()
+                            onCopyAll()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(stringResource(R.string.diagnostics_logs_copy_all))
+                    }
+                    TextButton(
+                        onClick = {
+                            haptics.tick()
+                            onClear()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(stringResource(R.string.diagnostics_logs_clear))
+                    }
+                }
+            }
+        } else null
+    ) {
+        if (entries.isEmpty()) {
+            Text(
+                text = stringResource(R.string.diagnostics_logs_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            return@DiagnosticsCard
+        }
+
+        entries.forEachIndexed { index, entry ->
+            if (index > 0) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 10.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(AppShapes.Medium)
+                    .clickable {
+                        haptics.tick()
+                        onInspectEntry(entry)
+                    }
+                    .padding(vertical = 2.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = entry.stage.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = formatRelativeDayTimestamp(entry.timestampMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = entry.summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val tech = entry.shortTechnicalLine()
+                if (tech.isNotBlank() || entry.videoId.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    val targetPrefix = listOfNotNull(
+                        entry.siteId.takeIf { it.isNotBlank() },
+                        entry.videoId.takeIf { it.isNotBlank() }
+                    ).joinToString("/")
+                    val meta = listOfNotNull(
+                        targetPrefix.takeIf { it.isNotBlank() },
+                        tech.takeIf { it.isNotBlank() }
+                    ).joinToString(" · ")
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            haptics.tick()
+                            onCopyEntry(entry)
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.common_copy_log),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            haptics.tick()
+                            onInspectEntry(entry)
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.common_view_details),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

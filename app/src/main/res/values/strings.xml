@@ -662,14 +662,22 @@
     <!-- 详情页缓存锁定与手动离线缓存 -->
     <string name="detail_pin_cache">锁定已看</string>
     <string name="detail_pin_cache_active">已锁定</string>
+    <string name="detail_pin_cache_offline_locked">已随离线锁存</string>
     <string name="detail_offline_cache">离线缓存</string>
     <string name="detail_offline_caching">缓存中 %1$d%%</string>
     <string name="detail_offline_paused">已暂停 %1$d%%</string>
+    <string name="detail_offline_failed_btn">缓存失败</string>
+    <string name="detail_offline_completed_btn">已缓存</string>
+    <string name="detail_offline_completed_size_btn">已缓存 · %1$s</string>
+    <string name="detail_offline_partial_btn">已缓存 %1$d%%</string>
     <string name="detail_offline_sheet_title">离线与缓存管理</string>
+    <string name="detail_offline_manage_all">管理全部</string>
     <string name="detail_offline_coverage_summary">当前选集本地已缓存 %1$d%%（%2$d/%3$d 分片）</string>
+    <string name="detail_offline_coverage_summary_size">当前选集本地已缓存 %1$d%%（%2$d/%3$d 分片 · %4$s）</string>
     <string name="detail_offline_no_manifest">当前集播放地址或分片清单尚未就绪，请等待解析或先起播</string>
     <string name="detail_offline_mode_full">缓存整集</string>
     <string name="detail_offline_mode_full_desc">将本集全部分片下载到独立离线池，无网也可直接播放</string>
+    <string name="detail_offline_mode_complete_full">补全整集缓存</string>
     <string name="detail_offline_mode_pin_watched">仅锁定已看缓存</string>
     <string name="detail_offline_mode_pin_watched_desc">只保留已经播放/预加载过的片段到离线池，不额外消耗流量</string>
     <string name="detail_offline_mode_range">指定时间段缓存</string>
@@ -679,8 +687,20 @@
     <string name="detail_offline_start_download">开始离线缓存</string>
     <string name="detail_offline_pin_action">立即锁定已看分片</string>
     <string name="detail_offline_unpin_action">解除锁定</string>
+    <string name="detail_offline_unpin_to_auto">移回自动缓存池（解除锁定）</string>
+    <string name="detail_offline_delete_episode">删除本集离线缓存</string>
+    <string name="detail_offline_delete_confirm_title">删除本集离线缓存？</string>
+    <string name="detail_offline_delete_confirm_body">将清理当前选集已缓存的全部视频分片（%1$s），观看记录与收藏会保留。</string>
+    <string name="detail_offline_deleted_toast">已清理本集缓存</string>
+    <string name="detail_offline_completed_title">本集已完整离线</string>
+    <string name="detail_offline_completed_desc">已保存在独立离线池，不占用自动缓存配额，无网也可直接播放</string>
+    <string name="detail_offline_completed_desc_size">已保存在独立离线池（%1$s），不占用自动缓存配额，无网也可直接播放</string>
+    <string name="detail_offline_partial_notice">当前选集已锁存部分离线分片，可补全整集或调整范围</string>
+    <string name="detail_offline_change_mode">更改缓存方式</string>
+    <string name="detail_offline_hide_mode">收起缓存方式</string>
     <string name="detail_offline_pause">暂停</string>
     <string name="detail_offline_resume">继续缓存</string>
+    <string name="detail_offline_retry">重试继续</string>
     <string name="detail_offline_cancel">取消</string>
     <string name="detail_offline_progress_line">%1$s · %2$d/%3$d 分片（%4$d%%）</string>
     <string name="detail_offline_status_downloading">正在下载</string>
@@ -692,4 +712,48 @@
     <string name="detail_offline_wifi_warn_confirm">继续缓存</string>
     <string name="detail_offline_pin_empty">当前视频还没有可锁定的已看分片</string>
     <string name="detail_offline_offline_badge">本地离线</string>
+
+    <!-- 离线与下载管理页 -->
+    <string name="downloads_title">离线与下载</string>
+    <string name="downloads_back">返回</string>
+    <string name="downloads_tab_active">正在下载</string>
+    <string name="downloads_tab_active_count">正在下载 (%1$d)</string>
+    <string name="downloads_tab_completed">已离线</string>
+    <string name="downloads_tab_completed_count">已离线 (%1$d)</string>
+    <string name="downloads_open_storage">存储空间</string>
+    <string name="downloads_active_empty_title">暂无进行中的下载</string>
+    <string name="downloads_active_empty_hint">在视频详情页点击「离线缓存」即可加入下载队列</string>
+    <string name="downloads_completed_empty_title">暂无已离线视频</string>
+    <string name="downloads_completed_empty_hint">离线下载完成或「锁定已看」的视频会保存在这里，不占用自动缓存配额</string>
+    <string name="downloads_pause_all">全部暂停</string>
+    <string name="downloads_resume_all">全部继续</string>
+    <string name="downloads_mode_full">整集缓存</string>
+    <string name="downloads_mode_range">区间 %1$s - %2$s</string>
+    <string name="downloads_resume_unavailable">需打开视频详情页重新解析播放地址后继续</string>
+    <string name="downloads_completed_summary">共 %1$d 个离线选集 · 共占 %2$s（独立离线池）</string>
+    <string name="profile_downloads_title">离线与下载</string>
+    <string name="profile_downloads_subtitle_empty">管理正在下载与已离线缓存的视频</string>
+    <string name="profile_downloads_subtitle_active">%1$d 个任务进行中</string>
+    <string name="profile_downloads_subtitle_offline">%1$d 个已离线（%2$s）</string>
+    <string name="profile_downloads_subtitle_both">%1$d 个下载中 · %2$d 个已离线（%3$s）</string>
+
+    <!-- 错误详情与可复制问题排查日志 -->
+    <string name="common_copy_log">复制日志</string>
+    <string name="common_log_copied">已复制日志</string>
+    <string name="common_view_details">查看详情</string>
+    <string name="diagnostic_log_dialog_title">问题排查日志</string>
+    <string name="diagnostics_section_logs">最近问题日志</string>
+    <string name="diagnostics_logs_empty">本次运行暂无异常日志</string>
+    <string name="diagnostics_logs_copy_all">复制全部</string>
+    <string name="diagnostics_logs_copy_report">复制诊断报告</string>
+    <string name="diagnostics_logs_clear">清空</string>
+    <string name="player_error_http_forbidden">请求被拒绝（HTTP %1$d），可能是防盗链/Referer 校验失败或链接已过期</string>
+    <string name="player_error_http_not_found">媒体资源不存在或已失效（HTTP %1$d）</string>
+    <string name="player_error_http_too_many">请求过于频繁被限流（HTTP %1$d），请稍后重试</string>
+    <string name="player_error_http_server">媒体服务器异常（HTTP %1$d），请稍后重试</string>
+    <string name="player_error_http_other">媒体请求失败（HTTP %1$d）</string>
+    <string name="player_error_dns">域名解析失败，无法解析媒体服务器地址</string>
+    <string name="player_error_ssl">HTTPS 安全连接或证书校验失败</string>
+    <string name="player_error_connect">无法连接到媒体服务器（连接被拒绝或中断）</string>
+    <string name="player_error_decoder">视频解码失败，设备不支持该编码或分片异常</string>
 </resources>

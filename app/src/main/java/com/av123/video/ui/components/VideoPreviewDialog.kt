@@ -1,5 +1,7 @@
 package com.av123.video.ui.components
 
+import com.av123.video.ui.components.player.describePlaybackError
+import com.av123.video.ui.components.player.recordPlaybackErrorLog
 import com.av123.video.ui.icons.AppIcons
 
 import com.av123.video.ui.theme.AppShapes
@@ -149,6 +151,16 @@ fun VideoPreviewDialog(
 
             override fun onPlayerErrorChanged(e: PlaybackException?) {
                 playerError = e
+                if (e != null) {
+                    recordPlaybackErrorLog(
+                        context = context.applicationContext,
+                        error = e,
+                        storageVideoKey = "${video.siteId}:${video.id}",
+                        episodeIndex = 0,
+                        playbackUrl = video.previewUrl,
+                        playbackHeaders = emptyMap()
+                    )
+                }
             }
         }
         player.addListener(listener)
@@ -305,6 +317,9 @@ fun VideoPreviewDialog(
 
                         // 播放失败：回退展示封面
                         if (playerError != null) {
+                            val previewErrDetails = remember(playerError) {
+                                describePlaybackError(context, playerError, video.previewUrl)
+                            }
                             if (video.coverUrl.isNotBlank()) {
                                 AsyncImage(
                                     model = video.coverUrl,
@@ -314,13 +329,18 @@ fun VideoPreviewDialog(
                                 )
                             }
                             Text(
-                                text = stringResource(R.string.video_preview_unavailable),
+                                text = previewErrDetails.userMessage.ifBlank {
+                                    stringResource(R.string.video_preview_unavailable)
+                                },
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .align(Alignment.Center)
+                                    .padding(horizontal = 16.dp)
                                     .clip(AppShapes.Small)
-                                    .background(Color.Black.copy(alpha = 0.6f))
+                                    .background(Color.Black.copy(alpha = 0.65f))
                                     .padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }

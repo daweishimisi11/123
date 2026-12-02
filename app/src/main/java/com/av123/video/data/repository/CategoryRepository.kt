@@ -249,7 +249,7 @@ class CategoryRepository(
             }
             .onFailure { e ->
                 val error = AppError.from(e)
-                DiagnosticsMetrics.recordLoadFailure(error.kind)
+                DiagnosticsMetrics.recordLoadFailure(error, siteId = siteId)
                 var hadContent = false
                 updateCategoryState(siteId, category) { prev ->
                     hadContent = prev?.videos?.isNotEmpty() == true
@@ -508,7 +508,7 @@ class CategoryRepository(
             }
             .onFailure { e ->
                 val error = AppError.from(e)
-                DiagnosticsMetrics.recordLoadFailure(error.kind)
+                DiagnosticsMetrics.recordLoadFailure(error, siteId = siteId)
                 var hadContent = false
                 updateChannelState(siteId, path) { prev ->
                     hadContent = prev?.let { it.videos.isNotEmpty() || it.entries.isNotEmpty() } == true

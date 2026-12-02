@@ -136,7 +136,12 @@ fun ChannelsScreen(
         when {
             ui.isLoading -> LoadingState(modifier)
             ui.groups.isEmpty() && ui.error != null ->
-                ErrorState(message = appErrorText(ui.error!!), onRetry = viewModel::refresh, modifier = modifier)
+                ErrorState(
+                    message = appErrorText(ui.error!!),
+                    onRetry = viewModel::refresh,
+                    modifier = modifier,
+                    error = ui.error
+                )
             ui.groups.isEmpty() -> EmptyState(
                 icon = AppIcons.CategoryOutline,
                 title = stringResource(R.string.channels_empty_title),

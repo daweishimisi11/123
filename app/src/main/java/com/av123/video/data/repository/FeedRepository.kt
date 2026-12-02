@@ -143,7 +143,7 @@ class FeedRepository(
             }
             .onFailure { e ->
                 val error = AppError.from(e)
-                DiagnosticsMetrics.recordLoadFailure(error.kind)
+                DiagnosticsMetrics.recordLoadFailure(error, siteId = targetSite)
                 if (feedsBySite[targetSite] == null) {
                     errorsBySite[targetSite] = error
                     if (_activeSiteId.value == targetSite) {

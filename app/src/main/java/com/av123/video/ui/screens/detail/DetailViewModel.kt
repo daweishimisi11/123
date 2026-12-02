@@ -5,6 +5,8 @@ import androidx.annotation.OptIn
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
+import com.av123.video.data.diagnostics.DiagnosticLogEntry
+import com.av123.video.data.diagnostics.DiagnosticLogStore
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.AppError
@@ -101,6 +103,10 @@ class DetailViewModel(
     /** 解析是否已失败（嵌入页/详情页均超时或主帧加载失败）；失败后展示重试入口 */
     private val _resolveFailed = MutableStateFlow(false)
     val resolveFailed: StateFlow<Boolean> = _resolveFailed.asStateFlow()
+
+    /** 最近一次解析/抓流失败的诊断日志，供封面失败态展示具体原因与一键复制 */
+    private val _resolveError = MutableStateFlow<DiagnosticLogEntry?>(null)
+    val resolveError: StateFlow<DiagnosticLogEntry?> = _resolveError.asStateFlow()
 
     /**
      * 拦截 WebView 的代次：每次重试 +1，作为 DisposableEffect 的 key，
@@ -524,6 +530,7 @@ class DetailViewModel(
             _resumePositionMs.value = episodePositions[index] ?: 0L
         }
         _resolveFailed.value = false
+        _resolveError.value = null
         cachedPlaybackWatchdog?.cancel()
         val cached = videoRepository.getCachedPlayback(videoId, index, normalizedSiteId)
             ?: context?.let { MediaCache.getOfflinePlaybackSource(it, storageVideoKey, index) }
@@ -551,6 +558,7 @@ class DetailViewModel(
         if (offlineSource.url == failedUrl) return false
         playbackFromCache = true
         _resolveFailed.value = false
+        _resolveError.value = null
         _playback.value = offlineSource
         return true
     }
@@ -565,6 +573,7 @@ class DetailViewModel(
                     playbackFromCache = false
                     _playback.value = null
                     _resolveFailed.value = false
+                    _resolveError.value = null
                     _captureEpoch.value += 1
                 }
             }
@@ -589,6 +598,7 @@ class DetailViewModel(
         playbackFromCache = false
         // 迟到的成功回调（如失败页正在展示时后台突然抓到）也要清除失败态
         _resolveFailed.value = false
+        _resolveError.value = null
 
         // 只校验「被采纳的那条地址」，迟到或次要的清单不参与缓存
         if (_playback.value?.url != url) return
@@ -641,6 +651,7 @@ class DetailViewModel(
             playbackFromCache = false
             _playback.value = null
             _resolveFailed.value = false
+            _resolveError.value = null
             _captureEpoch.value += 1
         }
     }
@@ -649,9 +660,10 @@ class DetailViewModel(
      * 拦截超时（嵌入页回退详情页后仍未抓到）或播放页主帧加载失败时回调。
      * 已抓到地址则忽略，避免网络慢时的误报。
      */
-    fun onResolveFailed() {
+    fun onResolveFailed(entry: DiagnosticLogEntry? = null) {
         if (_playback.value == null) {
             _resolveFailed.value = true
+            _resolveError.value = entry ?: DiagnosticLogStore.latestFor(videoId = videoId)
         }
     }
 
@@ -687,6 +699,7 @@ class DetailViewModel(
         if (retryInFlight) return
         retryInFlight = true
         _resolveFailed.value = false
+        _resolveError.value = null
         playbackFromCache = false
         _playback.value = null
         viewModelScope.launch {
