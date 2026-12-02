@@ -9,6 +9,16 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.1.3",
+        date = "2026-12-03 03:20",
+        highlights = listOf(
+            "统一详情页版本切换按钮文案为「123有码」「123无码」「LTX」，并同步归一化历史页面缓存中的旧版版本标签",
+            "重设计详情页操作按钮区：第一行等宽等高（`42dp`）固定放置「收藏」「锁定」「离线」三键，有可切换版本时在第二行另起一行等高铺排（不显示“切换版本”字样）",
+            "「离线与下载」管理页引入 `HorizontalPager` 与顶部 `PrimaryTabRow` 双向联动，支持左右手势滑动切换「正在下载」与「已离线」",
+            "优化跨站封面加载：首页、分栏与搜索预热已知 `123av` 标准封面并分批渐进式刷新 LtxJav 列表封面"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.1.2",
         date = "2026-12-03 02:05",
         highlights = listOf(
