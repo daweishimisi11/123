@@ -66,9 +66,11 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
    git status --short --branch
    ```
 
-3. 使用简体中文 Conventional Commits 提交变更（`release.yml` 会按提交类型自动归类生成 GitHub Release 与 Telegram 更新日志），随后强制使用 `HTTP/1.1` 推送，规避 Windows 下 HTTP/2 / `SSL_ERROR_SYSCALL` 断连：
+3. 使用简体中文 Conventional Commits 提交变更（`release.yml` 会按提交类型自动归类生成 GitHub Release 与 Telegram 更新日志），随后禁用交互式提示并强制使用 `HTTP/1.1` 推送，规避 Windows 下 HTTP/2、`SSL_ERROR_SYSCALL` 断连及凭据弹窗挂起：
 
    ```powershell
+   $env:GIT_TERMINAL_PROMPT = '0'
+   $env:GCM_INTERACTIVE = 'never'
    git -c http.version=HTTP/1.1 push origin main
    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
    ```
@@ -101,6 +103,8 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
    $tag = 'vX.Y.Z'
    git tag $tag
    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+   $env:GIT_TERMINAL_PROMPT = '0'
+   $env:GCM_INTERACTIVE = 'never'
    git -c http.version=HTTP/1.1 push origin $tag
    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
    ```
