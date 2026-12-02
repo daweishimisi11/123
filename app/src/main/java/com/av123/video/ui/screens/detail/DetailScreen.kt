@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -35,7 +36,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -81,11 +85,15 @@ import com.av123.video.ui.components.player.BufferNetworkCategory
 import com.av123.video.ui.components.player.PlayerUiCallbacks
 import com.av123.video.ui.components.player.PlayerUiConfig
 import com.av123.video.ui.components.player.readBufferNetworkCategory
+import com.av123.video.ui.components.player.resolveEffectiveFullscreen
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.Motion
+import com.av123.video.ui.util.findActivity
 import com.av123.video.ui.util.rememberAppHaptics
+import com.av123.video.ui.util.rememberIsExpandedScreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
@@ -270,18 +278,58 @@ fun DetailScreen(
         )
     }
     val haptics = rememberAppHaptics()
-    var isFullscreen by remember(storageKey) { mutableStateOf(false) }
+    var requestedFullscreen by remember(storageKey) { mutableStateOf(false) }
+    val configuration = LocalConfiguration.current
+    val isExpandedScreen = rememberIsExpandedScreen()
+    val hostContext = LocalContext.current
+    val hostActivity = remember(hostContext) { hostContext.findActivity() }
+    val isInMultiWindow = hostActivity?.isInMultiWindowMode == true
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var wasEffectiveFullscreen by remember(storageKey) { mutableStateOf(false) }
+    var rotationFallbackElapsed by remember(storageKey) { mutableStateOf(false) }
+    LaunchedEffect(requestedFullscreen, isLandscape, isExpandedScreen, isInMultiWindow) {
+        if (isExpandedScreen || isInMultiWindow || requestedFullscreen == isLandscape) {
+            rotationFallbackElapsed = false
+        } else {
+            rotationFallbackElapsed = false
+            delay(450L)
+            rotationFallbackElapsed = true
+        }
+    }
+    val effectiveFullscreen = resolveEffectiveFullscreen(
+        requestedFullscreen = requestedFullscreen,
+        wasEffectiveFullscreen = wasEffectiveFullscreen,
+        isLandscape = isLandscape,
+        isExpandedScreen = isExpandedScreen,
+        isInMultiWindow = isInMultiWindow,
+        rotationFallbackElapsed = rotationFallbackElapsed
+    )
+    val isRotationTransitioning = !isExpandedScreen &&
+        !isInMultiWindow &&
+        requestedFullscreen != effectiveFullscreen
+    SideEffect {
+        wasEffectiveFullscreen = effectiveFullscreen
+    }
 
     // 切集或重新抓流时 VideoPlayer 会短暂卸载，在详情页外层兜底全屏返回键，
     // 防止返回事件直接穿透到导航栈退出整个详情页
     FullscreenBackFallback(
-        isFullscreen = isFullscreen,
-        onExitFullscreen = { isFullscreen = false }
+        isFullscreen = requestedFullscreen,
+        onExitFullscreen = { requestedFullscreen = false }
     )
 
-    // 双栏外壳需要跟随全屏隐藏左栏/底栏：每次全屏态变化（含切集重建）都上抛
-    LaunchedEffect(isFullscreen, onFullscreenStateChange) {
-        onFullscreenStateChange?.invoke(isFullscreen)
+    // 外壳层（CompactShell 撤去系统栏内边距 / ExpandedShell 收起左栏）跟随实际视觉全屏态
+    var lastReportedFullscreen by remember { mutableStateOf<Boolean?>(null) }
+    SideEffect {
+        if (lastReportedFullscreen != effectiveFullscreen) {
+            lastReportedFullscreen = effectiveFullscreen
+            onFullscreenStateChange?.invoke(effectiveFullscreen)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            onFullscreenStateChange?.invoke(false)
+        }
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -432,86 +480,101 @@ fun DetailScreen(
     }
 
     val detailTextMetrics = rememberDetailTextMetrics()
-    val scaffoldContainerColor by animateColorAsState(
-        targetValue = if (isFullscreen) Color.Black else MaterialTheme.colorScheme.background,
+    val animatedScaffoldColor by animateColorAsState(
+        targetValue = if (effectiveFullscreen) Color.Black else MaterialTheme.colorScheme.background,
         animationSpec = Motion.MorphColorSpring,
         label = "detailScaffoldBg"
     )
+    val scaffoldContainerColor = if (isExpandedScreen) {
+        animatedScaffoldColor
+    } else if (effectiveFullscreen) {
+        Color.Black
+    } else {
+        MaterialTheme.colorScheme.background
+    }
+
+    val renderTopAppBar: @Composable () -> Unit = {
+        TopAppBar(
+            expandedHeight = detailTextMetrics.topBarHeightDp.dp,
+            title = {
+                Text(
+                    text = video?.detailHeaderTitle().orEmpty(),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = detailTextMetrics.headerCodeFontSp.sp,
+                        lineHeight = detailTextMetrics.headerCodeLineHeightSp.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    maxLines = detailTextMetrics.headerMaxLines,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            navigationIcon = {
+                IconButton(
+                    onClick = {
+                        haptics.tick()
+                        onBack()
+                    }
+                ) {
+                    // 双栏右栏：关闭详情回到空态占位；紧凑态：返回上一页
+                    if (paneCloseButton) {
+                        Icon(
+                            AppIcons.Close,
+                            contentDescription = stringResource(R.string.detail_pane_close)
+                        )
+                    } else {
+                        Icon(
+                            AppIcons.ArrowBack,
+                            contentDescription = stringResource(R.string.detail_back)
+                        )
+                    }
+                }
+            },
+            actions = {
+                // 系统分享：标题 + 详情页链接（纯文本，交给系统选择器）
+                shareUrl?.let { url ->
+                    val shareDescription = stringResource(R.string.detail_share)
+                    val shareContext = LocalContext.current
+                    IconButton(onClick = {
+                        haptics.tick()
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(
+                                Intent.EXTRA_TEXT,
+                                "${video?.title.orEmpty()}\n$url"
+                            )
+                        }
+                        runCatching {
+                            shareContext.startActivity(
+                                Intent.createChooser(intent, shareDescription)
+                            )
+                        }
+                    }) {
+                        Icon(
+                            imageVector = AppIcons.IosShare,
+                            contentDescription = shareDescription
+                        )
+                    }
+                }
+            },
+            windowInsets = WindowInsets(0, 0, 0, 0)
+        )
+    }
 
     Scaffold(
         containerColor = scaffoldContainerColor,
-        // 全屏时平滑收放 TopAppBar。始终走同一个 Scaffold 分支：全屏切换只改播放区
-        // 尺寸、不替换组合树，避免 PlayerView 销毁重建产生黑帧
+        // 始终走同一个 Scaffold 分支：全屏切换只改播放区尺寸、不替换组合树，避免 PlayerView 销毁重建；
+        // 手机横竖屏旋转时顶栏随方向帧同步收放，不做垂直展开动画以免旋转落地后推动视频位移。
         topBar = {
-            AnimatedVisibility(
-                visible = !isFullscreen,
-                enter = fadeIn(Motion.Overlay) + expandVertically(Motion.fadeThrough<IntSize>()),
-                exit = fadeOut(Motion.Overlay) + shrinkVertically(Motion.overlay<IntSize>())
-            ) {
-                TopAppBar(
-                    expandedHeight = detailTextMetrics.topBarHeightDp.dp,
-                    title = {
-                        Text(
-                            text = video?.detailHeaderTitle().orEmpty(),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = detailTextMetrics.headerCodeFontSp.sp,
-                                lineHeight = detailTextMetrics.headerCodeLineHeightSp.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            maxLines = detailTextMetrics.headerMaxLines,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(
-                            onClick = {
-                                haptics.tick()
-                                onBack()
-                            }
-                        ) {
-                            // 双栏右栏：关闭详情回到空态占位；紧凑态：返回上一页
-                            if (paneCloseButton) {
-                                Icon(
-                                    AppIcons.Close,
-                                    contentDescription = stringResource(R.string.detail_pane_close)
-                                )
-                            } else {
-                                Icon(
-                                    AppIcons.ArrowBack,
-                                    contentDescription = stringResource(R.string.detail_back)
-                                )
-                            }
-                        }
-                    },
-                    actions = {
-                        // 系统分享：标题 + 详情页链接（纯文本，交给系统选择器）
-                        shareUrl?.let { url ->
-                            val shareDescription = stringResource(R.string.detail_share)
-                            val shareContext = LocalContext.current
-                            IconButton(onClick = {
-                                haptics.tick()
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(
-                                        Intent.EXTRA_TEXT,
-                                        "${video?.title.orEmpty()}\n$url"
-                                    )
-                                }
-                                runCatching {
-                                    shareContext.startActivity(
-                                        Intent.createChooser(intent, shareDescription)
-                                    )
-                                }
-                            }) {
-                                Icon(
-                                    imageVector = AppIcons.IosShare,
-                                    contentDescription = shareDescription
-                                )
-                            }
-                        }
-                    },
-                    windowInsets = WindowInsets(0, 0, 0, 0)
-                )
+            if (isExpandedScreen) {
+                AnimatedVisibility(
+                    visible = !effectiveFullscreen,
+                    enter = fadeIn(Motion.Overlay) + expandVertically(Motion.fadeThrough<IntSize>()),
+                    exit = fadeOut(Motion.Overlay) + shrinkVertically(Motion.overlay<IntSize>())
+                ) {
+                    renderTopAppBar()
+                }
+            } else if (!effectiveFullscreen) {
+                renderTopAppBar()
             }
         },
         snackbarHost = {
@@ -550,7 +613,7 @@ fun DetailScreen(
                     )
                 }
                 val playerUiCallbacks = PlayerUiCallbacks(
-                    onFullscreenChange = { isFullscreen = it },
+                    onFullscreenChange = { requestedFullscreen = it },
                     onPlaybackReady = detailViewModel::onPlaybackReady,
                     onPlaybackError = detailViewModel::onPlaybackError,
                     onReResolve = { detailViewModel.retryResolve() },
@@ -629,7 +692,10 @@ fun DetailScreen(
                     playPending = playPending,
                     resolveFailed = resolveFailed,
                     resolveError = resolveError,
-                    isFullscreen = isFullscreen,
+                    isFullscreen = effectiveFullscreen,
+                    requestedFullscreen = requestedFullscreen,
+                    isRotationTransitioning = isRotationTransitioning,
+                    animatePaneTransitions = isExpandedScreen,
                     isFavorite = isFavorite,
                     selectedEpisodeIndex = selectedEpisodeIndex,
                     startPositionMs = resumePositionMs,
@@ -891,6 +957,9 @@ private fun DetailContent(
     resolveFailed: Boolean,
     resolveError: DiagnosticLogEntry? = null,
     isFullscreen: Boolean,
+    requestedFullscreen: Boolean = isFullscreen,
+    isRotationTransitioning: Boolean = false,
+    animatePaneTransitions: Boolean = false,
     isFavorite: Boolean,
     selectedEpisodeIndex: Int,
     startPositionMs: Long,
@@ -919,7 +988,7 @@ private fun DetailContent(
     val listState = rememberLazyListState()
     Column(modifier = modifier.fillMaxSize()) {
         // 播放区永远是第一个子节点：全屏切换只改尺寸、不换组合树，
-        // 保证 AndroidView(PlayerView) 调用位置稳定，避免 SurfaceView 重建黑帧；
+        // 保证 AndroidView(PlayerView) 调用位置稳定，避免重建黑帧；
         // 播放区也不放进 LazyColumn item，避免在懒加载容器内做全屏尺寸突变导致半屏。
         // 尺寸由外部显式给定，PlayerArea 内部不再叠加。
         PlayerArea(
@@ -931,6 +1000,8 @@ private fun DetailContent(
             resolveFailed = resolveFailed,
             resolveError = resolveError,
             isFullscreen = isFullscreen,
+            requestedFullscreen = requestedFullscreen,
+            isRotationTransitioning = isRotationTransitioning,
             selectedEpisodeIndex = selectedEpisodeIndex,
             startPositionMs = startPositionMs,
             onPlayClick = onPlay,
@@ -946,18 +1017,7 @@ private fun DetailContent(
             }
         )
 
-        AnimatedVisibility(
-            visible = !isFullscreen,
-            enter = fadeIn(Motion.Overlay) + expandVertically(Motion.fadeThrough<IntSize>()),
-            exit = fadeOut(Motion.Overlay) + shrinkVertically(Motion.overlay<IntSize>()),
-            modifier = if (isFullscreen) {
-                Modifier.fillMaxWidth()
-            } else {
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            }
-        ) {
+        val renderDetailBody: @Composable () -> Unit = {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = listState
@@ -984,6 +1044,31 @@ private fun DetailContent(
                         onOpenOfflineSheet = onOpenOfflineSheet
                     )
                 }
+            }
+        }
+
+        if (animatePaneTransitions) {
+            AnimatedVisibility(
+                visible = !isFullscreen,
+                enter = fadeIn(Motion.Overlay) + expandVertically(Motion.fadeThrough<IntSize>()),
+                exit = fadeOut(Motion.Overlay) + shrinkVertically(Motion.overlay<IntSize>()),
+                modifier = if (isFullscreen) {
+                    Modifier.fillMaxWidth()
+                } else {
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                }
+            ) {
+                renderDetailBody()
+            }
+        } else if (!isFullscreen) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                renderDetailBody()
             }
         }
     }

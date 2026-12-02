@@ -12,6 +12,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
@@ -22,12 +24,15 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -60,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -67,6 +74,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.av123.video.R
 import com.av123.video.ui.components.BrandLogo
 import com.av123.video.ui.util.findActivity
+import kotlinx.coroutines.delay
 
 /** 应用锁允许的认证方式：强生物识别，失败可回退设备凭据（PIN/图案/密码） */
 private const val LOCK_AUTHENTICATORS =
@@ -166,20 +174,53 @@ internal fun shouldAutoLaunchAppLockPrompt(
         !isSuppressedUntilBackground &&
         isDeviceReady
 
-/** 锁屏期间门禁层强控竖屏并恢复系统栏与默认刘海模式，避免横屏锁屏页与指纹切向跳变 */
-private fun applyAppLockWindowState(activity: Activity) {
+/**
+ * 判断是否需要短暂等待系统从竖屏锁屏旋转回横屏后再弹指纹验证：
+ * 全屏横屏播放期间锁屏，系统 Keyguard 解锁瞬间窗口可能仍处于竖屏过渡中，
+ * 若立即弹出 BiometricPrompt 会被系统锁在竖屏，解锁后才发生竖转横。
+ */
+internal fun shouldDelayAutoPromptForLandscapeRestore(
+    isFullscreenContentActive: Boolean,
+    isLandscape: Boolean,
+    landscapeWaitElapsed: Boolean
+): Boolean = isFullscreenContentActive && !isLandscape && !landscapeWaitElapsed
+
+/**
+ * 同步应用锁遮罩期间的窗口状态：
+ * - 若锁定前处于全屏横屏播放（[preserveLandscapeFullscreen] = true），保持横屏与全屏系统栏/刘海配置，
+ *   确保指纹解锁后直接回到解锁前的横屏状态，消除竖转横切换；
+ * - 非全屏场景恢复默认系统栏、默认刘海模式与常规方向。
+ */
+private fun applyAppLockWindowState(
+    activity: Activity,
+    preserveLandscapeFullscreen: Boolean
+) {
     if (activity.isInPictureInPictureMode) return
-    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     val window = activity.window
     val controller = WindowCompat.getInsetsController(window, window.decorView)
-    controller.show(WindowInsetsCompat.Type.systemBars())
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        window.attributes = window.attributes.apply {
-            layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+    if (preserveLandscapeFullscreen) {
+        window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    } else {
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        controller.show(WindowInsetsCompat.Type.systemBars())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+        }
+        window.setBackgroundDrawableResource(R.color.window_background)
     }
-    window.setBackgroundDrawableResource(R.color.window_background)
 }
 
 /** 进程内应用锁状态；供播放器等子组件感知锁定态并暂停恢复，避免锁屏下误续播 */
@@ -290,6 +331,7 @@ fun AppLockGate(
     val activity = remember(context) { context.findActivity() as? FragmentActivity }
     val lifecycleOwner = LocalLifecycleOwner.current
     val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // 认证触发计数：进入即 1（首次 ON_RESUME 可能已过），之后每次需要验证/解锁屏时 +1
     var promptTick by remember { mutableIntStateOf(1) }
     var isResumed by remember(lifecycleOwner) {
@@ -297,18 +339,31 @@ fun AppLockGate(
     }
     var isPromptShowing by remember { mutableStateOf(false) }
     var suppressAutoPromptUntilBackground by remember { mutableStateOf(false) }
-    var appliedPortraitLock by remember { mutableStateOf(false) }
+    var appliedLockWindowState by remember { mutableStateOf(false) }
+    var landscapeWaitElapsed by remember { mutableStateOf(false) }
 
     val isLocked = !lockState.unlocked
-    LaunchedEffect(activity, isLocked) {
+    LaunchedEffect(isLocked, lockState.isFullscreenContentActive, isLandscape) {
+        if (isLocked && lockState.isFullscreenContentActive && !isLandscape) {
+            landscapeWaitElapsed = false
+            delay(350L)
+            landscapeWaitElapsed = true
+        } else {
+            landscapeWaitElapsed = false
+        }
+    }
+    LaunchedEffect(activity, isLocked, lockState.isFullscreenContentActive) {
         val act = activity ?: return@LaunchedEffect
         if (isLocked) {
-            appliedPortraitLock = true
-            applyAppLockWindowState(act)
+            appliedLockWindowState = true
+            applyAppLockWindowState(
+                activity = act,
+                preserveLandscapeFullscreen = lockState.isFullscreenContentActive
+            )
         } else {
             suppressAutoPromptUntilBackground = false
-            if (appliedPortraitLock) {
-                appliedPortraitLock = false
+            if (appliedLockWindowState) {
+                appliedLockWindowState = false
                 if (!lockState.isFullscreenContentActive && !act.isInPictureInPictureMode) {
                     act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 }
@@ -318,7 +373,7 @@ fun AppLockGate(
     DisposableEffect(activity) {
         onDispose {
             val act = activity ?: return@onDispose
-            if (appliedPortraitLock &&
+            if (appliedLockWindowState &&
                 !act.isChangingConfigurations &&
                 !lockState.isFullscreenContentActive &&
                 !act.isInPictureInPictureMode
@@ -365,13 +420,16 @@ fun AppLockGate(
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> {
-                        // 前台锁屏/熄屏：无视离开超时阈值立即上锁、强控竖屏，并复位弹窗标志等待解锁后重弹
+                        // 前台锁屏/熄屏：无视离开超时阈值立即上锁、保持既有全屏横屏或恢复常规窗口态，并复位弹窗标志等待解锁后重弹
                         isPromptShowing = false
                         suppressAutoPromptUntilBackground = false
                         lockState.lockImmediately()
                         activity?.let { act ->
-                            appliedPortraitLock = true
-                            applyAppLockWindowState(act)
+                            appliedLockWindowState = true
+                            applyAppLockWindowState(
+                                activity = act,
+                                preserveLandscapeFullscreen = lockState.isFullscreenContentActive
+                            )
                         }
                     }
 
@@ -409,14 +467,20 @@ fun AppLockGate(
         val allowed = if (manual) {
             act != null && !lockState.unlocked && !isPromptShowing && isDeviceReadyForPrompt(act)
         } else {
-            act != null && shouldAutoLaunchAppLockPrompt(
-                unlocked = lockState.unlocked,
-                isResumed = isResumed,
-                isWindowFocused = isWindowFocused,
-                isPromptShowing = isPromptShowing,
-                isSuppressedUntilBackground = suppressAutoPromptUntilBackground,
-                isDeviceReady = isDeviceReadyForPrompt(act)
-            )
+            act != null &&
+                !shouldDelayAutoPromptForLandscapeRestore(
+                    isFullscreenContentActive = lockState.isFullscreenContentActive,
+                    isLandscape = isLandscape,
+                    landscapeWaitElapsed = landscapeWaitElapsed
+                ) &&
+                shouldAutoLaunchAppLockPrompt(
+                    unlocked = lockState.unlocked,
+                    isResumed = isResumed,
+                    isWindowFocused = isWindowFocused,
+                    isPromptShowing = isPromptShowing,
+                    isSuppressedUntilBackground = suppressAutoPromptUntilBackground,
+                    isDeviceReady = isDeviceReadyForPrompt(act)
+                )
         }
         if (allowed && act != null) {
             isPromptShowing = true
@@ -439,8 +503,16 @@ fun AppLockGate(
         }
     }
 
-    // 计数变化或窗口重新获焦（冷启动、超时回前台、锁屏后再解锁）自动弹系统验证
-    LaunchedEffect(promptTick, activity, lockState.unlocked, isResumed, isWindowFocused) {
+    // 计数变化、窗口重新获焦或横屏恢复就绪（冷启动、超时回前台、锁屏后再解锁）自动弹系统验证
+    LaunchedEffect(
+        promptTick,
+        activity,
+        lockState.unlocked,
+        isResumed,
+        isWindowFocused,
+        isLandscape,
+        landscapeWaitElapsed
+    ) {
         if (isResumed && isWindowFocused) launchPrompt(false)
     }
 
@@ -488,7 +560,7 @@ fun AppLockGate(
     }
 }
 
-/** 品牌锁屏：渐变图标 + 标题 + 手动解锁按钮（系统弹窗未出现/被滑掉时兜底触发） */
+/** 品牌锁屏：渐变图标 + 标题 + 手动解锁按钮（自适应竖屏与横屏紧凑高度） */
 @Composable
 private fun AppLockOverlay(
     onUnlockClick: () -> Unit,
@@ -498,51 +570,105 @@ private fun AppLockOverlay(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+        val haptics = rememberAppHaptics()
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
         ) {
-            BrandLogo(style = MaterialTheme.typography.headlineMedium)
-            Spacer(Modifier.height(40.dp))
-            Box(
-                modifier = Modifier
-                    .size(88.dp)
-                    .clip(AppShapes.Hero)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = AppIcons.Lock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(40.dp)
-                )
-            }
-            Spacer(Modifier.height(20.dp))
-            Text(
-                text = stringResource(R.string.app_lock_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.app_lock_unlock),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(28.dp))
-            val haptics = rememberAppHaptics()
-            Button(
-                onClick = {
-                    haptics.confirm()
-                    onUnlockClick()
+            if (maxHeight < 480.dp) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(76.dp)
+                            .clip(AppShapes.Hero)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(28.dp))
+                    Column(horizontalAlignment = Alignment.Start) {
+                        BrandLogo(style = MaterialTheme.typography.headlineSmall)
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = stringResource(R.string.app_lock_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.app_lock_unlock),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Button(
+                            onClick = {
+                                haptics.confirm()
+                                onUnlockClick()
+                            }
+                        ) {
+                            Text(stringResource(R.string.app_lock_unlock_button))
+                        }
+                    }
                 }
-            ) {
-                Text(stringResource(R.string.app_lock_unlock_button))
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    BrandLogo(style = MaterialTheme.typography.headlineMedium)
+                    Spacer(Modifier.height(40.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(88.dp)
+                            .clip(AppShapes.Hero)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(40.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    Text(
+                        text = stringResource(R.string.app_lock_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.app_lock_unlock),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(28.dp))
+                    Button(
+                        onClick = {
+                            haptics.confirm()
+                            onUnlockClick()
+                        }
+                    ) {
+                        Text(stringResource(R.string.app_lock_unlock_button))
+                    }
+                }
             }
         }
     }

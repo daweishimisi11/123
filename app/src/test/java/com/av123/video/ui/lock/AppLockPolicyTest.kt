@@ -167,4 +167,36 @@ class AppLockPolicyTest {
         assertTrue(state.unlocked)
         assertTrue(state.isFullscreenContentActive)
     }
+
+    @Test
+    fun `shouldDelayAutoPromptForLandscapeRestore waits only while fullscreen activity is settling back to landscape`() {
+        assertTrue(
+            shouldDelayAutoPromptForLandscapeRestore(
+                isFullscreenContentActive = true,
+                isLandscape = false,
+                landscapeWaitElapsed = false
+            )
+        )
+        assertFalse(
+            shouldDelayAutoPromptForLandscapeRestore(
+                isFullscreenContentActive = true,
+                isLandscape = true,
+                landscapeWaitElapsed = false
+            )
+        )
+        assertFalse(
+            shouldDelayAutoPromptForLandscapeRestore(
+                isFullscreenContentActive = true,
+                isLandscape = false,
+                landscapeWaitElapsed = true
+            )
+        )
+        assertFalse(
+            shouldDelayAutoPromptForLandscapeRestore(
+                isFullscreenContentActive = false,
+                isLandscape = false,
+                landscapeWaitElapsed = false
+            )
+        )
+    }
 }

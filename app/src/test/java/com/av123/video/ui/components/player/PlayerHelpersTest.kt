@@ -371,4 +371,93 @@ class PlayerHelpersTest {
         assertEquals(42 to 100, resolvePipAspectRatioPair(videoWidth = 9, videoHeight = 30))
         assertEquals(238 to 100, resolvePipAspectRatioPair(videoWidth = 30, videoHeight = 9))
     }
+
+    @Test
+    fun `resolveEffectiveFullscreen synchronizes compact layout with actual window orientation`() {
+        // 竖屏进入全屏：屏幕仍在竖屏时保持 false，避免先弹横屏 UI 与上下黑边；横屏帧到达后同步为 true
+        assertFalse(
+            resolveEffectiveFullscreen(
+                requestedFullscreen = true,
+                wasEffectiveFullscreen = false,
+                isLandscape = false,
+                isExpandedScreen = false,
+                isInMultiWindow = false,
+                rotationFallbackElapsed = false
+            )
+        )
+        assertTrue(
+            resolveEffectiveFullscreen(
+                requestedFullscreen = true,
+                wasEffectiveFullscreen = false,
+                isLandscape = true,
+                isExpandedScreen = false,
+                isInMultiWindow = false,
+                rotationFallbackElapsed = false
+            )
+        )
+
+        // 横屏退出全屏：屏幕仍在横屏时保持 true，避免视频先按 16:9 宽度拉伸；竖屏帧到达后同步为 false
+        assertTrue(
+            resolveEffectiveFullscreen(
+                requestedFullscreen = false,
+                wasEffectiveFullscreen = true,
+                isLandscape = true,
+                isExpandedScreen = false,
+                isInMultiWindow = false,
+                rotationFallbackElapsed = false
+            )
+        )
+        assertFalse(
+            resolveEffectiveFullscreen(
+                requestedFullscreen = false,
+                wasEffectiveFullscreen = true,
+                isLandscape = false,
+                isExpandedScreen = false,
+                isInMultiWindow = false,
+                rotationFallbackElapsed = false
+            )
+        )
+
+        // 非全屏会话不因横屏倾斜误切全屏；展开屏/分屏/超时兜底直接跟随 requestedFullscreen
+        assertFalse(
+            resolveEffectiveFullscreen(
+                requestedFullscreen = false,
+                wasEffectiveFullscreen = false,
+                isLandscape = true,
+                isExpandedScreen = false,
+                isInMultiWindow = false,
+                rotationFallbackElapsed = false
+            )
+        )
+        assertTrue(
+            resolveEffectiveFullscreen(
+                requestedFullscreen = true,
+                wasEffectiveFullscreen = false,
+                isLandscape = false,
+                isExpandedScreen = true,
+                isInMultiWindow = false,
+                rotationFallbackElapsed = false
+            )
+        )
+        assertTrue(
+            resolveEffectiveFullscreen(
+                requestedFullscreen = true,
+                wasEffectiveFullscreen = false,
+                isLandscape = false,
+                isExpandedScreen = false,
+                isInMultiWindow = true,
+                rotationFallbackElapsed = false
+            )
+        )
+        assertTrue(
+            resolveEffectiveFullscreen(
+                requestedFullscreen = true,
+                wasEffectiveFullscreen = false,
+                isLandscape = false,
+                isExpandedScreen = false,
+                isInMultiWindow = false,
+                rotationFallbackElapsed = true
+            )
+        )
+    }
 }

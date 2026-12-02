@@ -137,6 +137,7 @@ fun VideoPlayer(
     title: String,
     isFullscreen: Boolean,
     modifier: Modifier = Modifier,
+    isRotationTransitioning: Boolean = false,
     startPositionMs: Long = 0L,
     episodeIndex: Int = 0,
     videoId: String = "",
@@ -815,7 +816,7 @@ fun VideoPlayer(
 
         // 横滑 Seek 读数：小胶囊，贴在进度条上方并跟随拖动位置（隔离 durationMs 读取）
         val seekTarget = seekPreviewTargetMs
-        if (seekTarget != null) {
+        if (seekTarget != null && !isRotationTransitioning) {
             HorizontalSeekPreviewOverlay(
                 seekTargetMs = seekTarget,
                 seekStartMs = seekPreviewStartMs,
@@ -827,7 +828,7 @@ fun VideoPlayer(
 
         // 全屏且控件隐藏时横滑：只在底部浮出一条细进度条，不展开整个底栏
         AnimatedVisibility(
-            visible = isFullscreen && isSeeking && !isControllerVisible,
+            visible = isFullscreen && isSeeking && !isControllerVisible && !isRotationTransitioning,
             enter = fadeIn(Motion.Overlay),
             exit = fadeOut(Motion.Overlay),
             modifier = Modifier.align(Alignment.BottomCenter)
@@ -840,7 +841,7 @@ fun VideoPlayer(
 
         // 双击左右半屏快退/快进的动画反馈（顶部居中，和长按 2× 提示同位置，避免被手指遮挡）
         val feedback = doubleSeekFeedback
-        if (feedback != null) {
+        if (feedback != null && !isRotationTransitioning) {
             LaunchedEffect(feedback) {
                 delay(DOUBLE_TAP_FEEDBACK_MS.milliseconds)
                 doubleSeekFeedback = null
@@ -863,7 +864,7 @@ fun VideoPlayer(
         // 播完终态（最后一集/关闭自动连播）：居中重播按钮，不随控制层隐藏
         AnimatedVisibility(
             visible = playbackState == Player.STATE_ENDED && error == null &&
-                !isInPip && !isLocked,
+                !isInPip && !isLocked && !isRotationTransitioning,
             enter = scaleIn(animationSpec = Motion.PopSpring) + fadeIn(Motion.Overlay),
             exit = fadeOut(Motion.Overlay),
             modifier = Modifier.align(Alignment.Center)
@@ -899,10 +900,10 @@ fun VideoPlayer(
             )
         }
 
-        // 控制层（长按快放/画中画期间隐藏，避免按钮与浮层重叠）
+        // 控制层（长按快放/画中画/方向旋转过渡期间隐藏，避免按钮与目标方向错位或闪烁）
         AnimatedVisibility(
             visible = isControllerVisible && error == null && !isLongPressSpeed &&
-                !isInPip && !isLocked,
+                !isInPip && !isLocked && !isRotationTransitioning,
             enter = fadeIn(Motion.Overlay) + slideInVertically(Motion.overlay<IntOffset>()) { 8 },
             exit = fadeOut(Motion.Overlay) + slideOutVertically(Motion.overlay<IntOffset>()) { 8 },
             modifier = Modifier.fillMaxSize()
@@ -930,7 +931,7 @@ fun VideoPlayer(
 
         // 全屏锁定键：置于右侧居中，避开横屏时左侧居中的打孔屏摄像头；锁定态下超时隐藏，点画面重新唤出
         val showLockControl = if (isLocked) isLockControlVisible else isControllerVisible
-        if (isFullscreen && showLockControl && !isControlPopupVisible) {
+        if (isFullscreen && showLockControl && !isControlPopupVisible && !isRotationTransitioning) {
             LockButton(
                 locked = isLocked,
                 onClick = {
@@ -951,7 +952,7 @@ fun VideoPlayer(
         }
 
         // 播放统计信息浮层（类似 YouTube Stats for nerds），点击 X 关闭
-        if (showPlaybackStats && error == null && !isInPip) {
+        if (showPlaybackStats && error == null && !isInPip && !isRotationTransitioning) {
             PlaybackStatsOverlay(
                 player = player,
                 onDismiss = { showPlaybackStats = false },
@@ -976,7 +977,8 @@ fun VideoPlayer(
                 uiConfig.showBufferHealth &&
                 error == null &&
                 !isInPip &&
-                !showPlaybackStats,
+                !showPlaybackStats &&
+                !isRotationTransitioning,
             enter = fadeIn(Motion.Overlay),
             exit = fadeOut(Motion.Overlay),
             modifier = Modifier
@@ -988,7 +990,7 @@ fun VideoPlayer(
 
         // 长按快放提示：顶部居中的紧凑小胶囊（不遮暗画面），松手即消失
         AnimatedVisibility(
-            visible = isLongPressSpeed && error == null && !isInPip && !isLocked,
+            visible = isLongPressSpeed && error == null && !isInPip && !isLocked && !isRotationTransitioning,
             enter = fadeIn(Motion.Overlay),
             exit = fadeOut(Motion.Overlay),
             modifier = Modifier

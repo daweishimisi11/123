@@ -656,6 +656,8 @@ internal fun PlayerArea(
     resolveFailed: Boolean,
     resolveError: DiagnosticLogEntry? = null,
     isFullscreen: Boolean,
+    requestedFullscreen: Boolean = isFullscreen,
+    isRotationTransitioning: Boolean = false,
     selectedEpisodeIndex: Int,
     startPositionMs: Long,
     onPlayClick: () -> Unit,
@@ -668,7 +670,7 @@ internal fun PlayerArea(
 
     // 方向与系统栏同步挂在这一层：换集会清空 playbackUrl、VideoPlayer 会短暂离开组合，
     // 若同步写在 VideoPlayer 里，onDispose 会把全屏还原成竖屏，解析完再切回来
-    FullscreenSystemUiSync(isFullscreen)
+    FullscreenSystemUiSync(requestedFullscreen)
 
     if (playbackStarted && playbackUrl.isNotBlank()) {
         // 尺寸（竖屏 16:9 / 全屏 fillMaxSize）由调用方通过 modifier 显式给定，
@@ -678,6 +680,7 @@ internal fun PlayerArea(
             headers = playbackHeaders,
             title = playerTitle,
             isFullscreen = isFullscreen,
+            isRotationTransitioning = isRotationTransitioning,
             startPositionMs = startPositionMs,
             episodeIndex = selectedEpisodeIndex,
             videoId = MediaStorageKeys.storageKey(video.siteId, video.id),
