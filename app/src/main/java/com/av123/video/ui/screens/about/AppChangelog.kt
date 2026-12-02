@@ -9,6 +9,16 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.1.2",
+        date = "2026-12-03 02:05",
+        highlights = listOf(
+            "修复前台锁屏解锁后未自动弹出指纹认证以及全屏锁屏解锁时的横竖屏跳变问题：应用锁广播切换为 `RECEIVER_EXPORTED` 并叠加窗口获焦监听，锁屏期间门禁层强控竖屏并保持底层全屏态，解锁后直切全屏横屏播放",
+            "优化全屏过渡动画与旋转体验：详情播放器采用 XML `TextureView` 渲染并调整全屏窗口背景、系统栏、刘海模式与旋转时序，搭配详情页 `TopAppBar` 与正文平滑收放，降低旋转黑帧与布局撕裂",
+            "调整全屏左上角缓冲健康胶囊边距（左 `16dp`、隐藏态顶 `12dp`）以避开屏幕圆角，并从全屏设置面板移除「底栏按钮」「倍速选项」「视频缓冲」及其子页面（统一收纳至「我的 - 播放设置」）",
+            "移除播放器进度条、离线区间滑块、首页「继续观看」卡片、离线下载任务卡片与观看统计页分类占比等全部进度条最右端多余的终点着色圆点（`drawStopIndicator = {}`）"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.1.1",
         date = "2026-12-03 01:05",
         highlights = listOf(
