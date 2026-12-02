@@ -14,6 +14,11 @@ import com.av123.video.data.source.SiteUrls
 import com.av123.video.data.source.VideoCodeNormalizer
 import com.av123.video.data.source.parseDetailDocument
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jsoup.Jsoup
 import java.net.URLEncoder
 
@@ -46,18 +51,21 @@ class CrossSiteCoverResolver(
             return resolve123AvCover(video, normalizedCode, normalizedSlug, now)
         }
 
+        val shouldAllowSearch = allowSearchFallback ||
+            !video.id.trim().equals(normalizedSlug, ignoreCase = true)
+
         val cached = coverMappingDao.get(normalizedCode)
         if (cached != null) {
             if (!cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) {
                 return applyPeerCover(video, cached.coverUrl123av)
             }
-            if (cached.isNegativeHit && cached.expiresAt > now) {
+            if (cached.isNegativeHit &&
+                cached.expiresAt > now &&
+                (!shouldAllowSearch || cached.canonicalSlug.endsWith(SEARCHED_NEGATIVE_SUFFIX))
+            ) {
                 return video
             }
         }
-
-        val shouldAllowSearch = allowSearchFallback ||
-            !video.id.trim().equals(normalizedSlug, ignoreCase = true)
 
         val resolvedUrl = runCatchingCancellable {
             rateLimiter.dedup("cover:$normalizedCode:$shouldAllowSearch") {
@@ -72,35 +80,177 @@ class CrossSiteCoverResolver(
         }
     }
 
+    /**
+     * 零网络开销预热：将 `123av` 列表/首页/搜索结果中已获取的标准封面批量写入 `cover_mappings`，
+     * 供后续切换至 `ltxjav` 时直接复用。
+     */
+    suspend fun cacheKnown123AvCovers(videos: List<Video>) {
+        if (videos.isEmpty() || !siteRegistry.hasSite(DEFAULT_SITE_ID)) return
+        val candidates = videos.mapNotNull { video ->
+            val siteId = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
+            if (siteId != DEFAULT_SITE_ID || video.coverUrl.isBlank()) return@mapNotNull null
+            val normSlug = VideoCodeNormalizer.normalizeSlug(video.id.ifBlank { video.code })
+            val normCode = VideoCodeNormalizer.normalizeCode(video.id.ifBlank { video.code })
+            if (normSlug.isBlank() || normCode.isBlank()) return@mapNotNull null
+            if (!video.id.trim().equals(normSlug, ignoreCase = true)) return@mapNotNull null
+            Triple(normCode, normSlug, video.coverUrl)
+        }.distinctBy { it.first }
+        if (candidates.isEmpty()) return
+
+        val existing = fetchCoverMappingsBatch(candidates.map { it.first })
+        val now = clockMs()
+        for ((normCode, normSlug, coverUrl) in candidates) {
+            val cached = existing[normCode]
+            if (cached == null || cached.isNegativeHit || cached.coverUrl123av != coverUrl) {
+                coverMappingDao.upsert(
+                    CoverMappingEntity(
+                        normalizedCode = normCode,
+                        canonicalSlug = normSlug,
+                        coverUrl123av = coverUrl,
+                        isNegativeHit = false,
+                        expiresAt = now + POSITIVE_CACHE_TTL_MS,
+                        updatedAt = now
+                    )
+                )
+            }
+        }
+    }
+
     suspend fun resolveCoverBatch(
         videos: List<Video>,
         maxCount: Int = Int.MAX_VALUE,
         allowSearchFallback: Boolean = false
+    ): List<Video> = resolveCoverBatchProgressive(
+        videos = videos,
+        maxCount = maxCount,
+        allowSearchFallback = allowSearchFallback,
+        onProgress = {}
+    )
+
+    /**
+     * 分两阶段渐进式批量替换封面：
+     * 1) 零网络先批量读取 Room `cover_mappings`，已命中的卡片立即回传刷新 UI；
+     * 2) 其余未命中项经 [CrossSiteRateLimiter] 并发探测，并分批增量回调 [onProgress] 实时刷新列表。
+     */
+    suspend fun resolveCoverBatchProgressive(
+        videos: List<Video>,
+        maxCount: Int = Int.MAX_VALUE,
+        allowSearchFallback: Boolean = false,
+        onProgress: suspend (List<Video>) -> Unit
     ): List<Video> {
-        if (videos.isEmpty()) return videos
-        var probed = 0
-        return videos.map { video ->
+        if (videos.isEmpty() || !siteRegistry.hasSite(DEFAULT_SITE_ID)) return videos
+
+        val mutable = videos.toMutableList()
+        val codeByIndex = videos.map { video ->
+            VideoCodeNormalizer.normalizeCode(video.id.ifBlank { video.code })
+        }
+        val existingMap = fetchCoverMappingsBatch(codeByIndex.filter { it.isNotBlank() }.distinct())
+        val now = clockMs()
+
+        // 顺带把列表中已有的 123av 标准封面写入映射表
+        cacheKnown123AvCovers(videos)
+
+        var changedInDbPass = false
+        val probeIndices = mutableListOf<Int>()
+        for (i in videos.indices) {
+            val video = videos[i]
             val siteId = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
-            when {
-                siteId == DEFAULT_SITE_ID -> {
-                    val normSlug = VideoCodeNormalizer.normalizeSlug(video.id.ifBlank { video.code })
-                    val isVariant = normSlug.isNotBlank() && !video.id.trim().equals(normSlug, ignoreCase = true)
-                    if (!isVariant) {
-                        resolveCover(video, allowSearchFallback = false)
-                    } else if (probed < maxCount) {
-                        probed++
-                        resolveCover(video, allowSearchFallback = allowSearchFallback)
-                    } else {
-                        video
+            val normSlug = VideoCodeNormalizer.normalizeSlug(video.id.ifBlank { video.code })
+            val normCode = codeByIndex[i]
+            if (normSlug.isBlank() || normCode.isBlank()) continue
+
+            val isStandard123 = siteId == DEFAULT_SITE_ID &&
+                video.id.trim().equals(normSlug, ignoreCase = true)
+            if (siteId != LTXJAV_SITE_ID && (siteId != DEFAULT_SITE_ID || isStandard123)) continue
+
+            val cached = existingMap[normCode]
+            if (cached != null) {
+                if (!cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) {
+                    val upgraded = applyPeerCover(video, cached.coverUrl123av)
+                    if (upgraded != video) {
+                        mutable[i] = upgraded
+                        changedInDbPass = true
                     }
+                    continue
                 }
-                siteId == LTXJAV_SITE_ID && probed < maxCount -> {
-                    probed++
-                    resolveCover(video, allowSearchFallback = allowSearchFallback)
+                val shouldAllowSearch = allowSearchFallback ||
+                    !video.id.trim().equals(normSlug, ignoreCase = true)
+                if (cached.isNegativeHit &&
+                    cached.expiresAt > now &&
+                    (!shouldAllowSearch || cached.canonicalSlug.endsWith(SEARCHED_NEGATIVE_SUFFIX))
+                ) {
+                    continue
                 }
-                else -> video
+            }
+            if (probeIndices.size < maxCount) {
+                probeIndices += i
             }
         }
+
+        if (changedInDbPass) {
+            onProgress(mutable.toList())
+        }
+        if (probeIndices.isEmpty()) {
+            return mutable.toList()
+        }
+
+        val stateMutex = Mutex()
+        var resolvedVersion = 0
+        var emittedVersion = 0
+        var lastEmitAt = 0L
+
+        coroutineScope {
+            probeIndices.map { idx ->
+                async {
+                    val original = mutable[idx]
+                    val resolved = resolveCover(original, allowSearchFallback = allowSearchFallback)
+                    if (resolved != original) {
+                        val snapshotToEmit: List<Video>? = stateMutex.withLock {
+                            mutable[idx] = resolved
+                            resolvedVersion++
+                            val nowMs = clockMs()
+                            val shouldEmitNow = resolvedVersion <= INITIAL_IMMEDIATE_EMIT_COUNT ||
+                                (resolvedVersion - emittedVersion >= PROGRESS_EMIT_BATCH_SIZE &&
+                                    nowMs - lastEmitAt >= PROGRESS_EMIT_INTERVAL_MS)
+                            if (shouldEmitNow) {
+                                emittedVersion = resolvedVersion
+                                lastEmitAt = nowMs
+                                mutable.toList()
+                            } else {
+                                null
+                            }
+                        }
+                        if (snapshotToEmit != null) {
+                            onProgress(snapshotToEmit)
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+
+        val finalSnapshot = stateMutex.withLock {
+            if (resolvedVersion > emittedVersion) {
+                emittedVersion = resolvedVersion
+                mutable.toList()
+            } else {
+                null
+            }
+        }
+        if (finalSnapshot != null) {
+            onProgress(finalSnapshot)
+        }
+        return mutable.toList()
+    }
+
+    private suspend fun fetchCoverMappingsBatch(codes: List<String>): Map<String, CoverMappingEntity> {
+        if (codes.isEmpty()) return emptyMap()
+        val result = HashMap<String, CoverMappingEntity>(codes.size)
+        for (chunk in codes.chunked(SQLITE_BATCH_CHUNK)) {
+            coverMappingDao.getBatch(chunk).forEach { entity ->
+                result[entity.normalizedCode] = entity
+            }
+        }
+        return result
     }
 
     private suspend fun resolve123AvCover(
@@ -249,7 +399,12 @@ class CrossSiteCoverResolver(
         val cached = coverMappingDao.get(normalizedCode)
         if (cached != null) {
             if (!cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) return cached.coverUrl123av
-            if (cached.isNegativeHit && cached.expiresAt > now) return null
+            if (cached.isNegativeHit &&
+                cached.expiresAt > now &&
+                (!allowSearchFallback || cached.canonicalSlug.endsWith(SEARCHED_NEGATIVE_SUFFIX))
+            ) {
+                return null
+            }
         }
 
         val peerConfig = siteRegistry.siteConfig(DEFAULT_SITE_ID)
@@ -353,10 +508,15 @@ class CrossSiteCoverResolver(
 
         if (!sawTransientError && sawDefinitiveMiss) {
             val checkedAt = clockMs()
+            val storedSlug = if (allowSearchFallback) {
+                "$normalizedSlug$SEARCHED_NEGATIVE_SUFFIX"
+            } else {
+                normalizedSlug
+            }
             coverMappingDao.upsert(
                 CoverMappingEntity(
                     normalizedCode = normalizedCode,
-                    canonicalSlug = normalizedSlug,
+                    canonicalSlug = storedSlug,
                     coverUrl123av = "",
                     isNegativeHit = true,
                     expiresAt = checkedAt + NEGATIVE_CACHE_TTL_MS,
@@ -425,5 +585,10 @@ class CrossSiteCoverResolver(
     companion object {
         const val NEGATIVE_CACHE_TTL_MS = 12L * 60L * 60L * 1000L
         const val POSITIVE_CACHE_TTL_MS = 30L * 24L * 60L * 60L * 1000L
+        private const val SEARCHED_NEGATIVE_SUFFIX = "#searched"
+        private const val SQLITE_BATCH_CHUNK = 200
+        private const val INITIAL_IMMEDIATE_EMIT_COUNT = 4
+        private const val PROGRESS_EMIT_BATCH_SIZE = 2
+        private const val PROGRESS_EMIT_INTERVAL_MS = 250L
     }
 }

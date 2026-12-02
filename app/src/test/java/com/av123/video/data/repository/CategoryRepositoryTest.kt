@@ -1,22 +1,34 @@
 package com.av123.video.data.repository
 
+import com.av123.video.data.crosssite.CrossSiteCoverResolver
+import com.av123.video.data.crosssite.CrossSiteRateLimiter
+import com.av123.video.data.db.CoverMappingDao
+import com.av123.video.data.db.CoverMappingEntity
 import com.av123.video.data.db.PageCacheDao
 import com.av123.video.data.db.PageCacheEntity
 import com.av123.video.data.db.PageCacheStatRow
 import com.av123.video.data.model.CategoryPage
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.FilterSearchField
 import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Pagination
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.ErrorReporter
+import com.av123.video.data.net.HttpResponse
 import com.av123.video.data.net.HttpStatusException
+import com.av123.video.data.source.JsoupSiteConfig
+import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.SiteConfigBundle
+import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoDetail
 import com.av123.video.data.source.VideoSite
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -354,5 +366,179 @@ class CategoryRepositoryTest {
         assertEquals(0, state.totalCount)
         assertEquals(null, state.totalCountText)
         assertEquals(null, state.pagination)
+    }
+
+    private class FakeCoverMappingDao : CoverMappingDao {
+        val store = linkedMapOf<String, CoverMappingEntity>()
+        override suspend fun get(normalizedCode: String): CoverMappingEntity? = store[normalizedCode]
+        override suspend fun getBatch(codes: List<String>): List<CoverMappingEntity> =
+            codes.mapNotNull { store[it] }
+        override suspend fun upsert(entity: CoverMappingEntity) {
+            store[entity.normalizedCode] = entity
+        }
+        override suspend fun deleteExpired(nowMs: Long) {
+            store.entries.removeIf { it.value.expiresAt in 1 until nowMs }
+        }
+        override suspend fun clear() {
+            store.clear()
+        }
+    }
+
+    private fun createCrossSiteResolver(
+        scope: CoroutineScope,
+        httpBodyProvider: (String) -> HttpResponse
+    ): CrossSiteCoverResolver {
+        val registry = SiteRegistry(
+            bundleProvider = {
+                SiteConfigBundle(
+                    schemaVersion = 2,
+                    version = 1,
+                    sites = listOf(
+                        JsoupSiteConfig(
+                            id = DEFAULT_SITE_ID,
+                            displayName = "123av",
+                            baseUrl = "https://123av.example",
+                            localePath = "cn",
+                            videoPathSegment = "v",
+                            parserKind = "123av"
+                        ),
+                        JsoupSiteConfig(
+                            id = LTXJAV_SITE_ID,
+                            displayName = "LTX",
+                            baseUrl = "https://ltxjav.example",
+                            localePath = "",
+                            videoPathSegment = "video",
+                            parserKind = "ltxjav"
+                        )
+                    )
+                )
+            }
+        )
+        return CrossSiteCoverResolver(
+            siteRegistry = registry,
+            coverMappingDao = FakeCoverMappingDao(),
+            rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+            httpFetcher = httpBodyProvider
+        )
+    }
+
+    @Test
+    fun loadChannelPage_withQueryParamsEnrichesLtxCoversWithoutPersistingCache() = runBlocking {
+        val rateScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val resolver = createCrossSiteResolver(rateScope) { url ->
+                if (url.contains("abc-123")) {
+                    HttpResponse(
+                        code = 200,
+                        body = """
+                            <html>
+                              <head><meta property="og:image" content="https://img.123.example/abc-123.jpg" /></head>
+                              <body><h1>ABC-123</h1></body>
+                            </html>
+                        """.trimIndent(),
+                        headers = emptyMap()
+                    )
+                } else {
+                    HttpResponse(code = 404, body = "", headers = emptyMap())
+                }
+            }
+            val ltxSite = FakeSite(
+                channelPage = CategoryPage(
+                    videos = listOf(
+                        Video(
+                            id = "abc-123",
+                            code = "ABC-123",
+                            title = "ABC-123",
+                            category = "某演员",
+                            coverUrl = "https://ltx.example/abc.jpg",
+                            siteId = LTXJAV_SITE_ID
+                        )
+                    ),
+                    siteId = LTXJAV_SITE_ID
+                )
+            )
+            val ltxRepo = CategoryRepository(
+                siteProvider = { ltxSite },
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                errorReporter = ErrorReporter(),
+                pageCacheStore = store,
+                coverResolver = resolver,
+                initialSiteId = LTXJAV_SITE_ID
+            )
+
+            ltxRepo.loadChannelPage(
+                path = "/actress/1",
+                label = "某演员",
+                page = 1,
+                queryParams = mapOf("sort" to "popular")
+            ).join()
+
+            val state = ltxRepo.channelPages.value.getValue("/actress/1")
+            assertEquals("https://img.123.example/abc-123.jpg", state.videos.single().coverUrl)
+            assertEquals("https://ltx.example/abc.jpg", state.videos.single().fallbackCoverUrl)
+            assertTrue(state.videos.single().isCoverResolvedFromPeer)
+            assertFalse(dao.entries.containsKey(PageCacheStore.channelKey("/actress/1", LTXJAV_SITE_ID)))
+        } finally {
+            rateScope.cancel()
+        }
+    }
+
+    @Test
+    fun ensureChannelLoaded_hydratesCachedLtxPageAndEnrichesUnresolvedCovers() = runBlocking {
+        val rateScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            store.putList(
+                PageCacheStore.channelKey("/cn/hot", LTXJAV_SITE_ID),
+                label = "热门",
+                page = CategoryPage(
+                    videos = listOf(
+                        Video(
+                            id = "xyz-999",
+                            code = "XYZ-999",
+                            title = "XYZ-999",
+                            category = "热门",
+                            coverUrl = "https://ltx.example/xyz.jpg",
+                            siteId = LTXJAV_SITE_ID
+                        )
+                    ),
+                    siteId = LTXJAV_SITE_ID
+                )
+            )
+            val resolver = createCrossSiteResolver(rateScope) { url ->
+                if (url.contains("xyz-999")) {
+                    HttpResponse(
+                        code = 200,
+                        body = """
+                            <html>
+                              <head><meta property="og:image" content="https://img.123.example/xyz-999.jpg" /></head>
+                              <body><h1>XYZ-999</h1></body>
+                            </html>
+                        """.trimIndent(),
+                        headers = emptyMap()
+                    )
+                } else {
+                    HttpResponse(code = 404, body = "", headers = emptyMap())
+                }
+            }
+            val ltxRepo = CategoryRepository(
+                siteProvider = { site },
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                errorReporter = ErrorReporter(),
+                pageCacheStore = store,
+                coverResolver = resolver,
+                initialSiteId = LTXJAV_SITE_ID
+            )
+
+            ltxRepo.hydrate(store.getForHydration())
+            ltxRepo.ensureChannelLoaded("/cn/hot", "热门")
+
+            val state = ltxRepo.channelPages.value.getValue("/cn/hot")
+            assertEquals("https://img.123.example/xyz-999.jpg", state.videos.single().coverUrl)
+            assertTrue(state.videos.single().isCoverResolvedFromPeer)
+            val cached = store.getList(PageCacheStore.channelKey("/cn/hot", LTXJAV_SITE_ID))
+            assertEquals("https://img.123.example/xyz-999.jpg", cached!!.first.page.videos.single().coverUrl)
+        } finally {
+            rateScope.cancel()
+        }
     }
 }

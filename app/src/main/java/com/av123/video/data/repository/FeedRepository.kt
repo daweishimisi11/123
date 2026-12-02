@@ -75,7 +75,14 @@ class FeedRepository(
             cachedAtBySite[resolvedSiteId] = entity.cachedAt
         }
         val current = _activeSiteId.value
-        feedsBySite[current]?.let { _feed.value = it }
+        feedsBySite[current]?.let { currentFeed ->
+            _feed.value = currentFeed
+            if (currentFeed.siteId == LTXJAV_SITE_ID &&
+                currentFeed.extraSections.any { sec -> sec.videos.any { !it.isCoverResolvedFromPeer } }
+            ) {
+                scheduleCoverEnrichmentIfNeeded(currentFeed)
+            }
+        }
         return cachedAtBySite[current] ?: 0L
     }
 
@@ -93,6 +100,12 @@ class FeedRepository(
             return refresh(force = false, siteId = targetSite)
         }
         _isRefreshing.value = refreshingSites[targetSite] == true
+        if (cached.siteId == LTXJAV_SITE_ID &&
+            cached.extraSections.any { sec -> sec.videos.any { !it.isCoverResolvedFromPeer } } &&
+            coverJobs[targetSite]?.isActive != true
+        ) {
+            scheduleCoverEnrichmentIfNeeded(cached)
+        }
         val cachedAt = cachedAtBySite[targetSite] ?: 0L
         if (cachedAt > 0L && System.currentTimeMillis() - cachedAt > FEED_STALE_MS) {
             return scope.launch {
@@ -162,18 +175,39 @@ class FeedRepository(
 
     private fun scheduleCoverEnrichmentIfNeeded(feed: HomeFeed) {
         val resolver = coverResolver ?: return
+        if (feed.siteId == DEFAULT_SITE_ID) {
+            coverJobs[feed.siteId]?.cancel()
+            coverJobs[feed.siteId] = scope.launch {
+                resolver.cacheKnown123AvCovers(feed.allVideos)
+            }
+            return
+        }
         if (feed.siteId != LTXJAV_SITE_ID || feed.extraSections.isEmpty()) return
         coverJobs[feed.siteId]?.cancel()
         coverJobs[feed.siteId] = scope.launch {
             var currentFeed = feed
-            var changed = false
-            val updatedSections = currentFeed.extraSections.map { section ->
-                val updatedVideos = resolver.resolveCoverBatch(section.videos, allowSearchFallback = false)
-                if (updatedVideos != section.videos) changed = true
-                section.copy(videos = updatedVideos)
+            var anyChanged = false
+            val updatedSections = currentFeed.extraSections.toMutableList()
+            for (secIdx in updatedSections.indices) {
+                val section = updatedSections[secIdx]
+                val resolvedVideos = resolver.resolveCoverBatchProgressive(
+                    videos = section.videos,
+                    allowSearchFallback = true
+                ) { partial ->
+                    updatedSections[secIdx] = section.copy(videos = partial)
+                    currentFeed = currentFeed.copy(extraSections = updatedSections.toList())
+                    feedsBySite[currentFeed.siteId] = currentFeed
+                    if (_activeSiteId.value == currentFeed.siteId) {
+                        _feed.value = currentFeed
+                    }
+                }
+                if (resolvedVideos != section.videos) {
+                    anyChanged = true
+                    updatedSections[secIdx] = section.copy(videos = resolvedVideos)
+                }
             }
-            if (changed) {
-                currentFeed = currentFeed.copy(extraSections = updatedSections)
+            if (anyChanged) {
+                currentFeed = currentFeed.copy(extraSections = updatedSections.toList())
                 feedsBySite[currentFeed.siteId] = currentFeed
                 if (_activeSiteId.value == currentFeed.siteId) {
                     _feed.value = currentFeed

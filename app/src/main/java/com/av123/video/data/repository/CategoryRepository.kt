@@ -194,6 +194,16 @@ class CategoryRepository(
             state.diskCachedAt > 0L &&
                 System.currentTimeMillis() - state.diskCachedAt > LIST_STALE_MS ->
                 loadCategoryPage(category, page = 1, siteId = targetSite)
+
+            state.videos.any { !it.isCoverResolvedFromPeer } &&
+                coverEnrichJobs["cat:$targetSite:$category"]?.isActive != true ->
+                scheduleCategoryCoverEnrichment(
+                    siteId = targetSite,
+                    category = category,
+                    page = state.page,
+                    pageData = state.toCategoryPageSnapshot(targetSite),
+                    persistToCache = state.page == 1
+                )
         }
     }
 
@@ -275,6 +285,17 @@ class CategoryRepository(
             state.diskCachedAt > 0L &&
                 System.currentTimeMillis() - state.diskCachedAt > LIST_STALE_MS ->
                 loadChannelPage(path, label, page = 1, siteId = targetSite)
+
+            state.videos.any { !it.isCoverResolvedFromPeer } &&
+                coverEnrichJobs["ch:$targetSite:$path"]?.isActive != true ->
+                scheduleChannelCoverEnrichment(
+                    siteId = targetSite,
+                    path = path,
+                    label = label,
+                    page = state.page,
+                    pageData = state.toCategoryPageSnapshot(targetSite),
+                    persistToCache = state.page == 1
+                )
         }
     }
 
@@ -495,16 +516,22 @@ class CategoryRepository(
                         isLoading = false
                     )
                 }
-                if (resolvedPage == 1 && queryParams.isEmpty()) {
+                val shouldPersist = resolvedPage == 1 && queryParams.isEmpty()
+                if (shouldPersist) {
                     pageCacheStore.putList(
                         PageCacheStore.channelKey(path, siteId),
                         label = label,
                         page = result
                     )
                 }
-                if (queryParams.isEmpty()) {
-                    scheduleChannelCoverEnrichment(siteId, path, label, resolvedPage, result)
-                }
+                scheduleChannelCoverEnrichment(
+                    siteId = siteId,
+                    path = path,
+                    label = label,
+                    page = resolvedPage,
+                    pageData = result,
+                    persistToCache = shouldPersist
+                )
             }
             .onFailure { e ->
                 val error = AppError.from(e)
@@ -522,30 +549,34 @@ class CategoryRepository(
         siteId: String,
         category: String,
         page: Int,
-        pageData: CategoryPage
+        pageData: CategoryPage,
+        persistToCache: Boolean = page == 1
     ) {
         val resolver = coverResolver ?: return
-        if (siteId != LTXJAV_SITE_ID || pageData.videos.isEmpty()) return
+        if (pageData.videos.isEmpty()) return
         val jobKey = "cat:$siteId:$category"
         coverEnrichJobs[jobKey]?.cancel()
+        val originalIds = pageData.videos.map { it.id }
         coverEnrichJobs[jobKey] = scope.launch {
-            val resolved = resolver.resolveCoverBatch(
+            if (siteId == DEFAULT_SITE_ID) {
+                resolver.cacheKnown123AvCovers(pageData.videos)
+            }
+            val resolved = resolver.resolveCoverBatchProgressive(
                 videos = pageData.videos,
                 maxCount = LIST_COVER_ENRICH_CAP,
-                allowSearchFallback = false
-            )
-            if (resolved != pageData.videos) {
+                allowSearchFallback = true
+            ) { partial ->
                 updateCategoryState(siteId, category) { prev ->
-                    if (prev == null || prev.page != page) prev
-                    else prev.copy(videos = resolved)
+                    if (prev == null || prev.page != page || prev.videos.map { it.id } != originalIds) prev
+                    else prev.copy(videos = partial)
                 }
-                if (page == 1) {
-                    pageCacheStore.putList(
-                        PageCacheStore.categoryKey(category, siteId),
-                        label = null,
-                        page = pageData.copy(videos = resolved)
-                    )
-                }
+            }
+            if (resolved != pageData.videos && persistToCache) {
+                pageCacheStore.putList(
+                    PageCacheStore.categoryKey(category, siteId),
+                    label = null,
+                    page = pageData.copy(videos = resolved)
+                )
             }
         }
     }
@@ -555,30 +586,34 @@ class CategoryRepository(
         path: String,
         label: String,
         page: Int,
-        pageData: CategoryPage
+        pageData: CategoryPage,
+        persistToCache: Boolean = page == 1
     ) {
         val resolver = coverResolver ?: return
-        if (siteId != LTXJAV_SITE_ID || pageData.videos.isEmpty()) return
+        if (pageData.videos.isEmpty()) return
         val jobKey = "ch:$siteId:$path"
         coverEnrichJobs[jobKey]?.cancel()
+        val originalIds = pageData.videos.map { it.id }
         coverEnrichJobs[jobKey] = scope.launch {
-            val resolved = resolver.resolveCoverBatch(
+            if (siteId == DEFAULT_SITE_ID) {
+                resolver.cacheKnown123AvCovers(pageData.videos)
+            }
+            val resolved = resolver.resolveCoverBatchProgressive(
                 videos = pageData.videos,
                 maxCount = LIST_COVER_ENRICH_CAP,
-                allowSearchFallback = false
-            )
-            if (resolved != pageData.videos) {
+                allowSearchFallback = true
+            ) { partial ->
                 updateChannelState(siteId, path) { prev ->
-                    if (prev == null || prev.page != page) prev
-                    else prev.copy(videos = resolved)
+                    if (prev == null || prev.page != page || prev.videos.map { it.id } != originalIds) prev
+                    else prev.copy(videos = partial)
                 }
-                if (page == 1) {
-                    pageCacheStore.putList(
-                        PageCacheStore.channelKey(path, siteId),
-                        label = label,
-                        page = pageData.copy(videos = resolved)
-                    )
-                }
+            }
+            if (resolved != pageData.videos && persistToCache) {
+                pageCacheStore.putList(
+                    PageCacheStore.channelKey(path, siteId),
+                    label = label,
+                    page = pageData.copy(videos = resolved)
+                )
             }
         }
     }
@@ -662,6 +697,19 @@ class CategoryRepository(
             "${siteId.trim().ifBlank { DEFAULT_SITE_ID }}|$path"
     }
 }
+
+private fun CategoryPageState.toCategoryPageSnapshot(siteId: String): CategoryPage = CategoryPage(
+    videos = videos,
+    pagination = pagination,
+    totalCount = totalCount,
+    totalCountText = totalCountText,
+    entries = entries,
+    isIndex = isIndex,
+    filters = filters,
+    searchField = searchField,
+    actressProfile = actressProfile,
+    siteId = siteId
+)
 
 private fun CachedListPage.toState(cachedAt: Long): CategoryPageState = CategoryPageState(
     videos = page.videos,

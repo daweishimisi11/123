@@ -465,4 +465,142 @@ class CrossSiteCoverResolverTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `direct 404 negative cache without search does not block allowSearchFallback true`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeCoverMappingDao()
+            val requestedUrls = mutableListOf<String>()
+
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    requestedUrls += url
+                    when {
+                        url.contains("/cn/search") -> HttpResponse(
+                            code = 200,
+                            body = """
+                                <html><body>
+                                  <div class="card">
+                                    <a class="card__cover" href="/cn/v/abc-123-uncensored-leak">
+                                      <img class="card__img" src="https://img.123.example/abc-leak.jpg" />
+                                    </a>
+                                    <div class="card__title"><a href="/cn/v/abc-123-uncensored-leak">ABC-123</a></div>
+                                  </div>
+                                </body></html>
+                            """.trimIndent(),
+                            headers = emptyMap()
+                        )
+                        else -> HttpResponse(code = 404, body = "", headers = emptyMap())
+                    }
+                }
+            )
+
+            val ltxVideo = Video(
+                id = "abc-123",
+                code = "ABC-123",
+                title = "ABC-123",
+                category = "",
+                coverUrl = "https://ltx.example/abc.jpg",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            val first = resolver.resolveCover(ltxVideo, allowSearchFallback = false)
+            assertEquals("https://ltx.example/abc.jpg", first.coverUrl)
+            assertFalse(first.isCoverResolvedFromPeer)
+            assertFalse(requestedUrls.any { it.contains("/cn/search") })
+
+            val second = resolver.resolveCover(ltxVideo, allowSearchFallback = true)
+            assertEquals("https://img.123.example/abc-leak.jpg", second.coverUrl)
+            assertEquals("https://ltx.example/abc.jpg", second.fallbackCoverUrl)
+            assertTrue(second.isCoverResolvedFromPeer)
+            assertTrue(requestedUrls.any { it.contains("/cn/search") })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `cacheKnown123AvCovers seeds db and resolveCoverBatchProgressive emits db hit then network hit`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeCoverMappingDao()
+            val requestedUrls = mutableListOf<String>()
+
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    requestedUrls += url
+                    if (url.contains("xyz-999")) {
+                        HttpResponse(
+                            code = 200,
+                            body = """
+                                <html>
+                                  <head><meta property="og:image" content="https://img.123.example/xyz-999.jpg" /></head>
+                                  <body><h1>XYZ-999</h1></body>
+                                </html>
+                            """.trimIndent(),
+                            headers = emptyMap()
+                        )
+                    } else {
+                        HttpResponse(code = 404, body = "", headers = emptyMap())
+                    }
+                }
+            )
+
+            resolver.cacheKnown123AvCovers(
+                listOf(
+                    Video(
+                        id = "abc-123",
+                        code = "ABC-123",
+                        title = "ABC-123",
+                        category = "",
+                        coverUrl = "https://img.123.example/abc-seeded.jpg",
+                        siteId = DEFAULT_SITE_ID
+                    )
+                )
+            )
+
+            val snapshots = mutableListOf<List<Video>>()
+            val finalBatch = resolver.resolveCoverBatchProgressive(
+                videos = listOf(
+                    Video(
+                        id = "abc-123",
+                        code = "ABC-123",
+                        title = "ABC-123",
+                        category = "",
+                        coverUrl = "https://ltx.example/abc.jpg",
+                        siteId = LTXJAV_SITE_ID
+                    ),
+                    Video(
+                        id = "xyz-999",
+                        code = "XYZ-999",
+                        title = "XYZ-999",
+                        category = "",
+                        coverUrl = "https://ltx.example/xyz.jpg",
+                        siteId = LTXJAV_SITE_ID
+                    )
+                ),
+                allowSearchFallback = false,
+                onProgress = { snapshots += it }
+            )
+
+            assertTrue(snapshots.size >= 2)
+            assertEquals("https://img.123.example/abc-seeded.jpg", snapshots.first()[0].coverUrl)
+            assertTrue(snapshots.first()[0].isCoverResolvedFromPeer)
+            assertEquals("https://ltx.example/xyz.jpg", snapshots.first()[1].coverUrl)
+
+            assertEquals("https://img.123.example/abc-seeded.jpg", finalBatch[0].coverUrl)
+            assertEquals("https://img.123.example/xyz-999.jpg", finalBatch[1].coverUrl)
+            assertTrue(finalBatch[1].isCoverResolvedFromPeer)
+            assertFalse(requestedUrls.any { it.contains("abc-123") })
+        } finally {
+            scope.cancel()
+        }
+    }
 }

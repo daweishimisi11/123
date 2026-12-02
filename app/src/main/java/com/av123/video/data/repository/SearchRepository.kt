@@ -140,13 +140,19 @@ class SearchRepository(
         videos: List<Video>
     ) {
         val resolver = coverResolver ?: return
-        if (siteId != LTXJAV_SITE_ID || videos.isEmpty()) return
+        if (videos.isEmpty()) return
         coverJob = scope.launch {
-            val resolved = resolver.resolveCoverBatch(videos, maxCount = 24, allowSearchFallback = false)
-            if (resolved != videos) {
+            if (siteId == DEFAULT_SITE_ID) {
+                resolver.cacheKnown123AvCovers(videos)
+            }
+            resolver.resolveCoverBatchProgressive(
+                videos = videos,
+                maxCount = 24,
+                allowSearchFallback = true
+            ) { partial ->
                 _state.update { current ->
                     if (current.siteId == siteId && current.keyword == keyword && current.page == page) {
-                        current.copy(videos = resolved)
+                        current.copy(videos = partial)
                     } else {
                         current
                     }
