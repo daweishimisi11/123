@@ -9,14 +9,17 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
-        version = "v0.6.0",
-        date = "2026-12-02 10:45",
+        version = "v1.0.0",
+        date = "2026-12-02 11:00",
         highlights = listOf(
-            "新增 LtxJav（https://ltxjav.com）数据源：支持首页推荐（Jasna LTX Restored / Uncensored）、分类分页流（32 条/页）、站内检索与 `/embed/{slug}` 一键直解播放，并保留 WebView 嗅探兜底",
-            "双站联动与视图隔离：首页与分栏顶栏新增 `[123av | LTX]` 快捷切换，搜索、历史、收藏、存储空间与网络诊断全面接入 `siteId` 隔离；本地数据库升级至 v4（支持历史/收藏/关注与缓存无缝迁移及旧版备份兼容导入）",
-            "同番号 123av 封面复用：浏览 LtxJav 列表与详情时先展示原站封面，后台按并发与令牌桶限流检索 123av 同番号高清封面平滑升级，并支持主封面失败兜底与 12 小时负缓存保护",
-            "视频与女优跨站切换：视频详情页后台聚合对端站点版本（`有码版`/`无码版`/`无码流出`/`LTX`）支持原地无堆叠切换且切源立即释放旧播放器；女优个人页基于归一化日文原名实现跨站原地跳转，关注状态与「我的关注」跨站统一合并",
-            "离线体验加固：LTX 升级 123av 封面同步持久化到离线封面库（含原封面兜底），并在断网/缓存起播异常时优先回退本地已缓存分支清单，保障飞行模式下 LTX 离线分片与封面正常加载"
+            "全功能接入新片源 LtxJav（ltxjav.com）：原生适配首页推荐流（保留 Jasna LTX Restored 与 Uncensored，自动隐藏 New Videos 干扰区）、Top Chips 分类胶囊（直连 /videos/list 每页 32 条分页）以及 /search/list 站内检索（严格禁分页防假翻页）",
+            "双站全局联动与多站架构底座：首页顶栏、分栏顶栏新增 [123av | LTX] 一键切换胶囊并全局持久化；分栏页动态切换对应站点的快捷入口、Top Studios 与 Top Idols；搜索、观看历史、我的收藏、存储空间与网络诊断全面接入双站隔离与并发测速",
+            "多站点配置包 v2 与智能请求头路由：site-config.json 升级为多站 Bundle（兼容旧版 v1 单站远程局部热更新与防回滚）；SiteRegistry 与 HttpClient 按目标域名自动路由请求头（123av 延续防盗链 Referer/Origin，ltxjav.com 与 media*.ltxjav.com 直出标准浏览器头，拦截明文 HTTP 与私网 SSRF）",
+            "LTX 一键直解极速起播与降级兜底：详情页新增 resolveDirectPlayback() 契约，LTX 播放直接通过单次轻量 GET /embed/{slug} 正则提取 playlist.m3u8 起播（免启动无头 WebView 延迟），解析失败时自动无缝降级至 M3U8CaptureWebView 嗅探兜底",
+            "同番号 123av 高清封面跨站复用：新增 VideoCodeNormalizer 标准化番号提取（兼容 .prop-row、标题前缀与 FC2 格式）；浏览 LtxJav 列表与详情先秒出原站封面，后台经 ≤2 并发 + 令牌桶限流 + 12 小时负缓存防穿透引擎检索 123av 高清封面并平滑升级，主封面异常自动回退原图",
+            "视频跨站多版本聚合与无叠音秒切：详情页异步聚合双站同片片源，保留语义化版本标签（有码版 / 无码版 / 无码流出 / LTX，清晰区分 FC2 站源）；点击切换版本原地替换详情路由不堆叠返回栈，切源同帧卸载播放器并在 ON_DESTROY 立即释放 ExoPlayer 与硬件解码器，杜绝快速连切时双声道叠音或黑屏卡顿",
+            "女优日文原名跨站映射与统一关注：摒弃不可靠英文 Slug 猜词，统一提取 LTX #aliasOf 与 123av 日文原名并经平假名/片假名折叠归一化后配对；女优个人页支持「在 123av / LTX 查看」原地跳转；本地关注实体合并双站记录，「我的关注」按当前激活站点优先拉取新片",
+            "Room v4 多站数据隔离、备份兼容与离线加固：数据库升级至 v4（MIGRATION_3_4 将历史/收藏/分组迁为 (siteId, videoId) 复合主键，新增封面与女优跨站映射表并导出 4.json Schema）；导入无 siteId 的旧版备份自动补齐归属 123av 并延续隐私校验；锁定/离线下载自动持久化已升级的 123av 封面（含原图兜底）并在断网时回退本地分支清单，保障飞行模式下 LTX 离线分片与封面正常加载"
         )
     ),
     ChangelogEntry(

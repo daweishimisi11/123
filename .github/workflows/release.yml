@@ -160,6 +160,39 @@ jobs:
               else:
                   group_map["other"].append((sha, subject))
 
+          changelog_file = pathlib.Path("app/src/main/java/com/av123/video/ui/screens/about/AppChangelog.kt")
+          app_highlights = []
+          if changelog_file.exists():
+              src = changelog_file.read_text(encoding="utf-8")
+              entry_re = re.compile(
+                  r'ChangelogEntry\(\s*version\s*=\s*"([^"]+)"[\s\S]*?highlights\s*=\s*listOf\(([\s\S]*?)\)\s*\)',
+                  re.MULTILINE,
+              )
+              for em in entry_re.finditer(src):
+                  if em.group(1) == tag:
+                      str_re = re.compile(r'"((?:[^"\\]|\\.)*)"')
+                      for sm in str_re.finditer(em.group(2)):
+                          item = sm.group(1).replace('\\"', '"').replace('\\\\', '\\').strip()
+                          if item:
+                              app_highlights.append(item)
+                      break
+
+          md_parts = []
+          tg_parts = []
+
+          if app_highlights:
+              md_hi_lines = ["## ✨ 核心更新亮点", ""]
+              tg_hi_lines = ["<b>✨ 核心更新亮点</b>"]
+              for item in app_highlights:
+                  md_hi_lines.append(f"- {item}")
+                  if "：" in item:
+                      head, tail = item.split("：", 1)
+                      tg_hi_lines.append(f"• <b>{html.escape(head)}</b>：{html.escape(tail)}")
+                  else:
+                      tg_hi_lines.append(f"• {html.escape(item)}")
+              md_parts.append("\n".join(md_hi_lines))
+              tg_parts.append("\n".join(tg_hi_lines))
+
           md_sections = []
           tg_sections = []
           for _, title, items in groups:
@@ -174,11 +207,14 @@ jobs:
               tg_sections.append("\n".join(tg_lines))
 
           if md_sections:
-              md_body = "## 更新日志\n\n" + "\n\n".join(md_sections)
-              tg_body = "\n\n".join(tg_sections)
-          else:
-              md_body = "## 更新日志\n\n- 无新增代码提交"
-              tg_body = "• 无新增代码提交"
+              md_parts.append("## 📦 提交明细\n\n" + "\n\n".join(md_sections))
+              tg_parts.append("\n\n".join(tg_sections))
+          elif not app_highlights:
+              md_parts.append("## 更新日志\n\n- 无新增代码提交")
+              tg_parts.append("• 无新增代码提交")
+
+          md_body = "\n\n".join(md_parts)
+          tg_body = "\n\n".join(tg_parts)
 
           if prev_tag:
               md_body += f"\n\n**Full Changelog**: {server}/{repo}/compare/{prev_tag}...{tag}"
