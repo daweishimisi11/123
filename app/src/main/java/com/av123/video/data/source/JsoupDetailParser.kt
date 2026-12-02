@@ -326,22 +326,21 @@ private fun resolveVersionLabel(
     targetSlug: String,
     currentSlug: String
 ): String {
-    val raw = anchorText.trim()
-    val lowerRaw = raw.lowercase()
+    val lowerRaw = anchorText.trim().lowercase()
     val lowerTarget = targetSlug.lowercase()
     return when {
-        lowerRaw.contains("无码流出") || lowerRaw.contains("無碼流出") ||
-            lowerRaw.contains("leaked") ||
-            lowerTarget.endsWith("-uncensored-leaked") ||
-            lowerTarget.endsWith("-uncensored-leak") -> "无码流出"
         lowerRaw.contains("无码") || lowerRaw.contains("無碼") ||
             lowerRaw.contains("uncensored") ||
-            lowerTarget.endsWith("-uncensored") -> "无码版"
+            lowerRaw.contains("leaked") ||
+            lowerRaw.contains("leak") ||
+            lowerTarget.endsWith("-uncensored-leaked") ||
+            lowerTarget.endsWith("-uncensored-leak") ||
+            lowerTarget.endsWith("-uncensored") ||
+            lowerTarget.endsWith("-u") -> "123无码"
         lowerRaw.contains("有码") || lowerRaw.contains("有碼") ||
-            (lowerRaw.contains("censored") && !lowerRaw.contains("uncensored")) -> "有码版"
+            (lowerRaw.contains("censored") && !lowerRaw.contains("uncensored")) -> "123有码"
         currentSlug.lowercase().contains("uncensored") &&
-            !lowerTarget.contains("uncensored") -> "有码版"
-        raw.isNotBlank() && raw.length <= 12 -> raw
-        else -> "其他版本"
+            !lowerTarget.contains("uncensored") -> "123有码"
+        else -> "123有码"
     }
 }

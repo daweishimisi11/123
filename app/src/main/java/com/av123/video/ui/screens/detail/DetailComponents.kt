@@ -1,9 +1,13 @@
 package com.av123.video.ui.screens.detail
 
 import android.content.res.Configuration
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -65,6 +69,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -106,6 +111,7 @@ import com.av123.video.ui.components.player.FullscreenSystemUiSync
 import com.av123.video.ui.components.player.PlayerUiCallbacks
 import com.av123.video.ui.components.player.PlayerUiConfig
 import com.av123.video.ui.components.player.VideoPlayer
+import com.av123.video.ui.components.rememberTogglePopScale
 import com.av123.video.ui.components.shimmerPlaceholder
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.screens.storage.SegmentCoverageBar
@@ -427,8 +433,8 @@ internal data class DetailTextMetrics(
 )
 
 /**
- * 详情页同片其他版本快捷跳转按钮（如 有码 <-> 无码流出）：
- * 仅在网页提供对应版本链接时渲染，未提供时不占用空间。
+ * 详情页同片其他版本快捷跳转按钮（如 123有码 / 123无码 / LTX）：
+ * 仅在网页或跨站探测存在对应版本链接时渲染，未提供时不占用空间。
  */
 @Composable
 internal fun DetailVersionSwitchButton(
@@ -442,22 +448,27 @@ internal fun DetailVersionSwitchButton(
             haptics.tick()
             onClick()
         },
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+        modifier = modifier.height(DETAIL_ACTION_BUTTON_HEIGHT),
+        shape = AppShapes.Medium,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
     ) {
         Icon(
             imageVector = AppIcons.SwapHoriz,
             contentDescription = stringResource(R.string.detail_switch_version_cd, version.label),
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(17.dp)
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(5.dp))
         Text(
             text = version.label,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
     }
 }
+
+private val DETAIL_ACTION_BUTTON_HEIGHT = 42.dp
+private val DETAIL_ACTION_BUTTON_PADDING = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
 
 /**
  * 详情页自适应字号：竖屏紧凑屏上把顶栏番号和片名调小到「略大于简介（14sp）」的区间，
@@ -930,245 +941,78 @@ internal fun resolveDetailOfflineUiState(
 }
 
 /**
- * 详情页操作区次行：左「锁定已看 / 已锁定 / 已随离线锁存」，右「自适应状态离线缓存按钮」；
- * 若当前集已有可计算的分片覆盖信息，则紧贴按钮下方显示与存储页一致的覆盖率进度条。
+ * 详情页操作按钮区：
+ * - 第一行等宽等高（42.dp）固定放置「收藏」「锁定」「离线」三键；
+ * - 第二行仅在存在可切换版本时出现，放置等高（42.dp）版本切换按钮（不显示“切换版本”标题）；
+ * - 若当前集已有可计算的分片覆盖信息，则紧贴下方显示与存储页一致的覆盖率进度条。
  */
 @Composable
 internal fun DetailCacheActionRow(
+    isFavorite: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
     isPinned: Boolean,
     coverage: EpisodeCoverageInfo,
     offlineTask: OfflineDownloadTask?,
     onTogglePin: () -> Unit,
-    onOpenOfflineSheet: () -> Unit
+    onOpenOfflineSheet: () -> Unit,
+    alternateVersions: List<VideoVersionLink> = emptyList(),
+    onSwitchVersion: (VideoVersionLink) -> Unit = {}
 ) {
-    val haptics = rememberAppHaptics()
     val uiState = remember(coverage, isPinned, offlineTask) {
         resolveDetailOfflineUiState(coverage, isPinned, offlineTask)
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 整集已 100% 离线时弱化并联动左侧按钮，避免用户误点解除锁定，将视觉重心让给右侧「已缓存」管理按钮
-            when {
-                uiState == DetailOfflineUiState.COMPLETED_FULL -> {
-                    OutlinedButton(
-                        onClick = {},
-                        enabled = false,
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                        ),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                                alpha = 0.65f
-                            )
-                        )
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Lock,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(Modifier.size(6.dp))
-                        Text(
-                            text = stringResource(R.string.detail_pin_cache_offline_locked),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                isPinned -> {
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.tick()
-                            onTogglePin()
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Lock,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.size(6.dp))
-                        Text(
-                            text = stringResource(R.string.detail_pin_cache_active),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                else -> {
-                    OutlinedButton(
-                        onClick = {
-                            haptics.tick()
-                            onTogglePin()
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.LockOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.size(6.dp))
-                        Text(
-                            text = stringResource(R.string.detail_pin_cache),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
+            DetailFavoriteActionButton(
+                isFavorite = isFavorite,
+                onToggleFavorite = onToggleFavorite,
+                modifier = Modifier.weight(1f)
+            )
+            DetailPinCacheActionButton(
+                uiState = uiState,
+                isPinned = isPinned,
+                onTogglePin = onTogglePin,
+                modifier = Modifier.weight(1f)
+            )
+            DetailOfflineActionButton(
+                uiState = uiState,
+                coverage = coverage,
+                offlineTask = offlineTask,
+                onOpenOfflineSheet = onOpenOfflineSheet,
+                modifier = Modifier.weight(1f)
+            )
+        }
 
-            val pct = (offlineTask?.progress?.times(100f)?.toInt() ?: 0).coerceIn(0, 100)
-            when (uiState) {
-                DetailOfflineUiState.DOWNLOADING -> {
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.tick()
-                            onOpenOfflineSheet()
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.FileDownload,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.size(6.dp))
-                        Text(
-                            text = stringResource(R.string.detail_offline_caching, pct),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+        if (alternateVersions.isNotEmpty()) {
+            if (alternateVersions.size <= 3) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    alternateVersions.forEach { targetVersion ->
+                        DetailVersionSwitchButton(
+                            version = targetVersion,
+                            onClick = { onSwitchVersion(targetVersion) },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
-                DetailOfflineUiState.PAUSED -> {
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.tick()
-                            onOpenOfflineSheet()
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Pause,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.size(6.dp))
-                        Text(
-                            text = stringResource(R.string.detail_offline_paused, pct),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                DetailOfflineUiState.FAILED -> {
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.tick()
-                            onOpenOfflineSheet()
-                        },
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
-                        ),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Error,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.size(6.dp))
-                        Text(
-                            text = stringResource(R.string.detail_offline_failed_btn),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                DetailOfflineUiState.COMPLETED_FULL -> {
-                    val label = if (coverage.cachedBytes > 0L) {
-                        stringResource(
-                            R.string.detail_offline_completed_size_btn,
-                            formatCacheSize(coverage.cachedBytes)
-                        )
-                    } else {
-                        stringResource(R.string.detail_offline_completed_btn)
-                    }
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.tick()
-                            onOpenOfflineSheet()
-                        },
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        ),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.CloudDone,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.size(6.dp))
-                        Text(
-                            text = label,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                DetailOfflineUiState.PARTIAL_OFFLINE -> {
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.tick()
-                            onOpenOfflineSheet()
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.CloudDone,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.size(6.dp))
-                        Text(
-                            text = stringResource(
-                                R.string.detail_offline_partial_btn,
-                                coverage.coveragePercent
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                DetailOfflineUiState.NOT_STARTED -> {
-                    OutlinedButton(
-                        onClick = {
-                            haptics.tick()
-                            onOpenOfflineSheet()
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.FileDownload,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.size(6.dp))
-                        Text(
-                            text = stringResource(R.string.detail_offline_cache),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+            } else {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    alternateVersions.forEach { targetVersion ->
+                        DetailVersionSwitchButton(
+                            version = targetVersion,
+                            onClick = { onSwitchVersion(targetVersion) }
                         )
                     }
                 }
@@ -1193,6 +1037,241 @@ internal fun DetailCacheActionRow(
             }
         }
     }
+}
+
+@Composable
+private fun DetailFavoriteActionButton(
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberAppHaptics()
+    val favoriteContainer by animateColorAsState(
+        targetValue = if (isFavorite) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.primary
+        },
+        animationSpec = Motion.MorphColorSpring,
+        label = "favoriteButtonContainer"
+    )
+    val favoriteContent by animateColorAsState(
+        targetValue = if (isFavorite) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onPrimary
+        },
+        animationSpec = Motion.MorphColorSpring,
+        label = "favoriteButtonContent"
+    )
+    val favoriteHeartScale = rememberTogglePopScale(active = isFavorite)
+    Button(
+        onClick = {
+            haptics.tick()
+            onToggleFavorite()
+        },
+        modifier = modifier.height(DETAIL_ACTION_BUTTON_HEIGHT),
+        shape = AppShapes.Medium,
+        contentPadding = DETAIL_ACTION_BUTTON_PADDING,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = favoriteContainer,
+            contentColor = favoriteContent
+        )
+    ) {
+        Icon(
+            imageVector = if (isFavorite) AppIcons.Favorite else AppIcons.FavoriteBorder,
+            contentDescription = null,
+            modifier = Modifier
+                .size(17.dp)
+                .graphicsLayer {
+                    scaleX = favoriteHeartScale
+                    scaleY = favoriteHeartScale
+                }
+        )
+        Spacer(Modifier.width(5.dp))
+        AnimatedContent(
+            targetState = isFavorite,
+            transitionSpec = {
+                fadeIn(animationSpec = Motion.FadeThrough) togetherWith
+                    fadeOut(animationSpec = Motion.Overlay)
+            },
+            contentAlignment = Alignment.Center,
+            label = "favoriteLabel"
+        ) { favorited ->
+            Text(
+                text = stringResource(
+                    if (favorited) R.string.detail_favorited
+                    else R.string.detail_favorite
+                ),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailPinCacheActionButton(
+    uiState: DetailOfflineUiState,
+    isPinned: Boolean,
+    onTogglePin: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberAppHaptics()
+    val buttonModifier = modifier.height(DETAIL_ACTION_BUTTON_HEIGHT)
+    when {
+        uiState == DetailOfflineUiState.COMPLETED_FULL -> {
+            OutlinedButton(
+                onClick = {},
+                enabled = false,
+                modifier = buttonModifier,
+                shape = AppShapes.Medium,
+                contentPadding = DETAIL_ACTION_BUTTON_PADDING,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                        alpha = 0.65f
+                    )
+                )
+            ) {
+                DetailActionButtonLabel(
+                    icon = AppIcons.Lock,
+                    text = stringResource(R.string.detail_pin_cache_offline_locked)
+                )
+            }
+        }
+        isPinned -> {
+            FilledTonalButton(
+                onClick = {
+                    haptics.tick()
+                    onTogglePin()
+                },
+                modifier = buttonModifier,
+                shape = AppShapes.Medium,
+                contentPadding = DETAIL_ACTION_BUTTON_PADDING
+            ) {
+                DetailActionButtonLabel(
+                    icon = AppIcons.Lock,
+                    text = stringResource(R.string.detail_pin_cache_active)
+                )
+            }
+        }
+        else -> {
+            OutlinedButton(
+                onClick = {
+                    haptics.tick()
+                    onTogglePin()
+                },
+                modifier = buttonModifier,
+                shape = AppShapes.Medium,
+                contentPadding = DETAIL_ACTION_BUTTON_PADDING
+            ) {
+                DetailActionButtonLabel(
+                    icon = AppIcons.LockOpen,
+                    text = stringResource(R.string.detail_pin_cache)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailOfflineActionButton(
+    uiState: DetailOfflineUiState,
+    coverage: EpisodeCoverageInfo,
+    offlineTask: OfflineDownloadTask?,
+    onOpenOfflineSheet: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberAppHaptics()
+    val pct = (offlineTask?.progress?.times(100f)?.toInt() ?: 0).coerceIn(0, 100)
+    val buttonModifier = modifier.height(DETAIL_ACTION_BUTTON_HEIGHT)
+    val onClick = {
+        haptics.tick()
+        onOpenOfflineSheet()
+    }
+
+    if (uiState == DetailOfflineUiState.NOT_STARTED) {
+        OutlinedButton(
+            onClick = onClick,
+            modifier = buttonModifier,
+            shape = AppShapes.Medium,
+            contentPadding = DETAIL_ACTION_BUTTON_PADDING
+        ) {
+            DetailActionButtonLabel(
+                icon = AppIcons.FileDownload,
+                text = stringResource(R.string.detail_offline_cache)
+            )
+        }
+        return
+    }
+
+    val (icon, text, colors) = when (uiState) {
+        DetailOfflineUiState.DOWNLOADING -> Triple(
+            AppIcons.FileDownload,
+            stringResource(R.string.detail_offline_caching, pct),
+            ButtonDefaults.filledTonalButtonColors()
+        )
+        DetailOfflineUiState.PAUSED -> Triple(
+            AppIcons.Pause,
+            stringResource(R.string.detail_offline_paused, pct),
+            ButtonDefaults.filledTonalButtonColors()
+        )
+        DetailOfflineUiState.FAILED -> Triple(
+            AppIcons.Error,
+            stringResource(R.string.detail_offline_failed_btn),
+            ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer
+            )
+        )
+        DetailOfflineUiState.COMPLETED_FULL -> Triple(
+            AppIcons.CloudDone,
+            stringResource(R.string.detail_offline_completed_btn),
+            ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        )
+        DetailOfflineUiState.PARTIAL_OFFLINE -> Triple(
+            AppIcons.CloudDone,
+            stringResource(R.string.detail_offline_partial_btn, coverage.coveragePercent),
+            ButtonDefaults.filledTonalButtonColors()
+        )
+        DetailOfflineUiState.NOT_STARTED -> error("Handled above")
+    }
+    FilledTonalButton(
+        onClick = onClick,
+        colors = colors,
+        modifier = buttonModifier,
+        shape = AppShapes.Medium,
+        contentPadding = DETAIL_ACTION_BUTTON_PADDING
+    ) {
+        DetailActionButtonLabel(icon = icon, text = text)
+    }
+}
+
+@Composable
+private fun DetailActionButtonLabel(
+    icon: ImageVector,
+    text: String
+) {
+    Icon(
+        imageVector = icon,
+        contentDescription = null,
+        modifier = Modifier.size(17.dp)
+    )
+    Spacer(Modifier.width(5.dp))
+    Text(
+        text = text,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis
+    )
 }
 
 private enum class DetailOfflineOption {

@@ -203,7 +203,7 @@ class CrossSiteVersionAndActressResolverTest {
             )
             assertEquals(1, fc2Links.size)
             assertEquals(DEFAULT_SITE_ID, fc2Links[0].siteId)
-            assertEquals("无码版", fc2Links[0].label)
+            assertEquals("123无码", fc2Links[0].label)
 
             val avLinks = resolver.resolveVersions(
                 Video(
@@ -224,7 +224,7 @@ class CrossSiteVersionAndActressResolverTest {
                 )
             )
             assertEquals(2, avLinks.size)
-            assertTrue(avLinks.any { it.siteId == DEFAULT_SITE_ID && it.label == "无码流出" })
+            assertTrue(avLinks.any { it.siteId == DEFAULT_SITE_ID && it.label == "123无码" })
             assertTrue(avLinks.any { it.siteId == LTXJAV_SITE_ID && it.label == "LTX" && it.videoId == "snos-461" })
         } finally {
             scope.cancel()

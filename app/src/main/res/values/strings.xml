@@ -660,16 +660,15 @@
     <string name="video_preview_unavailable">预览暂不可用</string>
 
     <!-- 详情页缓存锁定与手动离线缓存 -->
-    <string name="detail_pin_cache">锁定已看</string>
+    <string name="detail_pin_cache">锁定</string>
     <string name="detail_pin_cache_active">已锁定</string>
-    <string name="detail_pin_cache_offline_locked">已随离线锁存</string>
-    <string name="detail_offline_cache">离线缓存</string>
-    <string name="detail_offline_caching">缓存中 %1$d%%</string>
-    <string name="detail_offline_paused">已暂停 %1$d%%</string>
+    <string name="detail_pin_cache_offline_locked">已锁存</string>
+    <string name="detail_offline_cache">离线</string>
+    <string name="detail_offline_caching">缓存 %1$d%%</string>
+    <string name="detail_offline_paused">暂停 %1$d%%</string>
     <string name="detail_offline_failed_btn">缓存失败</string>
     <string name="detail_offline_completed_btn">已缓存</string>
-    <string name="detail_offline_completed_size_btn">已缓存 · %1$s</string>
-    <string name="detail_offline_partial_btn">已缓存 %1$d%%</string>
+    <string name="detail_offline_partial_btn">缓存 %1$d%%</string>
     <string name="detail_offline_sheet_title">离线与缓存管理</string>
     <string name="detail_offline_manage_all">管理全部</string>
     <string name="detail_offline_coverage_summary">当前选集本地已缓存 %1$d%%（%2$d/%3$d 分片）</string>

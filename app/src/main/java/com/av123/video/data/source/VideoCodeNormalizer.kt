@@ -94,9 +94,9 @@ object VideoCodeNormalizer {
     }
 
     /**
-     * 为跨站版本切换生成统一语义化标签（不附加站源前缀）：
+     * 为跨站版本切换生成统一语义化标签：
      * - `ltxjav` -> `"LTX"`
-     * - `123av` -> 保留网页原有标签或按后缀/FC2 推断为 `"无码流出"` / `"无码版"` / `"有码版"`
+     * - `123av` -> 统一为 `"123无码"` / `"123有码"`
      */
     fun inferVersionLabel(
         siteId: String,
@@ -105,14 +105,23 @@ object VideoCodeNormalizer {
         existingLabel: String = ""
     ): String {
         if (siteId == LTXJAV_SITE_ID) return "LTX"
-        val trimmedExisting = existingLabel.trim()
-        if (trimmedExisting.isNotBlank()) return trimmedExisting
+        val lowerExisting = existingLabel.trim().lowercase(Locale.ROOT)
         val lowerSlug = slug.trim().lowercase(Locale.ROOT)
         return when {
-            lowerSlug.contains("uncensored-leaked") || lowerSlug.contains("-leaked") || lowerSlug.contains("-leak") -> "无码流出"
-            lowerSlug.contains("uncensored") || isFc2Code(lowerSlug) || isFc2Code(code) -> "无码版"
-            siteId == DEFAULT_SITE_ID -> "有码版"
-            else -> "有码版"
+            lowerExisting == "ltx" -> "LTX"
+            lowerExisting.contains("无码") ||
+                lowerExisting.contains("無碼") ||
+                lowerExisting.contains("uncensored") ||
+                lowerExisting.contains("leaked") ||
+                lowerExisting.contains("leak") ||
+                lowerSlug.contains("uncensored-leaked") ||
+                lowerSlug.contains("-leaked") ||
+                lowerSlug.contains("-leak") ||
+                lowerSlug.contains("uncensored") ||
+                lowerSlug.endsWith("-u") ||
+                isFc2Code(lowerSlug) ||
+                isFc2Code(code) -> "123无码"
+            else -> "123有码"
         }
     }
 
@@ -230,16 +239,38 @@ object VideoCodeNormalizer {
             }
             if (rowsChanged) updated else video.infoRows
         }
+        val normalizedVersions = if (video.alternateVersions.isEmpty()) {
+            video.alternateVersions
+        } else {
+            var versionsChanged = false
+            val updated = video.alternateVersions.map { link ->
+                val targetSite = link.siteId.ifBlank { video.siteId }
+                val normLabel = inferVersionLabel(
+                    siteId = targetSite,
+                    slug = link.videoId,
+                    code = video.code,
+                    existingLabel = link.label
+                )
+                if (normLabel == link.label) link
+                else {
+                    versionsChanged = true
+                    link.copy(label = normLabel)
+                }
+            }
+            if (versionsChanged) updated else video.alternateVersions
+        }
         if (normalizedTitle == video.title &&
             normalizedCode == video.code &&
-            normalizedRows === video.infoRows
+            normalizedRows === video.infoRows &&
+            normalizedVersions === video.alternateVersions
         ) {
             return video
         }
         return video.copy(
             title = normalizedTitle,
             code = normalizedCode,
-            infoRows = normalizedRows
+            infoRows = normalizedRows,
+            alternateVersions = normalizedVersions
         )
     }
 }

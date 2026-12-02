@@ -3,6 +3,7 @@ package com.av123.video.data.source
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoInfoRow
+import com.av123.video.data.model.VideoVersionLink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -66,15 +67,33 @@ class VideoCodeNormalizerTest {
     }
 
     @Test
-    fun inferVersionLabel_keepsSemanticLabelsWithoutSitePrefix() {
+    fun inferVersionLabel_unifiesLabelsTo123AndLtx() {
         assertEquals("LTX", VideoCodeNormalizer.inferVersionLabel(LTXJAV_SITE_ID, "fc2-ppv-4025269"))
-        assertEquals("无码版", VideoCodeNormalizer.inferVersionLabel(DEFAULT_SITE_ID, "fc2-ppv-4025269"))
-        assertEquals("无码流出", VideoCodeNormalizer.inferVersionLabel(DEFAULT_SITE_ID, "snos-461-uncensored-leaked"))
-        assertEquals("有码版", VideoCodeNormalizer.inferVersionLabel(DEFAULT_SITE_ID, "snos-461"))
+        assertEquals("123无码", VideoCodeNormalizer.inferVersionLabel(DEFAULT_SITE_ID, "fc2-ppv-4025269"))
+        assertEquals("123无码", VideoCodeNormalizer.inferVersionLabel(DEFAULT_SITE_ID, "snos-461-uncensored-leaked"))
+        assertEquals("123有码", VideoCodeNormalizer.inferVersionLabel(DEFAULT_SITE_ID, "snos-461"))
         assertEquals(
-            "无码流出",
+            "123无码",
             VideoCodeNormalizer.inferVersionLabel(DEFAULT_SITE_ID, "snos-461", existingLabel = "无码流出")
         )
+        assertEquals(
+            "123有码",
+            VideoCodeNormalizer.inferVersionLabel(DEFAULT_SITE_ID, "snos-461", existingLabel = "有码版")
+        )
+
+        val videoWithLegacyVersions = Video(
+            id = "snos-461",
+            title = "SNOS-461",
+            category = "",
+            code = "SNOS-461",
+            alternateVersions = listOf(
+                VideoVersionLink(videoId = "snos-461-uncensored-leaked", label = "无码流出", path = "/cn/v/snos-461-uncensored-leaked"),
+                VideoVersionLink(videoId = "snos-461", label = "有码版", path = "/cn/v/snos-461"),
+                VideoVersionLink(videoId = "snos-461", label = "LTX", path = "/video/snos-461", siteId = LTXJAV_SITE_ID)
+            )
+        )
+        val normalized = VideoCodeNormalizer.normalizeVideoPresentation(videoWithLegacyVersions)
+        assertEquals(listOf("123无码", "123有码", "LTX"), normalized.alternateVersions.map { it.label })
     }
 
     @Test

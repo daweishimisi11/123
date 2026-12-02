@@ -333,7 +333,7 @@ class JsoupParserTest {
         assertEquals(1, censoredDoc.alternateVersions.size)
         val uncensored = censoredDoc.alternateVersions.first()
         assertEquals("ipx-589-uncensored-leaked", uncensored.videoId)
-        assertEquals("无码流出", uncensored.label)
+        assertEquals("123无码", uncensored.label)
         assertEquals("/cn/v/ipx-589-uncensored-leaked", uncensored.path)
         // 普通分类链接 /cn/censored 仍保留在 infoRows 胶囊中
         assertEquals(1, censoredDoc.infoRows.first().chips.size)
@@ -353,7 +353,7 @@ class JsoupParserTest {
         assertEquals(1, uncensoredDoc.alternateVersions.size)
         val censored = uncensoredDoc.alternateVersions.first()
         assertEquals("ipx-589", censored.videoId)
-        assertEquals("有码版", censored.label)
+        assertEquals("123有码", censored.label)
         assertEquals("/cn/v/ipx-589", censored.path)
         assertTrue(uncensoredDoc.infoRows.first().chips.isEmpty())
     }

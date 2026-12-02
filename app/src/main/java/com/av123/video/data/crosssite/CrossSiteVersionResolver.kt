@@ -11,7 +11,7 @@ import com.av123.video.data.source.VideoCodeNormalizer
 /**
  * 跨站同片版本聚合解析器：
  * - 以归一化番号匹配对端站点同片版本
- * - 统一输出语义化标签（`有码版` / `无码版` / `无码流出` / `LTX`），不追加站源前缀
+ * - 统一输出语义化标签（`123有码` / `123无码` / `LTX`）
  * - 失败时静默降级，不影响当前详情页主流程
  */
 class CrossSiteVersionResolver(

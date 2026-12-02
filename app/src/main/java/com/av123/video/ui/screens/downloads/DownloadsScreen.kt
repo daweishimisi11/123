@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
@@ -44,11 +46,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -166,10 +166,6 @@ fun DownloadsScreen(
         refreshOfflineVideos()
     }
 
-    var selectedTab by rememberSaveable {
-        mutableIntStateOf(if (activeTasks.isNotEmpty()) 0 else 1)
-    }
-
     fun deleteOfflineVideo(target: CachedVideoMedia) {
         if (deletingVideoKey != null) return
         deletingVideoKey = target.cacheItemKey
@@ -269,271 +265,88 @@ fun DownloadsScreen(
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize()
-        ) {
-            PrimaryTabRow(selectedTabIndex = selectedTab) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = {
-                        haptics.tick()
-                        selectedTab = 0
-                    },
-                    text = {
-                        Text(
-                            text = if (activeTasks.isNotEmpty()) {
-                                stringResource(R.string.downloads_tab_active_count, activeTasks.size)
-                            } else {
-                                stringResource(R.string.downloads_tab_active)
-                            },
-                            maxLines = 1
+        DownloadsPagerContent(
+            activeTasks = activeTasks,
+            offlineVideos = offlineVideos,
+            watchPercents = watchPercents,
+            episodeCounts = episodeCounts,
+            isMediaVideoActive = { videoId -> container.cacheManager.isMediaVideoActive(videoId) },
+            deletingVideoKey = deletingVideoKey,
+            pinningVideoKey = pinningVideoKey,
+            initialPage = if (activeTasks.isNotEmpty()) 0 else 1,
+            onOpenVideo = { siteId, rawVideoId ->
+                haptics.tick()
+                onVideoClick(siteId, rawVideoId)
+            },
+            onPauseTask = { task ->
+                haptics.tick()
+                container.offlineDownloadManager.pauseDownload(task.videoId, task.episodeIndex)
+            },
+            onResumeTask = { task ->
+                haptics.tick()
+                val ok = container.offlineDownloadManager.resumeDownload(
+                    task.videoId,
+                    task.episodeIndex
+                )
+                if (!ok) {
+                    scope.launch {
+                        snackbarHostState.showAppSnackbar(
+                            message = resources.getString(R.string.downloads_resume_unavailable)
                         )
                     }
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = {
-                        haptics.tick()
-                        selectedTab = 1
-                    },
-                    text = {
-                        Text(
-                            text = if (offlineVideos.isNotEmpty()) {
-                                stringResource(R.string.downloads_tab_completed_count, offlineVideos.size)
-                            } else {
-                                stringResource(R.string.downloads_tab_completed)
-                            },
-                            maxLines = 1
-                        )
+                }
+            },
+            onCancelTask = { task ->
+                haptics.confirm()
+                container.offlineDownloadManager.cancelDownload(task.videoId, task.episodeIndex)
+            },
+            onPauseAll = {
+                haptics.tick()
+                activeTasks
+                    .filter { it.status == OfflineDownloadStatus.DOWNLOADING }
+                    .forEach {
+                        container.offlineDownloadManager.pauseDownload(it.videoId, it.episodeIndex)
                     }
-                )
-            }
-
-            if (selectedTab == 0) {
-                if (activeTasks.isEmpty()) {
-                    EmptyState(
-                        icon = AppIcons.FileDownload,
-                        title = stringResource(R.string.downloads_active_empty_title),
-                        subtitle = stringResource(R.string.downloads_active_empty_hint),
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    val downloadingCount = activeTasks.count {
-                        it.status == OfflineDownloadStatus.DOWNLOADING
-                    }
-                    val pausedOrFailedCount = activeTasks.count {
+            },
+            onResumeAll = {
+                haptics.tick()
+                var anyUnavailable = false
+                activeTasks
+                    .filter {
                         it.status == OfflineDownloadStatus.PAUSED ||
                             it.status == OfflineDownloadStatus.FAILED
                     }
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 12.dp,
-                            bottom = 28.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (downloadingCount > 1 || pausedOrFailedCount > 1) {
-                            item {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (downloadingCount > 1) {
-                                        TextButton(
-                                            onClick = {
-                                                haptics.tick()
-                                                activeTasks
-                                                    .filter { it.status == OfflineDownloadStatus.DOWNLOADING }
-                                                    .forEach {
-                                                        container.offlineDownloadManager.pauseDownload(
-                                                            it.videoId,
-                                                            it.episodeIndex
-                                                        )
-                                                    }
-                                            }
-                                        ) {
-                                            Text(stringResource(R.string.downloads_pause_all))
-                                        }
-                                    }
-                                    if (pausedOrFailedCount > 1) {
-                                        TextButton(
-                                            onClick = {
-                                                haptics.tick()
-                                                var anyUnavailable = false
-                                                activeTasks
-                                                    .filter {
-                                                        it.status == OfflineDownloadStatus.PAUSED ||
-                                                            it.status == OfflineDownloadStatus.FAILED
-                                                    }
-                                                    .forEach {
-                                                        val ok = container.offlineDownloadManager.resumeDownload(
-                                                            it.videoId,
-                                                            it.episodeIndex
-                                                        )
-                                                        if (!ok) anyUnavailable = true
-                                                    }
-                                                if (anyUnavailable) {
-                                                    scope.launch {
-                                                        snackbarHostState.showAppSnackbar(
-                                                            message = resources.getString(
-                                                                R.string.downloads_resume_unavailable
-                                                            )
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        ) {
-                                            Text(stringResource(R.string.downloads_resume_all))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        items(activeTasks, key = { it.taskKey }) { task ->
-                            ActiveDownloadTaskCard(
-                                task = task,
-                                onOpenVideo = {
-                                    haptics.tick()
-                                    onVideoClick(task.siteId, task.rawVideoId)
-                                },
-                                onPause = {
-                                    haptics.tick()
-                                    container.offlineDownloadManager.pauseDownload(
-                                        task.videoId,
-                                        task.episodeIndex
-                                    )
-                                },
-                                onResume = {
-                                    haptics.tick()
-                                    val ok = container.offlineDownloadManager.resumeDownload(
-                                        task.videoId,
-                                        task.episodeIndex
-                                    )
-                                    if (!ok) {
-                                        scope.launch {
-                                            snackbarHostState.showAppSnackbar(
-                                                message = resources.getString(
-                                                    R.string.downloads_resume_unavailable
-                                                )
-                                            )
-                                        }
-                                    }
-                                },
-                                onCancel = {
-                                    haptics.confirm()
-                                    container.offlineDownloadManager.cancelDownload(
-                                        task.videoId,
-                                        task.episodeIndex
-                                    )
-                                }
-                            )
-                        }
+                    .forEach {
+                        val ok = container.offlineDownloadManager.resumeDownload(
+                            it.videoId,
+                            it.episodeIndex
+                        )
+                        if (!ok) anyUnavailable = true
+                    }
+                if (anyUnavailable) {
+                    scope.launch {
+                        snackbarHostState.showAppSnackbar(
+                            message = resources.getString(R.string.downloads_resume_unavailable)
+                        )
                     }
                 }
-            } else {
-                if (offlineVideos.isEmpty()) {
-                    EmptyState(
-                        icon = AppIcons.CloudDone,
-                        title = stringResource(R.string.downloads_completed_empty_title),
-                        subtitle = stringResource(R.string.downloads_completed_empty_hint),
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    val totalOfflineBytes = remember(offlineVideos) {
-                        offlineVideos.sumOf { it.bytes }
-                    }
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 12.dp,
-                            bottom = 28.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        item {
-                            Text(
-                                text = stringResource(
-                                    R.string.downloads_completed_summary,
-                                    offlineVideos.size,
-                                    formatCacheSize(totalOfflineBytes)
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                        }
-                        item {
-                            ElevatedCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = AppShapes.Large,
-                                colors = CardDefaults.elevatedCardColors(
-                                    containerColor = appCardContainerColor()
-                                ),
-                                elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(
-                                        horizontal = 14.dp,
-                                        vertical = 12.dp
-                                    )
-                                ) {
-                                    offlineVideos.forEachIndexed { index, item ->
-                                        if (index > 0) {
-                                            HorizontalDivider(
-                                                modifier = Modifier.padding(vertical = 8.dp),
-                                                thickness = 0.8.dp,
-                                                color = MaterialTheme.colorScheme.outlineVariant
-                                                    .copy(alpha = 0.5f)
-                                            )
-                                        }
-                                        CachedVideoMediaRow(
-                                            item = item,
-                                            watchPercent = watchPercents[item.cacheItemKey] ?: 0,
-                                            effectiveEpisodeCount = maxOf(
-                                                item.episodeCount,
-                                                episodeCounts[item.videoId] ?: 1
-                                            ),
-                                            active = container.cacheManager
-                                                .isMediaVideoActive(item.videoId),
-                                            deleting = deletingVideoKey == item.cacheItemKey,
-                                            pinning = pinningVideoKey == item.cacheItemKey,
-                                            onClick = {
-                                                if (item.isKnownVideo) {
-                                                    haptics.tick()
-                                                    onVideoClick(item.siteId, item.rawVideoId)
-                                                }
-                                            },
-                                            onTitleLongClick = {
-                                                haptics.tick()
-                                                previewTitleVideo = item
-                                            },
-                                            onCoverLongClick = {},
-                                            onPinToggle = {
-                                                haptics.tick()
-                                                unpinOfflineVideo(item)
-                                            },
-                                            onDeleteClick = {
-                                                haptics.confirm()
-                                                pendingDeleteVideo = item
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+            },
+            onPreviewTitle = { item ->
+                haptics.tick()
+                previewTitleVideo = item
+            },
+            onUnpinOfflineVideo = { item ->
+                haptics.tick()
+                unpinOfflineVideo(item)
+            },
+            onRequestDeleteOfflineVideo = { item ->
+                haptics.confirm()
+                pendingDeleteVideo = item
+            },
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+        )
     }
 
     val confirmTarget = pendingDeleteVideo
@@ -644,6 +457,273 @@ fun DownloadsScreen(
                 }
             }
         )
+    }
+}
+
+/**
+ * 离线与下载双标签滑动主体：顶部 [PrimaryTabRow] 与下方 [HorizontalPager] 共享同一 [pagerState]，
+ * 支持点击标签平滑翻页与左右手势滑动切换「正在下载」「已离线」。
+ */
+@Composable
+internal fun DownloadsPagerContent(
+    activeTasks: List<OfflineDownloadTask>,
+    offlineVideos: List<CachedVideoMedia>,
+    watchPercents: Map<String, Int> = emptyMap(),
+    episodeCounts: Map<String, Int> = emptyMap(),
+    isMediaVideoActive: (String) -> Boolean = { false },
+    deletingVideoKey: String? = null,
+    pinningVideoKey: String? = null,
+    initialPage: Int = if (activeTasks.isNotEmpty()) 0 else 1,
+    onOpenVideo: (siteId: String, rawVideoId: String) -> Unit = { _, _ -> },
+    onPauseTask: (OfflineDownloadTask) -> Unit = {},
+    onResumeTask: (OfflineDownloadTask) -> Unit = {},
+    onCancelTask: (OfflineDownloadTask) -> Unit = {},
+    onPauseAll: () -> Unit = {},
+    onResumeAll: () -> Unit = {},
+    onPreviewTitle: (CachedVideoMedia) -> Unit = {},
+    onUnpinOfflineVideo: (CachedVideoMedia) -> Unit = {},
+    onRequestDeleteOfflineVideo: (CachedVideoMedia) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberAppHaptics()
+    val scope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(
+        initialPage = initialPage.coerceIn(0, 1),
+        pageCount = { 2 }
+    )
+
+    Column(modifier = modifier) {
+        PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
+            Tab(
+                selected = pagerState.currentPage == 0,
+                onClick = {
+                    haptics.tick()
+                    scope.launch { pagerState.animateScrollToPage(0) }
+                },
+                text = {
+                    Text(
+                        text = if (activeTasks.isNotEmpty()) {
+                            stringResource(R.string.downloads_tab_active_count, activeTasks.size)
+                        } else {
+                            stringResource(R.string.downloads_tab_active)
+                        },
+                        maxLines = 1
+                    )
+                }
+            )
+            Tab(
+                selected = pagerState.currentPage == 1,
+                onClick = {
+                    haptics.tick()
+                    scope.launch { pagerState.animateScrollToPage(1) }
+                },
+                text = {
+                    Text(
+                        text = if (offlineVideos.isNotEmpty()) {
+                            stringResource(
+                                R.string.downloads_tab_completed_count,
+                                offlineVideos.size
+                            )
+                        } else {
+                            stringResource(R.string.downloads_tab_completed)
+                        },
+                        maxLines = 1
+                    )
+                }
+            )
+        }
+
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) { page ->
+            when (page) {
+                0 -> ActiveDownloadsTabPage(
+                    activeTasks = activeTasks,
+                    onOpenVideo = onOpenVideo,
+                    onPauseTask = onPauseTask,
+                    onResumeTask = onResumeTask,
+                    onCancelTask = onCancelTask,
+                    onPauseAll = onPauseAll,
+                    onResumeAll = onResumeAll
+                )
+                else -> CompletedOfflineTabPage(
+                    offlineVideos = offlineVideos,
+                    watchPercents = watchPercents,
+                    episodeCounts = episodeCounts,
+                    isMediaVideoActive = isMediaVideoActive,
+                    deletingVideoKey = deletingVideoKey,
+                    pinningVideoKey = pinningVideoKey,
+                    onOpenVideo = onOpenVideo,
+                    onPreviewTitle = onPreviewTitle,
+                    onUnpinOfflineVideo = onUnpinOfflineVideo,
+                    onRequestDeleteOfflineVideo = onRequestDeleteOfflineVideo
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveDownloadsTabPage(
+    activeTasks: List<OfflineDownloadTask>,
+    onOpenVideo: (siteId: String, rawVideoId: String) -> Unit,
+    onPauseTask: (OfflineDownloadTask) -> Unit,
+    onResumeTask: (OfflineDownloadTask) -> Unit,
+    onCancelTask: (OfflineDownloadTask) -> Unit,
+    onPauseAll: () -> Unit,
+    onResumeAll: () -> Unit
+) {
+    if (activeTasks.isEmpty()) {
+        EmptyState(
+            icon = AppIcons.FileDownload,
+            title = stringResource(R.string.downloads_active_empty_title),
+            subtitle = stringResource(R.string.downloads_active_empty_hint),
+            modifier = Modifier.fillMaxSize()
+        )
+        return
+    }
+    val downloadingCount = activeTasks.count { it.status == OfflineDownloadStatus.DOWNLOADING }
+    val pausedOrFailedCount = activeTasks.count {
+        it.status == OfflineDownloadStatus.PAUSED || it.status == OfflineDownloadStatus.FAILED
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 12.dp,
+            bottom = 28.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (downloadingCount > 1 || pausedOrFailedCount > 1) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (downloadingCount > 1) {
+                        TextButton(onClick = onPauseAll) {
+                            Text(stringResource(R.string.downloads_pause_all))
+                        }
+                    }
+                    if (pausedOrFailedCount > 1) {
+                        TextButton(onClick = onResumeAll) {
+                            Text(stringResource(R.string.downloads_resume_all))
+                        }
+                    }
+                }
+            }
+        }
+
+        items(activeTasks, key = { it.taskKey }) { task ->
+            ActiveDownloadTaskCard(
+                task = task,
+                onOpenVideo = { onOpenVideo(task.siteId, task.rawVideoId) },
+                onPause = { onPauseTask(task) },
+                onResume = { onResumeTask(task) },
+                onCancel = { onCancelTask(task) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompletedOfflineTabPage(
+    offlineVideos: List<CachedVideoMedia>,
+    watchPercents: Map<String, Int>,
+    episodeCounts: Map<String, Int>,
+    isMediaVideoActive: (String) -> Boolean,
+    deletingVideoKey: String?,
+    pinningVideoKey: String?,
+    onOpenVideo: (siteId: String, rawVideoId: String) -> Unit,
+    onPreviewTitle: (CachedVideoMedia) -> Unit,
+    onUnpinOfflineVideo: (CachedVideoMedia) -> Unit,
+    onRequestDeleteOfflineVideo: (CachedVideoMedia) -> Unit
+) {
+    if (offlineVideos.isEmpty()) {
+        EmptyState(
+            icon = AppIcons.CloudDone,
+            title = stringResource(R.string.downloads_completed_empty_title),
+            subtitle = stringResource(R.string.downloads_completed_empty_hint),
+            modifier = Modifier.fillMaxSize()
+        )
+        return
+    }
+    val totalOfflineBytes = remember(offlineVideos) {
+        offlineVideos.sumOf { it.bytes }
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 12.dp,
+            bottom = 28.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Text(
+                text = stringResource(
+                    R.string.downloads_completed_summary,
+                    offlineVideos.size,
+                    formatCacheSize(totalOfflineBytes)
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+        item {
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = AppShapes.Large,
+                colors = CardDefaults.elevatedCardColors(
+                    containerColor = appCardContainerColor()
+                ),
+                elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    offlineVideos.forEachIndexed { index, item ->
+                        if (index > 0) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 8.dp),
+                                thickness = 0.8.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                        }
+                        CachedVideoMediaRow(
+                            item = item,
+                            watchPercent = watchPercents[item.cacheItemKey] ?: 0,
+                            effectiveEpisodeCount = maxOf(
+                                item.episodeCount,
+                                episodeCounts[item.videoId] ?: 1
+                            ),
+                            active = isMediaVideoActive(item.videoId),
+                            deleting = deletingVideoKey == item.cacheItemKey,
+                            pinning = pinningVideoKey == item.cacheItemKey,
+                            onClick = {
+                                if (item.isKnownVideo) {
+                                    onOpenVideo(item.siteId, item.rawVideoId)
+                                }
+                            },
+                            onTitleLongClick = { onPreviewTitle(item) },
+                            onCoverLongClick = {},
+                            onPinToggle = { onUnpinOfflineVideo(item) },
+                            onDeleteClick = { onRequestDeleteOfflineVideo(item) }
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

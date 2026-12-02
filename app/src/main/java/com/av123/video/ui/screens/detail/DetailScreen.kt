@@ -5,20 +5,15 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
@@ -27,12 +22,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,7 +45,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -90,7 +81,6 @@ import com.av123.video.ui.components.player.BufferNetworkCategory
 import com.av123.video.ui.components.player.PlayerUiCallbacks
 import com.av123.video.ui.components.player.PlayerUiConfig
 import com.av123.video.ui.components.player.readBufferNetworkCategory
-import com.av123.video.ui.components.rememberTogglePopScale
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.Motion
@@ -1031,7 +1021,6 @@ private fun DetailBody(
     onTogglePinCache: () -> Unit = {},
     onOpenOfflineSheet: () -> Unit = {}
 ) {
-    val haptics = rememberAppHaptics()
     val detailTextMetrics = rememberDetailTextMetrics()
     Column(Modifier.padding(16.dp)) {
         ExpandableTitle(
@@ -1062,110 +1051,16 @@ private fun DetailBody(
 
         Spacer(Modifier.height(16.dp))
 
-        // 整行收藏按钮：播放由封面中央圆形按钮承担，这里只保留收藏操作。
-        // 已收藏时切换为 primaryContainer 底 + 实心爱心；底色平滑过渡、爱心弹出、文案淡入
-        val favoriteContainer by animateColorAsState(
-            targetValue = if (isFavorite) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.primary
-            },
-            animationSpec = Motion.MorphColorSpring,
-            label = "favoriteButtonContainer"
-        )
-        val favoriteContent by animateColorAsState(
-            targetValue = if (isFavorite) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onPrimary
-            },
-            animationSpec = Motion.MorphColorSpring,
-            label = "favoriteButtonContent"
-        )
-        val favoriteHeartScale = rememberTogglePopScale(active = isFavorite)
-        val favoriteButton: @Composable (Modifier) -> Unit = { buttonModifier ->
-            Button(
-                onClick = {
-                    haptics.tick()
-                    onToggleFavorite()
-                },
-                modifier = buttonModifier,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = favoriteContainer,
-                    contentColor = favoriteContent
-                )
-            ) {
-                Icon(
-                    imageVector = if (isFavorite) {
-                        AppIcons.Favorite
-                    } else {
-                        AppIcons.FavoriteBorder
-                    },
-                    contentDescription = null,
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = favoriteHeartScale
-                        scaleY = favoriteHeartScale
-                    }
-                )
-                Spacer(Modifier.size(8.dp))
-                AnimatedContent(
-                    targetState = isFavorite,
-                    transitionSpec = {
-                        fadeIn(animationSpec = Motion.FadeThrough) togetherWith
-                            fadeOut(animationSpec = Motion.Overlay)
-                    },
-                    label = "favoriteLabel"
-                ) { favorited ->
-                    Text(
-                        stringResource(
-                            if (favorited) R.string.detail_favorited
-                            else R.string.detail_favorite
-                        )
-                    )
-                }
-            }
-        }
-        val alternateVersions = video.alternateVersions
-        when (alternateVersions.size) {
-            0 -> favoriteButton(Modifier.fillMaxWidth())
-            1 -> Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                favoriteButton(Modifier.weight(1f))
-                val targetVersion = alternateVersions.first()
-                DetailVersionSwitchButton(
-                    version = targetVersion,
-                    onClick = { onSwitchVersion(targetVersion) }
-                )
-            }
-            else -> {
-                favoriteButton(Modifier.fillMaxWidth())
-                Spacer(Modifier.height(10.dp))
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    alternateVersions.forEach { targetVersion ->
-                        DetailVersionSwitchButton(
-                            version = targetVersion,
-                            onClick = { onSwitchVersion(targetVersion) }
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
         DetailCacheActionRow(
+            isFavorite = isFavorite,
+            onToggleFavorite = onToggleFavorite,
             isPinned = isCachePinned,
             coverage = episodeCoverage,
             offlineTask = offlineTask,
             onTogglePin = onTogglePinCache,
-            onOpenOfflineSheet = onOpenOfflineSheet
+            onOpenOfflineSheet = onOpenOfflineSheet,
+            alternateVersions = video.alternateVersions,
+            onSwitchVersion = onSwitchVersion
         )
 
         Spacer(Modifier.height(20.dp))
