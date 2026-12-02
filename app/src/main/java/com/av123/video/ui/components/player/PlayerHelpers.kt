@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Resources
+import android.graphics.drawable.ColorDrawable
 import android.media.AudioManager
 import android.os.Build
 import android.provider.Settings
@@ -12,6 +13,7 @@ import java.util.Locale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -43,6 +45,7 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 import com.av123.video.data.prefs.SeekGestureSensitivity
+import com.av123.video.ui.lock.LocalAppLockState
 import com.av123.video.ui.util.findActivity
 
 import kotlin.math.roundToInt
@@ -190,15 +193,23 @@ internal fun formatSeekDeltaSeconds(startPositionMs: Long, targetPositionMs: Lon
 
 /**
  * 根据全屏状态与屏幕方向同步 Activity 方向与系统栏。
+ * 应用锁锁定期间暂停干预方向与系统栏（由 AppLockGate 统一强控竖屏），解锁后同帧立即接管。
  */
 @Composable
 internal fun FullscreenSystemUiSync(isFullscreen: Boolean) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val activity = remember(context) { context.findActivity() }
+    val appLockState = LocalAppLockState.current
+    val isAppLocked = appLockState?.unlocked == false
 
-    // 全屏状态或屏幕方向变化时，重新同步系统栏与 Activity 方向（画中画期间不改动方向与系统栏）
-    LaunchedEffect(isFullscreen, configuration.orientation) {
+    SideEffect {
+        appLockState?.isFullscreenContentActive = isFullscreen
+    }
+
+    // 全屏状态、屏幕方向或应用锁状态变化时，重新同步系统栏与 Activity 方向（锁屏与画中画期间不改动）
+    LaunchedEffect(isFullscreen, configuration.orientation, isAppLocked) {
+        if (isAppLocked) return@LaunchedEffect
         activity?.let {
             if (!it.isInPictureInPictureMode) {
                 setFullscreen(it, isFullscreen)
@@ -206,11 +217,12 @@ internal fun FullscreenSystemUiSync(isFullscreen: Boolean) {
         }
     }
 
-    // 播放器离开组合（退出页面）时恢复竖屏与系统栏，避免配置变更误恢复
+    // 播放器离开组合（退出页面）时恢复竖屏与系统栏，避免配置变更或应用锁锁屏期间误恢复
     DisposableEffect(Unit) {
         onDispose {
+            appLockState?.isFullscreenContentActive = false
             activity?.let {
-                if (!it.isChangingConfigurations) {
+                if (!it.isChangingConfigurations && appLockState?.unlocked != false) {
                     setFullscreen(it, false)
                 }
             }
@@ -250,22 +262,29 @@ private fun setFullscreen(activity: Activity, fullscreen: Boolean) {
     val controller = WindowCompat.getInsetsController(window, window.decorView)
 
     if (fullscreen) {
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        // 进入全屏：先配置纯黑窗口底、隐藏系统栏与启用刘海短边延伸，再切横屏，减少旋转过渡闪白/撕裂
+        window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
-    } else {
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        controller.show(WindowInsetsCompat.Type.systemBars())
-    }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        window.attributes = window.attributes.apply {
-            layoutInDisplayCutoutMode = if (fullscreen) {
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            } else {
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    } else {
+        // 退出全屏：先恢复方向与默认刘海模式，再展示系统栏与常规窗口底色
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+        }
+        controller.show(WindowInsetsCompat.Type.systemBars())
+        window.setBackgroundDrawableResource(R.color.window_background)
     }
 }
 

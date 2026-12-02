@@ -42,47 +42,45 @@ class PlayerControlsTest {
         composeRule.onNodeWithText("倍速").assertDoesNotExist()
         composeRule.onNodeWithText("1.5x").assertDoesNotExist()
         composeRule.onNodeWithText("选集").assertDoesNotExist()
+        composeRule.onNodeWithText("底栏按钮").assertDoesNotExist()
+        composeRule.onNodeWithText("倍速选项").assertDoesNotExist()
+        composeRule.onNodeWithText("视频缓冲").assertDoesNotExist()
         composeRule.onNodeWithText("左上角缓冲秒数").assertIsDisplayed().performClick()
         assertEquals(true, bufferToggledTo)
     }
 
     @Test
-    fun settingsSheet_bufferSubpage_updatesWifiAndCellularSeparately() {
-        var wifiPicked: com.av123.video.data.prefs.VideoBufferSize? = null
-        var cellularPicked: com.av123.video.data.prefs.VideoBufferSize? = null
-        var backBufferPicked: com.av123.video.data.prefs.VideoBackBufferSize? = null
+    fun settingsSheet_retainsCoreItemsAndInvokesCallbacks() {
+        var autoPlayNextToggledTo: Boolean? = null
+        var flipToExitToggledTo: Boolean? = null
+        var pinCacheClicked = false
+        var statsClicked = false
         composeRule.setContent {
             SettingsSheet(
                 uiConfig = PlayerUiConfig(
                     autoPlayNext = true,
                     flipToExitEnabled = false,
                     showBufferHealth = false,
-                    wifiBufferSize = com.av123.video.data.prefs.VideoBufferSize.LARGE,
-                    cellularBufferSize = com.av123.video.data.prefs.VideoBufferSize.SMALL,
-                    backBufferSize = com.av123.video.data.prefs.VideoBackBufferSize.THIRTY_SECONDS
+                    isCachePinned = false
                 ),
                 uiCallbacks = PlayerUiCallbacks(
-                    onWifiBufferSizeChange = { wifiPicked = it },
-                    onCellularBufferSizeChange = { cellularPicked = it },
-                    onBackBufferSizeChange = { backBufferPicked = it }
+                    onAutoPlayNextChange = { autoPlayNextToggledTo = it },
+                    onFlipToExitChange = { flipToExitToggledTo = it },
+                    onTogglePinCache = { pinCacheClicked = true }
                 ),
-                onShowStats = {},
+                onShowStats = { statsClicked = true },
                 onDismiss = {}
             )
         }
 
-        composeRule.onNodeWithText("视频缓冲").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("Wi-Fi 网络").assertIsDisplayed()
-        composeRule.onNodeWithText("数据流量").assertIsDisplayed()
-        composeRule.onNodeWithText("内存回退缓冲").assertIsDisplayed()
-        composeRule.onAllNodesWithText("120 秒")[0].performClick()
-        assertEquals(com.av123.video.data.prefs.VideoBufferSize.ULTRA, wifiPicked)
-        composeRule.onAllNodesWithText("30 秒")[1].performClick()
-        assertEquals(com.av123.video.data.prefs.VideoBufferSize.STANDARD, cellularPicked)
-        composeRule.onNodeWithText("关闭").performClick()
-        assertEquals(com.av123.video.data.prefs.VideoBackBufferSize.OFF, backBufferPicked)
-        composeRule.onNodeWithText("180 秒").performClick()
-        assertEquals(com.av123.video.data.prefs.VideoBackBufferSize.ONE_EIGHTY_SECONDS, backBufferPicked)
+        composeRule.onNodeWithText("片尾自动连播").assertIsDisplayed().performClick()
+        assertEquals(false, autoPlayNextToggledTo)
+        composeRule.onNodeWithText("翻转退出").assertIsDisplayed().performClick()
+        assertEquals(true, flipToExitToggledTo)
+        composeRule.onNodeWithText("锁定已看缓存").assertIsDisplayed().performClick()
+        assertEquals(true, pinCacheClicked)
+        composeRule.onNodeWithText("播放详情").assertIsDisplayed().performClick()
+        assertEquals(true, statsClicked)
     }
 
     @Test
@@ -168,45 +166,6 @@ class PlayerControlsTest {
         composeRule.onAllNodesWithText("1x")[1].assertIsDisplayed()
         composeRule.onNodeWithText("2x").assertIsDisplayed()
         composeRule.onNodeWithText("1.5x").assertDoesNotExist()
-    }
-
-    @Test
-    fun settingsSheet_buttonsAndSpeedSubpages_invokeCallbacks() {
-        var speedBtnVisible = true
-        var episodeBtnVisible = true
-        var trackBtnVisible = true
-        var latestSpeeds = listOf(1f, 1.5f)
-
-        composeRule.setContent {
-            SettingsSheet(
-                uiConfig = PlayerUiConfig(
-                    autoPlayNext = true,
-                    flipToExitEnabled = false,
-                    showSpeedButton = speedBtnVisible,
-                    showEpisodeButton = episodeBtnVisible,
-                    showTrackButton = trackBtnVisible,
-                    speedOptions = latestSpeeds
-                ),
-                uiCallbacks = PlayerUiCallbacks(
-                    onShowSpeedButtonChange = { speedBtnVisible = it },
-                    onShowEpisodeButtonChange = { episodeBtnVisible = it },
-                    onShowTrackButtonChange = { trackBtnVisible = it },
-                    onSpeedOptionsChange = { latestSpeeds = it }
-                ),
-                onShowStats = {},
-                onDismiss = {}
-            )
-        }
-
-        composeRule.onNodeWithText("底栏按钮").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("倍速按钮").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("选集按钮").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("清晰度按钮").assertIsDisplayed().performClick()
-        assertEquals(false, speedBtnVisible)
-        assertEquals(false, episodeBtnVisible)
-        assertEquals(false, trackBtnVisible)
-
-        composeRule.onNodeWithText("返回").assertDoesNotExist() // uses contentDescription
     }
 
     @Test

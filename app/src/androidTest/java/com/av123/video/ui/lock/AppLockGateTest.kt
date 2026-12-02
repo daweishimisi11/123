@@ -108,4 +108,33 @@ class AppLockGateTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("观看计数:1").assertIsDisplayed()
     }
+
+    @Test
+    fun fullscreenContentState_preservedAcrossLockAndUnlock() {
+        val lockState = AppLockState(initialUnlocked = true, relockAfterMs = 30_000L)
+        composeRule.setContent {
+            AppLockGate(enabled = true, relockAfterMs = 30_000L, lockState = lockState) {
+                val localState = LocalAppLockState.current
+                androidx.compose.runtime.SideEffect {
+                    localState?.isFullscreenContentActive = true
+                }
+                Text("全屏播放中")
+            }
+        }
+        composeRule.onNodeWithText("全屏播放中").assertIsDisplayed()
+
+        composeRule.runOnUiThread {
+            lockState.lockImmediately()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("应用已锁定").assertIsDisplayed()
+        org.junit.Assert.assertTrue(lockState.isFullscreenContentActive)
+
+        composeRule.runOnUiThread {
+            lockState.unlock()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("全屏播放中").assertIsDisplayed()
+        org.junit.Assert.assertTrue(lockState.isFullscreenContentActive)
+    }
 }

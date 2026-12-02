@@ -44,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -1609,7 +1610,9 @@ private fun OfflineActiveTaskCard(
             }
             LinearProgressIndicator(
                 progress = { task.progress },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                gapSize = 0.dp,
+                drawStopIndicator = {}
             )
             if (!task.errorMessage.isNullOrBlank()) {
                 Text(
@@ -1660,6 +1663,7 @@ private fun OfflineActiveTaskCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun OfflineModePickerSection(
     selectedOption: DetailOfflineOption,
@@ -1732,7 +1736,14 @@ private fun OfflineModePickerSection(
                         val nextEnd = range.endInclusive.coerceIn(nextStart, 1f)
                         onRangeChange(nextStart, nextEnd)
                     },
-                    valueRange = 0f..1f
+                    valueRange = 0f..1f,
+                    track = { rangeSliderState ->
+                        SliderDefaults.Track(
+                            rangeSliderState = rangeSliderState,
+                            drawStopIndicator = {},
+                            thumbTrackGapSize = 0.dp
+                        )
+                    }
                 )
                 if (abLoopState.pointAMs != null && abLoopState.pointBMs != null) {
                     val a = abLoopState.pointAMs.coerceIn(0L, durationMs)

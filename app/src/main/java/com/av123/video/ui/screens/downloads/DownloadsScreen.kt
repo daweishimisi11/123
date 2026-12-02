@@ -796,7 +796,9 @@ private fun ActiveDownloadTaskCard(
 
             LinearProgressIndicator(
                 progress = { task.progress },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                gapSize = 0.dp,
+                drawStopIndicator = {}
             )
 
             Row(

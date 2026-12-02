@@ -11,8 +11,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Rational
+import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -748,18 +750,20 @@ fun VideoPlayer(
             }
         }
 
-        // 渲染层
+        // 渲染层：通过 XML inflate texture_view 模式的 PlayerView，避免全屏旋转重排黑帧闪烁
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    this.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    this.keepScreenOn = keepScreenOn
-                    this.player = player
-                    addOnLayoutChangeListener(pipLayoutListener)
-                    videoSurfaceView?.takeIf { it !== this }
-                        ?.addOnLayoutChangeListener(pipLayoutListener)
-                }.also { playerViewHolder[0] = it }
+                (LayoutInflater.from(ctx)
+                    .inflate(R.layout.detail_player_view, FrameLayout(ctx), false) as PlayerView)
+                    .apply {
+                        useController = false
+                        this.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        this.keepScreenOn = keepScreenOn
+                        this.player = player
+                        addOnLayoutChangeListener(pipLayoutListener)
+                        videoSurfaceView?.takeIf { it !== this }
+                            ?.addOnLayoutChangeListener(pipLayoutListener)
+                    }.also { playerViewHolder[0] = it }
             },
             update = { playerView ->
                 playerView.keepScreenOn = keepScreenOn
@@ -961,9 +965,9 @@ fun VideoPlayer(
             )
         }
 
-        // 全屏最左侧缓冲健康秒数胶囊（仅在开启开关且统计浮层未打开时紧贴左上边缘留白区）
+        // 全屏最左侧缓冲健康秒数胶囊（仅在开启开关且统计浮层未打开时避开屏幕圆角留白展示）
         val bufferHealthTopPadding by animateDpAsState(
-            targetValue = if (isControllerVisible && !isLocked) 52.dp else 8.dp,
+            targetValue = if (isControllerVisible && !isLocked) 52.dp else 12.dp,
             animationSpec = tween(durationMillis = 180),
             label = "bufferHealthTopPadding"
         )
@@ -977,7 +981,7 @@ fun VideoPlayer(
             exit = fadeOut(Motion.Overlay),
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 4.dp, top = bufferHealthTopPadding)
+                .padding(start = 16.dp, top = bufferHealthTopPadding)
         ) {
             PlayerBufferHealthBadge(progressState = progressState)
         }

@@ -359,7 +359,9 @@ fun VideoCompactCard(
                     progress = { progress },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp)
+                        .height(4.dp),
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
                 )
             }
         }

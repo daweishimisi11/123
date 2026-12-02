@@ -54,4 +54,18 @@ class PlayerOverlaysTest {
         }
         composeRule.onNodeWithText("0%").assertIsDisplayed()
     }
+
+    @Test
+    fun playerBufferHealthBadge_displaysDeltaFromProgressState() {
+        composeRule.setContent {
+            PlayerBufferHealthBadge(
+                progressState = PlaybackProgressState(
+                    initialPositionMs = 10_000L,
+                    initialDurationMs = 120_000L,
+                    initialBufferedPositionMs = 18_500L
+                )
+            )
+        }
+        composeRule.onNodeWithText("8.5s").assertIsDisplayed()
+    }
 }

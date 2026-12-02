@@ -79,4 +79,92 @@ class AppLockPolicyTest {
         assertTrue(state.isLockedOrPendingRelock(nowMs = 10_001L))
         assertTrue(state.evaluateOnResume(nowMs = 10_001L))
     }
+
+    @Test
+    fun `shouldAutoLaunchAppLockPrompt requires lock, resume, window focus, ready device and no debounce`() {
+        assertTrue(
+            shouldAutoLaunchAppLockPrompt(
+                unlocked = false,
+                isResumed = true,
+                isWindowFocused = true,
+                isPromptShowing = false,
+                isSuppressedUntilBackground = false,
+                isDeviceReady = true
+            )
+        )
+        assertFalse(
+            shouldAutoLaunchAppLockPrompt(
+                unlocked = true,
+                isResumed = true,
+                isWindowFocused = true,
+                isPromptShowing = false,
+                isSuppressedUntilBackground = false,
+                isDeviceReady = true
+            )
+        )
+        assertFalse(
+            shouldAutoLaunchAppLockPrompt(
+                unlocked = false,
+                isResumed = false,
+                isWindowFocused = true,
+                isPromptShowing = false,
+                isSuppressedUntilBackground = false,
+                isDeviceReady = true
+            )
+        )
+        assertFalse(
+            shouldAutoLaunchAppLockPrompt(
+                unlocked = false,
+                isResumed = true,
+                isWindowFocused = false,
+                isPromptShowing = false,
+                isSuppressedUntilBackground = false,
+                isDeviceReady = true
+            )
+        )
+        assertFalse(
+            shouldAutoLaunchAppLockPrompt(
+                unlocked = false,
+                isResumed = true,
+                isWindowFocused = true,
+                isPromptShowing = true,
+                isSuppressedUntilBackground = false,
+                isDeviceReady = true
+            )
+        )
+        assertFalse(
+            shouldAutoLaunchAppLockPrompt(
+                unlocked = false,
+                isResumed = true,
+                isWindowFocused = true,
+                isPromptShowing = false,
+                isSuppressedUntilBackground = true,
+                isDeviceReady = true
+            )
+        )
+        assertFalse(
+            shouldAutoLaunchAppLockPrompt(
+                unlocked = false,
+                isResumed = true,
+                isWindowFocused = true,
+                isPromptShowing = false,
+                isSuppressedUntilBackground = false,
+                isDeviceReady = false
+            )
+        )
+    }
+
+    @Test
+    fun `lockImmediately preserves fullscreen content marker across relock and unlock`() {
+        val state = AppLockState(initialUnlocked = true, relockAfterMs = 30_000L)
+        state.isFullscreenContentActive = true
+
+        state.lockImmediately()
+        assertFalse(state.unlocked)
+        assertTrue(state.isFullscreenContentActive)
+
+        state.unlock()
+        assertTrue(state.unlocked)
+        assertTrue(state.isFullscreenContentActive)
+    }
 }

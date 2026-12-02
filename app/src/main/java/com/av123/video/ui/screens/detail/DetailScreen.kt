@@ -6,9 +6,12 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,12 +52,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -437,12 +442,22 @@ fun DetailScreen(
     }
 
     val detailTextMetrics = rememberDetailTextMetrics()
+    val scaffoldContainerColor by animateColorAsState(
+        targetValue = if (isFullscreen) Color.Black else MaterialTheme.colorScheme.background,
+        animationSpec = Motion.MorphColorSpring,
+        label = "detailScaffoldBg"
+    )
 
     Scaffold(
-        // 全屏时隐藏 TopAppBar。始终走同一个 Scaffold 分支：全屏切换只改播放区
-        // 尺寸、不替换组合树，避免 AndroidView(PlayerView) 销毁重建产生黑帧
+        containerColor = scaffoldContainerColor,
+        // 全屏时平滑收放 TopAppBar。始终走同一个 Scaffold 分支：全屏切换只改播放区
+        // 尺寸、不替换组合树，避免 PlayerView 销毁重建产生黑帧
         topBar = {
-            if (!isFullscreen) {
+            AnimatedVisibility(
+                visible = !isFullscreen,
+                enter = fadeIn(Motion.Overlay) + expandVertically(Motion.fadeThrough<IntSize>()),
+                exit = fadeOut(Motion.Overlay) + shrinkVertically(Motion.overlay<IntSize>())
+            ) {
                 TopAppBar(
                     expandedHeight = detailTextMetrics.topBarHeightDp.dp,
                     title = {
@@ -941,11 +956,20 @@ private fun DetailContent(
             }
         )
 
-        if (!isFullscreen) {
-            LazyColumn(
-                modifier = Modifier
+        AnimatedVisibility(
+            visible = !isFullscreen,
+            enter = fadeIn(Motion.Overlay) + expandVertically(Motion.fadeThrough<IntSize>()),
+            exit = fadeOut(Motion.Overlay) + shrinkVertically(Motion.overlay<IntSize>()),
+            modifier = if (isFullscreen) {
+                Modifier.fillMaxWidth()
+            } else {
+                Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+            }
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
                 state = listState
             ) {
                 item {

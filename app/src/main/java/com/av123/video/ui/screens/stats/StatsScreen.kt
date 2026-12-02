@@ -577,7 +577,9 @@ private fun CategoryCard(categories: List<CategoryStat>) {
                         .clip(AppShapes.Small),
                     color = colorScheme.primary,
                     trackColor = colorScheme.surfaceVariant,
-                    strokeCap = StrokeCap.Round
+                    strokeCap = StrokeCap.Round,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
                 )
             }
             if (others.isNotEmpty()) {

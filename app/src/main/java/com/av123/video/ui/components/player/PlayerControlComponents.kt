@@ -205,7 +205,9 @@ internal fun PlayerProgressSlider(
                                 colors = SliderDefaults.colors(
                                     activeTrackColor = MaterialTheme.colorScheme.primary,
                                     inactiveTrackColor = Color.White.copy(alpha = 0.24f)
-                                )
+                                ),
+                                drawStopIndicator = {},
+                                thumbTrackGapSize = 0.dp
                             )
                             val playFrac = currentValue.coerceIn(0f, 1f)
                             if (bufferedFraction > playFrac || cachedSlots.isNotEmpty()) {

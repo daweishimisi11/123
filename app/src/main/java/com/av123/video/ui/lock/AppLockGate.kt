@@ -5,13 +5,17 @@ import com.av123.video.ui.util.rememberAppHaptics
 
 import com.av123.video.ui.theme.AppShapes
 
+import android.app.Activity
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
+import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -48,11 +52,14 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -140,6 +147,41 @@ internal fun resolveAppLockToggleAction(
 internal fun shouldRelockAfterBackground(awayMs: Long, relockAfterMs: Long): Boolean =
     relockAfterMs <= 0L || awayMs >= relockAfterMs
 
+/**
+ * 判断自动弹窗条件：仅在未解锁、前后台活跃、窗口已获焦、当前未弹框、
+ * 未处于取消退后台防抖期内且设备已过系统锁屏时自动弹出指纹认证。
+ */
+internal fun shouldAutoLaunchAppLockPrompt(
+    unlocked: Boolean,
+    isResumed: Boolean,
+    isWindowFocused: Boolean,
+    isPromptShowing: Boolean,
+    isSuppressedUntilBackground: Boolean,
+    isDeviceReady: Boolean
+): Boolean =
+    !unlocked &&
+        isResumed &&
+        isWindowFocused &&
+        !isPromptShowing &&
+        !isSuppressedUntilBackground &&
+        isDeviceReady
+
+/** 锁屏期间门禁层强控竖屏并恢复系统栏与默认刘海模式，避免横屏锁屏页与指纹切向跳变 */
+private fun applyAppLockWindowState(activity: Activity) {
+    if (activity.isInPictureInPictureMode) return
+    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    val window = activity.window
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    controller.show(WindowInsetsCompat.Type.systemBars())
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+        }
+    }
+    window.setBackgroundDrawableResource(R.color.window_background)
+}
+
 /** 进程内应用锁状态；供播放器等子组件感知锁定态并暂停恢复，避免锁屏下误续播 */
 internal val LocalAppLockState = staticCompositionLocalOf<AppLockState?> { null }
 
@@ -147,7 +189,9 @@ internal val LocalAppLockState = staticCompositionLocalOf<AppLockState?> { null 
  * 进程内应用锁状态容器：
  * - [unlocked] 控制锁屏遮罩显隐；
  * - [hasUnlockedOnce] 记录本次进程是否已解锁进入过内容区：超时重新锁定时保持底层内容树挂载，
- *   解锁后可直接回到锁定前的页面与滚动/播放位置，不会重建 NavHost 退回首页。
+ *   解锁后可直接回到锁定前的页面与滚动/播放位置，不会重建 NavHost 退回首页；
+ * - [isFullscreenContentActive] 记录底层播放器是否处于业务全屏态，解锁后由播放器直接接管横屏，
+ *   避免先切回 `UNSPECIFIED` 再切横屏造成闪烁。
  */
 @Stable
 class AppLockState internal constructor(
@@ -162,6 +206,7 @@ class AppLockState internal constructor(
 
     internal var backgroundedAt: Long = 0L
     internal var relockAfterMs: Long = relockAfterMs
+    internal var isFullscreenContentActive: Boolean = false
 
     fun markBackgrounded(nowMs: Long = SystemClock.elapsedRealtime()) {
         if (unlocked) {
@@ -244,12 +289,44 @@ fun AppLockGate(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() as? FragmentActivity }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val isWindowFocused = LocalWindowInfo.current.isWindowFocused
     // 认证触发计数：进入即 1（首次 ON_RESUME 可能已过），之后每次需要验证/解锁屏时 +1
     var promptTick by remember { mutableIntStateOf(1) }
     var isResumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
     var isPromptShowing by remember { mutableStateOf(false) }
+    var suppressAutoPromptUntilBackground by remember { mutableStateOf(false) }
+    var appliedPortraitLock by remember { mutableStateOf(false) }
+
+    val isLocked = !lockState.unlocked
+    LaunchedEffect(activity, isLocked) {
+        val act = activity ?: return@LaunchedEffect
+        if (isLocked) {
+            appliedPortraitLock = true
+            applyAppLockWindowState(act)
+        } else {
+            suppressAutoPromptUntilBackground = false
+            if (appliedPortraitLock) {
+                appliedPortraitLock = false
+                if (!lockState.isFullscreenContentActive && !act.isInPictureInPictureMode) {
+                    act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+            }
+        }
+    }
+    DisposableEffect(activity) {
+        onDispose {
+            val act = activity ?: return@onDispose
+            if (appliedPortraitLock &&
+                !act.isChangingConfigurations &&
+                !lockState.isFullscreenContentActive &&
+                !act.isInPictureInPictureMode
+            ) {
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner, lockState) {
         val observer = LifecycleEventObserver { _, event ->
@@ -260,6 +337,7 @@ fun AppLockGate(
 
                 Lifecycle.Event.ON_STOP -> {
                     isPromptShowing = false
+                    suppressAutoPromptUntilBackground = false
                     // 画中画仍属于前台可见播放，不算离开应用
                     if (activity?.isInPictureInPictureMode != true) {
                         lockState.markBackgrounded()
@@ -269,6 +347,7 @@ fun AppLockGate(
                 Lifecycle.Event.ON_RESUME -> {
                     isResumed = true
                     if (lockState.evaluateOnResume()) {
+                        suppressAutoPromptUntilBackground = false
                         promptTick++
                     }
                 }
@@ -281,19 +360,25 @@ fun AppLockGate(
     }
 
     val appContext = remember(context) { context.applicationContext }
-    DisposableEffect(appContext, lockState) {
+    DisposableEffect(appContext, activity, lockState) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> {
-                        // 前台锁屏/熄屏：无视离开超时阈值立即上锁，并复位弹窗标志等待解锁后重弹
+                        // 前台锁屏/熄屏：无视离开超时阈值立即上锁、强控竖屏，并复位弹窗标志等待解锁后重弹
                         isPromptShowing = false
+                        suppressAutoPromptUntilBackground = false
                         lockState.lockImmediately()
+                        activity?.let { act ->
+                            appliedPortraitLock = true
+                            applyAppLockWindowState(act)
+                        }
                     }
 
                     Intent.ACTION_USER_PRESENT,
                     Intent.ACTION_SCREEN_ON -> {
                         if (!lockState.unlocked && isResumed && isDeviceReadyForPrompt(appContext)) {
+                            suppressAutoPromptUntilBackground = false
                             promptTick++
                         }
                     }
@@ -309,16 +394,31 @@ fun AppLockGate(
             appContext,
             receiver,
             filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED
+            ContextCompat.RECEIVER_EXPORTED
         )
         onDispose { runCatching { appContext.unregisterReceiver(receiver) } }
     }
 
     val title = stringResource(R.string.app_lock_prompt_title)
     val subtitle = stringResource(R.string.app_lock_unlock)
-    val launchPrompt: () -> Unit = {
+    val launchPrompt: (Boolean) -> Unit = { manual ->
         val act = activity
-        if (act != null && !lockState.unlocked && !isPromptShowing && isDeviceReadyForPrompt(act)) {
+        if (manual) {
+            suppressAutoPromptUntilBackground = false
+        }
+        val allowed = if (manual) {
+            act != null && !lockState.unlocked && !isPromptShowing && isDeviceReadyForPrompt(act)
+        } else {
+            act != null && shouldAutoLaunchAppLockPrompt(
+                unlocked = lockState.unlocked,
+                isResumed = isResumed,
+                isWindowFocused = isWindowFocused,
+                isPromptShowing = isPromptShowing,
+                isSuppressedUntilBackground = suppressAutoPromptUntilBackground,
+                isDeviceReady = isDeviceReadyForPrompt(act)
+            )
+        }
+        if (allowed && act != null) {
             isPromptShowing = true
             authenticateAppLock(
                 activity = act,
@@ -326,10 +426,12 @@ fun AppLockGate(
                 subtitle = subtitle,
                 onSuccess = {
                     isPromptShowing = false
+                    suppressAutoPromptUntilBackground = false
                     lockState.unlock()
                 },
                 onError = { _, _ ->
                     isPromptShowing = false
+                    suppressAutoPromptUntilBackground = true
                     // 取消/报错：切到后台，避免停留在未验证界面；回前台自动重弹
                     act.moveTaskToBack(true)
                 }
@@ -337,9 +439,9 @@ fun AppLockGate(
         }
     }
 
-    // 计数变化（进入、超时回前台、锁屏后再解锁）自动弹系统验证；已解锁/未聚焦/仍在系统锁屏时不弹
-    LaunchedEffect(promptTick, activity, lockState.unlocked, isResumed) {
-        if (isResumed) launchPrompt()
+    // 计数变化或窗口重新获焦（冷启动、超时回前台、锁屏后再解锁）自动弹系统验证
+    LaunchedEffect(promptTick, activity, lockState.unlocked, isResumed, isWindowFocused) {
+        if (isResumed && isWindowFocused) launchPrompt(false)
     }
 
     CompositionLocalProvider(LocalAppLockState provides lockState) {
@@ -370,7 +472,7 @@ fun AppLockGate(
                     activity?.moveTaskToBack(true)
                 }
                 AppLockOverlay(
-                    onUnlockClick = launchPrompt,
+                    onUnlockClick = { launchPrompt(true) },
                     modifier = Modifier.pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) {
