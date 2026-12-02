@@ -7,10 +7,10 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// 版本号由 CI 注入（tag / run_number），本地构建保留默认值，避免每次发版手改文件。
-val appVersionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 1
+// 版本号由 CI 注入（tag / run_number），本地构建默认同步为当前目标版本号。
+val appVersionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 2
 val appVersionName = providers.gradleProperty("versionName").orNull
-    ?.takeIf { it.isNotBlank() } ?: "0.1.0"
+    ?.takeIf { it.isNotBlank() } ?: "1.2.0"
 
 // 远程站点配置地址；默认指向仓库内的 assets JSON，可用 -PsiteConfigUrl= 覆盖，
 // 传空字符串可完全关闭远程刷新。
