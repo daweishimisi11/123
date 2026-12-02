@@ -2,6 +2,7 @@ package com.av123.video
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -11,8 +12,13 @@ import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import coil.request.ErrorResult
 import coil.request.ImageResult
+import com.av123.video.data.crosssite.CrossSiteActressResolver
+import com.av123.video.data.crosssite.CrossSiteCoverResolver
+import com.av123.video.data.crosssite.CrossSiteRateLimiter
+import com.av123.video.data.crosssite.CrossSiteVersionResolver
 import com.av123.video.data.db.LegacyDataMigrator
 import com.av123.video.data.db.VideoHubDatabase
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.net.DataSourceProbe
 import com.av123.video.data.net.ErrorReporter
 import com.av123.video.data.net.HttpClient
@@ -28,11 +34,11 @@ import com.av123.video.data.repository.HistoryRepository
 import com.av123.video.data.repository.PageCacheStore
 import com.av123.video.data.repository.SearchHistoryRepository
 import com.av123.video.data.repository.VideoRepository
-import com.av123.video.data.source.JsoupSiteAdapter
 import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.data.source.JsoupVideoDataSource
 import com.av123.video.data.source.SiteConfigLoader
 import com.av123.video.data.source.SiteConfigStore
+import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoSite
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -120,6 +126,7 @@ private class OfflineCoverFallbackInterceptor(
  * 全局设置状态：`loaded = false` 时内容区必须保持空白，
  * 避免应用锁开关尚未读出就渲染页面。
  */
+@Immutable
 data class AppSettingsState(
     val settings: AppSettings = AppSettings(),
     val loaded: Boolean = false
@@ -134,29 +141,58 @@ class AppContainer(context: Context) {
     val database = VideoHubDatabase.get(appContext)
     val pageCacheStore = PageCacheStore(database.pageCacheDao())
 
-    /** 内置 → 本地缓存 → 代码兜底的站点配置；启动 2s 后按 TTL 静默刷新远程配置，新配置下次冷启动生效 */
+    /** 内置 → 本地缓存 → 代码兜底的多站点配置包；启动 2s 后按 TTL 静默刷新远程配置 */
     val siteConfigStore: SiteConfigStore = SiteConfigStore(
-        bundled = SiteConfigLoader.loadBundled(appContext),
+        bundledBundle = SiteConfigLoader.loadBundledBundle(appContext),
         cacheFile = java.io.File(appContext.filesDir, "site-config-cache.json")
     )
 
-    /** 当前生效的站点契约（缓存版本高于内置时使用缓存） */
-    val siteConfig: JsoupSiteConfig = siteConfigStore.current
+    /** 多站点注册中心 */
+    val siteRegistry: SiteRegistry = SiteRegistry(siteConfigStore).also { registry ->
+        HttpClient.siteHeaderRouter = { url -> registry.routeHeadersForUrl(url) }
+    }
 
-    /** 当前数据源站点地址（“我的-数据源检测”、分享链接兜底共用） */
-    val siteBaseUrl: String = siteConfig.baseUrl
+    /** 兼容旧调用的默认站点配置与地址 */
+    val siteConfig: JsoupSiteConfig
+        get() = siteRegistry.siteConfig(DEFAULT_SITE_ID)
 
-    /** 当前数据源：从网页解析真实数据 */
-    val dataSource: JsoupVideoDataSource = JsoupVideoDataSource(siteConfig)
+    val siteBaseUrl: String
+        get() = siteRegistry.siteConfig(videoRepository.activeSiteId.value).baseUrl
 
-    /** 仓库层唯一依赖的站点契约；后续替换解析实现不影响 UI/仓库 */
-    val videoSite: VideoSite = JsoupSiteAdapter(dataSource, siteConfig)
+    val dataSource: JsoupVideoDataSource by lazy { JsoupVideoDataSource(siteConfig) }
+    val videoSite: VideoSite
+        get() = siteRegistry.siteFor(videoRepository.activeSiteId.value)
+
+    val settingsStore: SettingsStore = SettingsStore(appContext)
 
     /** 全局瞬时错误事件总线（页面有内容时的网络失败经此发全局 Snackbar） */
     val errorReporter: ErrorReporter = ErrorReporter()
 
-    val videoRepository: VideoRepository =
-        VideoRepository(videoSite, appScope, errorReporter, pageCacheStore)
+    private val crossSiteRateLimiter = CrossSiteRateLimiter(scope = appScope)
+    val crossSiteCoverResolver: CrossSiteCoverResolver = CrossSiteCoverResolver(
+        siteRegistry = siteRegistry,
+        coverMappingDao = database.coverMappingDao(),
+        rateLimiter = crossSiteRateLimiter
+    )
+    val crossSiteVersionResolver: CrossSiteVersionResolver = CrossSiteVersionResolver(
+        siteRegistry = siteRegistry,
+        rateLimiter = crossSiteRateLimiter
+    )
+    val crossSiteActressResolver: CrossSiteActressResolver = CrossSiteActressResolver(
+        siteRegistry = siteRegistry,
+        actressMappingDao = database.actressMappingDao(),
+        rateLimiter = crossSiteRateLimiter
+    )
+
+    val videoRepository: VideoRepository = VideoRepository(
+        siteRegistry = siteRegistry,
+        scope = appScope,
+        errorReporter = errorReporter,
+        pageCacheStore = pageCacheStore,
+        initialSiteId = settingsStore.readStartupSettings().activeSiteId,
+        coverResolver = crossSiteCoverResolver,
+        versionResolver = crossSiteVersionResolver
+    )
     val backupRepository: BackupRepository by lazy { BackupRepository(database) }
     val cacheManager: CacheManager = CacheManager(appContext, pageCacheStore)
     val historyRepository: HistoryRepository =
@@ -167,8 +203,20 @@ class AppContainer(context: Context) {
         FollowedActressRepository(database.followedActressDao())
     val searchHistoryRepository: SearchHistoryRepository =
         SearchHistoryRepository(database.searchKeywordDao())
-    val dataSourceProbe: DataSourceProbe by lazy { DataSourceProbe(siteUrl = siteBaseUrl) }
-    val settingsStore: SettingsStore = SettingsStore(appContext)
+    val dataSourceProbe: DataSourceProbe by lazy {
+        DataSourceProbe(siteUrl = siteRegistry.siteConfig(DEFAULT_SITE_ID).baseUrl)
+    }
+
+    fun dataSourceProbeFor(siteId: String): DataSourceProbe =
+        DataSourceProbe(siteUrl = siteRegistry.siteConfig(siteId).baseUrl)
+
+    fun switchActiveSite(siteId: String) {
+        val target = siteRegistry.normalizeSiteId(siteId)
+        videoRepository.switchActiveSite(target)
+        appScope.launch {
+            settingsStore.setActiveSiteId(target)
+        }
+    }
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     val offlineDownloadManager: OfflineDownloadManager by lazy {
         OfflineDownloadManager(appContext, appScope)

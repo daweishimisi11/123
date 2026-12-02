@@ -1,19 +1,30 @@
 package com.av123.video.data.source
 
 import com.av123.video.data.model.CategoryPage
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.Video
+import com.av123.video.data.repository.PlaybackSource
 
 /**
  * 站点数据契约（P2 起仓库层只依赖此接口）。
  *
  * 本 App 没有官方 API，所有数据都需要从网页读取/解析后填充，
- * 当前由 [JsoupSiteAdapter] 包装 [JsoupVideoDataSource] 实现。
+ * 当前由 [JsoupSiteAdapter] 包装 [JsoupVideoDataSource] 实现，以及 [LtxJavVideoDataSource]。
  */
 interface VideoSite {
 
+    /** 站点唯一标识（"123av" / "ltxjav"） */
+    val siteId: String get() = DEFAULT_SITE_ID
+
     /** 当前站点配置标识，如 "123av@1"，诊断页展示用 */
     val configVersion: String get() = "unknown"
+
+    /**
+     * 可选直解播放地址契约：如 LtxJav 可通过 1 次轻量 HTTP GET /embed/{slug} 直接正则解出 .m3u8；
+     * 返回 null 表示该站点或该片不支持直解，调用方回退至 [PlaybackResolver] 无头 WebView 嗅探。
+     */
+    suspend fun resolveDirectPlayback(video: Video, episodeIndex: Int = 0): PlaybackSource? = null
 
     /** 拉取首页聚合数据（分类 / 精选 / 热门 / 最新） */
     suspend fun fetchHomeFeed(): HomeFeed

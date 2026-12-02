@@ -94,7 +94,7 @@ class SiteConfigStoreTest {
         val store = newStore()
 
         val result = store.accept(
-            """{"schemaVersion":2,"id":"123av","version":99,"baseUrl":"https://future.example/"}"""
+            """{"schemaVersion":3,"id":"123av","version":99,"baseUrl":"https://future.example/"}"""
         )
 
         assertTrue(result.isFailure)
@@ -215,5 +215,26 @@ class SiteConfigStoreTest {
         assertNotNull(store.state.value.lastError)
         assertNotNull(store.state.value.lastCheckedAt)
         assertEquals(1, store.current.version)
+    }
+
+    @Test
+    fun legacyV1HigherVersionCache_preservesBundledPeerSites() {
+        val multiBundle = SiteConfigBundle(
+            schemaVersion = 2,
+            version = 3,
+            sites = listOf(
+                bundled.copy(id = "123av", version = 3),
+                JsoupSiteConfig(id = LTXJAV_SITE_ID, version = 3, baseUrl = "https://ltxjav.com/")
+            )
+        )
+        cacheFile.writeText(
+            """{"savedAt":1000,"config":{"schemaVersion":1,"id":"123av","version":99,"baseUrl":"https://cached123.example/"}}"""
+        )
+
+        val store = SiteConfigStore(bundledBundle = multiBundle, cacheFile = cacheFile)
+
+        assertEquals(SiteConfigSource.CACHE, store.state.value.source)
+        assertEquals("https://cached123.example/", store.state.value.siteConfig("123av")?.baseUrl)
+        assertEquals("https://ltxjav.com/", store.state.value.siteConfig(LTXJAV_SITE_ID)?.baseUrl)
     }
 }

@@ -1,0 +1,83 @@
+﻿<body>
+<div id="embedFrame">
+      <img id="vidPoster" src="https://media6.ltxjav.com/poster/snos-461/cover.jpg" alt="Surprise Guerrilla Sex on the Ultimate Heroine! Tailing Her Busy Days of Channel Shoots, Fan Events and Gravure Shoots for a Chance to Film Porn! Shocked as a Cock Is Rammed In, She Finally Cums – Real Sex Documentary Kanna Seto" fetchpriority="high" decoding="async"
+         style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain">
+    <div id="vidPlayer" style="position:relative;width:100%;height:100%"></div>
+</div>
+<script src="https://ltxjav.com/vendor/jwplayer/jwplayer.js?v=1794155143"></script>
+<script>
+  jwplayer.key = "<REDACTED>";
+
+  const themeColor = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  jwplayer('vidPlayer').setup({
+    file: "https:\/\/media8.ltxjav.com\/videos\/snos-461\/playlist.m3u8",
+    
+    ...("https:\/\/media8.ltxjav.com\/videos\/snos-461\/playlist.m3u8".includes('.m3u8') ? { type: 'hls' } : {}),
+    image: "https:\/\/media6.ltxjav.com\/poster\/snos-461\/cover.jpg",
+    
+        width: '100%',
+    height: '100%',
+    playbackRateControls: true,
+    
+    abouttext: 'LtxJav',
+    aboutlink: "https:\/\/ltxjav.com",
+    skin: {
+      active: themeColor('--color-primary'),
+      inactive: themeColor('--color-on-surface-faint'),
+      background: themeColor('--color-surface-alt'),
+    },
+  });
+  jwplayer('vidPlayer').on('ready', () => {
+    document.getElementById('vidPoster')?.remove();
+    notifyParent('ready');
+  });
+  
+  jwplayer('vidPlayer').on('firstFrame', () => notifyParent('firstFrame'));
+
+  
+  function notifyParent(event){
+    if(window.parent !== window) window.parent.postMessage({ mzPlayer: event }, location.origin);
+  }
+
+  
+  function recoverOnce(){
+    const key = 'mzEmbedRetry:' + "snos-461";
+    try {
+      if (Date.now() - (Number(sessionStorage.getItem(key)) || 0) < 60000) return;
+      sessionStorage.setItem(key, String(Date.now()));
+    } catch (e) { return; }
+    const url = new URL(location.href);
+    const position = Math.floor(jwplayer('vidPlayer').getPosition() || 0);
+    if (position > 0) url.searchParams.set('t', String(position)); else url.searchParams.delete('t');
+    location.replace(url.toString());
+  }
+  jwplayer('vidPlayer').on('error', recoverOnce);
+  jwplayer('vidPlayer').on('setupError', recoverOnce);
+
+  
+  let resizeCalm = 0;
+  function hideChromeWhileResizing(){
+    document.documentElement.classList.add('st-resizing');
+    clearTimeout(resizeCalm);
+    resizeCalm = setTimeout(() => document.documentElement.classList.remove('st-resizing'), 700);
+  }
+  addEventListener('resize', hideChromeWhileResizing);
+  document.addEventListener('fullscreenchange', hideChromeWhileResizing);
+  document.addEventListener('webkitfullscreenchange', hideChromeWhileResizing);
+
+  
+  
+  let wasPlayingBeforeHide = false;
+  document.addEventListener('visibilitychange', () => {
+    const player = jwplayer('vidPlayer');
+    if (document.hidden) {
+      wasPlayingBeforeHide = player.getState() === 'playing';
+      if (wasPlayingBeforeHide) player.pause();
+    } else if (wasPlayingBeforeHide) {
+      wasPlayingBeforeHide = false;
+      player.play();
+    }
+  });
+</script>
+</body>
+</html>

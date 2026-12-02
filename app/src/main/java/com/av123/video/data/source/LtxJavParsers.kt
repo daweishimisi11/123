@@ -1,0 +1,916 @@
+package com.av123.video.data.source
+
+import com.av123.video.data.model.ActressProfile
+import com.av123.video.data.model.CategoryPage
+import com.av123.video.data.model.Episode
+import com.av123.video.data.model.FilterGroup
+import com.av123.video.data.model.FilterOption
+import com.av123.video.data.model.HomeFeed
+import com.av123.video.data.model.HomeSection
+import com.av123.video.data.model.IndexEntry
+import com.av123.video.data.model.InfoChip
+import com.av123.video.data.model.NavChannel
+import com.av123.video.data.model.NavChannelGroup
+import com.av123.video.data.model.Pagination
+import com.av123.video.data.model.Video
+import com.av123.video.data.model.VideoInfoRow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import java.net.URLDecoder
+import java.util.Locale
+
+internal const val LTXJAV_SITE_ID = "ltxjav"
+internal const val LTX_VIDEOS_PAGE_SIZE = 32
+internal const val LTX_IDOLS_PAGE_SIZE = 32
+
+internal object LtxJavParsers {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        coerceInputValues = true
+    }
+
+    private val titleCodeRegex = Regex("""^\[(?:Jasna LTX Restored\s+)?([^\]]+)\]""", RegexOption.IGNORE_CASE)
+    private val jwPlayerFileRegex = Regex("""\bfile\s*:\s*["']([^"']+\.m3u8[^"']*)["']""")
+    private val jsStudiosRegex = Regex("""(?:const|let|var)\s+studios\s*=\s*(\[[\s\S]*?\])\s*;""")
+    private val jsTagsRegex = Regex("""(?:const|let|var)\s+tags\s*=\s*(\[[\s\S]*?\])\s*;""")
+    private val jaAliasPrefixRegex = Regex("""^(?:also\s+known\s+as|別名|别名|aka)\s*[:：]\s*""", RegexOption.IGNORE_CASE)
+
+    fun parseTopChipMap(html: String): Map<String, String> {
+        val doc = Jsoup.parse(html)
+        val result = linkedMapOf<String, String>()
+        doc.select("#topChipsRow a[href]").forEach { link ->
+            val label = link.text().trim()
+            val path = normalizeRelativePath(link.attr("href"))
+            if (label.isNotBlank() && path.isNotBlank()) {
+                result[label] = path
+            }
+        }
+        return result
+    }
+
+    fun parseHomeFeed(html: String, baseUrl: String): HomeFeed {
+        val doc = Jsoup.parse(html, baseUrl)
+        val chipLinks = doc.select("#topChipsRow a[href]")
+        val categories = buildList {
+            add("全部")
+            chipLinks.mapNotNull { it.text().trim().takeIf(String::isNotBlank) }
+                .distinct()
+                .forEach(::add)
+        }
+
+        // LTX 首页按产品约定隐藏 #vidsRow（New Videos），仅保留 Restored 与 Uncensored
+        val restoredVideos = doc.select("#restoredRow a.vid-card")
+            .mapNotNull { parseVideoCard(it, baseUrl) }
+        val uncensoredVideos = doc.select("#uncensoredRow a.vid-card")
+            .mapNotNull { parseVideoCard(it, baseUrl) }
+
+        val extraSections = buildList {
+            if (restoredVideos.isNotEmpty()) {
+                add(
+                    HomeSection(
+                        title = "Jasna LTX Restored",
+                        videos = restoredVideos,
+                        morePath = "/videos?category=ltx-restored",
+                        siteId = LTXJAV_SITE_ID
+                    )
+                )
+            }
+            if (uncensoredVideos.isNotEmpty()) {
+                add(
+                    HomeSection(
+                        title = "Uncensored",
+                        videos = uncensoredVideos,
+                        morePath = "/videos?category=uncensored",
+                        siteId = LTXJAV_SITE_ID
+                    )
+                )
+            }
+        }
+
+        val quickChannels = listOf(
+            NavChannel(name = "全部视频", path = "/videos"),
+            NavChannel(name = "Jasna LTX Restored", path = "/videos?category=ltx-restored"),
+            NavChannel(name = "Uncensored", path = "/videos?category=uncensored"),
+            NavChannel(name = "全部女优", path = "/idols")
+        )
+
+        val studioChannels = doc.select("#studiosRow a.hx-studio").mapNotNull { el ->
+            val name = el.selectFirst(".hx-studio-name")?.text()?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: el.text().trim()
+            val count = el.selectFirst(".hx-studio-n")?.text()?.trim().orEmpty()
+            val path = normalizeRelativePath(el.attr("href"))
+            if (name.isBlank() || path.isBlank()) null
+            else {
+                val display = if (count.isNotBlank()) "$name ($count)" else name
+                NavChannel(name = display, path = path)
+            }
+        }
+
+        val idolChannels = doc.select("#topIdolsRow a.idol-card").mapNotNull { el ->
+            val name = el.selectFirst("div.p-2\\.5 span.font-bold, div.p-2\\.5 span.truncate")
+                ?.text()?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: el.selectFirst("img")?.attr("alt")?.trim().orEmpty()
+            val path = normalizeRelativePath(el.attr("href"))
+            if (name.isBlank() || path.isBlank()) null
+            else NavChannel(name = name, path = path)
+        }
+
+        val navGroups = buildList {
+            add(NavChannelGroup(title = null, channels = quickChannels))
+            if (studioChannels.isNotEmpty()) {
+                add(NavChannelGroup(title = "Top Studios", channels = studioChannels))
+            }
+            if (idolChannels.isNotEmpty()) {
+                add(NavChannelGroup(title = "Top Idols", channels = idolChannels))
+            }
+        }
+
+        return HomeFeed(
+            categories = categories,
+            featured = emptyList(),
+            hot = emptyList(),
+            latest = emptyList(),
+            byCategory = emptyMap(),
+            navGroups = navGroups,
+            hotMorePath = "",
+            latestMorePath = "",
+            siteId = LTXJAV_SITE_ID,
+            extraSections = extraSections
+        )
+    }
+
+    fun parseVideosListJson(
+        jsonText: String,
+        baseUrl: String,
+        page: Int,
+        requestPathAndQuery: String,
+        baseFilters: List<FilterGroup> = defaultVideoFilters()
+    ): CategoryPage {
+        val response = json.decodeFromString(LtxJavVideosListResponse.serializer(), jsonText)
+        val videos = response.items.mapNotNull { mapVideoDto(it, baseUrl) }
+        val total = response.total.asIntOrNull()
+        val computedTotalPages = response.totalPages
+            ?: total?.let { if (it <= 0) 1 else (it + LTX_VIDEOS_PAGE_SIZE - 1) / LTX_VIDEOS_PAGE_SIZE }
+        val totalPages = (computedTotalPages ?: if (videos.size >= LTX_VIDEOS_PAGE_SIZE) page + 1 else page)
+            .coerceAtLeast(1)
+        val pagination = if (videos.isEmpty() && total == 0) null
+        else if (totalPages <= 1 && page <= 1) null
+        else Pagination(currentPage = page.coerceAtLeast(1), totalPages = totalPages.coerceAtLeast(page))
+
+        val params = parseQueryParams(requestPathAndQuery)
+        val filters = applySelectedFilters(baseFilters, params)
+
+        return CategoryPage(
+            videos = videos,
+            pagination = pagination,
+            totalCount = total,
+            totalCountText = total?.let { "$it 个视频" },
+            filters = filters,
+            siteId = LTXJAV_SITE_ID
+        )
+    }
+
+    fun parseVideosHtml(
+        html: String,
+        baseUrl: String,
+        page: Int,
+        requestPathAndQuery: String
+    ): CategoryPage {
+        val doc = Jsoup.parse(html, baseUrl)
+        val videos = doc.select("#vidsGrid a.vid-card")
+            .mapNotNull { parseVideoCard(it, baseUrl) }
+        val filters = extractVideoFiltersFromHtml(doc, requestPathAndQuery)
+        val pagination = parseUrlPager(doc.selectFirst("#vidsPagination"), page)
+        return CategoryPage(
+            videos = videos,
+            pagination = pagination,
+            totalCount = null,
+            totalCountText = null,
+            filters = filters,
+            siteId = LTXJAV_SITE_ID
+        )
+    }
+
+    fun extractVideoFiltersFromHtml(html: String, requestPathAndQuery: String): List<FilterGroup> {
+        val doc = Jsoup.parse(html)
+        return extractVideoFiltersFromHtml(doc, requestPathAndQuery)
+    }
+
+    private fun extractVideoFiltersFromHtml(doc: Document, requestPathAndQuery: String): List<FilterGroup> {
+        val scriptText = doc.select("script").joinToString("\n") { it.data() }
+        val studioOptions = parseJsFilterArray(jsStudiosRegex, scriptText, "全部片商")
+        val tagOptions = parseJsFilterArray(jsTagsRegex, scriptText, "全部标签")
+        val base = defaultVideoFilters(
+            extraStudios = studioOptions,
+            extraTags = tagOptions
+        )
+        return applySelectedFilters(base, parseQueryParams(requestPathAndQuery))
+    }
+
+    fun parseSearchListJson(jsonText: String, baseUrl: String): CategoryPage {
+        val response = json.decodeFromString(LtxJavSearchListResponse.serializer(), jsonText)
+        val videos = response.videos.mapNotNull { mapVideoDto(it, baseUrl) }
+        val idols = response.idols.mapNotNull { mapIdolDto(it, baseUrl) }
+        // 强约束：/search/list 不支持服务端翻页，pagination 必须始终为 null
+        return CategoryPage(
+            videos = videos,
+            pagination = null,
+            totalCount = videos.size,
+            totalCountText = "${videos.size} 个视频",
+            entries = idols,
+            isIndex = false,
+            siteId = LTXJAV_SITE_ID
+        )
+    }
+
+    fun parseSearchIdolsJson(jsonText: String, baseUrl: String): List<IndexEntry> {
+        val response = json.decodeFromString(LtxJavSearchListResponse.serializer(), jsonText)
+        return response.idols.mapNotNull { mapIdolDto(it, baseUrl) }
+    }
+
+    fun parseSearchHtml(html: String, baseUrl: String): CategoryPage {
+        val doc = Jsoup.parse(html, baseUrl)
+        // 严格限定 a.vid-card，避免误抓 #searchIdolRow 内的女优链接
+        val videos = doc.select("#findResultsGrid a.vid-card")
+            .mapNotNull { parseVideoCard(it, baseUrl) }
+        val countText = doc.selectFirst("#findResultCount")?.text()?.trim()
+        val parsedTotal = countText?.let { extractLeadingNumber(it) } ?: videos.size
+        // 强约束：LTX 搜索接口不分页，pagination 必须为 null
+        return CategoryPage(
+            videos = videos,
+            pagination = null,
+            totalCount = parsedTotal,
+            totalCountText = countText ?: "${videos.size} 个视频",
+            siteId = LTXJAV_SITE_ID
+        )
+    }
+
+    fun parseIdolsListJson(
+        jsonText: String,
+        baseUrl: String,
+        page: Int,
+        requestPathAndQuery: String
+    ): CategoryPage {
+        val response = json.decodeFromString(LtxJavIdolsListResponse.serializer(), jsonText)
+        val rawList = response.items.ifEmpty { response.idols }
+        val entries = rawList.mapNotNull { mapIdolDto(it, baseUrl) }
+        val total = response.total.asIntOrNull()
+        val computedPages = response.totalPages
+            ?: total?.let { if (it <= 0) 1 else (it + LTX_IDOLS_PAGE_SIZE - 1) / LTX_IDOLS_PAGE_SIZE }
+        val totalPages = (computedPages ?: if (entries.size >= LTX_IDOLS_PAGE_SIZE) page + 1 else page)
+            .coerceAtLeast(1)
+        val pagination = if (totalPages <= 1 && page <= 1) null
+        else Pagination(currentPage = page.coerceAtLeast(1), totalPages = totalPages.coerceAtLeast(page))
+        val filters = applySelectedFilters(defaultIdolFilters(), parseQueryParams(requestPathAndQuery))
+        return CategoryPage(
+            videos = emptyList(),
+            pagination = pagination,
+            totalCount = total,
+            totalCountText = total?.let { "$it 位女优" },
+            entries = entries,
+            isIndex = true,
+            filters = filters,
+            siteId = LTXJAV_SITE_ID
+        )
+    }
+
+    fun parseIdolsHtml(
+        html: String,
+        baseUrl: String,
+        page: Int,
+        requestPathAndQuery: String
+    ): CategoryPage {
+        val doc = Jsoup.parse(html, baseUrl)
+        val entries = doc.select("#allIdolsGrid a.idol-card").mapNotNull { card ->
+            val path = normalizeRelativePath(card.attr("href"))
+            val slug = extractActressSlugFromPath(path) ?: return@mapNotNull null
+            val name = card.selectFirst("div.p-2\\.5 span.font-bold, div.p-2\\.5 span.truncate")
+                ?.text()?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: card.selectFirst("img")?.attr("alt")?.trim()
+                ?: slug
+            val rank = card.selectFirst("span.rank")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            val img = card.selectFirst("img")
+            val rawAvatar = img?.attr("src").orEmpty().ifBlank { img?.attr("data-src").orEmpty() }
+            val avatarUrl = if (rawAvatar.isNotBlank()) SiteUrls.resolve(baseUrl, rawAvatar)
+            else SiteUrls.resolve(baseUrl, "/avatars/$slug.webp")
+            IndexEntry(
+                name = name,
+                path = "/idol/$slug",
+                rank = rank,
+                avatarUrl = avatarUrl,
+                siteId = LTXJAV_SITE_ID
+            )
+        }
+        val countText = doc.selectFirst("#resultCount")?.text()?.trim()
+        val total = countText?.let(::extractLeadingNumber)
+        val pagination = parseUrlPager(doc.selectFirst("#allIdolsPagination"), page)
+        val filters = applySelectedFilters(defaultIdolFilters(), parseQueryParams(requestPathAndQuery))
+        return CategoryPage(
+            videos = emptyList(),
+            pagination = pagination,
+            totalCount = total,
+            totalCountText = countText,
+            entries = entries,
+            isIndex = true,
+            filters = filters,
+            siteId = LTXJAV_SITE_ID
+        )
+    }
+
+    fun parseIdolDetailHtml(
+        html: String,
+        baseUrl: String,
+        page: Int,
+        requestPathAndQuery: String,
+        mediaJsonText: String? = null
+    ): CategoryPage {
+        val doc = Jsoup.parse(html, baseUrl)
+        val rawH1 = doc.selectFirst("h1.idol-name")?.text()?.trim().orEmpty()
+        val rawAlias = doc.selectFirst("#aliasOf")?.text()?.trim().orEmpty()
+        val slug = extractActressSlugFromPath(requestPathAndQuery).orEmpty()
+
+        val japaneseName: String
+        val englishName: String
+        if (hasJapaneseScript(rawH1)) {
+            japaneseName = normalizeJapaneseKana(rawH1)
+            val strippedAlias = rawAlias.replace(jaAliasPrefixRegex, "").trim()
+            englishName = if (strippedAlias.isNotBlank() && !hasJapaneseScript(strippedAlias)) {
+                strippedAlias
+            } else {
+                rawH1
+            }
+        } else {
+            englishName = rawH1.ifBlank { slug }
+            japaneseName = extractLtxAliasJapaneseName(rawAlias)
+        }
+
+        val avatarImg = doc.selectFirst("img[src*=\"/avatars/\"], img[data-src*=\"/avatars/\"]")
+        val rawAvatar = avatarImg?.attr("src").orEmpty().ifBlank { avatarImg?.attr("data-src").orEmpty() }
+        val avatarUrl = when {
+            rawAvatar.isNotBlank() -> SiteUrls.resolve(baseUrl, rawAvatar)
+            slug.isNotBlank() -> SiteUrls.resolve(baseUrl, "/avatars/$slug.webp")
+            else -> ""
+        }
+
+        var videosStat = ""
+        var viewsStat = ""
+        doc.select("div.mt-4 > div.flex strong").forEach { strong ->
+            val parentText = strong.parent()?.text()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            val value = strong.text().trim()
+            when {
+                parentText.contains("video") -> videosStat = value
+                parentText.contains("view") -> viewsStat = value
+            }
+        }
+
+        val metaParts = doc.select(".prop-row .prop-group").mapNotNull { group ->
+            val label = group.selectFirst("span.text-on-surface-faint")?.text()?.trim().orEmpty()
+                .removeSuffix(":").trim()
+            val values = group.children()
+                .filter { !it.hasClass("text-on-surface-faint") }
+                .mapNotNull { it.text().trim().takeIf(String::isNotBlank) }
+                .joinToString(" ")
+            if (label.isBlank() || values.isBlank()) null else "$label: $values"
+        }
+
+        val profile = if (englishName.isNotBlank() || japaneseName.isNotBlank()) {
+            ActressProfile(
+                name = englishName,
+                avatarUrl = avatarUrl,
+                meta = metaParts.joinToString(" · "),
+                videos = videosStat,
+                views = viewsStat,
+                japaneseName = japaneseName,
+                siteId = LTXJAV_SITE_ID
+            )
+        } else {
+            null
+        }
+
+        val params = parseQueryParams(requestPathAndQuery)
+        val filters = applySelectedFilters(defaultIdolMediaFilters(), params)
+
+        if (!mediaJsonText.isNullOrBlank()) {
+            val mediaRes = json.decodeFromString(LtxJavIdolMediaResponse.serializer(), mediaJsonText)
+            val videos = mediaRes.items.mapNotNull { mapVideoDto(it, baseUrl) }
+            val total = mediaRes.total.asIntOrNull() ?: videosStat.replace(",", "").toIntOrNull()
+            val totalPages = (mediaRes.totalPages
+                ?: total?.let { if (it <= 0) 1 else (it + LTX_VIDEOS_PAGE_SIZE - 1) / LTX_VIDEOS_PAGE_SIZE }
+                ?: 1).coerceAtLeast(1)
+            val pagination = if (totalPages <= 1 && page <= 1) null
+            else Pagination(currentPage = page.coerceAtLeast(1), totalPages = totalPages.coerceAtLeast(page))
+            return CategoryPage(
+                videos = videos,
+                pagination = pagination,
+                totalCount = total,
+                totalCountText = total?.let { "$it 个视频" },
+                filters = filters,
+                actressProfile = profile,
+                siteId = LTXJAV_SITE_ID
+            )
+        }
+
+        val videos = doc.select("#idolMediaGrid a.vid-card")
+            .mapNotNull { parseVideoCard(it, baseUrl) }
+        val pagination = parseUrlPager(doc.selectFirst("#idolMediaPagination"), page)
+        return CategoryPage(
+            videos = videos,
+            pagination = pagination,
+            totalCount = videosStat.replace(",", "").toIntOrNull(),
+            totalCountText = videosStat.takeIf { it.isNotBlank() }?.let { "$it 个视频" },
+            filters = filters,
+            actressProfile = profile,
+            siteId = LTXJAV_SITE_ID
+        )
+    }
+
+    fun parseVideoDetail(
+        html: String,
+        baseUrl: String,
+        videoId: String,
+        requestPath: String = "/video/$videoId"
+    ): Video? {
+        val doc = Jsoup.parse(html, baseUrl)
+        val deckMain = doc.selectFirst("div.deck-main")
+        val hasDetailMarker = deckMain != null ||
+            doc.selectFirst("iframe#vidFrame") != null ||
+            doc.selectFirst("img#vidPoster") != null ||
+            doc.selectFirst(".prop-row .prop-group") != null ||
+            doc.selectFirst(".idol-row") != null
+        if (!hasDetailMarker) return null
+
+        val main = deckMain ?: doc.body()
+        val title = main.selectFirst("h1")?.text()?.trim().orEmpty().ifBlank { videoId.uppercase() }
+
+        val posterEl = main.selectFirst("img#vidPoster")
+        val rawPoster = posterEl?.attr("src").orEmpty().ifBlank { posterEl?.attr("data-src").orEmpty() }
+        val coverUrl = if (rawPoster.isNotBlank()) SiteUrls.resolve(baseUrl, rawPoster) else ""
+
+        val rawIframeSrc = main.selectFirst("iframe#vidFrame")?.attr("src").orEmpty()
+        val embedUrl = SiteUrls.resolve(
+            baseUrl,
+            rawIframeSrc.ifBlank { "/embed/$videoId" }
+        )
+
+        val statsText = main.selectFirst("div.deck-main > div.text-on-surface-faint")?.text()?.trim().orEmpty()
+        val (viewsText, publishedAgo) = splitViewsAndAgo(statsText)
+        val views = parseViewCount(viewsText)
+
+        val infoRows = mutableListOf<VideoInfoRow>()
+        val actressChips = main.select(".idol-row a[href*=\"/idol/\"]").mapNotNull { link ->
+            val name = link.selectFirst("div.text-sm.font-bold")?.text()?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: link.text().trim()
+            val path = normalizeRelativePath(link.attr("href"))
+            if (name.isBlank() || path.isBlank()) null
+            else InfoChip(text = name, path = path)
+        }
+        if (actressChips.isNotEmpty()) {
+            infoRows += VideoInfoRow(
+                label = "女优",
+                value = actressChips.joinToString(", ") { it.text },
+                chips = actressChips
+            )
+        }
+
+        var codeValue = ""
+        var releaseYear = 0
+        main.select(".prop-row .prop-group").forEach { group ->
+            val rawLabel = group.selectFirst("span.text-on-surface-faint")?.text()?.trim().orEmpty()
+                .removeSuffix(":").trim()
+            if (rawLabel.isBlank()) return@forEach
+            val chips = group.select("a[href]").mapNotNull { link ->
+                val text = link.text().trim()
+                val path = normalizeRelativePath(link.attr("href"))
+                if (text.isBlank() || path.isBlank()) null else InfoChip(text = text, path = path)
+            }
+            val textVal = if (chips.isNotEmpty()) {
+                chips.joinToString(", ") { it.text }
+            } else {
+                group.children()
+                    .filter { !it.hasClass("text-on-surface-faint") }
+                    .joinToString(" ") { it.text().trim() }
+                    .trim()
+            }
+            if (rawLabel.equals("Code", ignoreCase = true) && textVal.isNotBlank()) {
+                codeValue = textVal
+            }
+            if (rawLabel.equals("Released", ignoreCase = true) && releaseYear == 0) {
+                releaseYear = Regex("""(?:19|20)\d{2}""").find(textVal)?.value?.toIntOrNull() ?: 0
+            }
+            if (textVal.isNotBlank() || chips.isNotEmpty()) {
+                infoRows += VideoInfoRow(
+                    label = localizePropLabel(rawLabel),
+                    value = textVal,
+                    chips = chips
+                )
+            }
+        }
+
+        val tagChips = main.select("a.pill-tag[href]").mapNotNull { link ->
+            val text = link.text().trim()
+            val path = normalizeRelativePath(link.attr("href"))
+            if (text.isBlank() || path.isBlank()) null else InfoChip(text = text, path = path)
+        }
+        if (tagChips.isNotEmpty()) {
+            infoRows += VideoInfoRow(
+                label = "标签",
+                value = tagChips.joinToString(", ") { it.text },
+                chips = tagChips
+            )
+        }
+
+        val cleanPath = normalizeRelativePath(requestPath).ifBlank { "/video/$videoId" }
+        val resolvedCode = codeValue.ifBlank { extractCodeFromTitle(title, videoId) }
+        return Video(
+            id = videoId,
+            title = title,
+            category = inferCategoryFromTitle(title),
+            coverUrl = coverUrl,
+            sourcePageUrl = SiteUrls.resolve(baseUrl, cleanPath),
+            embedUrl = embedUrl,
+            episodeCount = 1,
+            episodes = listOf(Episode(name = "默认播放源", url = embedUrl)),
+            code = resolvedCode,
+            detailPath = cleanPath,
+            views = views,
+            viewsText = viewsText,
+            publishedAgo = publishedAgo,
+            year = releaseYear,
+            infoRows = infoRows,
+            siteId = LTXJAV_SITE_ID
+        )
+    }
+
+    fun parseRelatedVideosFromDetailHtml(html: String, baseUrl: String): List<Video> {
+        val doc = Jsoup.parse(html, baseUrl)
+        return doc.select("aside.deck-side a.vid-card")
+            .mapNotNull { parseVideoCard(it, baseUrl) }
+    }
+
+    fun parseEmbedM3u8Url(html: String): String? {
+        val match = jwPlayerFileRegex.find(html) ?: return null
+        val raw = match.groupValues.getOrNull(1)?.trim().orEmpty()
+        if (raw.isBlank()) return null
+        val unescaped = raw
+            .replace("\\/", "/")
+            .replace("\\u0026", "&", ignoreCase = true)
+            .replace("&amp;", "&", ignoreCase = true)
+            .trim()
+        return unescaped.takeIf {
+            it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true)
+        }
+    }
+
+    private fun parseVideoCard(card: Element, baseUrl: String): Video? {
+        val rawHref = card.attr("href").trim()
+        val path = normalizeRelativePath(rawHref)
+        val slug = extractVideoSlugFromPath(path) ?: return null
+
+        val img = card.selectFirst("img")
+        val rawCover = img?.attr("src").orEmpty().ifBlank { img?.attr("data-src").orEmpty() }
+        val coverUrl = if (rawCover.isNotBlank()) SiteUrls.resolve(baseUrl, rawCover) else ""
+
+        val title = card.selectFirst("div.line-clamp-2")?.text()?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: img?.attr("alt")?.trim().orEmpty()
+            .ifBlank { slug.uppercase() }
+
+        val durationText = card.selectFirst("div.aspect-video > span")?.text()?.trim().orEmpty()
+        val statsText = card.selectFirst("div.text-on-surface-faint")?.text()?.trim().orEmpty()
+        val (viewsText, publishedAgo) = splitViewsAndAgo(statsText)
+        val views = parseViewCount(viewsText)
+
+        return Video(
+            id = slug,
+            title = title,
+            category = inferCategoryFromTitle(title),
+            coverUrl = coverUrl,
+            sourcePageUrl = SiteUrls.resolve(baseUrl, "/video/$slug"),
+            embedUrl = SiteUrls.resolve(baseUrl, "/embed/$slug"),
+            code = extractCodeFromTitle(title, slug),
+            detailPath = "/video/$slug",
+            durationText = durationText,
+            views = views,
+            viewsText = viewsText,
+            publishedAgo = publishedAgo,
+            siteId = LTXJAV_SITE_ID
+        )
+    }
+
+    private fun mapVideoDto(dto: LtxJavVideoDto, baseUrl: String): Video? {
+        val slug = dto.slug.trim().ifBlank { return null }
+        val title = dto.title.trim().ifBlank { slug.uppercase() }
+        val rawCover = dto.thumbnail.trim().ifBlank { dto.player.trim() }
+        val coverUrl = if (rawCover.isNotBlank()) SiteUrls.resolve(baseUrl, rawCover) else ""
+        val rawViews = dto.viewsLabel.ifBlank { dto.views.contentOrNull.orEmpty() }
+        val viewsText = normalizeViewsLabel(rawViews)
+        val views = dto.views.contentOrNull?.toLongOrNull() ?: parseViewCount(viewsText)
+        val code = dto.code.trim().ifBlank { extractCodeFromTitle(title, slug) }
+        return Video(
+            id = slug,
+            title = title,
+            category = dto.category.ifBlank { inferCategoryFromTitle(title) },
+            coverUrl = coverUrl,
+            sourcePageUrl = SiteUrls.resolve(baseUrl, "/video/$slug"),
+            embedUrl = SiteUrls.resolve(baseUrl, "/embed/$slug"),
+            code = code,
+            detailPath = "/video/$slug",
+            durationText = dto.dur.trim(),
+            views = views,
+            viewsText = viewsText,
+            publishedAgo = dto.ago.trim(),
+            siteId = LTXJAV_SITE_ID
+        )
+    }
+
+    private fun mapIdolDto(dto: LtxJavIdolDto, baseUrl: String): IndexEntry? {
+        val slug = dto.userName.ifBlank { dto.slug }.trim().ifBlank { return null }
+        val name = dto.name.ifBlank { dto.displayName }.ifBlank { dto.idolName }.trim().ifBlank { slug }
+        val avatarRaw = dto.avatar.trim().ifBlank { "/avatars/$slug.webp" }
+        val avatarUrl = SiteUrls.resolve(baseUrl, avatarRaw)
+        val videosCount = dto.videos.contentOrNull ?: dto.videoCount.contentOrNull.orEmpty()
+        val viewsCount = normalizeViewsLabel(dto.viewsLabel.ifBlank { dto.views.contentOrNull.orEmpty() })
+        val rawAlias = dto.japaneseName.ifBlank { dto.aliasOf }.ifBlank { dto.alias }
+        val jaName = if (hasJapaneseScript(rawAlias)) extractLtxAliasJapaneseName(rawAlias).ifBlank { normalizeJapaneseKana(rawAlias) } else ""
+        val metaParts = buildList {
+            if (videosCount.isNotBlank()) add("$videosCount 个视频")
+            if (viewsCount.isNotBlank()) add("$viewsCount 次观看")
+        }
+        return IndexEntry(
+            name = name,
+            path = "/idol/$slug",
+            meta = metaParts.joinToString(" · "),
+            avatarUrl = avatarUrl,
+            videos = videosCount,
+            views = viewsCount,
+            siteId = LTXJAV_SITE_ID,
+            japaneseName = jaName
+        )
+    }
+
+    private fun parseUrlPager(pager: Element?, currentPage: Int): Pagination? {
+        if (pager == null) return null
+        val maxPage = pager.select("a[data-page], button[data-page]")
+            .mapNotNull { it.attr("data-page").trim().toIntOrNull() }
+            .maxOrNull()
+            ?: pager.select("a[href]").mapNotNull { a ->
+                parseQueryParams(a.attr("href"))["page"]?.toIntOrNull()
+            }.maxOrNull()
+            ?: currentPage
+        return if (maxPage <= 1 && currentPage <= 1) null
+        else Pagination(currentPage = currentPage.coerceAtLeast(1), totalPages = maxPage.coerceAtLeast(currentPage))
+    }
+
+    private fun parseJsFilterArray(regex: Regex, scriptText: String, allLabel: String): List<FilterOption> {
+        val arrayLiteral = regex.find(scriptText)?.groupValues?.getOrNull(1) ?: return emptyList()
+        val parsed = runCatching {
+            json.decodeFromString<List<LtxJavJsFilterOptionDto>>(arrayLiteral)
+        }.getOrNull().orEmpty()
+        if (parsed.isEmpty()) return emptyList()
+        val opts = parsed.mapNotNull { item ->
+            val v = item.resolvedValue()
+            val l = item.resolvedLabel()
+            if (v.isBlank()) null else FilterOption(value = v, label = l)
+        }
+        if (opts.isEmpty()) return emptyList()
+        return listOf(FilterOption(value = "", label = allLabel)) + opts
+    }
+
+    internal fun defaultVideoFilters(
+        extraStudios: List<FilterOption> = emptyList(),
+        extraTags: List<FilterOption> = emptyList()
+    ): List<FilterGroup> {
+        val studios = extraStudios.ifEmpty {
+            listOf(
+                FilterOption("", "全部片商"),
+                FilterOption("s1-no1-style", "S1 NO.1 STYLE"),
+                FilterOption("moodyz", "MOODYZ"),
+                FilterOption("idea-pocket", "Idea Pocket"),
+                FilterOption("prestige", "Prestige"),
+                FilterOption("madonna", "Madonna"),
+                FilterOption("fc2-ppv", "FC2-PPV"),
+                FilterOption("sod-create", "SOD Create")
+            )
+        }
+        val tags = extraTags.ifEmpty {
+            listOf(
+                FilterOption("", "全部标签"),
+                FilterOption("big-tits", "Big Tits"),
+                FilterOption("creampie", "Creampie"),
+                FilterOption("beautiful-girl", "Beautiful Girl"),
+                FilterOption("blowjob", "Blowjob"),
+                FilterOption("married-woman", "Married Woman"),
+                FilterOption("cowgirl", "Cowgirl"),
+                FilterOption("mature-woman", "Mature Woman"),
+                FilterOption("threesome", "Threesome"),
+                FilterOption("squirt", "Squirt"),
+                FilterOption("office-lady", "Office Lady"),
+                FilterOption("facial", "Facial")
+            )
+        }
+        return listOf(
+            FilterGroup(
+                key = "category",
+                label = "版本类型",
+                options = listOf(
+                    FilterOption("", "全部"),
+                    FilterOption("ltx-restored", "Jasna LTX Restored"),
+                    FilterOption("uncensored", "Uncensored")
+                )
+            ),
+            FilterGroup(
+                key = "cat",
+                label = "分类",
+                options = listOf(
+                    FilterOption("", "全部"),
+                    FilterOption("drama", "Drama"),
+                    FilterOption("amateur", "Amateur"),
+                    FilterOption("chinese-av", "Chinese AV")
+                )
+            ),
+            FilterGroup(
+                key = "studio",
+                label = "片商",
+                options = studios,
+                columns = 2
+            ),
+            FilterGroup(
+                key = "tag",
+                label = "标签",
+                options = tags,
+                columns = 2,
+                maxSelections = 1 // 最小化单选支持，预留多选扩展点
+            ),
+            FilterGroup(
+                key = "sort",
+                label = "排序",
+                options = listOf(
+                    FilterOption("newest", "最新"),
+                    FilterOption("views", "最多观看"),
+                    FilterOption("longest", "最长时长"),
+                    FilterOption("oldest", "最早")
+                ),
+                selectedValue = "newest"
+            )
+        )
+    }
+
+    internal fun defaultIdolFilters(): List<FilterGroup> = listOf(
+        FilterGroup(
+            key = "sort",
+            label = "排序",
+            options = listOf(
+                FilterOption("trending", "热门"),
+                FilterOption("newest", "最新"),
+                FilterOption("oldest", "最早")
+            ),
+            selectedValue = "trending"
+        )
+    )
+
+    internal fun defaultIdolMediaFilters(): List<FilterGroup> = listOf(
+        FilterGroup(
+            key = "sort",
+            label = "排序",
+            options = listOf(
+                FilterOption("recent", "最新"),
+                FilterOption("views", "最多观看"),
+                FilterOption("longest", "最长时长")
+            ),
+            selectedValue = "recent"
+        )
+    )
+
+    private fun applySelectedFilters(
+        groups: List<FilterGroup>,
+        params: Map<String, String>
+    ): List<FilterGroup> = groups.map { group ->
+        val fromQuery = params[group.key]
+        if (fromQuery == null) {
+            val defaultValue = group.options.firstOrNull()?.value.orEmpty()
+            if (group.selectedValue == defaultValue) group else group.copy(selectedValue = defaultValue)
+        } else {
+            val normalizedSelected = if (group.key == "tag" && fromQuery.contains(',')) {
+                fromQuery.substringBefore(',').trim()
+            } else {
+                fromQuery.trim()
+            }
+            val updatedOptions = if (normalizedSelected.isNotBlank() &&
+                group.options.none { it.value == normalizedSelected }
+            ) {
+                group.options + FilterOption(value = normalizedSelected, label = normalizedSelected)
+            } else {
+                group.options
+            }
+            group.copy(options = updatedOptions, selectedValue = normalizedSelected)
+        }
+    }
+
+    internal fun parseQueryParams(pathOrUrl: String): Map<String, String> {
+        val query = pathOrUrl.substringAfter('?', "")
+        if (query.isBlank()) return emptyMap()
+        val result = linkedMapOf<String, String>()
+        query.substringBefore('#').split('&').forEach { pair ->
+            if (pair.isBlank()) return@forEach
+            val idx = pair.indexOf('=')
+            val rawKey = if (idx >= 0) pair.substring(0, idx) else pair
+            val rawVal = if (idx >= 0) pair.substring(idx + 1) else ""
+            val key = decodeUrlPart(rawKey)
+            val value = decodeUrlPart(rawVal)
+            if (key.isNotBlank()) {
+                result[key] = value
+            }
+        }
+        return result
+    }
+
+    private fun decodeUrlPart(raw: String): String =
+        runCatching { URLDecoder.decode(raw, Charsets.UTF_8.name()) }.getOrDefault(raw)
+
+    private fun normalizeRelativePath(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        return if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            SiteUrls.pathAndQuery(trimmed)
+        } else {
+            if (trimmed.startsWith("/")) trimmed else "/$trimmed"
+        }
+    }
+
+    private fun extractVideoSlugFromPath(path: String): String? {
+        val clean = path.substringBefore('?').substringBefore('#').trimEnd('/')
+        val idx = clean.indexOf("/video/")
+        if (idx < 0) return null
+        val slug = clean.substring(idx + "/video/".length).trim('/')
+        return slug.takeIf { it.isNotBlank() && !it.contains('/') }
+    }
+
+    internal fun extractCodeFromTitle(title: String, fallbackSlug: String): String {
+        val matched = titleCodeRegex.find(title.trim())?.groupValues?.getOrNull(1)?.trim()
+        if (!matched.isNullOrBlank()) return matched.uppercase(Locale.ROOT)
+        return fallbackSlug.trim().uppercase(Locale.ROOT)
+    }
+
+    private fun inferCategoryFromTitle(title: String): String =
+        if (title.contains("Jasna LTX Restored", ignoreCase = true)) "LTX Restored" else ""
+
+    private fun splitViewsAndAgo(statsText: String): Pair<String, String> {
+        val normalized = statsText.trim()
+        if (normalized.isBlank()) return "" to ""
+        val parts = normalized.split('·', limit = 2)
+        val rawViews = parts.getOrNull(0)?.trim().orEmpty()
+        val rawAgo = parts.getOrNull(1)?.trim().orEmpty()
+        return normalizeViewsLabel(rawViews) to rawAgo
+    }
+
+    private fun normalizeViewsLabel(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        return trimmed
+            .replace(Regex("""\s*views?$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+    }
+
+    private fun parseViewCount(viewsText: String): Long {
+        val clean = normalizeViewsLabel(viewsText).replace(",", "").uppercase(Locale.ROOT)
+        if (clean.isBlank()) return 0L
+        return when {
+            clean.endsWith("K") -> (clean.dropLast(1).toDoubleOrNull()?.times(1_000.0))?.toLong() ?: 0L
+            clean.endsWith("M") -> (clean.dropLast(1).toDoubleOrNull()?.times(1_000_000.0))?.toLong() ?: 0L
+            else -> clean.toLongOrNull() ?: 0L
+        }
+    }
+
+    private fun extractLeadingNumber(text: String): Int? {
+        val match = Regex("""[\d,]+""").find(text) ?: return null
+        return match.value.replace(",", "").toIntOrNull()
+    }
+
+    private fun localizePropLabel(rawLabel: String): String = when (rawLabel.lowercase(Locale.ROOT)) {
+        "code" -> "番号"
+        "released" -> "发行日期"
+        "label" -> "厂牌"
+        "director" -> "导演"
+        "restored with" -> "修复引擎"
+        "type" -> "类型"
+        "studio" -> "制作商"
+        else -> rawLabel
+    }
+
+    private val JsonPrimitive?.contentOrNull: String?
+        get() = this?.takeIf { !it.isString || it.content.isNotBlank() }?.content?.takeIf { it != "null" }
+
+    private fun JsonPrimitive?.asIntOrNull(): Int? =
+        contentOrNull?.replace(",", "")?.trim()?.toIntOrNull()
+}

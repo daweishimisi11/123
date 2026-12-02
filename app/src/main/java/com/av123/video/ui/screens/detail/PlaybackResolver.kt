@@ -131,7 +131,8 @@ internal class PlaybackResolver(
     private val onCaptured: (url: String, headers: Map<String, String>) -> Unit,
     private val onFailed: () -> Unit,
     private val allowlist: HostAllowlist,
-    private val targetUrl: String? = null
+    private val targetUrl: String? = null,
+    private val sendSiteReferer: Boolean = true
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val started = AtomicBoolean(false)
@@ -250,7 +251,7 @@ internal class PlaybackResolver(
                 if (!reported.compareAndSet(false, true)) return
                 markCaptured()
                 val capturedHeaders = buildMap {
-                    if (primaryUrl.isNotBlank()) {
+                    if (sendSiteReferer && primaryUrl.isNotBlank()) {
                         put("Referer", primaryUrl)
                         runCatching { java.net.URI(primaryUrl) }.getOrNull()?.let { uri ->
                             if (uri.scheme != null && uri.authority != null) {
@@ -427,7 +428,9 @@ internal class PlaybackResolver(
                         if (reported.compareAndSet(false, true)) {
                             val capturedHeaders = buildMap {
                                 request?.requestHeaders?.forEach { (k, v) ->
-                                    if (k.lowercase(Locale.ROOT) !in STRIP_REQUEST_HEADERS) put(k, v)
+                                    val lower = k.lowercase(Locale.ROOT)
+                                    val skipReferer = !sendSiteReferer && (lower == "referer" || lower == "origin")
+                                    if (lower !in STRIP_REQUEST_HEADERS && !skipReferer) put(k, v)
                                 }
                                 put("User-Agent", userAgent)
                             }
@@ -440,7 +443,7 @@ internal class PlaybackResolver(
             }
 
             val headers = mutableMapOf<String, String>()
-            if (detailUrl.isNotBlank() && primaryUrl != detailUrl) {
+            if (sendSiteReferer && detailUrl.isNotBlank() && primaryUrl != detailUrl) {
                 headers["Referer"] = detailUrl
             }
             val targetDesc = if (allowDetailFallback) "首集" else "选集直连(禁回退)"

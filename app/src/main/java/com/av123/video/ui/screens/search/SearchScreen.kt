@@ -69,11 +69,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.prefs.VideoLayout
 import com.av123.video.data.repository.SearchState
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.PaginationBar
+import com.av123.video.ui.components.SiteSwitcherPill
 import com.av123.video.ui.components.appErrorText
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.components.VideoGridCard
@@ -116,7 +119,7 @@ private fun sanitizeSearchInput(text: String): String {
 @Composable
 fun SearchScreen(
     onBack: () -> Unit,
-    onVideoClick: (String) -> Unit
+    onVideoClick: (siteId: String, videoId: String) -> Unit
 ) {
     val container = LocalAppContainer.current
     val viewModel: SearchViewModel = viewModel {
@@ -318,22 +321,35 @@ fun SearchScreen(
                     }
 
                     // 搜索完成但无结果
-                    SearchSurface.Empty ->
+                    SearchSurface.Empty -> {
+                        val peerSiteId = if (ui.siteId == LTXJAV_SITE_ID) DEFAULT_SITE_ID else LTXJAV_SITE_ID
+                        val peerBadge = container.siteRegistry.shortBadge(peerSiteId)
                         EmptyState(
                             icon = AppIcons.SearchOffOutline,
                             title = stringResource(R.string.search_empty_title),
                             subtitle = stringResource(R.string.search_empty_subtitle, ui.keyword),
-                            actionText = stringResource(R.string.action_clear_search),
+                            actionText = if (container.siteRegistry.hasSite(peerSiteId)) {
+                                "在 $peerBadge 搜索"
+                            } else {
+                                stringResource(R.string.action_clear_search)
+                            },
                             onAction = {
-                                input = ""
-                                viewModel.clear()
+                                if (container.siteRegistry.hasSite(peerSiteId)) {
+                                    viewModel.switchSite(peerSiteId)
+                                } else {
+                                    input = ""
+                                    viewModel.clear()
+                                }
                             },
                             modifier = Modifier.fillMaxSize()
                         )
+                    }
 
                     // 结果网格
                     SearchSurface.Results -> SearchResults(
                         ui = ui,
+                        sites = container.siteRegistry.allConfigs(),
+                        onSwitchSite = viewModel::switchSite,
                         listLayout = listLayout,
                         onVideoClick = onVideoClick,
                         onPageSelected = { page -> viewModel.search(ui.keyword, page) }
@@ -466,13 +482,14 @@ private fun SearchHistoryPanel(
 @Composable
 private fun SearchResults(
     ui: SearchState,
+    sites: List<com.av123.video.data.source.JsoupSiteConfig>,
+    onSwitchSite: (String) -> Unit,
     listLayout: Boolean,
-    onVideoClick: (String) -> Unit,
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
     onPageSelected: (Int) -> Unit
 ) {
     val gridState = rememberLazyGridState()
-    // 翻页后回到列表顶部
-    LaunchedEffect(ui.page) { gridState.scrollToItem(0) }
+    LaunchedEffect(ui.page, ui.siteId) { gridState.scrollToItem(0) }
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(if (listLayout) 1 else 2),
@@ -482,21 +499,34 @@ private fun SearchResults(
         verticalArrangement = Arrangement.spacedBy(if (listLayout) 8.dp else 12.dp)
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            // 结果总数取自页面头部 .pagehead__count（如“960个视频”）；
-            // 页面未声明时回退为当前页条数
             val count = ui.totalCount ?: ui.videos.size
-            Text(
-                text = stringResource(R.string.search_result_count, ui.keyword, count),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(R.string.search_result_count, ui.keyword, count),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                SiteSwitcherPill(
+                    sites = sites,
+                    activeSiteId = ui.siteId,
+                    onSelectSite = onSwitchSite
+                )
+            }
         }
-        items(ui.videos, key = { it.id }) { video ->
+        items(ui.videos, key = { "${it.siteId}_${it.id}" }) { video ->
             if (listLayout) {
-                VideoListRow(video = video, onClick = { onVideoClick(video.id) })
+                VideoListRow(video = video, onClick = { onVideoClick(video.siteId, video.id) })
             } else {
-                VideoGridCard(video = video, onClick = { onVideoClick(video.id) })
+                VideoGridCard(video = video, onClick = { onVideoClick(video.siteId, video.id) })
             }
         }
         // 仅当网页页脚解析到 .pager 结构（检测到多页）时显示换页组件

@@ -1,17 +1,22 @@
 package com.av123.video.data.repository
 
+import androidx.compose.runtime.Immutable
+import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.db.PageCacheEntity
 import com.av123.video.data.diagnostics.DiagnosticsMetrics
 import com.av123.video.data.model.ActressProfile
+import com.av123.video.data.model.CategoryPage
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.FilterGroup
 import com.av123.video.data.model.FilterSearchField
 import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Pagination
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.AppError
+import com.av123.video.data.net.ErrorReporter
 import com.av123.video.data.net.HttpStatusException
 import com.av123.video.data.runCatchingCancellable
-import com.av123.video.data.net.ErrorReporter
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.VideoSite
 import com.av123.video.data.source.matchesExactActressName
 import com.av123.video.data.source.parseActressSearchQuery
@@ -32,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap
  * 某个分类列表页的当前状态：已加载视频、分页信息、加载中标记与错误信息。
  * 切换 tab 后保留，回到该 tab 时停留在原页码。
  */
+@Immutable
 data class CategoryPageState(
     val videos: List<Video> = emptyList(),
     /** 索引聚合页条目（类别/演员/发行/系列）；筛选 0 结果时可能为空，需结合 [isIndex] 判断 */
@@ -47,7 +53,7 @@ data class CategoryPageState(
     val filters: List<FilterGroup> = emptyList(),
     /** 筛选表单内的文本搜索框（女演员页 q 参数）；无则 null */
     val searchField: FilterSearchField? = null,
-    /** 女演员个人页头部资料（.ahero）；仅 /cn/actresses/&lt;slug&gt; 视频流页非空 */
+    /** 女演员个人页头部资料（.ahero）；仅 /cn/actresses/<slug> 或 /idol/<slug> 非空 */
     val actressProfile: ActressProfile? = null,
     val page: Int = 1,
     val isLoading: Boolean = false,
@@ -62,106 +68,163 @@ data class CategoryPageState(
 )
 
 /**
- * 分类与分栏列表页职责：按分类名 / 导航路径缓存页面状态，处理首屏加载、
- * 翻页、过期静默刷新与错误归一化；VideoRepository 只做兼容转发。
+ * 分类与分栏列表页职责：按 (siteId, 分类/路径) 隔离缓存页面状态，处理首屏加载、
+ * 翻页、过期静默刷新、跨站封面增强与错误归一化；VideoRepository 只做兼容转发。
  */
 class CategoryRepository(
-    private val dataSource: VideoSite,
+    private val siteProvider: (siteId: String) -> VideoSite,
     private val scope: CoroutineScope,
     private val errorReporter: ErrorReporter,
-    private val pageCacheStore: PageCacheStore
+    private val pageCacheStore: PageCacheStore,
+    private val coverResolver: CrossSiteCoverResolver? = null,
+    initialSiteId: String = DEFAULT_SITE_ID
 ) {
-    /** 各分类列表页状态（按分类名缓存，翻页/切 tab 后保留） */
+    constructor(
+        dataSource: VideoSite,
+        scope: CoroutineScope,
+        errorReporter: ErrorReporter,
+        pageCacheStore: PageCacheStore
+    ) : this(
+        siteProvider = { dataSource },
+        scope = scope,
+        errorReporter = errorReporter,
+        pageCacheStore = pageCacheStore,
+        coverResolver = null,
+        initialSiteId = dataSource.siteId
+    )
+
+    private val _activeSiteId = MutableStateFlow(initialSiteId.ifBlank { DEFAULT_SITE_ID })
+
+    /** 按 siteId -> (category -> CategoryPageState) 隔离保存各站分类状态 */
+    private val categoryPagesBySite = ConcurrentHashMap<String, MutableMap<String, CategoryPageState>>()
+
+    /** 当前激活站点的分类列表页状态 */
     private val _categoryPages = MutableStateFlow<Map<String, CategoryPageState>>(emptyMap())
     val categoryPages: StateFlow<Map<String, CategoryPageState>> = _categoryPages.asStateFlow()
 
-    /** 各分栏栏目列表页状态（按导航路径缓存，如 /cn/hot、/cn/11，翻页/返回后保留） */
+    /** 全站点隔离的分栏状态表，key = [channelStateKey] (`siteId|path`) */
+    private val _channelPagesBySite = MutableStateFlow<Map<String, CategoryPageState>>(emptyMap())
+    val channelPagesBySite: StateFlow<Map<String, CategoryPageState>> = _channelPagesBySite.asStateFlow()
+
+    /** 当前激活站点的分栏栏目列表页状态（单站/旧调用方兼容） */
     private val _channelPages = MutableStateFlow<Map<String, CategoryPageState>>(emptyMap())
     val channelPages: StateFlow<Map<String, CategoryPageState>> = _channelPages.asStateFlow()
 
-    /** 在途加载任务去重：同一页请求复用；目标页码或筛选变化时取消旧任务，防止直接点末页被后台刷新吞掉 */
+    /** 在途加载任务去重 */
     private val inFlightLock = Any()
     private val inFlightCategories = ConcurrentHashMap<String, Pair<Int, Job>>()
     private val inFlightChannels =
         ConcurrentHashMap<String, Triple<Int, Map<String, String>, Job>>()
+    private val coverEnrichJobs = ConcurrentHashMap<String, Job>()
 
-    /** 从冷启动缓存条目恢复各分类/栏目第一页到内存状态 */
+    /** 切换首页激活站点，立即切换分类页映射表 */
+    fun switchSite(siteId: String) {
+        val targetSite = normalizeSiteId(siteId)
+        _activeSiteId.value = targetSite
+        _categoryPages.value = categoryPagesBySite[targetSite]?.toMap().orEmpty()
+        _channelPages.value = buildSiteChannelProjection(targetSite, _channelPagesBySite.value)
+    }
+
+    /** 从冷启动缓存条目恢复各站分类/栏目第一页到内存状态 */
     fun hydrate(entries: List<PageCacheEntity>) {
-        val categories = mutableMapOf<String, CategoryPageState>()
-        val channels = mutableMapOf<String, CategoryPageState>()
+        val decodedBySite = mutableMapOf<String, MutableMap<String, CategoryPageState>>()
+        val channelsByComposite = mutableMapOf<String, CategoryPageState>()
+
         entries.forEach { entity ->
+            val rawKey = entity.cacheKey
             when {
-                entity.cacheKey.startsWith(PageCacheStore.CAT_KEY_PREFIX) -> {
+                rawKey.startsWith(PageCacheStore.CAT_KEY_PREFIX) -> {
                     pageCacheStore.decodeList(entity.payloadJson)?.let { cached ->
-                        val key = entity.cacheKey.removePrefix(PageCacheStore.CAT_KEY_PREFIX)
-                        categories[key] = cached.toState(entity.cachedAt)
+                        val siteId = cached.page.siteId.ifBlank { DEFAULT_SITE_ID }
+                        val cat = rawKey.removePrefix(PageCacheStore.CAT_KEY_PREFIX)
+                        decodedBySite.getOrPut(siteId) { mutableMapOf() }[cat] =
+                            cached.toState(entity.cachedAt)
                     }
                 }
-
-                entity.cacheKey.startsWith(PageCacheStore.CH_KEY_PREFIX) -> {
+                rawKey.contains(":${PageCacheStore.CAT_KEY_PREFIX}") -> {
+                    val siteId = rawKey.substringBefore(":${PageCacheStore.CAT_KEY_PREFIX}")
+                        .ifBlank { DEFAULT_SITE_ID }
+                    val cat = rawKey.substringAfter(":${PageCacheStore.CAT_KEY_PREFIX}")
                     pageCacheStore.decodeList(entity.payloadJson)?.let { cached ->
-                        val key = entity.cacheKey.removePrefix(PageCacheStore.CH_KEY_PREFIX)
-                        channels[key] = cached.toState(entity.cachedAt)
+                        decodedBySite.getOrPut(siteId) { mutableMapOf() }[cat] =
+                            cached.toState(entity.cachedAt)
+                    }
+                }
+                rawKey.startsWith(PageCacheStore.CH_KEY_PREFIX) -> {
+                    pageCacheStore.decodeList(entity.payloadJson)?.let { cached ->
+                        val siteId = cached.page.siteId.ifBlank { DEFAULT_SITE_ID }
+                        val path = rawKey.removePrefix(PageCacheStore.CH_KEY_PREFIX)
+                        channelsByComposite[channelStateKey(siteId, path)] = cached.toState(entity.cachedAt)
+                    }
+                }
+                rawKey.contains(":${PageCacheStore.CH_KEY_PREFIX}") -> {
+                    val siteId = rawKey.substringBefore(":${PageCacheStore.CH_KEY_PREFIX}")
+                        .ifBlank { DEFAULT_SITE_ID }
+                    val path = rawKey.substringAfter(":${PageCacheStore.CH_KEY_PREFIX}")
+                    pageCacheStore.decodeList(entity.payloadJson)?.let { cached ->
+                        channelsByComposite[channelStateKey(siteId, path)] = cached.toState(entity.cachedAt)
                     }
                 }
             }
         }
-        if (categories.isNotEmpty()) {
-            _categoryPages.update { existing -> existing + categories }
+
+        decodedBySite.forEach { (siteId, map) ->
+            val existing = categoryPagesBySite.getOrPut(siteId) { ConcurrentHashMap() }
+            map.forEach { (k, v) -> existing.putIfAbsent(k, v) }
         }
-        if (channels.isNotEmpty()) {
-            _channelPages.update { existing -> existing + channels }
+        val activeSite = _activeSiteId.value
+        _categoryPages.value = categoryPagesBySite[activeSite]?.toMap().orEmpty()
+
+        if (channelsByComposite.isNotEmpty()) {
+            _channelPagesBySite.update { existing -> channelsByComposite + existing }
+            _channelPages.value = buildSiteChannelProjection(activeSite, _channelPagesBySite.value)
         }
     }
 
-    /**
-     * 首次进入某分类时拉取其列表页第一页；已加载过则保留原状态
-     * （停留在上次翻到的页码），不重复请求。
-     * 若上次加载失败且没有可展示的视频，切回该 tab 时自动重试；
-     * 状态来自冷启动磁盘缓存且已过期（[LIST_STALE_MS]）时，保留内容后台刷新第一页。
-     */
-    fun ensureCategoryLoaded(category: String) {
-        val state = _categoryPages.value[category]
+    fun ensureCategoryLoaded(
+        category: String,
+        siteId: String = _activeSiteId.value
+    ) {
+        val targetSite = normalizeSiteId(siteId)
+        val state = categoryPagesBySite[targetSite]?.get(category)
         when {
             state == null || (state.videos.isEmpty() && state.error != null) ->
-                loadCategoryPage(category, page = state?.page ?: 1)
+                loadCategoryPage(category, page = state?.page ?: 1, siteId = targetSite)
 
             state.diskCachedAt > 0L &&
                 System.currentTimeMillis() - state.diskCachedAt > LIST_STALE_MS ->
-                loadCategoryPage(category, page = 1)
+                loadCategoryPage(category, page = 1, siteId = targetSite)
         }
     }
 
-    /**
-     * 拉取某分类的指定页；加载期间保留已有视频列表，供 UI 显示顶部进度条而非整屏闪烁。
-     * 返回加载任务，调用方可 join 等待完成（下拉刷新场景需要，不能靠观察 isLoading
-     * 瞬时跳变判断结束——空页可能毫秒级返回，StateFlow 合并会丢掉中间状态）。
-     */
-    fun loadCategoryPage(category: String, page: Int): Job = synchronized(inFlightLock) {
-        val current = inFlightCategories[category]
+    fun loadCategoryPage(
+        category: String,
+        page: Int,
+        siteId: String = _activeSiteId.value
+    ): Job = synchronized(inFlightLock) {
+        val targetSite = normalizeSiteId(siteId)
+        val flightKey = "$targetSite|$category"
+        val current = inFlightCategories[flightKey]
         if (current != null && current.second.isActive) {
             if (current.first == page) return@synchronized current.second
             current.second.cancel()
         }
-        val job = launchCategoryPage(category, page)
+        val job = launchCategoryPage(targetSite, category, page)
         val entry = page to job
-        inFlightCategories[category] = entry
-        job.invokeOnCompletion { inFlightCategories.remove(category, entry) }
+        inFlightCategories[flightKey] = entry
+        job.invokeOnCompletion { inFlightCategories.remove(flightKey, entry) }
         job
     }
 
-    private fun launchCategoryPage(category: String, page: Int): Job = scope.launch {
-        _categoryPages.update { states ->
-            states + (category to (states[category] ?: CategoryPageState())
-                .copy(isLoading = true, error = null, page = page))
+    private fun launchCategoryPage(siteId: String, category: String, page: Int): Job = scope.launch {
+        updateCategoryState(siteId, category) { prev ->
+            (prev ?: CategoryPageState()).copy(isLoading = true, error = null, page = page)
         }
-        runCatchingCancellable { dataSource.fetchByCategory(category, page) }
-            .onSuccess { result ->
-                _categoryPages.update { states ->
-                    // 与 loadChannelPage 保持同一套字段保留策略，
-                    // 避免分类页将来出现筛选/演员资料时字段在翻页后被清空
-                    val prev = states[category]
-                    states + (category to CategoryPageState(
+        runCatchingCancellable { siteProvider(siteId).fetchByCategory(category, page) }
+            .onSuccess { rawResult ->
+                val result = if (rawResult.siteId.isBlank()) rawResult.copy(siteId = siteId) else rawResult
+                updateCategoryState(siteId, category) { prev ->
+                    CategoryPageState(
                         videos = result.videos,
                         entries = result.entries,
                         pagination = result.pagination,
@@ -173,86 +236,77 @@ class CategoryRepository(
                         actressProfile = result.actressProfile ?: prev?.actressProfile,
                         page = page,
                         isLoading = false
-                    ))
+                    )
                 }
-                // 仅第一页落盘：翻页结果不覆盖冷启动缓存
                 if (page == 1) {
                     pageCacheStore.putList(
-                        PageCacheStore.categoryKey(category),
+                        PageCacheStore.categoryKey(category, siteId),
                         label = null,
                         page = result
                     )
                 }
+                scheduleCategoryCoverEnrichment(siteId, category, page, result)
             }
             .onFailure { e ->
                 val error = AppError.from(e)
                 DiagnosticsMetrics.recordLoadFailure(error.kind)
                 var hadContent = false
-                _categoryPages.update { states ->
-                    val prev = states[category]
+                updateCategoryState(siteId, category) { prev ->
                     hadContent = prev?.videos?.isNotEmpty() == true
-                    states + (category to (prev ?: CategoryPageState())
-                        .copy(isLoading = false, error = error))
+                    (prev ?: CategoryPageState()).copy(isLoading = false, error = error)
                 }
-                // 翻页失败但列表已有内容：错误态不可见，用全局 Snackbar 补提示
-                if (hadContent) errorReporter.report(error)
+                if (hadContent && siteId == _activeSiteId.value) errorReporter.report(error)
             }
     }
 
-    /**
-     * 首次进入某分栏栏目时拉取其列表页第一页；已加载过则保留原状态
-     * （停留在上次翻到的页码），不重复请求。加载失败且无内容时自动重试。
-     * 状态来自冷启动磁盘缓存且已过期（[LIST_STALE_MS]）时，保留内容后台刷新第一页。
-     */
-    fun ensureChannelLoaded(path: String, label: String) {
-        val state = _channelPages.value[path]
+    fun ensureChannelLoaded(
+        path: String,
+        label: String,
+        siteId: String = _activeSiteId.value
+    ) {
+        val targetSite = normalizeSiteId(siteId)
+        val compositeKey = channelStateKey(targetSite, path)
+        val state = _channelPagesBySite.value[compositeKey]
         when {
             state == null ||
                 (state.videos.isEmpty() && state.entries.isEmpty() && state.error != null) ->
-                loadChannelPage(path, label, page = state?.page ?: 1)
+                loadChannelPage(path, label, page = state?.page ?: 1, siteId = targetSite)
 
             state.diskCachedAt > 0L &&
                 System.currentTimeMillis() - state.diskCachedAt > LIST_STALE_MS ->
-                loadChannelPage(path, label, page = 1)
+                loadChannelPage(path, label, page = 1, siteId = targetSite)
         }
     }
 
-    /**
-     * 拉取某分栏栏目的指定页；加载期间保留已有列表，供 UI 显示顶部进度条。
-     * [queryParams] 为顶部筛选表单当前选中的查询参数（type/year/actress/sort 等），
-     * 翻页时需带上当前筛选条件；切换筛选时调用方应把 page 重置为 1。
-     * 返回加载任务，调用方可 join 等待完成（下拉刷新场景，不能靠观察 isLoading
-     * 瞬时跳变判断结束——空页可能毫秒级返回，StateFlow 合并会丢掉中间状态）。
-     */
     fun loadChannelPage(
         path: String,
         label: String,
         page: Int,
-        queryParams: Map<String, String> = emptyMap()
+        queryParams: Map<String, String> = emptyMap(),
+        siteId: String = _activeSiteId.value
     ): Job = synchronized(inFlightLock) {
-        val current = inFlightChannels[path]
+        val targetSite = normalizeSiteId(siteId)
+        val flightKey = channelStateKey(targetSite, path)
+        val current = inFlightChannels[flightKey]
         if (current != null && current.third.isActive) {
             if (current.first == page && current.second == queryParams) return@synchronized current.third
             current.third.cancel()
         }
-        val job = launchChannelPage(path, label, page, queryParams)
+        val job = launchChannelPage(targetSite, path, label, page, queryParams)
         val entry = Triple(page, queryParams, job)
-        inFlightChannels[path] = entry
-        job.invokeOnCompletion { inFlightChannels.remove(path, entry) }
+        inFlightChannels[flightKey] = entry
+        job.invokeOnCompletion { inFlightChannels.remove(flightKey, entry) }
         job
     }
 
-    /**
-     * 抓取栏目指定页；若直接跳转较大页码（常见于演员/标签页直接点最后一页）返回空列表或 404，
-     * 说明站点申报的总页数高于实际非空末页，则先看服务端响应是否给出了更小 totalPages，
-     * 再依次尝试前一页与有界二分回退，自动落到真实存在视频的最后一页并修正总页数。
-     */
     private suspend fun fetchChannelPageWithEmptyTailFallback(
+        siteId: String,
         path: String,
         label: String,
         requestedPage: Int,
         queryParams: Map<String, String>
-    ): Pair<Int, com.av123.video.data.model.CategoryPage> {
+    ): Pair<Int, CategoryPage> {
+        val dataSource = siteProvider(siteId)
         val firstResult = try {
             dataSource.fetchByPath(path, label, requestedPage, queryParams)
         } catch (e: HttpStatusException) {
@@ -262,7 +316,7 @@ class CategoryRepository(
             return requestedPage to firstResult
         }
 
-        suspend fun fetchSafe(p: Int): com.av123.video.data.model.CategoryPage? = try {
+        suspend fun fetchSafe(p: Int): CategoryPage? = try {
             dataSource.fetchByPath(path, label, p, queryParams)
         } catch (c: CancellationException) {
             throw c
@@ -272,13 +326,12 @@ class CategoryRepository(
 
         fun normalizeAsLastPage(
             resolvedPage: Int,
-            pageData: com.av123.video.data.model.CategoryPage
-        ): Pair<Int, com.av123.video.data.model.CategoryPage> =
+            pageData: CategoryPage
+        ): Pair<Int, CategoryPage> =
             resolvedPage to pageData.copy(
                 pagination = Pagination(currentPage = resolvedPage, totalPages = resolvedPage)
             )
 
-        // 1) 空响应本身若解析到更小的总页数，优先直接尝试该页
         val hintTotal = firstResult?.pagination?.totalPages
         if (hintTotal != null && hintTotal in 1 until requestedPage) {
             val hinted = fetchSafe(hintTotal)
@@ -287,18 +340,16 @@ class CategoryRepository(
             }
         }
 
-        // 2) 最常见偏差是总页数多算 1 页：先探测前一页
         val prevPage = requestedPage - 1
         val prevResult = fetchSafe(prevPage)
         if (prevResult != null && prevResult.videos.isNotEmpty()) {
             return normalizeAsLastPage(prevPage, prevResult)
         }
 
-        // 3) 若站点大幅虚高或对深分页设限（prevPage 也为空），在 [1, prevPage - 1] 做有界二分查找最大非空页
         var low = 1
         var high = prevPage - 1
         var bestPage: Int? = null
-        var bestResult: com.av123.video.data.model.CategoryPage? = null
+        var bestResult: CategoryPage? = null
         var probes = 0
         while (low <= high && probes < MAX_LAST_PAGE_PROBES) {
             probes++
@@ -316,21 +367,25 @@ class CategoryRepository(
             return normalizeAsLastPage(bestPage, bestResult)
         }
 
-        return requestedPage to (firstResult ?: prevResult ?: com.av123.video.data.model.CategoryPage(emptyList()))
+        return requestedPage to (firstResult ?: prevResult ?: CategoryPage(emptyList(), siteId = siteId))
     }
 
     private suspend fun resolveChannelPage(
+        siteId: String,
         path: String,
         label: String,
         requestedPage: Int,
         queryParams: Map<String, String>
-    ): Pair<Int, com.av123.video.data.model.CategoryPage> {
-        val searchKey = _channelPages.value[path]?.searchField?.key ?: DEFAULT_ACTRESS_SEARCH_KEY
+    ): Pair<Int, CategoryPage> {
+        val compositeKey = channelStateKey(siteId, path)
+        val searchKey = _channelPagesBySite.value[compositeKey]?.searchField?.key
+            ?: DEFAULT_ACTRESS_SEARCH_KEY
         val rawQuery = queryParams[searchKey]
         val parsedQuery = rawQuery?.let(::parseActressSearchQuery)
 
         if (parsedQuery?.exactName != null) {
             return fetchExactMatchActresses(
+                siteId = siteId,
                 path = path,
                 label = label,
                 queryParams = queryParams + (searchKey to parsedQuery.serverQuery),
@@ -338,25 +393,22 @@ class CategoryRepository(
             )
         }
 
-        // 若用户输入了孤立的 `=`/`＝`（剥离前缀后为空），去掉该无效查询词再交给服务端
         val sanitizedParams = if (parsedQuery != null && parsedQuery.serverQuery.isEmpty()) {
             queryParams - searchKey
         } else {
             queryParams
         }
-        return fetchChannelPageWithEmptyTailFallback(path, label, requestedPage, sanitizedParams)
+        return fetchChannelPageWithEmptyTailFallback(siteId, path, label, requestedPage, sanitizedParams)
     }
 
-    /**
-     * 演员精准匹配（`=姓名`）：向站点提交剥离前缀后的关键词，并在需要时并发扫描后续分页，
-     * 把完全同名的演员聚合成单页结果返回，避免只过滤第一页漏掉后页条目。
-     */
     private suspend fun fetchExactMatchActresses(
+        siteId: String,
         path: String,
         label: String,
         queryParams: Map<String, String>,
         exactName: String
-    ): Pair<Int, com.av123.video.data.model.CategoryPage> {
+    ): Pair<Int, CategoryPage> {
+        val dataSource = siteProvider(siteId)
         val firstResult = dataSource.fetchByPath(path, label, page = 1, params = queryParams)
         if (!firstResult.isIndex) {
             return 1 to firstResult
@@ -410,92 +462,207 @@ class CategoryRepository(
     }
 
     private fun launchChannelPage(
+        siteId: String,
         path: String,
         label: String,
         page: Int,
         queryParams: Map<String, String> = emptyMap()
     ): Job = scope.launch {
-        _channelPages.update { states ->
-            states + (path to (states[path] ?: CategoryPageState())
-                .copy(isLoading = true, error = null, page = page))
+        updateChannelState(siteId, path) { prev ->
+            (prev ?: CategoryPageState()).copy(isLoading = true, error = null, page = page)
         }
         runCatchingCancellable {
-            resolveChannelPage(path, label, page, queryParams)
+            resolveChannelPage(siteId, path, label, page, queryParams)
         }
-            .onSuccess { (resolvedPage, result) ->
-                _channelPages.update { states ->
-                    val prev = states[path]
-                    states + (path to CategoryPageState(
+            .onSuccess { (resolvedPage, rawResult) ->
+                val result = if (rawResult.siteId.isBlank()) rawResult.copy(siteId = siteId) else rawResult
+                updateChannelState(siteId, path) { prev ->
+                    CategoryPageState(
                         videos = result.videos,
                         entries = result.entries,
                         pagination = result.pagination,
-                        // 个别页（翻页/筛选结果）未渲染 pagehead 时沿用上次总数，避免副标题闪动；
-                        // 若本次明确给出了 totalCount（如精准匹配结果），不能再继承旧 totalCountText
                         totalCount = result.totalCount ?: prev?.totalCount,
                         totalCountText = when {
                             result.totalCountText != null -> result.totalCountText
                             result.totalCount != null -> null
                             else -> prev?.totalCountText
                         },
-                        // 路径对应唯一页面形态，一旦识别为索引页后续翻页/筛选均保持
                         isIndex = result.isIndex || prev?.isIndex == true,
-                        // 新结果有表单以新结果为准，兜底保留旧表单
-                        // （极端情况下表单解析失败时筛选栏不至于闪没）
                         filters = result.filters.ifEmpty { prev?.filters.orEmpty() },
                         searchField = result.searchField ?: prev?.searchField,
-                        // 翻页（如该演员第 2 页）通常不再渲染 .ahero，沿用首页资料避免头部闪没
                         actressProfile = result.actressProfile ?: prev?.actressProfile,
                         page = resolvedPage,
                         isLoading = false
-                    ))
+                    )
                 }
-                // 仅缓存无筛选参数的第一页；筛选/翻页结果不覆盖冷启动缓存
                 if (resolvedPage == 1 && queryParams.isEmpty()) {
                     pageCacheStore.putList(
-                        PageCacheStore.channelKey(path),
+                        PageCacheStore.channelKey(path, siteId),
                         label = label,
                         page = result
                     )
+                }
+                if (queryParams.isEmpty()) {
+                    scheduleChannelCoverEnrichment(siteId, path, label, resolvedPage, result)
                 }
             }
             .onFailure { e ->
                 val error = AppError.from(e)
                 DiagnosticsMetrics.recordLoadFailure(error.kind)
                 var hadContent = false
-                _channelPages.update { states ->
-                    val prev = states[path]
+                updateChannelState(siteId, path) { prev ->
                     hadContent = prev?.let { it.videos.isNotEmpty() || it.entries.isNotEmpty() } == true
-                    states + (path to (prev ?: CategoryPageState())
-                        .copy(isLoading = false, error = error))
+                    (prev ?: CategoryPageState()).copy(isLoading = false, error = error)
                 }
-                // 翻页/切换筛选失败但页面已有内容：保留筛选栏与旧列表，全局 Snackbar 轻提示，
-                // 用户可直接改筛选条件或再次翻页，不会被困在错误页
                 if (hadContent) errorReporter.report(error)
             }
     }
 
+    private fun scheduleCategoryCoverEnrichment(
+        siteId: String,
+        category: String,
+        page: Int,
+        pageData: CategoryPage
+    ) {
+        val resolver = coverResolver ?: return
+        if (siteId != LTXJAV_SITE_ID || pageData.videos.isEmpty()) return
+        val jobKey = "cat:$siteId:$category"
+        coverEnrichJobs[jobKey]?.cancel()
+        coverEnrichJobs[jobKey] = scope.launch {
+            val resolved = resolver.resolveCoverBatch(
+                videos = pageData.videos,
+                maxCount = LIST_COVER_ENRICH_CAP,
+                allowSearchFallback = false
+            )
+            if (resolved != pageData.videos) {
+                updateCategoryState(siteId, category) { prev ->
+                    if (prev == null || prev.page != page) prev
+                    else prev.copy(videos = resolved)
+                }
+                if (page == 1) {
+                    pageCacheStore.putList(
+                        PageCacheStore.categoryKey(category, siteId),
+                        label = null,
+                        page = pageData.copy(videos = resolved)
+                    )
+                }
+            }
+        }
+    }
+
+    private fun scheduleChannelCoverEnrichment(
+        siteId: String,
+        path: String,
+        label: String,
+        page: Int,
+        pageData: CategoryPage
+    ) {
+        val resolver = coverResolver ?: return
+        if (siteId != LTXJAV_SITE_ID || pageData.videos.isEmpty()) return
+        val jobKey = "ch:$siteId:$path"
+        coverEnrichJobs[jobKey]?.cancel()
+        coverEnrichJobs[jobKey] = scope.launch {
+            val resolved = resolver.resolveCoverBatch(
+                videos = pageData.videos,
+                maxCount = LIST_COVER_ENRICH_CAP,
+                allowSearchFallback = false
+            )
+            if (resolved != pageData.videos) {
+                updateChannelState(siteId, path) { prev ->
+                    if (prev == null || prev.page != page) prev
+                    else prev.copy(videos = resolved)
+                }
+                if (page == 1) {
+                    pageCacheStore.putList(
+                        PageCacheStore.channelKey(path, siteId),
+                        label = label,
+                        page = pageData.copy(videos = resolved)
+                    )
+                }
+            }
+        }
+    }
+
+    private inline fun updateCategoryState(
+        siteId: String,
+        category: String,
+        transform: (CategoryPageState?) -> CategoryPageState?
+    ) {
+        val siteMap = categoryPagesBySite.getOrPut(siteId) { ConcurrentHashMap() }
+        val updated = transform(siteMap[category]) ?: return
+        siteMap[category] = updated
+        if (siteId == _activeSiteId.value) {
+            _categoryPages.value = siteMap.toMap()
+        }
+    }
+
+    private inline fun updateChannelState(
+        siteId: String,
+        path: String,
+        transform: (CategoryPageState?) -> CategoryPageState?
+    ) {
+        val key = channelStateKey(siteId, path)
+        _channelPagesBySite.update { states ->
+            val next = transform(states[key]) ?: return@update states
+            states + (key to next)
+        }
+        if (siteId == _activeSiteId.value) {
+            _channelPages.value = buildSiteChannelProjection(siteId, _channelPagesBySite.value)
+        }
+    }
+
+    private fun buildSiteChannelProjection(
+        siteId: String,
+        all: Map<String, CategoryPageState>
+    ): Map<String, CategoryPageState> {
+        val prefix = "$siteId|"
+        val result = linkedMapOf<String, CategoryPageState>()
+        all.forEach { (k, v) ->
+            if (k.startsWith(prefix)) {
+                result[k.removePrefix(prefix)] = v
+            }
+        }
+        return result
+    }
+
     /** 分类/栏目列表中的条目，供详情页先用列表数据即时渲染 */
-    fun cachedVideo(videoId: String): Video? =
-        _categoryPages.value.values.asSequence().flatMap { it.videos.asSequence() }
-            .firstOrNull { it.id == videoId }
-            ?: _channelPages.value.values.asSequence().flatMap { it.videos.asSequence() }
+    fun cachedVideo(videoId: String, siteId: String? = null): Video? {
+        if (!siteId.isNullOrBlank()) {
+            val siteCats = categoryPagesBySite[siteId]?.values.orEmpty()
+            siteCats.asSequence().flatMap { it.videos.asSequence() }
                 .firstOrNull { it.id == videoId }
+                ?.let { return it }
+            val prefix = "$siteId|"
+            _channelPagesBySite.value.entries.asSequence()
+                .filter { it.key.startsWith(prefix) }
+                .flatMap { it.value.videos.asSequence() }
+                .firstOrNull { it.id == videoId }
+                ?.let { return it }
+            return null
+        }
+
+        return _categoryPages.value.values.asSequence().flatMap { it.videos.asSequence() }
+            .firstOrNull { it.id == videoId }
+            ?: _channelPagesBySite.value.values.asSequence().flatMap { it.videos.asSequence() }
+                .firstOrNull { it.id == videoId }
+    }
+
+    private fun normalizeSiteId(siteId: String): String =
+        siteId.trim().ifBlank { DEFAULT_SITE_ID }
 
     companion object {
-        /** 列表页第一页磁盘缓存有效期：超过后再次进入该栏目时后台刷新 */
         const val LIST_STALE_MS = 60L * 60_000L
-        /** 末页为空时有界二分回退的最大探测次数 */
         private const val MAX_LAST_PAGE_PROBES = 8
-        /** 精准匹配女演员时最多向前扫描的页数上限，避免高热单字耗尽请求 */
         private const val MAX_EXACT_MATCH_PAGES = 15
-        /** 精准匹配跨页扫描的并发批次大小 */
         private const val EXACT_MATCH_CONCURRENCY = 4
-        /** 女演员搜索框默认查询参数名 */
         private const val DEFAULT_ACTRESS_SEARCH_KEY = "q"
+        private const val LIST_COVER_ENRICH_CAP = 32
+
+        fun channelStateKey(siteId: String, path: String): String =
+            "${siteId.trim().ifBlank { DEFAULT_SITE_ID }}|$path"
     }
 }
 
-/** 磁盘缓存载荷 -> 内存列表状态（标记 diskCachedAt，供过期后台刷新判断） */
 private fun CachedListPage.toState(cachedAt: Long): CategoryPageState = CategoryPageState(
     videos = page.videos,
     entries = page.entries,

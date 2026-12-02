@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import kotlinx.coroutines.flow.first
 
@@ -43,6 +44,7 @@ class LegacyDataMigrator(
             val f = parseHistory(value.split(SEP)) ?: return@mapNotNull null
             val videoId = key.name.removePrefix(HISTORY_KEY_PREFIX)
             HistoryEntity(
+                siteId = DEFAULT_SITE_ID,
                 videoId = videoId,
                 videoJson = AppJson.encodeToString(
                     Video.serializer(),
@@ -50,7 +52,8 @@ class LegacyDataMigrator(
                         id = videoId,
                         title = f.title,
                         category = f.category,
-                        coverUrl = f.coverUrl
+                        coverUrl = f.coverUrl,
+                        siteId = DEFAULT_SITE_ID
                     )
                 ),
                 positionMs = f.positionMs,
@@ -63,8 +66,9 @@ class LegacyDataMigrator(
         // 迁移后执行一次上限裁剪
         val count = database.historyDao().count()
         if (count > HISTORY_MAX) {
-            database.historyDao()
-                .delete(database.historyDao().oldest(count - HISTORY_MAX).map { it.videoId })
+            database.historyDao().oldest(count - HISTORY_MAX).forEach {
+                database.historyDao().delete(it.siteId, it.videoId)
+            }
         }
         store.edit { it.clear() }
     }
@@ -80,6 +84,7 @@ class LegacyDataMigrator(
             // 标题可能含 "|"：首字段时间戳 + 尾部 6 个定长字段，中间拼回标题
             val titleEnd = parts.size - FAV_TAIL_COUNT
             FavoriteEntity(
+                siteId = DEFAULT_SITE_ID,
                 videoId = videoId,
                 videoJson = AppJson.encodeToString(
                     Video.serializer(),
@@ -91,7 +96,8 @@ class LegacyDataMigrator(
                         code = parts[titleEnd + 2],
                         durationText = parts[titleEnd + 3],
                         viewsText = parts[titleEnd + 4],
-                        publishedAgo = parts[titleEnd + 5]
+                        publishedAgo = parts[titleEnd + 5],
+                        siteId = DEFAULT_SITE_ID
                     )
                 ),
                 favoritedAt = parts[0].toLongOrNull() ?: 0L

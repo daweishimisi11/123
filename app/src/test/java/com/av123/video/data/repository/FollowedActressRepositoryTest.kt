@@ -19,8 +19,12 @@ class FollowedActressRepositoryTest {
         override fun observeAll(): Flow<List<FollowedActressEntity>> = state
         override fun observeByPath(path: String): Flow<FollowedActressEntity?> =
             state.map { list -> list.firstOrNull { it.path == path } }
+        override fun observeByJapaneseName(japaneseName: String): Flow<FollowedActressEntity?> =
+            state.map { list -> list.firstOrNull { it.japaneseName == japaneseName && it.japaneseName.isNotBlank() } }
         override suspend fun get(path: String): FollowedActressEntity? =
             state.value.firstOrNull { it.path == path }
+        override suspend fun getByJapaneseName(japaneseName: String): FollowedActressEntity? =
+            state.value.firstOrNull { it.japaneseName == japaneseName && it.japaneseName.isNotBlank() }
         override suspend fun getAll(): List<FollowedActressEntity> = state.value
         override suspend fun upsert(entity: FollowedActressEntity) {
             state.value = listOf(entity) + state.value.filterNot { it.path == entity.path }

@@ -30,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.av123.video.R
 import com.av123.video.data.model.FavoriteRecord
+import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
@@ -55,7 +56,7 @@ internal fun FavoritesContent(
     selectedIds: Set<String>,
     onToggleSelection: (String) -> Unit,
     onEnterSelection: (String) -> Unit,
-    onVideoClick: (String) -> Unit,
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
     onSwipeDelete: (FavoriteRecord) -> Unit,
     listLayout: Boolean
 ) {
@@ -185,16 +186,17 @@ internal fun FavoritesContent(
                 }
             }
         } else {
-            items(records, key = { it.video.id }) { record ->
+            items(records, key = { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }) { record ->
+                val itemKey = MediaStorageKeys.storageKey(record.video.siteId, record.video.id)
                 SwipeableFavoriteCard(
                     record = record,
                     selectionMode = selectionMode,
-                    selected = record.video.id in selectedIds,
+                    selected = itemKey in selectedIds,
                     onClick = {
-                        if (selectionMode) onToggleSelection(record.video.id)
-                        else onVideoClick(record.video.id)
+                        if (selectionMode) onToggleSelection(itemKey)
+                        else onVideoClick(record.video.siteId, record.video.id)
                     },
-                    onLongClick = { onEnterSelection(record.video.id) },
+                    onLongClick = { onEnterSelection(itemKey) },
                     onDismiss = { onSwipeDelete(record) },
                     listLayout = listLayout,
                     // 卡片网格不做滑动删除：只在单列行形态启用

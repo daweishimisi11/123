@@ -1,5 +1,6 @@
 package com.av123.video.ui.screens.stats
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.av123.video.data.repository.HistoryRepository
@@ -12,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 观看统计页 UI 状态：[stats] 未就绪前 [loading] 为 true */
+@Immutable
 data class StatsUiState(
     val loading: Boolean = true,
     val stats: WatchStats? = null

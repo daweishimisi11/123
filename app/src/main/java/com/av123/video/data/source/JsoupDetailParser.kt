@@ -123,7 +123,8 @@ internal fun JsoupVideoDataSource.parseDetailDocument(
         views = JsoupVideoDataSource.parseViews(viewsText),
         viewsText = viewsText?.trim().orEmpty(),
         publishedAgo = publishedAgo?.trim().orEmpty(),
-        updatedAt = JsoupVideoDataSource.parsePublishedAgo(publishedAgo) ?: reference.updatedAt
+        updatedAt = JsoupVideoDataSource.parsePublishedAgo(publishedAgo) ?: reference.updatedAt,
+        siteId = config.id
     )
 }
 
@@ -250,7 +251,8 @@ private fun JsoupVideoDataSource.parseAlternateVersions(
                 targetSlug = targetSlug,
                 currentSlug = currentSlug
             ),
-            path = path
+            path = path,
+            siteId = config.id
         )
     }
 }

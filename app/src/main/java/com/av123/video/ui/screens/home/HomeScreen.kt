@@ -86,6 +86,7 @@ import com.av123.video.LocalPreviewOpen
 import com.av123.video.R
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.WatchRecord
+import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.prefs.VideoLayout
 import com.av123.video.ui.components.BrandLogo
 import com.av123.video.ui.components.EmptyState
@@ -95,6 +96,7 @@ import com.av123.video.ui.components.FeaturedCard
 import com.av123.video.ui.components.LoadingState
 import com.av123.video.ui.components.PaginationBar
 import com.av123.video.ui.components.SectionHeader
+import com.av123.video.ui.components.SiteSwitcherPill
 import com.av123.video.ui.components.VideoCompactCard
 import com.av123.video.ui.components.VideoGridCard
 import com.av123.video.ui.components.VideoLayoutToggle
@@ -106,9 +108,9 @@ import com.av123.video.ui.util.rememberAppHaptics
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
-    onVideoClick: (String) -> Unit,
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
     onSearchClick: () -> Unit,
-    onSectionMore: (title: String, path: String) -> Unit,
+    onSectionMore: (siteId: String, title: String, path: String) -> Unit,
     scrollToTopTick: Int = 0
 ) {
     val container = LocalAppContainer.current
@@ -160,8 +162,15 @@ fun HomeScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    // 站点同款品牌字标：渐变“123” + 主题色“MV” + 渐变装饰块
-                    BrandLogo()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        BrandLogo()
+                        Spacer(Modifier.width(10.dp))
+                        SiteSwitcherPill(
+                            sites = container.siteRegistry.allConfigs(),
+                            activeSiteId = ui.activeSiteId,
+                            onSelectSite = container::switchActiveSite
+                        )
+                    }
                 },
                 actions = {
                     IconButton(
@@ -237,7 +246,7 @@ fun HomeScreen(
             onVideoClick = {
                 previewVideo = null
                 previewOpen.value = false
-                onVideoClick(it.id)
+                onVideoClick(it.siteId, it.id)
             }
         )
     }
@@ -256,8 +265,10 @@ fun HomeScreen(
                         haptics.confirm()
                         pendingDeleteHistory = null
                         scope.launch {
-                            container.historyRepository.delete(record.video.id)
-                            container.cacheManager.clearUnlockedMediaVideo(record.video.id)
+                            container.historyRepository.delete(record.video.id, record.video.siteId)
+                            container.cacheManager.clearUnlockedMediaVideo(
+                                MediaStorageKeys.storageKey(record.video.siteId, record.video.id)
+                            )
                             container.offlineDownloadManager.notifyCacheChanged()
                         }
                     },
@@ -285,10 +296,10 @@ private fun HomeContent(
     scrollToTopTick: Int,
     onSelectCategory: (CategoryFilter) -> Unit,
     onSelectPage: (Int) -> Unit,
-    onVideoClick: (String) -> Unit,
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
     onVideoLongClick: (Video) -> Unit,
     onContinueLongClick: (WatchRecord) -> Unit,
-    onSectionMore: (title: String, path: String) -> Unit,
+    onSectionMore: (siteId: String, title: String, path: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     // 分类筛选属于"原地内容刷新"：网格容器位置不变，仅内容交叉淡化。
@@ -362,43 +373,86 @@ private fun HomeContent(
                 }
 
                 if (feed != null) {
-                    // 热门排行（两列网格 / 单列行）
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        SectionHeader(
-                            title = hotTitle,
-                            // 仅当网页区块提供了 section__all 链接（如 /cn/hot）时显示
-                            actionText = viewAllText.takeIf { feed.hotMorePath.isNotBlank() },
-                            onActionClick = { onSectionMore(hotTitle, feed.hotMorePath) }
-                        )
-                    }
-                    items(feed.hot, key = { "hot_${it.id}" }) { video ->
-                        HomeVideoItem(
-                            video = video,
-                            listLayout = listLayout,
-                            onClick = { onVideoClick(video.id) },
-                            onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
-                        )
+                    val feedSiteId = feed.siteId.ifBlank { ui.activeSiteId }
+                    if (feed.hot.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            SectionHeader(
+                                title = hotTitle,
+                                actionText = viewAllText.takeIf { feed.hotMorePath.isNotBlank() },
+                                onActionClick = { onSectionMore(feedSiteId, hotTitle, feed.hotMorePath) }
+                            )
+                        }
+                        items(feed.hot, key = { "hot_${it.siteId}_${it.id}" }) { video ->
+                            HomeVideoItem(
+                                video = video,
+                                listLayout = listLayout,
+                                onClick = { onVideoClick(video.siteId, video.id) },
+                                onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
+                            )
+                        }
                     }
 
-                    // 最新上架（与热门排行一致的两列网格 / 单列行布局）
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        SectionHeader(
-                            title = latestTitle,
-                            actionText = viewAllText.takeIf { feed.latestMorePath.isNotBlank() },
-                            onActionClick = { onSectionMore(latestTitle, feed.latestMorePath) }
-                        )
+                    if (feed.latest.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            SectionHeader(
+                                title = latestTitle,
+                                actionText = viewAllText.takeIf { feed.latestMorePath.isNotBlank() },
+                                onActionClick = { onSectionMore(feedSiteId, latestTitle, feed.latestMorePath) }
+                            )
+                        }
+                        items(feed.latest, key = { "latest_${it.siteId}_${it.id}" }) { video ->
+                            HomeVideoItem(
+                                video = video,
+                                listLayout = listLayout,
+                                onClick = { onVideoClick(video.siteId, video.id) },
+                                onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
+                            )
+                        }
                     }
-                    items(feed.latest, key = { "latest_${it.id}" }) { video ->
-                        HomeVideoItem(
-                            video = video,
-                            listLayout = listLayout,
-                            onClick = { onVideoClick(video.id) },
-                            onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
-                        )
+
+                    feed.extraSections.forEachIndexed { secIdx, section ->
+                        if (section.videos.isNotEmpty()) {
+                            val secSiteId = section.siteId.ifBlank { feedSiteId }
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                SectionHeader(
+                                    title = section.title,
+                                    actionText = viewAllText.takeIf { section.morePath.isNotBlank() },
+                                    onActionClick = {
+                                        onSectionMore(secSiteId, section.title, section.morePath)
+                                    }
+                                )
+                            }
+                            items(
+                                section.videos,
+                                key = { "sec_${secIdx}_${it.siteId}_${it.id}" }
+                            ) { video ->
+                                HomeVideoItem(
+                                    video = video,
+                                    listLayout = listLayout,
+                                    onClick = { onVideoClick(video.siteId, video.id) },
+                                    onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
+                                )
+                            }
+                        }
+                    }
+
+                    val hasAnyHomeSection = feed.featured.isNotEmpty() ||
+                        feed.hot.isNotEmpty() ||
+                        feed.latest.isNotEmpty() ||
+                        feed.extraSections.any { it.videos.isNotEmpty() }
+                    if (!hasAnyHomeSection && continueWatching.isEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Box(modifier = Modifier.height(240.dp)) {
+                                EmptyState(
+                                    icon = AppIcons.VideoLibraryOutline,
+                                    title = stringResource(R.string.home_category_empty_title),
+                                    subtitle = stringResource(R.string.home_category_empty_subtitle)
+                                )
+                            }
+                        }
                     }
                 }
             } else if (pagedVideos != null) {
-                // 分类列表页数据（来自 /new、/recent 等独立列表页，可能带分页）
                 if (pageState.isLoading) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         LinearProgressIndicator(
@@ -408,11 +462,11 @@ private fun HomeContent(
                         )
                     }
                 }
-                items(pagedVideos, key = { it.id }) { video ->
+                items(pagedVideos, key = { "cat_${it.siteId}_${it.id}" }) { video ->
                     HomeVideoItem(
                         video = video,
                         listLayout = listLayout,
-                        onClick = { onVideoClick(video.id) },
+                        onClick = { onVideoClick(video.siteId, video.id) },
                         onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
                     )
                 }
@@ -450,11 +504,11 @@ private fun HomeContent(
                         }
                     }
                 } else {
-                    items(fallbackVideos, key = { it.id }) { video ->
+                    items(fallbackVideos, key = { "fb_${it.siteId}_${it.id}" }) { video ->
                         HomeVideoItem(
                             video = video,
                             listLayout = listLayout,
-                            onClick = { onVideoClick(video.id) },
+                            onClick = { onVideoClick(video.siteId, video.id) },
                             onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
                         )
                     }
@@ -571,7 +625,7 @@ private fun CategoryPill(
 @Composable
 private fun FeaturedPager(
     featured: List<Video>,
-    onVideoClick: (String) -> Unit
+    onVideoClick: (siteId: String, videoId: String) -> Unit
 ) {
     // 初始定位到中间页：聚焦式轮播居中展开，左右两侧同时有卡片探出
     // 无限循环分页：把起点放在 Int 中段并按页数对齐，
@@ -632,7 +686,8 @@ private fun FeaturedPager(
                 // 点击侧边卡：滚动到居中；点击中心卡：进入详情（主流轮播交互）
                 onClick = {
                     if (actualPage == currentActualPage) {
-                        onVideoClick(featured[actualPage].id)
+                        val item = featured[actualPage]
+                        onVideoClick(item.siteId, item.id)
                     } else {
                         scope.launch { pagerState.animateScrollToPage(page) }
                     }
@@ -681,7 +736,7 @@ private fun FeaturedPager(
 @Composable
 private fun ContinueWatchingSection(
     records: List<WatchRecord>,
-    onVideoClick: (String) -> Unit,
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
     onRecordLongClick: (WatchRecord) -> Unit
 ) {
     Column {
@@ -690,10 +745,10 @@ private fun ContinueWatchingSection(
             contentPadding = PaddingValues(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(records, key = { it.video.id }) { record ->
+            items(records, key = { "${it.video.siteId}:${it.video.id}" }) { record ->
                 VideoCompactCard(
                     video = record.video,
-                    onClick = { onVideoClick(record.video.id) },
+                    onClick = { onVideoClick(record.video.siteId, record.video.id) },
                     onLongClick = { onRecordLongClick(record) },
                     progress = record.progress
                 )

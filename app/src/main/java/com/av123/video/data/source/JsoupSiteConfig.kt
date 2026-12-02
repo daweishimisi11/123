@@ -18,6 +18,14 @@ data class JsoupSiteConfig(
     val id: String = "123av",
     /** 配置内容版本，远程更新时递增 */
     val version: Int = 2,
+    /** 站点完整展示名称 */
+    val displayName: String = "123av",
+    /** 顶栏/胶囊等紧凑区域的站点短标 */
+    val shortBadge: String = "123av",
+    /** 解析器实现类型："jsoup" | "ltxjav" */
+    val parserKind: String = "jsoup",
+    /** 抓流与媒体请求是否携带主站 Referer/Origin */
+    val sendSiteReferer: Boolean = true,
     val baseUrl: String = "https://example.com",
     /** 语言路径前缀，如 "/cn"；没有则留空 */
     val localePath: String = "",
@@ -150,6 +158,17 @@ data class JsoupSiteConfig(
     /** 备用简介选择器（detailDescSelector 未命中时使用）；留空则简介留空，UI 自动隐藏。
      *  注意：不要把 meta description / og:description 当简介，那是 SEO 文案不是正文 */
     val detailSynopsisSelector: String = ""
+)
+
+/**
+ * 多站点配置 Bundle（schemaVersion = 2）：
+ * 内置与远程统一打包多个站点配置；[SiteConfigLoader] 同时兼容旧版单站 v1 JSON。
+ */
+@Serializable
+data class SiteConfigBundle(
+    val schemaVersion: Int = 2,
+    val version: Int = 2,
+    val sites: List<JsoupSiteConfig> = emptyList()
 )
 
 private val cssBackgroundUrlRegex = Regex("""url\(\s*([^)]*)\)""")

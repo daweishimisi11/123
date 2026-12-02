@@ -38,6 +38,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.av123.video.LocalAppContainer
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
+import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.ui.theme.Motion
 import com.av123.video.data.prefs.VideoLayout
 import com.av123.video.data.repository.FavoriteGroup
@@ -64,7 +65,7 @@ internal sealed interface FavoritesDestination {
 @Composable
 fun FavoritesScreen(
     onBack: () -> Unit,
-    onVideoClick: (String) -> Unit
+    onVideoClick: (siteId: String, videoId: String) -> Unit
 ) {
     val container = LocalAppContainer.current
     val viewModel: FavoritesViewModel = viewModel { FavoritesViewModel(container.favoriteRepository) }
@@ -149,7 +150,7 @@ fun FavoritesScreen(
                             selectedIds = if (selectedIds.size == visibleRecords.size) {
                                 emptySet()
                             } else {
-                                visibleRecords.map { it.video.id }.toSet()
+                                visibleRecords.map { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }.toSet()
                             }
                         },
                         onDelete = {
@@ -173,10 +174,12 @@ fun FavoritesScreen(
                                     }
                                 }
                             } else {
-                                val deleted = visibleRecords.filter { it.video.id in deletedIds }
-                                // 删除会级联清掉分组关系：先快照，撤销时一并写回
-                                val deletedMemberships =
-                                    state.groupItems.filter { it.videoId in deletedIds }
+                                val deleted = visibleRecords.filter {
+                                    MediaStorageKeys.storageKey(it.video.siteId, it.video.id) in deletedIds
+                                }
+                                val deletedMemberships = state.groupItems.filter {
+                                    MediaStorageKeys.storageKey(it.siteId, it.videoId) in deletedIds
+                                }
                                 viewModel.delete(deletedIds)
                                 scope.launch {
                                     val result = snackbarHostState.showAppSnackbar(
@@ -287,11 +290,12 @@ fun FavoritesScreen(
                         onVideoClick = onVideoClick,
                         listLayout = listLayout,
                         onSwipeDelete = { record ->
+                            val recordKey = MediaStorageKeys.storageKey(record.video.siteId, record.video.id)
                             val groupFilter = dest.filter as? FavoritesFilter.Group
                             if (groupFilter != null) {
                                 viewModel.removeFromGroup(
                                     groupFilter.groupId,
-                                    listOf(record.video.id)
+                                    listOf(recordKey)
                                 )
                                 scope.launch {
                                     val result = snackbarHostState.showAppSnackbar(
@@ -306,15 +310,15 @@ fun FavoritesScreen(
                                     if (result == SnackbarResult.ActionPerformed) {
                                         viewModel.addToGroup(
                                             groupFilter.groupId,
-                                            listOf(record.video.id)
+                                            listOf(recordKey)
                                         )
                                     }
                                 }
                             } else {
-                                // 删除会级联清掉分组关系：先快照，撤销时一并写回
-                                val removedMemberships =
-                                    state.groupItems.filter { it.videoId == record.video.id }
-                                viewModel.delete(setOf(record.video.id))
+                                val removedMemberships = state.groupItems.filter {
+                                    MediaStorageKeys.storageKey(it.siteId, it.videoId) == recordKey
+                                }
+                                viewModel.delete(setOf(recordKey))
                                 scope.launch {
                                     val result = snackbarHostState.showAppSnackbar(
                                         message = resources.getString(

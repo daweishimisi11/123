@@ -78,12 +78,17 @@ import kotlinx.coroutines.launch
 @Composable
 fun FollowedScreen(
     onBack: () -> Unit,
-    onVideoClick: (String) -> Unit,
-    onOpenChannel: (title: String, path: String) -> Unit
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
+    onOpenChannel: (siteId: String, title: String, path: String) -> Unit
 ) {
     val container = LocalAppContainer.current
-    val viewModel: FollowedViewModel = viewModel {
-        FollowedViewModel(container.followedActressRepository, container.dataSource)
+    val activeSiteId by container.videoRepository.activeSiteId.collectAsStateWithLifecycle()
+    val viewModel: FollowedViewModel = viewModel(key = activeSiteId) {
+        FollowedViewModel(
+            followedActressRepository = container.followedActressRepository,
+            siteRegistry = container.siteRegistry,
+            preferredSiteId = activeSiteId
+        )
     }
     val actresses by viewModel.actresses.collectAsStateWithLifecycle()
     val feeds by viewModel.feeds.collectAsStateWithLifecycle()
@@ -95,7 +100,7 @@ fun FollowedScreen(
 
     fun performUnfollow(actress: FollowedActress) {
         haptics.confirm()
-        viewModel.unfollow(actress.path)
+        viewModel.unfollow(actress.path, actress.japaneseName)
         scope.launch {
             val result = snackbarHostState.showAppSnackbar(
                 message = resources.getString(R.string.followed_unfollowed, actress.name),
@@ -190,10 +195,11 @@ fun FollowedScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(actresses, key = { it.path }) { actress ->
+                        val (targetSite, targetPath) = viewModel.preferredSiteAndPath(actress)
                         FollowedActressChip(
                             actress = actress,
                             dimmed = feeds[actress.path].isLoadedEmpty(),
-                            onClick = { onOpenChannel(actress.name, actress.path) },
+                            onClick = { onOpenChannel(targetSite, actress.name, targetPath) },
                             onLongClick = {
                                 haptics.confirm()
                                 pendingUnfollow = actress
@@ -220,10 +226,11 @@ fun FollowedScreen(
 
             // 有新片、加载中或加载失败的演员各占一个分区
             items(sections, key = { "section-${it.path}" }) { actress ->
+                val (targetSite, targetPath) = viewModel.preferredSiteAndPath(actress)
                 ActressFeedSection(
                     actress = actress,
                     feed = feeds[actress.path],
-                    onOpenChannel = { onOpenChannel(actress.name, actress.path) },
+                    onOpenChannel = { onOpenChannel(targetSite, actress.name, targetPath) },
                     onUnfollow = { performUnfollow(actress) },
                     onRetry = {
                         haptics.tick()
@@ -299,7 +306,7 @@ private fun ActressFeedSection(
     onOpenChannel: () -> Unit,
     onUnfollow: () -> Unit,
     onRetry: () -> Unit,
-    onVideoClick: (String) -> Unit
+    onVideoClick: (siteId: String, videoId: String) -> Unit
 ) {
     Column {
         // 分区标题：头像 + 姓名 + “取消关注” + “查看全部”
@@ -352,10 +359,10 @@ private fun ActressFeedSection(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(feed.videos, key = { it.id }) { video ->
+                    items(feed.videos, key = { "${it.siteId}_${it.id}" }) { video ->
                         VideoCompactCard(
                             video = video,
-                            onClick = { onVideoClick(video.id) },
+                            onClick = { onVideoClick(video.siteId, video.id) },
                             width = 168.dp
                         )
                     }

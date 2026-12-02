@@ -4,7 +4,11 @@ import android.content.Context
 import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.av123.video.data.model.Video
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,6 +66,32 @@ class MediaCacheTest {
 
         assertTrue(MediaCache.clearVideo(context, ""))
         assertTrue(MediaCache.listCachedVideos(context).isEmpty())
+        MediaCache.tryClear(context)
+    }
+
+    @Test
+    fun offlineVideoIsolation_separatesSameSlugBetween123avAndLtxjav() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        MediaCache.tryClear(context)
+
+        val avVideo = Video(id = "snos-461", title = "AV Title", category = "", siteId = "123av")
+        val ltxVideo = Video(id = "snos-461", title = "LTX Title", category = "", siteId = "ltxjav")
+        val avKey = MediaCache.storageKey("123av", "snos-461")
+        val ltxKey = MediaCache.storageKey("ltxjav", "snos-461")
+
+        MediaCache.saveOfflineVideo(context, avVideo, pinned = true, episodeIndex = 0)
+        MediaCache.saveOfflineVideo(context, ltxVideo, pinned = true, episodeIndex = 0)
+
+        assertEquals("AV Title", MediaCache.getOfflineVideoSnapshot(context, avKey)?.title)
+        assertEquals("LTX Title", MediaCache.getOfflineVideoSnapshot(context, ltxKey)?.title)
+
+        assertTrue(MediaCache.clearVideo(context, avKey))
+        assertNull(MediaCache.getOfflineVideoSnapshot(context, avKey))
+        assertNotNull(MediaCache.getOfflineVideoSnapshot(context, ltxKey))
+        assertTrue(MediaCache.isVideoPinned(context, ltxKey))
+
+        assertTrue(MediaCache.clearVideo(context, ltxKey))
+        assertFalse(MediaCache.isVideoPinned(context, ltxKey))
         MediaCache.tryClear(context)
     }
 }

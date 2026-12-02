@@ -34,6 +34,9 @@ class JsoupVideoDataSource(
     internal val config: JsoupSiteConfig = JsoupSiteConfig()
 ) : VideoDataSource {
 
+    override val siteId: String get() = config.id
+    override val configVersion: String get() = "${config.id}@${config.version}"
+
     internal val videoPathSlugRegex =
         Regex("""^(?:/[a-zA-Z]{2,5})?/${Regex.escape(config.videoPathSegment)}/([^/]+)$""")
 
@@ -112,7 +115,8 @@ class JsoupVideoDataSource(
             byCategory = all.groupBy { it.category },
             navGroups = parseNav(doc),
             hotMorePath = hotMorePath,
-            latestMorePath = latestSection?.morePath.orEmpty()
+            latestMorePath = latestSection?.morePath.orEmpty(),
+            siteId = config.id
         )
     }
 
@@ -154,7 +158,7 @@ class JsoupVideoDataSource(
     override suspend fun fetchByCategory(category: String, page: Int): CategoryPage =
         withContext(Dispatchers.IO) {
             val path = config.categoryPaths[category]
-                ?: return@withContext CategoryPage(emptyList())
+                ?: return@withContext CategoryPage(emptyList(), siteId = config.id)
             val url = buildListUrl(config.localePath + path, page, emptyMap())
             parseCategoryDocument(fetchDoc(url), category, page)
         }
@@ -166,7 +170,7 @@ class JsoupVideoDataSource(
         page: Int
     ): CategoryPage {
         val videos = doc.select(config.cardSelector).mapNotNull { parseCard(it, category) }
-        return CategoryPage(videos = videos, pagination = parsePagination(doc, page))
+        return CategoryPage(videos = videos, pagination = parsePagination(doc, page), siteId = config.id)
     }
 
     /**
@@ -239,7 +243,8 @@ class JsoupVideoDataSource(
                 isIndex = true,
                 // 女演员等索引页也带 form.filters（身高/罩杯/年龄/排序 + q 搜索框）
                 filters = parseFilters(doc),
-                searchField = parseFilterSearchField(doc)
+                searchField = parseFilterSearchField(doc),
+                siteId = config.id
             )
         }
         val videos = doc.select(config.cardSelector).mapNotNull { parseCard(it, label) }
@@ -252,7 +257,8 @@ class JsoupVideoDataSource(
             // 视频流页才有筛选表单（form.filters），随视频列表一起返回
             filters = parseFilters(doc),
             // 女演员个人页（/cn/actresses/<slug>）顶部 .ahero 资料（含 /ja/ 补充的日文名）；非该页为 null
-            actressProfile = parseActressProfile(doc, jaDoc)
+            actressProfile = parseActressProfile(doc, jaDoc),
+            siteId = config.id
         )
     }
 
@@ -374,7 +380,7 @@ class JsoupVideoDataSource(
      */
     override suspend fun search(keyword: String, page: Int): CategoryPage =
         withContext(Dispatchers.IO) {
-            if (keyword.isBlank()) return@withContext CategoryPage(emptyList())
+            if (keyword.isBlank()) return@withContext CategoryPage(emptyList(), siteId = config.id)
             val query = URLEncoder.encode(keyword, "UTF-8")
             val url = buildString {
                 append(joinUrl(config.baseUrl, config.localePath + config.searchPath))
@@ -390,7 +396,8 @@ class JsoupVideoDataSource(
         return CategoryPage(
             videos = videos,
             pagination = parsePagination(doc, page),
-            totalCount = parsePageheadCount(doc)
+            totalCount = parsePageheadCount(doc),
+            siteId = config.id
         )
     }
 
@@ -468,7 +475,8 @@ class JsoupVideoDataSource(
             views = parseViews(viewsText),
             viewsText = viewsText?.trim().orEmpty(),
             publishedAgo = publishedAgo?.trim().orEmpty(),
-            updatedAt = parsePublishedAgo(publishedAgo) ?: System.currentTimeMillis()
+            updatedAt = parsePublishedAgo(publishedAgo) ?: System.currentTimeMillis(),
+            siteId = config.id
         )
     }
 

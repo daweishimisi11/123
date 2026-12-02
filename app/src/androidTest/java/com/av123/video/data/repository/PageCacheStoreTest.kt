@@ -47,13 +47,13 @@ class PageCacheStoreTest {
 
         val hydrated = store.getForHydration()
         assertEquals(1, hydrated.size)
-        assertTrue(hydrated.none { it.cacheKey.startsWith(PageCacheStore.DET_KEY_PREFIX) })
+        assertTrue(hydrated.none { PageCacheStore.isDetailKey(it.cacheKey) })
 
         store.pruneDetailCache(3)
 
         val detailKeys = dao.getAll()
             .map { it.cacheKey }
-            .filter { it.startsWith(PageCacheStore.DET_KEY_PREFIX) }
+            .filter { PageCacheStore.isDetailKey(it) }
         assertEquals(3, detailKeys.size)
         assertTrue(detailKeys.contains(PageCacheStore.detailKey("v4")))
         assertFalse(detailKeys.contains(PageCacheStore.detailKey("v0")))

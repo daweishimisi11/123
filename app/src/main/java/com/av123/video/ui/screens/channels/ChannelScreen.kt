@@ -42,10 +42,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.av123.video.LocalAppContainer
 import com.av123.video.LocalPreviewOpen
 import com.av123.video.R
+import com.av123.video.data.crosssite.CrossSiteActressMatch
+import com.av123.video.data.crosssite.CrossSiteActressResolver
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.ui.theme.Motion
 import com.av123.video.data.model.Video
 import com.av123.video.data.prefs.VideoLayout
 import com.av123.video.data.repository.CategoryPageState
+import com.av123.video.data.repository.CategoryRepository
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.formatActressSearchInput
@@ -82,17 +86,24 @@ import kotlinx.coroutines.flow.update
  */
 class ChannelViewModel(
     private val repository: VideoRepository,
+    private val siteId: String,
     private val path: String,
-    private val label: String
+    private val label: String,
+    private val crossSiteActressResolver: CrossSiteActressResolver? = null
 ) : ViewModel() {
 
-    val state: StateFlow<CategoryPageState> = repository.channelPages
-        .map { it[path] ?: CategoryPageState(isLoading = true) }
+    private val stateKey = CategoryRepository.channelStateKey(siteId, path)
+
+    val state: StateFlow<CategoryPageState> = repository.channelPagesBySite
+        .map { it[stateKey] ?: CategoryPageState(isLoading = true) }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),
             initialValue = CategoryPageState(isLoading = true)
         )
+
+    private val _peerActress = MutableStateFlow<CrossSiteActressMatch?>(null)
+    val peerActress: StateFlow<CrossSiteActressMatch?> = _peerActress.asStateFlow()
 
     // 各筛选维度当前选中值（key=type/year/actress/sort）。
     // 首次拿到带表单的列表后按服务端 is-on/默认值初始化一次，之后以用户选择为准，
@@ -110,11 +121,10 @@ class ChannelViewModel(
     val refreshFinishTick: StateFlow<Long> = _refreshFinishTick.asStateFlow()
 
     init {
-        repository.ensureChannelLoaded(path, label)
-        // 表单随第一页视频流返回后初始化默认选中（如 sort=release_date）
+        repository.ensureChannelLoaded(path, label, siteId)
         viewModelScope.launch {
-            repository.channelPages
-                .map { it[path]?.filters }
+            repository.channelPagesBySite
+                .map { it[stateKey]?.filters }
                 .first { !it.isNullOrEmpty() }
                 ?.let { groups ->
                     if (!selectionsInitialized) {
@@ -124,13 +134,28 @@ class ChannelViewModel(
                     }
                 }
         }
+        if (crossSiteActressResolver != null) {
+            viewModelScope.launch {
+                val profile = repository.channelPagesBySite
+                    .map { it[stateKey]?.actressProfile }
+                    .first { it != null }
+                if (profile != null && profile.japaneseName.isNotBlank()) {
+                    _peerActress.value = crossSiteActressResolver.resolvePeerActress(
+                        sourceSiteId = profile.siteId.ifBlank { siteId },
+                        sourcePath = path.substringBefore('?'),
+                        actressName = profile.name,
+                        japaneseName = profile.japaneseName
+                    )
+                }
+            }
+        }
     }
 
     /** 选择某筛选维度的某个值：立即回到第 1 页重新加载（与网页 requestSubmit 行为一致） */
     fun applyFilter(key: String, value: String) {
-        if (repository.channelPages.value[path]?.isLoading == true) return
+        if (repository.channelPagesBySite.value[stateKey]?.isLoading == true) return
         _filterSelections.update { it + (key to value) }
-        repository.loadChannelPage(path, label, page = 1, queryParams = activeParams())
+        repository.loadChannelPage(path, label, page = 1, queryParams = activeParams(), siteId = siteId)
     }
 
     /**
@@ -138,15 +163,15 @@ class ChannelViewModel(
      * 关键词与下拉筛选共存于同一个 selections，提交时一起带给服务端。
      */
     fun submitSearch(key: String, query: String) {
-        if (repository.channelPages.value[path]?.isLoading == true) return
+        if (repository.channelPagesBySite.value[stateKey]?.isLoading == true) return
         _filterSelections.update { it + (key to formatActressSearchInput(query)) }
-        repository.loadChannelPage(path, label, page = 1, queryParams = activeParams())
+        repository.loadChannelPage(path, label, page = 1, queryParams = activeParams(), siteId = siteId)
     }
 
     /** 全部维度恢复默认（各菜单首项）并清空搜索关键词，回到第 1 页 */
     fun resetFilters() {
-        if (repository.channelPages.value[path]?.isLoading == true) return
-        val current = repository.channelPages.value[path]
+        if (repository.channelPagesBySite.value[stateKey]?.isLoading == true) return
+        val current = repository.channelPagesBySite.value[stateKey]
         val defaults = current?.filters
             ?.associate { it.key to (it.options.firstOrNull()?.value ?: "") }
             .orEmpty()
@@ -156,7 +181,7 @@ class ChannelViewModel(
             putAll(defaults)
             if (searchKey != null) put(searchKey, "")
         }
-        repository.loadChannelPage(path, label, page = 1, queryParams = activeParams())
+        repository.loadChannelPage(path, label, page = 1, queryParams = activeParams(), siteId = siteId)
     }
 
     /** 实际下发的查询参数：空值（“全部”）不下发 */
@@ -164,16 +189,16 @@ class ChannelViewModel(
         _filterSelections.value.filterValues { it.isNotBlank() }
 
     fun loadPage(page: Int) {
-        val total = repository.channelPages.value[path]?.pagination?.totalPages ?: return
+        val total = repository.channelPagesBySite.value[stateKey]?.pagination?.totalPages ?: return
         // 翻页带上当前筛选条件
         if (page in 1..total) {
-            repository.loadChannelPage(path, label, page, activeParams())
+            repository.loadChannelPage(path, label, page, activeParams(), siteId)
         }
     }
 
     fun retry() {
-        val page = repository.channelPages.value[path]?.page ?: 1
-        repository.loadChannelPage(path, label, page, activeParams())
+        val page = repository.channelPagesBySite.value[stateKey]?.page ?: 1
+        repository.loadChannelPage(path, label, page, activeParams(), siteId)
     }
 
     /**
@@ -183,7 +208,7 @@ class ChannelViewModel(
      */
     fun refresh() {
         if (_isPullRefreshing.value) return
-        val current = repository.channelPages.value[path]
+        val current = repository.channelPagesBySite.value[stateKey]
         if (current?.isLoading == true) return
 
         viewModelScope.launch {
@@ -194,7 +219,7 @@ class ChannelViewModel(
                 // 状态在 IO 线程毫秒级翻转时 StateFlow 合并会丢掉中间态，
                 // 旧写法 first { isLoading == true } 可能永久挂起，指示器一直转。
                 repository.loadChannelPage(
-                    path, label, current?.page ?: 1, activeParams()
+                    path, label, current?.page ?: 1, activeParams(), siteId
                 ).join()
             } finally {
                 val elapsed = System.currentTimeMillis() - start
@@ -218,15 +243,25 @@ class ChannelViewModel(
 fun ChannelScreen(
     title: String,
     path: String,
+    siteId: String = DEFAULT_SITE_ID,
     onBack: () -> Unit,
-    onVideoClick: (String) -> Unit,
-    onEntryClick: (title: String, path: String) -> Unit
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
+    onEntryClick: (siteId: String, title: String, path: String) -> Unit,
+    onSwitchActressSite: (targetSiteId: String, targetTitle: String, targetPath: String) -> Unit = { _, _, _ -> }
 ) {
     val container = LocalAppContainer.current
-    val viewModel: ChannelViewModel = viewModel(key = path) {
-        ChannelViewModel(container.videoRepository, path, title)
+    val resolvedSiteId = container.siteRegistry.normalizeSiteId(siteId)
+    val viewModel: ChannelViewModel = viewModel(key = "$resolvedSiteId|$path") {
+        ChannelViewModel(
+            repository = container.videoRepository,
+            siteId = resolvedSiteId,
+            path = path,
+            label = title,
+            crossSiteActressResolver = container.crossSiteActressResolver
+        )
     }
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val peerActress by viewModel.peerActress.collectAsStateWithLifecycle()
     val appSettings by container.appSettingsState.collectAsStateWithLifecycle()
     val listLayout = appSettings.settings.videoLayout == VideoLayout.LIST
     val haptics = rememberAppHaptics()
@@ -416,12 +451,11 @@ fun ChannelScreen(
                 onFilterSelect = viewModel::applyFilter,
                 onFilterReset = viewModel::resetFilters,
                 onPageSelected = viewModel::loadPage,
-                onEntryClick = onEntryClick,
+                onEntryClick = { entryTitle, entryPath ->
+                    onEntryClick(resolvedSiteId, entryTitle, entryPath)
+                },
                 modifier = modifier
             )
-            // 带筛选表单的视频流页：该分支必须排在通用“加载/出错/空态”之前，
-            // 否则筛选到 0 条结果时整屏空态会先命中，筛选栏被藏掉导致无法改回条件。
-            // 内部自行处理加载中/出错/0 结果/有列表四种状态，筛选栏始终保留。
             state.filters.isNotEmpty() -> PullToRefreshBox(
                 isRefreshing = isPullRefreshing,
                 onRefresh = {
@@ -463,12 +497,15 @@ fun ChannelScreen(
                             onPageSelected = viewModel::loadPage,
                             modifier = Modifier.fillMaxSize(),
                             actressPath = path,
+                            peerActress = peerActress,
+                            onSwitchPeerSite = { match ->
+                                onSwitchActressSite(match.siteId, match.name.ifBlank { title }, match.path)
+                            },
                             listLayout = listLayout
                         )
                     }
                 }
             }
-            // 以下为无筛选表单页面的通用状态（首次加载时筛选表单也尚未解析回来）
             state.isLoading && !hasContent -> LoadingState(modifier, listLayout = listLayout)
             state.error != null && !hasContent ->
                 ErrorState(
@@ -482,7 +519,6 @@ fun ChannelScreen(
                 onPageSelected = viewModel::loadPage,
                 modifier = modifier
             )
-            // 无筛选表单的视频流页（如部分快捷入口）：直接渲染视频网格
             else -> PullToRefreshBox(
                 isRefreshing = isPullRefreshing,
                 onRefresh = {
@@ -503,6 +539,10 @@ fun ChannelScreen(
                         .fillMaxSize()
                         .then(refreshFlashModifier),
                     actressPath = path,
+                    peerActress = peerActress,
+                    onSwitchPeerSite = { match ->
+                        onSwitchActressSite(match.siteId, match.name.ifBlank { title }, match.path)
+                    },
                     listLayout = listLayout
                 )
             }
@@ -519,7 +559,7 @@ fun ChannelScreen(
             onVideoClick = {
                 previewVideo = null
                 previewOpen.value = false
-                onVideoClick(it.id)
+                onVideoClick(it.siteId, it.id)
             }
         )
     }

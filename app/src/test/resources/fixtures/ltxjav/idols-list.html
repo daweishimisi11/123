@@ -1,0 +1,143 @@
+﻿<!-- Sanitized core HTML fixture from https://ltxjav.com/idols -->
+<div class="px-margin-mobile desktop:px-margin-desktop pt-[18px] desktop:pt-[22px]">
+  <h1 id="pageHeading" class="text-lg font-bold mb-1">All Idols</h1>
+      <p class="text-on-surface-faint text-[13px] mb-5">Browse every JAV idol on LtxJav in one place — filter by hair colour, height, cup size and more, then open a profile to see their videos.</p>
+    </div>
+
+    <div class="px-margin-mobile desktop:px-margin-desktop mb-4">
+      <div class="flex items-center gap-2">
+        <button id="mobFltBtn" aria-expanded="false" aria-haspopup="true" class="desktop:hidden shrink-0 flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-surface border border-primary-hover/50 text-on-surface text-[12px] font-bold cursor-pointer relative" aria-label="Filters">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2" fill="var(--color-surface)"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="var(--color-surface)"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2" fill="var(--color-surface)"/></svg>
+          Filter
+          <span id="mobFltDot" class="hidden absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-primary border-2 border-neutral"></span>
+        </button>
+        <div class="inline-flex bg-surface-alt rounded-full p-1 overflow-x-auto [&::-webkit-scrollbar]:hidden" id="sortBar">
+          <button class="sort-chip bg-primary text-on-primary border-0 text-[12px] font-bold py-[7px] px-3.5 rounded-full cursor-pointer whitespace-nowrap" data-sort="trending">Trending</button>
+                    <button class="sort-chip bg-transparent text-on-surface-dim border-0 text-[12px] font-bold py-[7px] px-3.5 rounded-full cursor-pointer whitespace-nowrap" data-sort="newest">Newest</button>
+          <button class="sort-chip bg-transparent text-on-surface-dim border-0 text-[12px] font-bold py-[7px] px-3.5 rounded-full cursor-pointer whitespace-nowrap" data-sort="oldest">Oldest</button>
+        </div>
+      </div>
+    </div>
+
+    
+  <div id="idolFltBar" class="hidden desktop:block px-margin-mobile desktop:px-margin-desktop mb-2 pt-4 border-t border-border">
+      <div class="flex flex-wrap items-center gap-2">
+                                        <select data-filter id="fltHairColor" class="bg-surface border border-border rounded-sm text-[12px] font-semibold text-on-surface px-3 py-2 cursor-pointer appearance-none pr-8 bg-[length:14px] bg-[right_8px_center] bg-no-repeat" style="background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23909098%22 stroke-width=%222.5%22%3E%3Cpolyline points=%226 9 12 15 18 9%22/%3E%3C/svg%3E')"><option value="">Hair Color: All</option></select>
+                                                                        <select data-filter id="fltCupSize" class="bg-surface border border-border rounded-sm text-[12px] font-semibold text-on-surface px-3 py-2 cursor-pointer appearance-none pr-8 bg-[length:14px] bg-[right_8px_center] bg-no-repeat" style="background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23909098%22 stroke-width=%222.5%22%3E%3Cpolyline points=%226 9 12 15 18 9%22/%3E%3C/svg%3E')"><option value="">Cup Size: All</option></select>
+                                <select data-filter id="fltHeight" class="bg-surface border border-border rounded-sm text-[12px] font-semibold text-on-surface px-3 py-2 cursor-pointer appearance-none pr-8 bg-[length:14px] bg-[right_8px_center] bg-no-repeat" style="background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23909098%22 stroke-width=%222.5%22%3E%3Cpolyline points=%226 9 12 15 18 9%22/%3E%3C/svg%3E')"><option value="">Height: All</option></select>
+                        <select data-filter id="fltBust" class="bg-surface border border-border rounded-sm text-[12px] font-semibold text-on-surface px-3 py-2 cursor-pointer appearance-none pr-8 bg-[length:14px] bg-[right_8px_center] bg-no-repeat" style="background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23909098%22 stroke-width=%222.5%22%3E%3Cpolyline points=%226 9 12 15 18 9%22/%3E%3C/svg%3E')"><option value="">Bust: All</option></select>
+                        <select data-filter id="fltWaist" class="bg-surface border border-border rounded-sm text-[12px] font-semibold text-on-surface px-3 py-2 cursor-pointer appearance-none pr-8 bg-[length:14px] bg-[right_8px_center] bg-no-repeat" style="background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23909098%22 stroke-width=%222.5%22%3E%3Cpolyline points=%226 9 12 15 18 9%22/%3E%3C/svg%3E')"><option value="">Waist: All</option></select>
+                        <select data-filter id="fltHip" class="bg-surface border border-border rounded-sm text-[12px] font-semibold text-on-surface px-3 py-2 cursor-pointer appearance-none pr-8 bg-[length:14px] bg-[right_8px_center] bg-no-repeat" style="background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23909098%22 stroke-width=%222.5%22%3E%3Cpolyline points=%226 9 12 15 18 9%22/%3E%3C/svg%3E')"><option value="">Hip: All</option></select>
+                        <select data-filter id="fltShape" class="bg-surface border border-border rounded-sm text-[12px] font-semibold text-on-surface px-3 py-2 cursor-pointer appearance-none pr-8 bg-[length:14px] bg-[right_8px_center] bg-no-repeat" style="background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23909098%22 stroke-width=%222.5%22%3E%3Cpolyline points=%226 9 12 15 18 9%22/%3E%3C/svg%3E')"><option value="">Body Shape: All</option></select>
+                        <select data-filter id="fltDebut" class="bg-surface border border-border rounded-sm text-[12px] font-semibold text-on-surface px-3 py-2 cursor-pointer appearance-none pr-8 bg-[length:14px] bg-[right_8px_center] bg-no-repeat" style="background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23909098%22 stroke-width=%222.5%22%3E%3Cpolyline points=%226 9 12 15 18 9%22/%3E%3C/svg%3E')"><option value="">Debut Year: All</option></select>
+                        <select data-filter id="fltBirthplace" class="bg-surface border border-border rounded-sm text-[12px] font-semibold text-on-surface px-3 py-2 cursor-pointer appearance-none pr-8 bg-[length:14px] bg-[right_8px_center] bg-no-repeat" style="background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23909098%22 stroke-width=%222.5%22%3E%3Cpolyline points=%226 9 12 15 18 9%22/%3E%3C/svg%3E')"><option value="">Birthplace: All</option></select>
+                        <select data-filter id="fltBlood" class="bg-surface border border-border rounded-sm text-[12px] font-semibold text-on-surface px-3 py-2 cursor-pointer appearance-none pr-8 bg-[length:14px] bg-[right_8px_center] bg-no-repeat" style="background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23909098%22 stroke-width=%222.5%22%3E%3Cpolyline points=%226 9 12 15 18 9%22/%3E%3C/svg%3E')"><option value="">Blood Type: All</option></select>
+                
+                <button id="idolFltApply" class="bg-primary text-on-primary border-0 text-[12px] font-bold py-2 px-4 rounded-sm cursor-pointer">Filter</button>
+        <button id="clearFlts" class="text-primary-hover text-[12px] font-bold bg-transparent border-0 cursor-pointer px-1 hidden">Clear</button>
+      </div>
+    </div>
+    <div class="text-on-surface-faint text-[12px] mt-1 mb-2 px-margin-mobile desktop:px-margin-desktop" id="resultCount">1044 idols found</div>
+    
+    
+  <div class="grid-adaptive px-margin-mobile desktop:px-margin-desktop mt-2" id="allIdolsGrid">
+    <a href="/idol/yua-sakuya" class="idol-card snap-start shrink-0 w-full desktop:max-w-[220px] bg-surface border border-border rounded-md overflow-hidden block">
+  <div class="relative aspect-square flex items-center justify-center overflow-hidden bg-neutral">
+          <span class="rank absolute top-1.5 left-2 z-[2]">
+        <svg width="26" height="30" viewBox="0 0 26 30" xmlns="http://www.w3.org/2000/svg" style="filter:drop-shadow(0 2px 4px rgba(0,0,0,.4))">
+          <defs>
+            <linearGradient id="medalGradzwCWd0qD" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#ffd873"/>
+              <stop offset="100%" stop-color="var(--color-tertiary)"/>
+            </linearGradient>
+          </defs>
+          <path d="M13 0 L14.4 4.1 L18.7 4.2 L15.2 6.7 L16.5 10.9 L13 8.3 L9.5 10.9 L10.8 6.7 L7.3 4.2 L11.7 4.1 Z" fill="#ffd873"/>
+          <circle cx="13" cy="19" r="11" fill="url(#medalGradzwCWd0qD)" stroke="rgba(0,0,0,.3)" stroke-width="1"/>
+          <circle cx="13" cy="19" r="8" fill="none" stroke="rgba(255,255,255,.4)" stroke-width="1"/>
+          <text x="13" y="23" text-anchor="middle" font-size="10" font-weight="800" fill="var(--color-on-tertiary)" font-family="Inter, sans-serif">1</text>
+        </svg>
+      </span>
+        <span class="relative block overflow-hidden bg-surface-alt absolute inset-0 w-full h-full">
+  <span class="absolute inset-0 flex items-center justify-center font-semibold text-on-surface-faint select-none text-[34px]">Y</span>
+            <img src="/avatars/yua-sakuya.webp" alt="Yua Sakuya" aria-hidden="true"  loading="lazy"  decoding="async" class="absolute inset-0 w-full h-full object-cover">
+      </span>
+  </div>
+  <div class="p-2.5">
+    <div class="flex items-center gap-[3px]">
+      <span class="text-[12px] font-bold truncate">Yua Sakuya</span>
+      <svg class="text-primary-hover shrink-0" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1 14.5 3.5 18 3l1 3.5L22.5 8 21 11.5 22.5 15 19 16 18 19.5 14.5 19 12 21.5 9.5 19 6 19.5 5 16 1.5 15 3 11.5 1.5 8 5 6.5 6 3 9.5 3.5z"/><path d="M8.5 12.5l2.5 2.5 4.5-5" stroke="#16161e" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
+    
+          </div>
+</a>
+              
+<a href="/idol/yua-mikami" class="idol-card snap-start shrink-0 w-full desktop:max-w-[220px] bg-surface border border-border rounded-md overflow-hidden block">
+  <div class="relative aspect-square flex items-center justify-center overflow-hidden bg-neutral">
+          <span class="rank absolute top-1.5 left-2 z-[2]">
+        <svg width="26" height="30" viewBox="0 0 26 30" xmlns="http://www.w3.org/2000/svg" style="filter:drop-shadow(0 2px 4px rgba(0,0,0,.4))">
+          <defs>
+            <linearGradient id="medalGrads1bzeEgP" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#e6e6ea"/>
+              <stop offset="100%" stop-color="var(--color-rank-silver)"/>
+            </linearGradient>
+          </defs>
+          <path d="M13 0 L14.4 4.1 L18.7 4.2 L15.2 6.7 L16.5 10.9 L13 8.3 L9.5 10.9 L10.8 6.7 L7.3 4.2 L11.7 4.1 Z" fill="#e6e6ea"/>
+          <circle cx="13" cy="19" r="11" fill="url(#medalGrads1bzeEgP)" stroke="rgba(0,0,0,.3)" stroke-width="1"/>
+          <circle cx="13" cy="19" r="8" fill="none" stroke="rgba(255,255,255,.4)" stroke-width="1"/>
+          <text x="13" y="23" text-anchor="middle" font-size="10" font-weight="800" fill="var(--color-on-tertiary)" font-family="Inter, sans-serif">2</text>
+        </svg>
+      </span>
+        <span class="relative block overflow-hidden bg-surface-alt absolute inset-0 w-full h-full">
+  <span class="absolute inset-0 flex items-center justify-center font-semibold text-on-surface-faint select-none text-[34px]">Y</span>
+            <img src="/avatars/yua-mikami.webp" alt="Yua Mikami" aria-hidden="true"  loading="lazy"  decoding="async" class="absolute inset-0 w-full h-full object-cover">
+      </span>
+  </div>
+  <div class="p-2.5">
+    <div class="flex items-center gap-[3px]">
+      <span class="text-[12px] font-bold truncate">Yua Mikami</span>
+      <svg class="text-primary-hover shrink-0" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1 14.5 3.5 18 3l1 3.5L22.5 8 21 11.5 22.5 15 19 16 18 19.5 14.5 19 12 21.5 9.5 19 6 19.5 5 16 1.5 15 3 11.5 1.5 8 5 6.5 6 3 9.5 3.5z"/><path d="M8.5 12.5l2.5 2.5 4.5-5" stroke="#16161e" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
+    
+          </div>
+</a>
+              
+<a href="/idol/saika-kawakita" class="idol-card snap-start shrink-0 w-full desktop:max-w-[220px] bg-surface border border-border rounded-md overflow-hidden block">
+  <div class="relative aspect-square flex items-center justify-center overflow-hidden bg-neutral">
+          <span class="rank absolute top-1.5 left-2 z-[2]">
+        <svg width="26" height="30" viewBox="0 0 26 30" xmlns="http://www.w3.org/2000/svg" style="filter:drop-shadow(0 2px 4px rgba(0,0,0,.4))">
+          <defs>
+            <linearGradient id="medalGradn1tPJs09" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#e3a466"/>
+              <stop offset="100%" stop-color="var(--color-rank-bronze)"/>
+            </linearGradient>
+          </defs>
+          <path d="M13 0 L14.4 4.1 L18.7 4.2 L15.2 6.7 L16.5 10.9 L13 8.3 L9.5 10.9 L10.8 6.7 L7.3 4.2 L11.7 4.1 Z" fill="#e3a466"/>
+          <circle cx="13" cy="19" r="11" fill="url(#medalGradn1tPJs09)" stroke="rgba(0,0,0,.3)" stroke-width="1"/>
+          <circle cx="13" cy="19" r="8" fill="none" stroke="rgba(255,255,255,.4)" stroke-width="1"/>
+          <text x="13" y="23" text-anchor="middle" font-size="10" font-weight="800" fill="var(--color-on-tertiary)" font-family="Inter, sans-serif">3</text>
+        </svg>
+      </span>
+        <span class="relative block overflow-hidden bg-surface-alt absolute inset-0 w-full h-full">
+  <span class="absolute inset-0 flex items-center justify-center font-semibold text-on-surface-faint select-none text-[34px]">S</span>
+            <img src="/avatars/saika-kawakita.webp" alt="Saika Kawakita" aria-hidden="true"  loading="lazy"  decoding="async" class="absolute inset-0 w-full h-full object-cover">
+      </span>
+  </div>
+  <div class="p-2.5">
+    <div class="flex items-center gap-[3px]">
+      <span class="text-[12px] font-bold truncate">Saika Kawakita</span>
+      <svg class="text-primary-hover shrink-0" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1 14.5 3.5 18 3l1 3.5L22.5 8 21 11.5 22.5 15 19 16 18 19.5 14.5 19 12 21.5 9.5 19 6 19.5 5 16 1.5 15 3 11.5 1.5 8 5 6.5 6 3 9.5 3.5z"/><path d="M8.5 12.5l2.5 2.5 4.5-5" stroke="#16161e" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
+    
+          </div>
+</a>
+              
+    <!-- ... 32 idols per page (total 1044 idols / 33 pages); backed by /idols/list?sort=trending&page=1 ... -->
+  </div>
+  <div class="flex items-center justify-center gap-1.5 mt-6 mb-6 px-margin-mobile desktop:px-margin-desktop overflow-x-auto flex-nowrap [scrollbar-width:none]" id="allIdolsPagination" data-url-pager><span class="pager-btn shrink-0 h-11 px-5 rounded-sm flex items-center justify-center text-[13px] font-extrabold cursor-pointer border-0 bg-primary text-on-primary" style="opacity:.35;cursor:not-allowed" aria-disabled="true">Prev</span>
+            <a href="/idols" data-page="1"  aria-current="page"        class="pager-btn shrink-0 h-11 min-w-[44px] px-3 rounded-sm flex items-center justify-center text-[15px] font-extrabold cursor-pointer border-2 bg-surface-alt text-on-surface border-primary">1</a>
+          <a href="/idols?page=2" data-page="2"        class="pager-btn shrink-0 h-11 min-w-[44px] px-3 rounded-sm flex items-center justify-center text-[15px] font-extrabold cursor-pointer border-2 bg-surface-alt text-on-surface-dim border-transparent hover:border-primary-hover hover:text-on-surface">2</a>
+            <span class="shrink-0 h-11 flex items-center justify-center px-1 text-on-surface-faint font-bold">···</span>
+        <a href="/idols?page=33" data-page="33"        class="pager-btn shrink-0 h-11 min-w-[44px] px-3 rounded-sm flex items-center justify-center text-[15px] font-extrabold cursor-pointer border-2 bg-surface-alt text-on-surface-dim border-transparent hover:border-primary-hover hover:text-on-surface">33</a>
+        <a href="/idols?page=2" rel="next" class="pager-btn shrink-0 h-11 px-5 rounded-sm flex items-center justify-center text-[13px] font-extrabold cursor-pointer border-0 bg-primary text-on-primary" data-page="next" aria-label="Next page">Next</a>
+  </div>
+</div>

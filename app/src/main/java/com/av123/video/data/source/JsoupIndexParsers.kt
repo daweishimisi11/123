@@ -18,7 +18,8 @@ internal fun JsoupVideoDataSource.parseIndexEntries(doc: Document): List<IndexEn
         IndexEntry(
             name = name,
             path = href,
-            count = a.selectFirst(config.indexChipCount)?.text()?.trim().orEmpty()
+            count = a.selectFirst(config.indexChipCount)?.text()?.trim().orEmpty(),
+            siteId = config.id
         )
     }
 }
@@ -39,7 +40,8 @@ internal fun JsoupVideoDataSource.parseIndexRows(doc: Document): List<IndexEntry
             name = name,
             path = href,
             meta = a.selectFirst(config.indexRowMeta)?.text()?.trim().orEmpty(),
-            rank = a.selectFirst(config.indexRowRank)?.text()?.trim()
+            rank = a.selectFirst(config.indexRowRank)?.text()?.trim(),
+            siteId = config.id
         )
     }
 }
@@ -80,7 +82,8 @@ internal fun JsoupVideoDataSource.parseActresses(doc: Document): List<IndexEntry
             videos = stats["视频"].orEmpty(),
             views = stats["观看"].orEmpty(),
             followers = stats["关注者"].orEmpty(),
-            followersLabel = card.selectFirst(config.indexActressFollow)?.text()?.trim().orEmpty()
+            followersLabel = card.selectFirst(config.indexActressFollow)?.text()?.trim().orEmpty(),
+            siteId = config.id
         )
     }
 }
@@ -137,7 +140,8 @@ internal fun JsoupVideoDataSource.parseActressProfile(
         followers = followers,
         debut = stats["出道"].orEmpty(),
         followersLabel = followers,
-        japaneseName = japaneseName
+        japaneseName = japaneseName,
+        siteId = config.id
     )
 }
 
@@ -158,7 +162,8 @@ internal fun JsoupVideoDataSource.parseMakers(doc: Document): List<IndexEntry> {
             name = name,
             path = href,
             logo = a.selectFirst(config.indexMakerLogo)?.text()?.trim().orEmpty(),
-            meta = a.selectFirst(config.indexMakerMeta)?.text()?.trim().orEmpty()
+            meta = a.selectFirst(config.indexMakerMeta)?.text()?.trim().orEmpty(),
+            siteId = config.id
         )
     }
 }

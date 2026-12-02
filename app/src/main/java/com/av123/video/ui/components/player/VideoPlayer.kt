@@ -151,7 +151,7 @@ fun VideoPlayer(
     val playerViewModel: PlayerViewModel = viewModel()
 
     // 初始化/复用 ExoPlayer；ViewModel 保证实例跨配置变更存活
-    val player = remember(url, headers) {
+    val player = remember(videoId, url, headers) {
         playerViewModel.initialize(
             context = context.applicationContext,
             url = url,
@@ -226,6 +226,15 @@ fun VideoPlayer(
                     if (wasPlayingOnPause && appLockState?.isLockedOrPendingRelock() != true) {
                         player.playWhenReady = true
                         wasPlayingOnPause = false
+                    }
+                }
+
+                Lifecycle.Event.ON_DESTROY -> {
+                    // 路由弹出时 NavBackStackEntry 立即进入 DESTROYED；趁转场动画结束前立刻释放
+                    // 播放器与解码器，避免跨站切换版本后短暂出现双声道叠音或解码器抢占。
+                    if (activity?.isChangingConfigurations != true) {
+                        reportProgress()
+                        playerViewModel.releasePlayer(player)
                     }
                 }
 

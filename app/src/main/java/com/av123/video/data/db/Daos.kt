@@ -20,8 +20,8 @@ interface HistoryDao {
     @Query("SELECT * FROM watch_history ORDER BY watchedAt DESC")
     suspend fun getAll(): List<HistoryEntity>
 
-    @Query("SELECT * FROM watch_history WHERE videoId = :videoId")
-    suspend fun get(videoId: String): HistoryEntity?
+    @Query("SELECT * FROM watch_history WHERE siteId = :siteId AND videoId = :videoId LIMIT 1")
+    suspend fun get(siteId: String, videoId: String): HistoryEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: HistoryEntity)
@@ -29,15 +29,22 @@ interface HistoryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(entities: List<HistoryEntity>)
 
-    @Query("DELETE FROM watch_history WHERE videoId = :videoId")
-    suspend fun delete(videoId: String)
+    @Query("DELETE FROM watch_history WHERE siteId = :siteId AND videoId = :videoId")
+    suspend fun delete(siteId: String, videoId: String)
 
-    @Query("DELETE FROM watch_history WHERE videoId IN (:videoIds)")
-    suspend fun deleteChunk(videoIds: Collection<String>)
+    @Query("DELETE FROM watch_history WHERE siteId = :siteId AND videoId IN (:videoIds)")
+    suspend fun deleteChunk(siteId: String, videoIds: Collection<String>)
 
     @Transaction
-    suspend fun delete(videoIds: Collection<String>) {
-        videoIds.chunked(SQLITE_IN_CHUNK_SIZE).forEach { deleteChunk(it) }
+    suspend fun delete(siteId: String, videoIds: Collection<String>) {
+        videoIds.chunked(SQLITE_IN_CHUNK_SIZE).forEach { deleteChunk(siteId, it) }
+    }
+
+    @Transaction
+    suspend fun deleteKeys(keys: Collection<Pair<String, String>>) {
+        keys.groupBy({ it.first }, { it.second }).forEach { (siteId, ids) ->
+            ids.chunked(SQLITE_IN_CHUNK_SIZE).forEach { deleteChunk(siteId, it) }
+        }
     }
 
     @Query("DELETE FROM watch_history")
@@ -85,8 +92,8 @@ interface FavoriteDao {
     @Query("SELECT * FROM favorites ORDER BY favoritedAt DESC")
     fun observeAll(): Flow<List<FavoriteEntity>>
 
-    @Query("SELECT 1 FROM favorites WHERE videoId = :videoId LIMIT 1")
-    fun observeIsFavorite(videoId: String): Flow<Int?>
+    @Query("SELECT 1 FROM favorites WHERE siteId = :siteId AND videoId = :videoId LIMIT 1")
+    fun observeIsFavorite(siteId: String, videoId: String): Flow<Int?>
 
     @Query("SELECT COUNT(*) FROM favorites")
     fun observeCount(): Flow<Int>
@@ -94,15 +101,22 @@ interface FavoriteDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfAbsent(entity: FavoriteEntity)
 
-    @Query("DELETE FROM favorites WHERE videoId = :videoId")
-    suspend fun delete(videoId: String)
+    @Query("DELETE FROM favorites WHERE siteId = :siteId AND videoId = :videoId")
+    suspend fun delete(siteId: String, videoId: String)
 
-    @Query("DELETE FROM favorites WHERE videoId IN (:videoIds)")
-    suspend fun deleteChunk(videoIds: Collection<String>)
+    @Query("DELETE FROM favorites WHERE siteId = :siteId AND videoId IN (:videoIds)")
+    suspend fun deleteChunk(siteId: String, videoIds: Collection<String>)
 
     @Transaction
-    suspend fun delete(videoIds: Collection<String>) {
-        videoIds.chunked(SQLITE_IN_CHUNK_SIZE).forEach { deleteChunk(it) }
+    suspend fun delete(siteId: String, videoIds: Collection<String>) {
+        videoIds.chunked(SQLITE_IN_CHUNK_SIZE).forEach { deleteChunk(siteId, it) }
+    }
+
+    @Transaction
+    suspend fun deleteKeys(keys: Collection<Pair<String, String>>) {
+        keys.groupBy({ it.first }, { it.second }).forEach { (siteId, ids) ->
+            ids.chunked(SQLITE_IN_CHUNK_SIZE).forEach { deleteChunk(siteId, it) }
+        }
     }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -166,12 +180,16 @@ interface PageCacheDao {
     suspend fun stats(): List<PageCacheStatRow>
 
     /** 冷启动水合只需要首页/列表页，不把详情缓存整包读进内存 */
-    @Query("SELECT * FROM page_cache WHERE cacheKey NOT LIKE 'det:%'")
+    @Query(
+        "SELECT * FROM page_cache " +
+            "WHERE cacheKey NOT LIKE 'det:%' AND cacheKey NOT LIKE '%:det:%'"
+    )
     suspend fun getAllForHydration(): List<PageCacheEntity>
 
     /** 按最近使用排序，返回超出保留上限的详情缓存 key */
     @Query(
-        "SELECT cacheKey FROM page_cache WHERE cacheKey LIKE 'det:%' " +
+        "SELECT cacheKey FROM page_cache " +
+            "WHERE cacheKey LIKE 'det:%' OR cacheKey LIKE '%:det:%' " +
             "ORDER BY cachedAt DESC LIMIT -1 OFFSET :keep"
     )
     suspend fun detailKeysBeyond(keep: Int): List<String>
@@ -239,12 +257,17 @@ interface FavoriteGroupDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertItems(items: List<FavoriteGroupItemEntity>)
 
-    @Query("DELETE FROM favorite_group_items WHERE groupId = :groupId AND videoId IN (:videoIds)")
-    suspend fun removeItemsChunk(groupId: Long, videoIds: Collection<String>)
+    @Query(
+        "DELETE FROM favorite_group_items " +
+            "WHERE groupId = :groupId AND siteId = :siteId AND videoId IN (:videoIds)"
+    )
+    suspend fun removeItemsChunk(groupId: Long, siteId: String, videoIds: Collection<String>)
 
     @Transaction
-    suspend fun removeItems(groupId: Long, videoIds: Collection<String>) {
-        videoIds.chunked(SQLITE_IN_CHUNK_SIZE).forEach { removeItemsChunk(groupId, it) }
+    suspend fun removeItems(groupId: Long, keys: Collection<Pair<String, String>>) {
+        keys.groupBy({ it.first }, { it.second }).forEach { (siteId, ids) ->
+            ids.chunked(SQLITE_IN_CHUNK_SIZE).forEach { removeItemsChunk(groupId, siteId, it) }
+        }
     }
 }
 
@@ -257,8 +280,14 @@ interface FollowedActressDao {
     @Query("SELECT * FROM followed_actresses WHERE path = :path LIMIT 1")
     fun observeByPath(path: String): Flow<FollowedActressEntity?>
 
+    @Query("SELECT * FROM followed_actresses WHERE japaneseName = :japaneseName AND japaneseName != '' LIMIT 1")
+    fun observeByJapaneseName(japaneseName: String): Flow<FollowedActressEntity?>
+
     @Query("SELECT * FROM followed_actresses WHERE path = :path LIMIT 1")
     suspend fun get(path: String): FollowedActressEntity?
+
+    @Query("SELECT * FROM followed_actresses WHERE japaneseName = :japaneseName AND japaneseName != '' LIMIT 1")
+    suspend fun getByJapaneseName(japaneseName: String): FollowedActressEntity?
 
     @Query("SELECT * FROM followed_actresses ORDER BY followedAt DESC")
     suspend fun getAll(): List<FollowedActressEntity>
@@ -273,5 +302,40 @@ interface FollowedActressDao {
     suspend fun delete(path: String)
 
     @Query("DELETE FROM followed_actresses")
+    suspend fun clear()
+}
+
+@Dao
+interface CoverMappingDao {
+
+    @Query("SELECT * FROM cover_mappings WHERE normalizedCode = :normalizedCode LIMIT 1")
+    suspend fun get(normalizedCode: String): CoverMappingEntity?
+
+    @Query("SELECT * FROM cover_mappings WHERE normalizedCode IN (:codes)")
+    suspend fun getBatch(codes: List<String>): List<CoverMappingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: CoverMappingEntity)
+
+    @Query("DELETE FROM cover_mappings WHERE expiresAt > 0 AND expiresAt < :nowMs")
+    suspend fun deleteExpired(nowMs: Long)
+
+    @Query("DELETE FROM cover_mappings")
+    suspend fun clear()
+}
+
+@Dao
+interface ActressMappingDao {
+
+    @Query("SELECT * FROM actress_mappings WHERE normalizedJapaneseName = :normalizedJapaneseName LIMIT 1")
+    suspend fun get(normalizedJapaneseName: String): ActressMappingEntity?
+
+    @Query("SELECT * FROM actress_mappings WHERE site123avPath = :path OR siteLtxPath = :path LIMIT 1")
+    suspend fun findBySitePath(path: String): ActressMappingEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: ActressMappingEntity)
+
+    @Query("DELETE FROM actress_mappings")
     suspend fun clear()
 }

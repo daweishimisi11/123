@@ -62,6 +62,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.util.UnstableApi
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.InfoChip
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoVersionLink
@@ -99,10 +100,13 @@ private const val NEXT_EPISODE_PREFETCH_LEAD_MS = 45_000L
 @Composable
 fun DetailScreen(
     videoId: String,
+    siteId: String = DEFAULT_SITE_ID,
     onBack: () -> Unit,
-    onChannelClick: (title: String, path: String) -> Unit,
+    onChannelClick: (siteId: String, title: String, path: String) -> Unit,
     /** 点击相关推荐卡片：紧凑态由导航层 push 新详情，展开态（平板/折叠屏）交右栏 */
-    onVideoClick: (String) -> Unit = {},
+    onVideoClick: (siteId: String, videoId: String) -> Unit = { _, _ -> },
+    /** 原地版本切换回调：导航层弹出当前详情并替换为目标站点/版本 */
+    onSwitchVersionNavigate: (siteId: String, videoId: String) -> Unit = onVideoClick,
     /** 展开态（双栏）：右栏详情用关闭语义（X）而非返回箭头 */
     paneCloseButton: Boolean = false,
     /** 全屏状态上抛：双栏外壳据此隐藏左栏/底栏让右栏铺满；紧凑态为 null */
@@ -112,18 +116,24 @@ fun DetailScreen(
 ) {
     val container = LocalAppContainer.current
     val appContext = LocalContext.current.applicationContext
-    val detailViewModel: DetailViewModel = viewModel(key = videoId) {
+    val resolvedSiteId = container.siteRegistry.normalizeSiteId(siteId)
+    val storageKey = remember(resolvedSiteId, videoId) {
+        MediaCache.storageKey(resolvedSiteId, videoId)
+    }
+    val detailViewModel: DetailViewModel = viewModel(key = "$resolvedSiteId|$videoId") {
         DetailViewModel(
             videoRepository = container.videoRepository,
             historyRepository = container.historyRepository,
             favoriteRepository = container.favoriteRepository,
             videoId = videoId,
             appContext = appContext,
-            onDiskCacheCommitted = { container.offlineDownloadManager.notifyCacheChanged() }
+            onDiskCacheCommitted = { container.offlineDownloadManager.notifyCacheChanged() },
+            siteId = resolvedSiteId
         )
     }
     val video by detailViewModel.video.collectAsStateWithLifecycle()
     val isLoading by detailViewModel.isLoading.collectAsStateWithLifecycle()
+    val directResolvePending by detailViewModel.directResolvePending.collectAsStateWithLifecycle()
     // 无缓存时的详情加载错误：整屏错误态 + 重试（有缓存时走全局 Snackbar）
     val loadError by detailViewModel.loadError.collectAsStateWithLifecycle()
     // 当前视频是否已收藏（收藏数据在本机持久化，返回详情页时即时反映）
@@ -149,8 +159,8 @@ fun DetailScreen(
     val appSettingsState by container.appSettingsState.collectAsStateWithLifecycle()
     val appSettings = appSettingsState.settings
     // 用户点击播放后才交给播放器播放，不自动播放；解析期间点击或 autoPlay 入口则排队待流就绪后自动起播
-    var playbackStarted by remember(videoId) { mutableStateOf(false) }
-    var playPending by remember(videoId) { mutableStateOf(autoPlay) }
+    var playbackStarted by remember(storageKey) { mutableStateOf(false) }
+    var playPending by remember(storageKey) { mutableStateOf(autoPlay) }
     LaunchedEffect(playback, playPending) {
         if (playback != null && playPending) {
             playbackStarted = true
@@ -165,40 +175,37 @@ fun DetailScreen(
     }
     val offlineTasks by container.offlineDownloadManager.tasks.collectAsStateWithLifecycle()
     val cacheRevision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()
-    var episodeCoverage by remember(videoId, selectedEpisodeIndex) {
+    var episodeCoverage by remember(storageKey, selectedEpisodeIndex) {
         mutableStateOf(EpisodeCoverageInfo())
     }
-    var isCachePinned by remember(videoId, selectedEpisodeIndex) {
+    var isCachePinned by remember(storageKey, selectedEpisodeIndex) {
         mutableStateOf(false)
     }
-    LaunchedEffect(videoId, selectedEpisodeIndex, cacheRevision, playback) {
+    LaunchedEffect(storageKey, selectedEpisodeIndex, cacheRevision, playback) {
         val (coverage, pinned) = withContext(Dispatchers.IO) {
-            MediaCache.getEpisodeCoverage(appContext, videoId, selectedEpisodeIndex) to
-                MediaCache.isEpisodePinned(appContext, videoId, selectedEpisodeIndex)
+            MediaCache.getEpisodeCoverage(appContext, storageKey, selectedEpisodeIndex) to
+                MediaCache.isEpisodePinned(appContext, storageKey, selectedEpisodeIndex)
         }
         episodeCoverage = coverage
         isCachePinned = pinned
     }
     val currentEpisodeTask = offlineTasks[
-        OfflineDownloadManager.taskKey(videoId, selectedEpisodeIndex)
+        OfflineDownloadManager.taskKey(storageKey, selectedEpisodeIndex)
     ]
-    var abLoopState by remember(videoId, selectedEpisodeIndex) { mutableStateOf(AbLoopState()) }
-    var lastCoverageRefreshMs by remember(videoId, selectedEpisodeIndex) { mutableLongStateOf(0L) }
-    // 清单快照单独解析：
-    // - 若尚未跨过真实播放门槛，仅写入内存临时池（零磁盘写入、不入存储页列表）；
-    // - 若已解锁闪存，则持久化快照确保每部已缓存影片都能生成分片覆盖率条。
-    LaunchedEffect(playback, selectedEpisodeIndex, video?.id) {
+    var abLoopState by remember(storageKey, selectedEpisodeIndex) { mutableStateOf(AbLoopState()) }
+    var lastCoverageRefreshMs by remember(storageKey, selectedEpisodeIndex) { mutableLongStateOf(0L) }
+    LaunchedEffect(playback, selectedEpisodeIndex, video?.id, storageKey) {
         val source = playback ?: return@LaunchedEffect
         val currentVideo = video
         val meta = MediaCacheVideoMeta(
-            videoId = videoId,
+            videoId = storageKey,
             episodeIndex = selectedEpisodeIndex,
             title = currentVideo?.title.orEmpty(),
             code = currentVideo?.code.orEmpty(),
             coverUrl = currentVideo?.coverUrl.orEmpty()
         )
-        if (MediaCache.isVideoDiskCacheUnlocked(appContext, videoId)) {
-            if (!MediaCache.hasManifestSnapshot(appContext, videoId, selectedEpisodeIndex)) {
+        if (MediaCache.isVideoDiskCacheUnlocked(appContext, storageKey)) {
+            if (!MediaCache.hasManifestSnapshot(appContext, storageKey, selectedEpisodeIndex)) {
                 MediaCache.resolveAndSnapshotManifest(
                     context = appContext,
                     url = source.url,
@@ -216,9 +223,7 @@ fun DetailScreen(
             )
         }
     }
-    // 播放地址就绪但用户尚未点击播放前，预加载起播位置对应的开头分片；
-    // 未达落盘门槛时只进内存临时池；一旦开始播放协程自动取消，让 ExoPlayer 主链路直接接管。
-    LaunchedEffect(playback, playbackStarted, resumePositionMs, selectedEpisodeIndex, video?.id) {
+    LaunchedEffect(playback, playbackStarted, resumePositionMs, selectedEpisodeIndex, video?.id, storageKey) {
         val source = playback ?: return@LaunchedEffect
         if (playbackStarted) return@LaunchedEffect
         val currentVideo = video
@@ -228,25 +233,25 @@ fun DetailScreen(
             headers = source.headers,
             startPositionMs = resumePositionMs,
             videoMeta = MediaCacheVideoMeta(
-                videoId = videoId,
+                videoId = storageKey,
                 episodeIndex = selectedEpisodeIndex,
                 title = currentVideo?.title.orEmpty(),
                 code = currentVideo?.code.orEmpty(),
                 coverUrl = currentVideo?.coverUrl.orEmpty()
             )
         )
-        if (MediaCache.isVideoDiskCacheUnlocked(appContext, videoId)) {
+        if (MediaCache.isVideoDiskCacheUnlocked(appContext, storageKey)) {
             container.offlineDownloadManager.notifyCacheChanged()
         }
     }
-    var nextEpisodePrefetchTarget by remember(videoId) { mutableStateOf<Int?>(null) }
+    var nextEpisodePrefetchTarget by remember(storageKey) { mutableStateOf<Int?>(null) }
     LaunchedEffect(selectedEpisodeIndex) {
         nextEpisodePrefetchTarget = null
     }
     LaunchedEffect(nextEpisodePrefetchTarget, playbackStarted, appSettings.autoPlayNext) {
         val nextIdx = nextEpisodePrefetchTarget ?: return@LaunchedEffect
         if (!playbackStarted || !appSettings.autoPlayNext) return@LaunchedEffect
-        val nextSource = container.videoRepository.getCachedPlayback(videoId, nextIdx)
+        val nextSource = container.videoRepository.getCachedPlayback(videoId, nextIdx, resolvedSiteId)
             ?: return@LaunchedEffect
         if (readBufferNetworkCategory(appContext) != BufferNetworkCategory.WIFI) return@LaunchedEffect
         val currentVideo = video
@@ -256,7 +261,7 @@ fun DetailScreen(
             headers = nextSource.headers,
             startPositionMs = 0L,
             videoMeta = MediaCacheVideoMeta(
-                videoId = videoId,
+                videoId = storageKey,
                 episodeIndex = nextIdx,
                 title = currentVideo?.title.orEmpty(),
                 code = currentVideo?.code.orEmpty(),
@@ -265,8 +270,7 @@ fun DetailScreen(
         )
     }
     val haptics = rememberAppHaptics()
-    // 全屏状态：播放器组件内部同步系统栏与 Activity 方向
-    var isFullscreen by remember(videoId) { mutableStateOf(false) }
+    var isFullscreen by remember(storageKey) { mutableStateOf(false) }
 
     // 切集或重新抓流时 VideoPlayer 会短暂卸载，在详情页外层兜底全屏返回键，
     // 防止返回事件直接穿透到导航栈退出整个详情页
@@ -284,23 +288,24 @@ fun DetailScreen(
     val scope = rememberCoroutineScope()
     val resources = LocalResources.current
     // 收藏分组弹层：详情页收藏按钮点开，可就地选择收藏夹或取消收藏
-    var showFavoritePicker by remember(videoId) { mutableStateOf(false) }
-    var showOfflineSheet by remember(videoId) { mutableStateOf(false) }
-    var pendingCellularDownload by remember(videoId) {
+    var showFavoritePicker by remember(storageKey) { mutableStateOf(false) }
+    var showOfflineSheet by remember(storageKey) { mutableStateOf(false) }
+    var pendingCellularDownload by remember(storageKey) {
         mutableStateOf<Triple<OfflineDownloadMode, Long?, Long?>?>(null)
     }
 
-    // 分享链接：优先列表解析到的完整地址，否则用站点根 + 详情相对路径兜底，
-    // 两者都缺（异常缓存）时不显示分享按钮
-    val shareUrl = remember(video, container.siteBaseUrl) {
+    val siteBaseUrl = remember(resolvedSiteId) {
+        container.siteRegistry.siteConfig(resolvedSiteId).baseUrl
+    }
+    val shareUrl = remember(video, siteBaseUrl) {
         val v = video ?: return@remember null
         when {
             v.sourcePageUrl.isNotBlank() -> v.sourcePageUrl
             v.detailPath.isNotBlank() -> when {
                 v.detailPath.startsWith("http") -> v.detailPath
                 v.detailPath.startsWith("/") ->
-                    container.siteBaseUrl.trimEnd('/') + v.detailPath
-                else -> container.siteBaseUrl.trimEnd('/') + "/" + v.detailPath
+                    siteBaseUrl.trimEnd('/') + v.detailPath
+                else -> siteBaseUrl.trimEnd('/') + "/" + v.detailPath
             }
             else -> null
         }
@@ -321,7 +326,7 @@ fun DetailScreen(
         haptics.tick()
         scope.launch {
             if (isCachePinned) {
-                val ok = container.cacheManager.unpinMediaVideo(videoId, selectedEpisodeIndex)
+                val ok = container.cacheManager.unpinMediaVideo(storageKey, selectedEpisodeIndex)
                 if (ok) {
                     isCachePinned = false
                     container.offlineDownloadManager.notifyCacheChanged()
@@ -335,9 +340,9 @@ fun DetailScreen(
                     )
                 }
             } else {
-                val ok = container.cacheManager.pinMediaVideo(videoId, video, selectedEpisodeIndex)
+                val ok = container.cacheManager.pinMediaVideo(storageKey, video, selectedEpisodeIndex)
                 isCachePinned = withContext(Dispatchers.IO) {
-                    MediaCache.isEpisodePinned(appContext, videoId, selectedEpisodeIndex)
+                    MediaCache.isEpisodePinned(appContext, storageKey, selectedEpisodeIndex)
                 }
                 container.offlineDownloadManager.notifyCacheChanged()
                 if (ok) {
@@ -610,7 +615,13 @@ fun DetailScreen(
                         }
                     },
                     onRetry = { detailViewModel.retryResolve() },
-                    onChipClick = { chip -> onChannelClick(chip.displayText(), chip.path) },
+                    onChipClick = { chip ->
+                        onChannelClick(
+                            video!!.siteId.ifBlank { resolvedSiteId },
+                            chip.displayText(),
+                            chip.path
+                        )
+                    },
                     onCopyValue = onCopyValue,
                     relatedVideos = relatedVideos,
                     relatedLoading = relatedLoading,
@@ -618,8 +629,16 @@ fun DetailScreen(
                     onLoadMoreRelated = detailViewModel::loadMoreRelated,
                     onVideoClick = onVideoClick,
                     onSwitchVersion = { version ->
-                        container.videoRepository.rememberDetailPath(version.videoId, version.path)
-                        onVideoClick(version.videoId)
+                        // 切版本前先同帧卸载播放器与待播意图，确保旧 ExoPlayer 立即停止发声与释放解码器
+                        playPending = false
+                        playbackStarted = false
+                        val targetSite = version.siteId.ifBlank { resolvedSiteId }
+                        container.videoRepository.rememberDetailPath(
+                            version.videoId,
+                            version.path,
+                            targetSite
+                        )
+                        onSwitchVersionNavigate(targetSite, version.videoId)
                     },
                     playerUiConfig = playerUiConfig,
                     playerUiCallbacks = playerUiCallbacks,
@@ -628,16 +647,9 @@ fun DetailScreen(
                     onTogglePinCache = onTogglePinCache,
                     onOpenOfflineSheet = { showOfflineSheet = true }
                 )
-                // 详情数据就绪后延迟 500ms 再创建拦截 WebView：
-                // 首次创建 WebView 会初始化 Chromium 内核（主线程数百 ms），
-                // 错开页面首帧/封面图加载，避免进详情页时卡顿。
-                // 已有播放地址（缓存命中或本轮已抓到）时不再抓流：
-                // 缓存命中无需重复解析；刚抓到后也立即销毁隐藏页，省掉其后续分片流量
-                // P3.1：同一时刻只允许一个隐藏 WebView。
-                // 播放地址解析完成或失败后，才启动相关推荐渲染，避免两个 Chromium 实例并行抢网络/内存。
-                if (!isLoading && playback == null && !resolveFailed) {
-                    var captureReady by remember(video!!.id) { mutableStateOf(false) }
-                    LaunchedEffect(video!!.id) {
+                if (!isLoading && !directResolvePending && playback == null && !resolveFailed) {
+                    var captureReady by remember(storageKey) { mutableStateOf(false) }
+                    LaunchedEffect(storageKey) {
                         kotlinx.coroutines.delay(CAPTURE_WEBVIEW_DELAY_MS.milliseconds)
                         captureReady = true
                     }
@@ -747,11 +759,11 @@ fun DetailScreen(
             onTogglePinWatched = onTogglePinCache,
             onStartDownload = requestStartOfflineDownload,
             onPauseTask = {
-                container.offlineDownloadManager.pauseDownload(videoId, selectedEpisodeIndex)
+                container.offlineDownloadManager.pauseDownload(storageKey, selectedEpisodeIndex)
             },
             onResumeTask = requestStartOfflineDownload,
             onCancelTask = {
-                container.offlineDownloadManager.cancelDownload(videoId, selectedEpisodeIndex)
+                container.offlineDownloadManager.cancelDownload(storageKey, selectedEpisodeIndex)
             }
         )
     }
@@ -847,7 +859,7 @@ private fun DetailContent(
     relatedLoading: Boolean,
     canLoadMoreRelated: Boolean,
     onLoadMoreRelated: () -> Unit,
-    onVideoClick: (String) -> Unit,
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
     onSwitchVersion: (VideoVersionLink) -> Unit,
     modifier: Modifier = Modifier,
     playerUiConfig: PlayerUiConfig = PlayerUiConfig(),
@@ -939,7 +951,7 @@ private fun DetailBody(
     relatedLoading: Boolean,
     canLoadMoreRelated: Boolean,
     onLoadMoreRelated: () -> Unit,
-    onVideoClick: (String) -> Unit,
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
     onSwitchVersion: (VideoVersionLink) -> Unit = {},
     isCachePinned: Boolean = false,
     episodeCoverage: EpisodeCoverageInfo = EpisodeCoverageInfo(

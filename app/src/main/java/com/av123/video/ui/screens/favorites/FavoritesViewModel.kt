@@ -1,8 +1,10 @@
 package com.av123.video.ui.screens.favorites
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.av123.video.data.model.FavoriteRecord
+import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.repository.FavoriteGroup
 import com.av123.video.data.repository.FavoriteGroupItem
 import com.av123.video.data.repository.FavoriteRepository
@@ -14,6 +16,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /** 收藏页筛选条件：全部 / 未分组 / 指定收藏夹 */
+@Immutable
 sealed interface FavoritesFilter {
     data object All : FavoritesFilter
     data object Ungrouped : FavoritesFilter
@@ -21,6 +24,7 @@ sealed interface FavoritesFilter {
 }
 
 /** 收藏页聚合状态：收藏记录 + 收藏夹 + 每个视频所属的收藏夹 id 集合 */
+@Immutable
 data class FavoritesUiState(
     val records: List<FavoriteRecord> = emptyList(),
     val groups: List<FavoriteGroup> = emptyList(),
@@ -38,26 +42,41 @@ data class FavoritesUiState(
         get() = records.firstOrNull()?.favoritedAt
     /** 未分组收藏数（不属于任何收藏夹） */
     val ungroupedCount: Int
-        get() = records.count { it.video.id !in memberships || memberships[it.video.id]?.isEmpty() == true }
+        get() = records.count {
+            val key = MediaStorageKeys.storageKey(it.video.siteId, it.video.id)
+            key !in memberships || memberships[key]?.isEmpty() == true
+        }
 
     /** 指定收藏夹内的收藏数 */
     fun groupCount(groupId: Long): Int =
-        records.count { memberships[it.video.id]?.contains(groupId) == true }
+        records.count {
+            val key = MediaStorageKeys.storageKey(it.video.siteId, it.video.id)
+            memberships[key]?.contains(groupId) == true
+        }
 
     /**
      * 指定收藏夹的预览记录（总览卡片封面用）：按收藏时间倒序取前 [limit] 条，
      * 记录本身已按时间倒序，直接过滤切片即可
      */
     fun groupPreview(groupId: Long, limit: Int = 4): List<FavoriteRecord> =
-        records.filter { memberships[it.video.id]?.contains(groupId) == true }.take(limit)
+        records.filter {
+            val key = MediaStorageKeys.storageKey(it.video.siteId, it.video.id)
+            memberships[key]?.contains(groupId) == true
+        }.take(limit)
 
     /** 按筛选条件过滤后的收藏（保持收藏时间倒序） */
     fun filtered(filter: FavoritesFilter): List<FavoriteRecord> = when (filter) {
         FavoritesFilter.All -> records
         FavoritesFilter.Ungrouped ->
-            records.filter { memberships[it.video.id].isNullOrEmpty() }
+            records.filter {
+                val key = MediaStorageKeys.storageKey(it.video.siteId, it.video.id)
+                memberships[key].isNullOrEmpty()
+            }
         is FavoritesFilter.Group ->
-            records.filter { memberships[it.video.id]?.contains(filter.groupId) == true }
+            records.filter {
+                val key = MediaStorageKeys.storageKey(it.video.siteId, it.video.id)
+                memberships[key]?.contains(filter.groupId) == true
+            }
     }
 }
 
@@ -71,7 +90,7 @@ class FavoritesViewModel(
         favoriteRepository.groupItems
     ) { records, groups, items ->
         val memberships = items
-            .groupBy { it.videoId }
+            .groupBy { MediaStorageKeys.storageKey(it.siteId, it.videoId) }
             .mapValues { (_, groupItems) -> groupItems.map { it.groupId }.toSet() }
         val groupLastAdded = items
             .groupBy { it.groupId }
@@ -89,9 +108,12 @@ class FavoritesViewModel(
         initialValue = FavoritesUiState()
     )
 
-    /** 批量取消收藏 */
-    fun delete(videoIds: Collection<String>) {
-        viewModelScope.launch { favoriteRepository.delete(videoIds) }
+    /** 批量取消收藏（[storageKeys] 为 `MediaCache.storageKey`） */
+    fun delete(storageKeys: Collection<String>) {
+        if (storageKeys.isEmpty()) return
+        viewModelScope.launch {
+            favoriteRepository.deleteKeys(storageKeys.map(MediaStorageKeys::parseStorageKey))
+        }
     }
 
     /** 撤销删除：恢复记录 + 删除时被级联清掉的收藏夹归属 */
@@ -119,18 +141,26 @@ class FavoritesViewModel(
     }
 
     /** 把选中视频加入某收藏夹（单选选择器确认后调用） */
-    fun addToGroup(groupId: Long, videoIds: Collection<String>) {
-        if (videoIds.isEmpty()) return
+    fun addToGroup(groupId: Long, storageKeys: Collection<String>) {
+        if (storageKeys.isEmpty()) return
         viewModelScope.launch {
-            favoriteRepository.setGroupMembership(groupId, videoIds, true)
+            favoriteRepository.setGroupMembershipKeys(
+                groupId = groupId,
+                keys = storageKeys.map(MediaStorageKeys::parseStorageKey),
+                member = true
+            )
         }
     }
 
     /** 从某收藏夹移出（加入收藏夹 Snackbar 的撤销路径） */
-    fun removeFromGroup(groupId: Long, videoIds: Collection<String>) {
-        if (videoIds.isEmpty()) return
+    fun removeFromGroup(groupId: Long, storageKeys: Collection<String>) {
+        if (storageKeys.isEmpty()) return
         viewModelScope.launch {
-            favoriteRepository.setGroupMembership(groupId, videoIds, false)
+            favoriteRepository.setGroupMembershipKeys(
+                groupId = groupId,
+                keys = storageKeys.map(MediaStorageKeys::parseStorageKey),
+                member = false
+            )
         }
     }
 }

@@ -19,6 +19,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.HttpClient
 import com.av123.video.data.repository.PlaybackSource
@@ -107,6 +108,14 @@ object MediaCache {
     /** 有播放器持有缓存时不能释放 SimpleCache，存储空间页据此把自动视频分区标为暂不可清 */
     val isPlaybackActive: Boolean
         get() = activePlayers.get() > 0
+
+    /** 多站点隔离媒体存储键：`123av` 保持原 videoId 兼容旧缓存，其余站点采用 `"$siteId:$videoId"` */
+    fun storageKey(siteId: String, videoId: String): String =
+        MediaStorageKeys.storageKey(siteId, videoId)
+
+    /** 反解存储键得到 `(siteId, rawVideoId)` */
+    fun parseStorageKey(storageKey: String): Pair<String, String> =
+        MediaStorageKeys.parseStorageKey(storageKey)
 
     /** 调整自动池视频分片 LRU 上限；SimpleCache 上限在构造时固定，因此空闲时重建实例 */
     @Synchronized
@@ -519,10 +528,26 @@ object MediaCache {
             store.setPinned(videoId, true)
         }
         val coverUrl = video?.coverUrl?.takeIf { it.isNotBlank() } ?: store.getCoverUrl(videoId)
-        if (coverUrl.isNotBlank()) {
-            OfflineCoverStore.ensureCached(appContext, coverUrl)
-        }
+        val fallbackCoverUrl = video?.fallbackCoverUrl.orEmpty()
+        ensureOfflineCoversCached(appContext, coverUrl, fallbackCoverUrl)
         true
+    }
+
+    /** 持久化离线封面：优先缓存主封面（含已升级的 123av 封面），主封面失败时回退缓存原站封面 */
+    fun ensureOfflineCoversCached(
+        context: Context,
+        primaryCoverUrl: String,
+        fallbackCoverUrl: String = ""
+    ) {
+        val appContext = context.applicationContext
+        val primaryCached = if (primaryCoverUrl.isNotBlank()) {
+            OfflineCoverStore.ensureCached(appContext, primaryCoverUrl)
+        } else {
+            false
+        }
+        if (!primaryCached && fallbackCoverUrl.isNotBlank() && fallbackCoverUrl != primaryCoverUrl) {
+            OfflineCoverStore.ensureCached(appContext, fallbackCoverUrl)
+        }
     }
 
     /**

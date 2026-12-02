@@ -4,17 +4,22 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import kotlinx.serialization.Serializable
 
 /**
- * 观看历史（按 watchedAt 倒序）。
+ * 观看历史（按 watchedAt 倒序），v4 起以 (siteId, videoId) 复合主键隔离双站数据。
  * 完整 Video 以 JSON 落盘（videoJson），列表卡片/详情恢复时可拿到全部字段；
  * position/duration/episode 为结构化列，续播查询无需反序列化。
  */
 @Serializable
-@Entity(tableName = "watch_history")
+@Entity(
+    tableName = "watch_history",
+    primaryKeys = ["siteId", "videoId"]
+)
 data class HistoryEntity(
-    @PrimaryKey val videoId: String,
+    val siteId: String = DEFAULT_SITE_ID,
+    val videoId: String,
     val videoJson: String,
     val positionMs: Long,
     val durationMs: Long,
@@ -22,11 +27,15 @@ data class HistoryEntity(
     val episodeIndex: Int
 )
 
-/** 收藏记录（按 favoritedAt 倒序），videoJson 为完整 Video */
+/** 收藏记录（按 favoritedAt 倒序），v4 起以 (siteId, videoId) 复合主键隔离双站数据 */
 @Serializable
-@Entity(tableName = "favorites")
+@Entity(
+    tableName = "favorites",
+    primaryKeys = ["siteId", "videoId"]
+)
 data class FavoriteEntity(
-    @PrimaryKey val videoId: String,
+    val siteId: String = DEFAULT_SITE_ID,
+    val videoId: String,
     val videoJson: String,
     val favoritedAt: Long
 )
@@ -55,13 +64,13 @@ data class FavoriteGroupEntity(
 )
 
 /**
- * 收藏夹-收藏视频多对多成员关系。
+ * 收藏夹-收藏视频多对多成员关系，v4 起携带 siteId 对齐 favorites 复合主键。
  * 删除收藏夹或取消视频收藏时通过外键级联清理成员关系。
  */
 @Serializable
 @Entity(
     tableName = "favorite_group_items",
-    primaryKeys = ["groupId", "videoId"],
+    primaryKeys = ["groupId", "siteId", "videoId"],
     foreignKeys = [
         ForeignKey(
             entity = FavoriteGroupEntity::class,
@@ -71,23 +80,24 @@ data class FavoriteGroupEntity(
         ),
         ForeignKey(
             entity = FavoriteEntity::class,
-            parentColumns = ["videoId"],
-            childColumns = ["videoId"],
+            parentColumns = ["siteId", "videoId"],
+            childColumns = ["siteId", "videoId"],
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("groupId"), Index("videoId")]
+    indices = [Index("groupId"), Index("siteId", "videoId")]
 )
 data class FavoriteGroupItemEntity(
     val groupId: Long,
+    val siteId: String = DEFAULT_SITE_ID,
     val videoId: String,
     val addedAt: Long
 )
 
 /**
  * 本地关注的女演员（不依赖站点账号）：
- * path 为女演员个人页站点相对路径（如 /cn/actresses/aiko），兼作身份主键；
- * 头像/名称/资料行为关注时的快照，个人中心聚合新片时直接展示无需再抓。
+ * path 为主站点女演员个人页相对路径（兼作主键）；
+ * v4 起扩展 [primarySiteId]、[japaneseName]、[sitePathsJson]，支持双站统一关注状态与跨站切换。
  */
 @Serializable
 @Entity(tableName = "followed_actresses")
@@ -96,13 +106,15 @@ data class FollowedActressEntity(
     val name: String,
     val avatarUrl: String,
     val meta: String,
-    val followedAt: Long
+    val followedAt: Long,
+    val primarySiteId: String = DEFAULT_SITE_ID,
+    val japaneseName: String = "",
+    val sitePathsJson: String = "{}"
 )
 
 /**
  * 每日观看时长聚合（设备时区，day 主键格式 yyyy-MM-dd）：
  * 播放墙钟秒数增量累计（暂停/缓冲/seek 不计时），供观看统计页使用。
- * 该表 v3 才引入，历史版本无法回填，上线前的观看时长不可追溯。
  */
 @Serializable
 @Entity(tableName = "watch_daily")
@@ -114,8 +126,8 @@ data class WatchDailyEntity(
 
 /**
  * 首页/列表页磁盘缓存：
- * - cacheKey 规则：feed=首页；cat:<分类名>=分类页；ch:<路径>=分栏栏目页
- * - payloadJson 为 CachedHomeFeed / CachedListPage 的 JSON
+ * - cacheKey 规则：{siteId}:feed=首页；{siteId}:cat:<分类名>=分类页；{siteId}:ch:<路径>=分栏栏目页；{siteId}:det:<videoId>=详情页
+ * - payloadJson 为 CachedHomeFeed / CachedListPage / CachedDetail 的 JSON
  * - 只缓存第 1 页（无筛选参数），命中后先展示再后台刷新
  */
 @Entity(tableName = "page_cache")
@@ -123,4 +135,39 @@ data class PageCacheEntity(
     @PrimaryKey val cacheKey: String,
     val payloadJson: String,
     val cachedAt: Long
+)
+
+/**
+ * 跨站 `123av` 封面复用映射缓存（v4 新增）：
+ * - [normalizedCode] 归一化番号键（如 "SNOS-461"）
+ * - [canonicalSlug] 规范化请求 slug（如 "snos-461"）
+ * - [coverUrl123av] 解析到的 123av 高清封面地址（负缓存时为空串）
+ * - [isNegativeHit] true 表示已探测未命中（写入 12h 负缓存，避免重复穿透请求）
+ */
+@Entity(tableName = "cover_mappings")
+data class CoverMappingEntity(
+    @PrimaryKey val normalizedCode: String,
+    val canonicalSlug: String,
+    val coverUrl123av: String,
+    val isNegativeHit: Boolean,
+    val expiresAt: Long,
+    val updatedAt: Long
+)
+
+/**
+ * 跨站女优日文原名映射缓存（v4 新增）：
+ * - [normalizedJapaneseName] 经 `normalizeJapaneseKana` 归一后的日文原名
+ * - [site123avPath] `123av` 站点路径（如 "/cn/actresses/hibiki-ohtsuki"）
+ * - [siteLtxPath] `ltxjav` 站点路径（如 "/idol/hibiki-otsuki"）
+ */
+@Entity(tableName = "actress_mappings")
+data class ActressMappingEntity(
+    @PrimaryKey val normalizedJapaneseName: String,
+    val site123avPath: String,
+    val siteLtxPath: String,
+    val displayName: String,
+    val avatarUrl: String,
+    val isNegativeHit: Boolean,
+    val expiresAt: Long,
+    val updatedAt: Long
 )

@@ -4,6 +4,7 @@ import com.av123.video.data.db.AppJson
 import com.av123.video.data.db.PageCacheDao
 import com.av123.video.data.db.PageCacheEntity
 import com.av123.video.data.model.CategoryPage
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.Video
 import kotlinx.serialization.Serializable
@@ -69,11 +70,11 @@ class PageCacheStore(private val dao: PageCacheDao) {
         var detailCount = 0
         rows.forEach { row ->
             when {
-                row.cacheKey == FEED_KEY -> {
+                isFeedKey(row.cacheKey) -> {
                     feedBytes += row.bytes
                     feedCount++
                 }
-                row.cacheKey.startsWith(DET_KEY_PREFIX) -> {
+                isDetailKey(row.cacheKey) -> {
                     detailBytes += row.bytes
                     detailCount++
                 }
@@ -96,14 +97,16 @@ class PageCacheStore(private val dao: PageCacheDao) {
     /** 清空首页/列表/详情缓存 */
     suspend fun clearAll() = dao.clear()
 
-    suspend fun getFeed(): HomeFeed? = dao.get(FEED_KEY)?.let { entity ->
-        runCatching { AppJson.decodeFromString<HomeFeed>(entity.payloadJson) }.getOrNull()
-    }
+    suspend fun getFeed(siteId: String = DEFAULT_SITE_ID): HomeFeed? =
+        (dao.get(feedKey(siteId)) ?: if (normalizeSite(siteId) == DEFAULT_SITE_ID) dao.get(FEED_KEY) else null)
+            ?.let { entity ->
+                runCatching { AppJson.decodeFromString<HomeFeed>(entity.payloadJson) }.getOrNull()
+            }
 
     suspend fun putFeed(feed: HomeFeed) {
         dao.upsert(
             PageCacheEntity(
-                cacheKey = FEED_KEY,
+                cacheKey = feedKey(feed.siteId),
                 payloadJson = AppJson.encodeToString(HomeFeed.serializer(), feed),
                 cachedAt = System.currentTimeMillis()
             )
@@ -153,18 +156,26 @@ class PageCacheStore(private val dao: PageCacheDao) {
      * 读详情页缓存（损坏返回 null，调用方按无缓存走网络）。
      * 返回载荷与落盘时间，供调用方判断是否过期需后台刷新。
      */
-    internal suspend fun getDetail(videoId: String): Pair<CachedDetail, Long>? =
-        dao.get(detailKey(videoId))?.let { entity ->
+    internal suspend fun getDetail(videoId: String, siteId: String = DEFAULT_SITE_ID): Pair<CachedDetail, Long>? {
+        val entity = dao.get(detailKey(videoId, siteId))
+            ?: if (normalizeSite(siteId) == DEFAULT_SITE_ID) dao.get("$DET_KEY_PREFIX$videoId") else null
+        return entity?.let { row ->
             runCatching {
-                AppJson.decodeFromString(CachedDetail.serializer(), entity.payloadJson)
-            }.getOrNull()?.let { it to entity.cachedAt }
+                AppJson.decodeFromString(CachedDetail.serializer(), row.payloadJson)
+            }.getOrNull()?.let { it to row.cachedAt }
         }
+    }
 
     /** 写详情页缓存（合并后的完整影片 + 相关推荐），覆盖同影片旧缓存 */
-    suspend fun putDetail(videoId: String, video: Video, related: List<Video>) {
+    suspend fun putDetail(
+        videoId: String,
+        video: Video,
+        related: List<Video>,
+        siteId: String = video.siteId
+    ) {
         dao.upsert(
             PageCacheEntity(
-                cacheKey = detailKey(videoId),
+                cacheKey = detailKey(videoId, siteId),
                 payloadJson = AppJson.encodeToString(
                     CachedDetail.serializer(),
                     CachedDetail(video, related)
@@ -184,8 +195,43 @@ class PageCacheStore(private val dao: PageCacheDao) {
         /** 详情缓存保留上限；超出后按 cachedAt 淘汰最旧条目 */
         const val DETAIL_CACHE_MAX_ENTRIES = 200
 
-        fun categoryKey(category: String) = "$CAT_KEY_PREFIX$category"
-        fun channelKey(path: String) = "$CH_KEY_PREFIX$path"
-        fun detailKey(videoId: String) = "$DET_KEY_PREFIX$videoId"
+        private fun normalizeSite(siteId: String): String =
+            siteId.trim().ifBlank { DEFAULT_SITE_ID }
+
+        fun feedKey(siteId: String = DEFAULT_SITE_ID): String =
+            "${normalizeSite(siteId)}:$FEED_KEY"
+
+        fun categoryKey(category: String, siteId: String = DEFAULT_SITE_ID): String =
+            "${normalizeSite(siteId)}:$CAT_KEY_PREFIX$category"
+
+        fun channelKey(path: String, siteId: String = DEFAULT_SITE_ID): String =
+            "${normalizeSite(siteId)}:$CH_KEY_PREFIX$path"
+
+        fun detailKey(videoId: String, siteId: String = DEFAULT_SITE_ID): String =
+            "${normalizeSite(siteId)}:$DET_KEY_PREFIX$videoId"
+
+        fun isFeedKey(cacheKey: String): Boolean =
+            cacheKey == FEED_KEY || cacheKey.endsWith(":$FEED_KEY")
+
+        fun isCategoryKeyForSite(cacheKey: String, siteId: String = DEFAULT_SITE_ID): Boolean {
+            val norm = normalizeSite(siteId)
+            return cacheKey.startsWith("$norm:$CAT_KEY_PREFIX") ||
+                (norm == DEFAULT_SITE_ID && cacheKey.startsWith(CAT_KEY_PREFIX))
+        }
+
+        fun extractCategoryFromKey(cacheKey: String): String =
+            cacheKey.substringAfter(":$CAT_KEY_PREFIX", cacheKey.removePrefix(CAT_KEY_PREFIX))
+
+        fun isChannelKeyForSite(cacheKey: String, siteId: String = DEFAULT_SITE_ID): Boolean {
+            val norm = normalizeSite(siteId)
+            return cacheKey.startsWith("$norm:$CH_KEY_PREFIX") ||
+                (norm == DEFAULT_SITE_ID && cacheKey.startsWith(CH_KEY_PREFIX))
+        }
+
+        fun extractChannelPathFromKey(cacheKey: String): String =
+            cacheKey.substringAfter(":$CH_KEY_PREFIX", cacheKey.removePrefix(CH_KEY_PREFIX))
+
+        fun isDetailKey(cacheKey: String): Boolean =
+            cacheKey.startsWith(DET_KEY_PREFIX) || cacheKey.contains(":$DET_KEY_PREFIX")
     }
 }

@@ -108,7 +108,13 @@ fun VideoCover(
     modifier: Modifier = Modifier,
     ratio: Float = 16f / 9f
 ) {
-    var imageLoaded by remember(video.coverUrl) { mutableStateOf(false) }
+    var useFallbackCover by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
+    val activeCoverUrl = when {
+        useFallbackCover && video.fallbackCoverUrl.isNotBlank() -> video.fallbackCoverUrl
+        video.coverUrl.isNotBlank() -> video.coverUrl
+        else -> video.fallbackCoverUrl
+    }
+    var imageLoaded by remember(activeCoverUrl) { mutableStateOf(false) }
     Box(
         modifier = modifier
             .aspectRatio(ratio)
@@ -120,12 +126,20 @@ fun VideoCover(
             )
             .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
     ) {
-        if (video.coverUrl.isNotBlank()) {
+        if (activeCoverUrl.isNotBlank()) {
             AsyncImage(
-                model = video.coverUrl,
+                model = activeCoverUrl,
                 contentDescription = video.title,
                 contentScale = ContentScale.Crop,
                 onSuccess = { imageLoaded = true },
+                onError = {
+                    if (!useFallbackCover &&
+                        video.fallbackCoverUrl.isNotBlank() &&
+                        video.fallbackCoverUrl != activeCoverUrl
+                    ) {
+                        useFallbackCover = true
+                    }
+                },
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -254,7 +268,13 @@ fun VideoListRow(
             modifier = Modifier.padding(8.dp),
             verticalAlignment = Alignment.Top
         ) {
-            var imageLoaded by remember(video.coverUrl) { mutableStateOf(false) }
+            var useFallbackCover by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
+            val activeCoverUrl = when {
+                useFallbackCover && video.fallbackCoverUrl.isNotBlank() -> video.fallbackCoverUrl
+                video.coverUrl.isNotBlank() -> video.coverUrl
+                else -> video.fallbackCoverUrl
+            }
+            var imageLoaded by remember(activeCoverUrl) { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .width(128.dp)
@@ -262,12 +282,20 @@ fun VideoListRow(
                     .clip(RoundedCornerShape(8.dp))
                     .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
             ) {
-                if (video.coverUrl.isNotBlank()) {
+                if (activeCoverUrl.isNotBlank()) {
                     AsyncImage(
-                        model = video.coverUrl,
+                        model = activeCoverUrl,
                         contentDescription = video.title,
                         contentScale = ContentScale.Crop,
                         onSuccess = { imageLoaded = true },
+                        onError = {
+                            if (!useFallbackCover &&
+                                video.fallbackCoverUrl.isNotBlank() &&
+                                video.fallbackCoverUrl != activeCoverUrl
+                            ) {
+                                useFallbackCover = true
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -401,19 +429,33 @@ fun FeaturedCard(
         pressedElevation = 12.dp
     ) {
         Box {
-            var imageLoaded by remember(video.coverUrl) { mutableStateOf(false) }
+            var useFallbackCover by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
+            val activeCoverUrl = when {
+                useFallbackCover && video.fallbackCoverUrl.isNotBlank() -> video.fallbackCoverUrl
+                video.coverUrl.isNotBlank() -> video.coverUrl
+                else -> video.fallbackCoverUrl
+            }
+            var imageLoaded by remember(activeCoverUrl) { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
                     .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
             ) {
-                if (video.coverUrl.isNotBlank()) {
+                if (activeCoverUrl.isNotBlank()) {
                     AsyncImage(
-                        model = video.coverUrl,
+                        model = activeCoverUrl,
                         contentDescription = video.title,
                         contentScale = ContentScale.Crop,
                         onSuccess = { imageLoaded = true },
+                        onError = {
+                            if (!useFallbackCover &&
+                                video.fallbackCoverUrl.isNotBlank() &&
+                                video.fallbackCoverUrl != activeCoverUrl
+                            ) {
+                                useFallbackCover = true
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 }

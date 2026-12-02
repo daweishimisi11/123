@@ -1,10 +1,13 @@
 package com.av123.video.ui.screens.home
 
+import androidx.compose.runtime.Immutable
+
 /**
  * 首页分类筛选：
  * - [All] 展示首页聚合内容（精选/热门/最新/继续观看），不请求站点分类列表页；
  * - [Named] 对应站点分类（如“新发布”“最近添加”），进入时按需加载其列表页。
  */
+@Immutable
 sealed interface CategoryFilter {
     data object All : CategoryFilter
 

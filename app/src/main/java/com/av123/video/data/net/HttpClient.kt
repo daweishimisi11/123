@@ -67,6 +67,13 @@ object HttpClient {
     /** Retry-After 上限：避免被站点要求超长等待 */
     internal const val MAX_RETRY_AFTER_MS = 5_000L
 
+    /**
+     * 可选域名请求头路由器：由 [com.av123.video.data.source.SiteRegistry] 在应用启动时注入，
+     * 按目标 URL 域名决定是否注入站点 Referer/Origin；`ltxjav.com` 等无防盗链站点不注入多余干扰头。
+     */
+    @Volatile
+    internal var siteHeaderRouter: ((url: String) -> Map<String, String>)? = null
+
     val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .readTimeout(READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -79,11 +86,21 @@ object HttpClient {
             // 统一浏览器口径请求头；调用方已设置的头优先（如各站点自定义 UA）
             val original = chain.request()
             val builder = original.newBuilder()
+            val routed = siteHeaderRouter?.invoke(original.url.toString()).orEmpty()
             if (original.header("User-Agent") == null) {
-                builder.header("User-Agent", DEFAULT_USER_AGENT)
+                builder.header("User-Agent", routed["User-Agent"] ?: DEFAULT_USER_AGENT)
             }
             if (original.header("Accept-Language") == null) {
                 builder.header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+            }
+            routed.forEach { (key, value) ->
+                if (!key.equals("User-Agent", ignoreCase = true) &&
+                    !key.equals("Accept-Language", ignoreCase = true) &&
+                    value.isNotBlank() &&
+                    original.header(key) == null
+                ) {
+                    builder.header(key, value)
+                }
             }
             chain.proceed(builder.build())
         }

@@ -33,6 +33,37 @@ class BackupCodecTest {
     }
 
     @Test
+    fun decodeBackup_legacyWithoutSiteId_defaultsTo123av() {
+        val legacyJson = """
+            {
+              "schemaVersion": 1,
+              "exportedAt": 1700000000000,
+              "favorites": [
+                {"videoId": "legacy-v1", "videoJson": "{}", "favoritedAt": 100}
+              ],
+              "favoriteGroupItems": [
+                {"groupId": 1, "videoId": "legacy-v1", "addedAt": 20}
+              ],
+              "history": [
+                {"videoId": "legacy-v1", "videoJson": "{}", "positionMs": 5, "durationMs": 50, "watchedAt": 30, "episodeIndex": 0}
+              ],
+              "followedActresses": [
+                {"path": "/cn/actresses/legacy-a1", "name": "Legacy Actor", "avatarUrl": "", "meta": "", "followedAt": 40}
+              ]
+            }
+        """.trimIndent()
+
+        val decoded = decodeBackup(legacyJson)
+        assertEquals("123av", decoded.favorites.single().siteId)
+        assertEquals("123av", decoded.favoriteGroupItems.single().siteId)
+        assertEquals("123av", decoded.history.single().siteId)
+        val actress = decoded.followedActresses.single()
+        assertEquals("123av", actress.primarySiteId)
+        assertEquals("", actress.japaneseName)
+        assertEquals("{}", actress.sitePathsJson)
+    }
+
+    @Test
     fun formatCacheSize_usesReadableUnits() {
         assertEquals("512 B", formatCacheSize(512))
         assertEquals("1.0 KB", formatCacheSize(1024))

@@ -70,6 +70,8 @@ import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
 import com.av123.video.data.playback.CachedVideoMedia
+import com.av123.video.data.playback.MediaCache
+import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.repository.CacheBreakdown
 import com.av123.video.data.repository.CacheKind
 import com.av123.video.data.repository.formatCacheSize
@@ -91,7 +93,7 @@ import kotlin.math.roundToInt
 fun StorageDetailScreen(
     kind: CacheKind,
     onBack: () -> Unit,
-    onVideoClick: (String) -> Unit = {}
+    onVideoClick: (siteId: String, videoId: String) -> Unit = { _, _ -> }
 ) {
     val container = LocalAppContainer.current
     val context = LocalContext.current
@@ -120,7 +122,7 @@ fun StorageDetailScreen(
             mediaVideos = items
             val records = runCatching { container.historyRepository.getAllRecords() }
                 .getOrDefault(emptyList())
-            val recordById = records.associateBy { it.video.id }
+            val recordById = records.associateBy { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }
             watchPercents = items.associate { item ->
                 val percent = when {
                     item.watchedDurationMs > 0L ->
@@ -292,7 +294,7 @@ fun StorageDetailScreen(
                         onVideoClick = { item ->
                             if (item.isKnownVideo) {
                                 haptics.tick()
-                                onVideoClick(item.videoId)
+                                onVideoClick(item.siteId, item.rawVideoId)
                             }
                         },
                         onTitleLongClick = { item ->
@@ -462,7 +464,7 @@ fun StorageDetailScreen(
                             onClick = {
                                 haptics.tick()
                                 previewTitleVideo = null
-                                onVideoClick(titleTarget.videoId)
+                                onVideoClick(titleTarget.siteId, titleTarget.rawVideoId)
                             }
                         ) {
                             Text(stringResource(R.string.storage_media_play_video))

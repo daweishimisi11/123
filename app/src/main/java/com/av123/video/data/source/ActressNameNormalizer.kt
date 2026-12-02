@@ -4,8 +4,10 @@ import java.text.Normalizer
 
 private val HALF_WIDTH_KANA_RUN = Regex("""[\uFF61-\uFF9F]+""")
 private val COLLAPSE_WHITESPACE = Regex("""\s+""")
-private val ACTRESS_DETAIL_PATH = Regex("""^(?:/[a-zA-Z]{2,5})?/actresses/([^/]+)$""")
+private val ACTRESS_DETAIL_PATH = Regex("""^(?:/[a-zA-Z]{2,5})?/(?:actresses|idol)/([^/]+)$""")
 private val LEADING_LOCALE_SEGMENT = Regex("""^/[a-zA-Z]{2,5}(?=/|$)""")
+private val ALIAS_PREFIX_REGEX = Regex("""^(?:also\s+known\s+as|別名|别名|aka)\s*[:：]\s*""", RegexOption.IGNORE_CASE)
+private val ALIAS_SPLIT_REGEX = Regex("""[,，、/|]+""")
 
 /**
  * 演员搜索词解析结果：
@@ -165,4 +167,53 @@ internal fun toJapaneseLocaleUrl(
     }
     val jaPath = toJapaneseLocalePath(sitePath, currentLocalePath) ?: return null
     return baseUrl.trimEnd('/') + "/" + jaPath.trimStart('/')
+}
+
+/**
+ * 从 LtxJav `#aliasOf`（如 `"Also known as: 三上悠亜"` 或 `"別名: Yua Mikami"`）
+ * 提取规范化后的日文原名；未包含日文字符时返回空串。
+ */
+internal fun extractLtxAliasJapaneseName(rawAliasText: String): String {
+    val cleaned = rawAliasText.replace('\u3000', ' ').trim()
+        .replace(ALIAS_PREFIX_REGEX, "")
+        .trim()
+    if (cleaned.isBlank()) return ""
+    val candidate = cleaned.split(ALIAS_SPLIT_REGEX)
+        .asSequence()
+        .map { normalizeJapaneseKana(it) }
+        .firstOrNull { it.isNotBlank() && hasJapaneseScript(it) }
+        ?: return ""
+    return candidate
+}
+
+/** 将全角片假名（ァ-ヶ）折叠为平假名（ぁ-ゖ），用于跨站女优名匹配 */
+internal fun foldKatakanaToHiragana(text: String): String = buildString(text.length) {
+    text.forEach { ch ->
+        if (ch in '\u30A1'..'\u30F6') {
+            append((ch.code - 0x60).toChar())
+        } else {
+            append(ch)
+        }
+    }
+}
+
+/** 将平假名（ぁ-ゖ）折叠为全角片假名（ァ-ヶ），用于跨站检索兜底 */
+internal fun foldHiraganaToKatakana(text: String): String = buildString(text.length) {
+    text.forEach { ch ->
+        if (ch in '\u3041'..'\u3096') {
+            append((ch.code + 0x60).toChar())
+        } else {
+            append(ch)
+        }
+    }
+}
+
+/**
+ * 生成跨站女优精确匹配的归一化 Key（平假名统一折叠 + 去除空格 + 小写英文保留）。
+ */
+internal fun normalizeActressMatchKey(name: String): String {
+    val normalized = foldKatakanaToHiragana(normalizeJapaneseKana(name.replace('\u3000', ' ')))
+        .replace(" ", "")
+        .trim()
+    return normalized.lowercase()
 }

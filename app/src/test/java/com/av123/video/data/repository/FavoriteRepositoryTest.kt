@@ -21,23 +21,23 @@ class FavoriteRepositoryTest {
         private val state = MutableStateFlow<List<FavoriteEntity>>(emptyList())
 
         override fun observeAll(): Flow<List<FavoriteEntity>> = state
-        override fun observeIsFavorite(videoId: String): Flow<Int?> =
-            state.map { list -> if (list.any { it.videoId == videoId }) 1 else null }
+        override fun observeIsFavorite(siteId: String, videoId: String): Flow<Int?> =
+            state.map { list -> if (list.any { it.siteId == siteId && it.videoId == videoId }) 1 else null }
         override fun observeCount(): Flow<Int> = state.map { it.size }
         override suspend fun insertIfAbsent(entity: FavoriteEntity) {
-            if (state.value.none { it.videoId == entity.videoId }) {
+            if (state.value.none { it.siteId == entity.siteId && it.videoId == entity.videoId }) {
                 state.value = listOf(entity) + state.value
             }
         }
-        override suspend fun delete(videoId: String) {
-            state.value = state.value.filterNot { it.videoId == videoId }
+        override suspend fun delete(siteId: String, videoId: String) {
+            state.value = state.value.filterNot { it.siteId == siteId && it.videoId == videoId }
         }
-        override suspend fun deleteChunk(videoIds: Collection<String>) {
-            state.value = state.value.filterNot { it.videoId in videoIds }
+        override suspend fun deleteChunk(siteId: String, videoIds: Collection<String>) {
+            state.value = state.value.filterNot { it.siteId == siteId && it.videoId in videoIds }
         }
         override suspend fun upsertAll(entities: List<FavoriteEntity>) {
-            val incoming = entities.associateBy { it.videoId }
-            state.value = entities + state.value.filterNot { it.videoId in incoming }
+            val incoming = entities.associateBy { it.siteId to it.videoId }
+            state.value = entities + state.value.filterNot { (it.siteId to it.videoId) in incoming }
         }
         override suspend fun getAll(): List<FavoriteEntity> = state.value
         override suspend fun clear() {
@@ -75,12 +75,12 @@ class FavoriteRepositoryTest {
             itemsState.value = itemsState.value.filterNot { it.groupId == groupId }
         }
         override suspend fun upsertItems(items: List<FavoriteGroupItemEntity>) {
-            val keys = items.map { it.groupId to it.videoId }.toSet()
-            itemsState.value = itemsState.value.filterNot { (it.groupId to it.videoId) in keys } + items
+            val keys = items.map { Triple(it.groupId, it.siteId, it.videoId) }.toSet()
+            itemsState.value = itemsState.value.filterNot { Triple(it.groupId, it.siteId, it.videoId) in keys } + items
         }
-        override suspend fun removeItemsChunk(groupId: Long, videoIds: Collection<String>) {
+        override suspend fun removeItemsChunk(groupId: Long, siteId: String, videoIds: Collection<String>) {
             itemsState.value = itemsState.value.filterNot {
-                it.groupId == groupId && it.videoId in videoIds
+                it.groupId == groupId && it.siteId == siteId && it.videoId in videoIds
             }
         }
     }

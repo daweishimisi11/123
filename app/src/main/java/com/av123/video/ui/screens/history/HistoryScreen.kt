@@ -62,6 +62,7 @@ import com.av123.video.LocalAppContainer
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
 import com.av123.video.data.model.WatchRecord
+import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.SwipeRevealRow
 import com.av123.video.ui.components.shimmerPlaceholder
@@ -84,7 +85,7 @@ private val HistoryCardShape = AppShapes.Large
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HistoryScreen(
-    onVideoClick: (String) -> Unit,
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
     scrollToTopTick: Int = 0
 ) {
     val container = LocalAppContainer.current
@@ -152,7 +153,7 @@ fun HistoryScreen(
                             selectedIds = if (allSelected) {
                                 emptySet()
                             } else {
-                                visible.map { it.video.id }.toSet()
+                                visible.map { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }.toSet()
                             }
                         },
                         onDelete = {
@@ -240,40 +241,43 @@ fun HistoryScreen(
                                 count = section.records.size
                             )
                         }
-                        items(section.records, key = { it.video.id }) { record ->
+                        items(
+                            section.records,
+                            key = { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }
+                        ) { record ->
+                            val rowKey = MediaStorageKeys.storageKey(record.video.siteId, record.video.id)
                             SwipeableHistoryItem(
                                 record = record,
                                 today = today,
                                 selectionMode = selectionMode,
-                                selected = record.video.id in selectedIds,
+                                selected = rowKey in selectedIds,
                                 swipeEnabled = !selectionMode,
-                                revealed = openRowId == record.video.id,
+                                revealed = openRowId == rowKey,
                                 onRevealedChange = { open ->
                                     if (open) {
-                                        openRowId = record.video.id
-                                    } else if (openRowId == record.video.id) {
+                                        openRowId = rowKey
+                                    } else if (openRowId == rowKey) {
                                         openRowId = null
                                     }
                                 },
                                 onClick = {
                                     if (selectionMode) {
-                                        val id = record.video.id
-                                        selectedIds = if (id in selectedIds) {
-                                            selectedIds - id
+                                        selectedIds = if (rowKey in selectedIds) {
+                                            selectedIds - rowKey
                                         } else {
-                                            selectedIds + id
+                                            selectedIds + rowKey
                                         }
                                     } else {
-                                        onVideoClick(record.video.id)
+                                        onVideoClick(record.video.siteId, record.video.id)
                                     }
                                 },
                                 onLongClick = {
                                     selectionMode = true
-                                    selectedIds = setOf(record.video.id)
+                                    selectedIds = setOf(rowKey)
                                 },
                                 onDelete = {
                                     openRowId = null
-                                    viewModel.delete(record.video.id)
+                                    viewModel.delete(rowKey)
                                 }
                             )
                         }

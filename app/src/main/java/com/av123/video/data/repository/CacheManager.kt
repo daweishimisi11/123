@@ -7,6 +7,7 @@ import com.av123.video.data.model.Video
 import com.av123.video.data.model.WatchRecord
 import com.av123.video.data.playback.CachedVideoMedia
 import com.av123.video.data.playback.MediaCache
+import com.av123.video.data.playback.MediaStorageKeys
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -337,7 +338,7 @@ internal fun selectCompletedClearableVideos(
     records: List<WatchRecord>,
     isVideoActive: (String) -> Boolean = { false }
 ): List<CachedVideoMedia> {
-    val recordById = records.associateBy { it.video.id }
+    val recordById = records.associateBy { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }
     return items.filter { item ->
         if (!item.isKnownVideo || item.isPinned || item.autoBytes <= 0L || isVideoActive(item.videoId)) {
             return@filter false

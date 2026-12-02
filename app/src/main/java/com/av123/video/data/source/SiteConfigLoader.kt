@@ -3,22 +3,28 @@ package com.av123.video.data.source
 import android.content.Context
 import android.util.Log
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 
 /** P2 对外统一叫 SiteConfig；实现暂时复用现有 JsoupSiteConfig 字段，避免行为变化 */
 typealias SiteConfig = JsoupSiteConfig
 
+internal sealed interface DecodedConfigPayload {
+    data class Bundle(val bundle: SiteConfigBundle) : DecodedConfigPayload
+    data class SingleSite(val site: SiteConfig) : DecodedConfigPayload
+}
+
 /**
  * 站点配置加载器。
  *
- * P2.1 只负责内置 assets 配置；P2.3 再在此基础上加缓存与远程刷新，
- * 当前任何异常都回退到代码默认值，保证首屏不因配置损坏而不可用。
+ * 支持 `schemaVersion = 2` 多站点 Bundle（含 `123av` 与 `ltxjav`），
+ * 同时向下兼容旧版单站 v1 JSON。任何异常都回退到代码默认值，保证首屏可用。
  */
 object SiteConfigLoader {
 
     const val BUNDLED_ASSET = "site-config.json"
 
     /** 当前 App 能理解的配置结构版本；远程/缓存更高版本必须回退 */
-    const val CURRENT_SCHEMA_VERSION = 1
+    const val CURRENT_SCHEMA_VERSION = 2
 
     private const val TAG = "SiteConfig"
 
@@ -28,8 +34,15 @@ object SiteConfigLoader {
         explicitNulls = false
     }
 
-    /** assets 缺失/损坏时的最终兜底：仍指向真实站点，而不是 example.com */
-    private val fallback: SiteConfig = SiteConfig(
+    /** assets 缺失/损坏时的单站兜底 */
+    private val fallback123av: SiteConfig = SiteConfig(
+        schemaVersion = CURRENT_SCHEMA_VERSION,
+        id = "123av",
+        version = 3,
+        displayName = "123av",
+        shortBadge = "123av",
+        parserKind = "jsoup",
+        sendSiteReferer = true,
         baseUrl = "https://123av.com/",
         localePath = "/cn",
         categoryPaths = mapOf(
@@ -39,28 +52,104 @@ object SiteConfigLoader {
         searchQueryParam = "keyword"
     )
 
-    fun loadBundled(context: Context): SiteConfig {
+    private val fallbackLtxJav: SiteConfig = SiteConfig(
+        schemaVersion = CURRENT_SCHEMA_VERSION,
+        id = "ltxjav",
+        version = 1,
+        displayName = "LtxJav",
+        shortBadge = "LTX",
+        parserKind = "ltxjav",
+        sendSiteReferer = false,
+        baseUrl = "https://ltxjav.com/",
+        localePath = "",
+        embedHosts = emptyList(),
+        mediaHosts = listOf("media*.ltxjav.com"),
+        allowDynamicMediaHosts = true,
+        cardSelector = "a.vid-card",
+        searchPath = "/search",
+        searchQueryParam = "q",
+        videoPathSegment = "video",
+        detailTitleSelector = "div.deck-main h1"
+    )
+
+    val fallbackBundle: SiteConfigBundle = SiteConfigBundle(
+        schemaVersion = CURRENT_SCHEMA_VERSION,
+        version = 3,
+        sites = listOf(fallback123av, fallbackLtxJav)
+    )
+
+    fun loadBundledBundle(context: Context): SiteConfigBundle {
         val raw = runCatching {
             context.assets.open(BUNDLED_ASSET).bufferedReader().use { it.readText() }
         }.getOrNull()
         if (raw.isNullOrBlank()) {
             Log.w(TAG, "内置站点配置缺失，使用代码兜底配置")
-            return fallback
+            return fallbackBundle
         }
-        val decoded = runCatching { decode(raw) }.getOrElse {
+        val decoded = runCatching { decodeBundle(raw) }.getOrElse {
             Log.e(TAG, "内置站点配置解析失败，使用代码兜底配置", it)
-            return fallback
+            return fallbackBundle
         }
-        val errors = validate(decoded)
+        val errors = validateBundle(decoded)
         if (errors.isNotEmpty()) {
             Log.e(TAG, "内置站点配置校验失败，使用代码兜底配置: $errors")
-            return fallback
+            return fallbackBundle
         }
         return decoded
     }
 
-    internal fun decode(raw: String): SiteConfig =
-        siteConfigJson.decodeFromString(JsoupSiteConfig.serializer(), raw)
+    fun loadBundled(context: Context): SiteConfig =
+        loadBundledBundle(context).sites.firstOrNull() ?: fallback123av
+
+    internal fun decodePayload(raw: String): DecodedConfigPayload {
+        val obj = siteConfigJson.parseToJsonElement(raw).jsonObject
+        return if ("sites" in obj) {
+            DecodedConfigPayload.Bundle(
+                siteConfigJson.decodeFromString(SiteConfigBundle.serializer(), raw)
+            )
+        } else {
+            DecodedConfigPayload.SingleSite(
+                siteConfigJson.decodeFromString(JsoupSiteConfig.serializer(), raw)
+            )
+        }
+    }
+
+    internal fun decodeBundle(raw: String): SiteConfigBundle = when (val payload = decodePayload(raw)) {
+        is DecodedConfigPayload.Bundle -> payload.bundle
+        is DecodedConfigPayload.SingleSite -> SiteConfigBundle(
+            schemaVersion = payload.site.schemaVersion,
+            version = payload.site.version,
+            sites = listOf(payload.site)
+        )
+    }
+
+    internal fun decode(raw: String): SiteConfig = when (val payload = decodePayload(raw)) {
+        is DecodedConfigPayload.SingleSite -> payload.site
+        is DecodedConfigPayload.Bundle -> payload.bundle.sites.firstOrNull()
+            ?: error("站点配置 Bundle 中 sites 为空")
+    }
+
+    /** 校验多站 Bundle 契约 */
+    internal fun validateBundle(bundle: SiteConfigBundle): List<String> = buildList {
+        if (bundle.schemaVersion <= 0) add("schemaVersion 必须大于 0")
+        if (bundle.schemaVersion > CURRENT_SCHEMA_VERSION) {
+            add("schemaVersion 高于当前支持版本: ${bundle.schemaVersion} > $CURRENT_SCHEMA_VERSION")
+        }
+        if (bundle.version <= 0) add("version 必须大于 0")
+        if (bundle.sites.isEmpty()) {
+            add("sites 不能为空")
+            return@buildList
+        }
+        val seenIds = HashSet<String>()
+        bundle.sites.forEach { site ->
+            if (!seenIds.add(site.id)) {
+                add("存在重复站点 id: ${site.id}")
+            }
+            validate(site).forEach { err ->
+                add("[${site.id.ifBlank { "unknown" }}] $err")
+            }
+        }
+    }
 
     /** 配置契约校验：错误信息返回给诊断/测试，不在这里抛异常 */
     internal fun validate(config: SiteConfig): List<String> = buildList {

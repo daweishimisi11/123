@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.jsonObject
 import java.io.File
 
 enum class SiteConfigSource {
@@ -22,16 +23,30 @@ enum class SiteConfigSource {
 }
 
 data class SiteConfigState(
-    val config: SiteConfig,
+    val bundle: SiteConfigBundle,
     val source: SiteConfigSource,
     val cachedAt: Long? = null,
     val etag: String? = null,
     val lastCheckedAt: Long? = null,
     val lastError: String? = null
+) {
+    val config: SiteConfig
+        get() = bundle.sites.firstOrNull { it.id == "123av" } ?: bundle.sites.first()
+
+    fun siteConfig(siteId: String): SiteConfig? =
+        bundle.sites.firstOrNull { it.id == siteId }
+}
+
+@Serializable
+private data class CachedSiteConfigBundle(
+    val savedAt: Long,
+    val bundle: SiteConfigBundle,
+    val etag: String? = null,
+    val lastCheckedAt: Long = 0L
 )
 
 @Serializable
-private data class CachedSiteConfig(
+private data class LegacyCachedSiteConfig(
     val savedAt: Long,
     val config: SiteConfig,
     val etag: String? = null,
@@ -53,25 +68,40 @@ sealed interface SiteConfigRefreshResult {
 }
 
 /**
- * P2.3 站点配置存储：
+ * 站点配置存储（支持 v2 多站 Bundle + 向下兼容单站 v1 局部更新）：
  *
  * 启动顺序：有效缓存（version 高于内置）→ assets 内置 → 代码兜底。
  * 远程刷新：HTTPS + ETag/304 + 最短刷新间隔 + [SiteConfig.remoteEnabled] kill switch。
  *
- * 远程成功后只更新本地缓存/StateFlow；当前进程的数据源在 P2.3 仍使用启动时配置，
+ * 远程成功后只更新本地缓存/StateFlow；当前进程的数据源仍使用启动时配置，
  * 新配置在下次冷启动生效，避免运行中替换仓库造成页面状态撕裂。
  */
 class SiteConfigStore(
-    private val bundled: SiteConfig,
+    private val bundledBundle: SiteConfigBundle,
     private val cacheFile: File,
     private val fetcher: suspend (url: String, etag: String?) -> SiteConfigHttpResult =
         ::fetchRemoteConfig
 ) {
+    constructor(
+        bundled: SiteConfig,
+        cacheFile: File,
+        fetcher: suspend (url: String, etag: String?) -> SiteConfigHttpResult = ::fetchRemoteConfig
+    ) : this(
+        bundledBundle = SiteConfigBundle(
+            schemaVersion = bundled.schemaVersion,
+            version = bundled.version,
+            sites = listOf(bundled)
+        ),
+        cacheFile = cacheFile,
+        fetcher = fetcher
+    )
+
     private val _state = MutableStateFlow(
-        SiteConfigState(config = bundled, source = SiteConfigSource.BUNDLED)
+        SiteConfigState(bundle = bundledBundle, source = SiteConfigSource.BUNDLED)
     )
     val state: StateFlow<SiteConfigState> = _state.asStateFlow()
 
+    val currentBundle: SiteConfigBundle get() = _state.value.bundle
     val current: SiteConfig get() = _state.value.config
 
     init {
@@ -119,35 +149,61 @@ class SiteConfigStore(
     }
 
     /**
-     * 接受一份已下载/已校验的配置并落盘。
-     * 版本低于当前配置时拒绝，避免远程旧配置把本地回滚。
+     * 接受一份已下载/已校验的配置并落盘：
+     * - v2 Bundle：整体校验后按 Bundle version 防回滚更新；
+     * - v1 单站 JSON：校验单站后按 `site.id` 局部合并进当前多站注册表（同样做单站版本防回滚）。
      */
     @Synchronized
     fun accept(rawJson: String, etag: String? = null): Result<SiteConfig> = runCatching {
-        val config = SiteConfigLoader.decode(rawJson)
-        val errors = SiteConfigLoader.validate(config)
-        require(errors.isEmpty()) { errors.joinToString("; ") }
-        if (config.version < _state.value.config.version) {
-            error("配置版本低于当前版本: ${config.version} < ${_state.value.config.version}")
+        val currentState = _state.value
+        val newBundle = when (val payload = SiteConfigLoader.decodePayload(rawJson)) {
+            is DecodedConfigPayload.Bundle -> {
+                val errors = SiteConfigLoader.validateBundle(payload.bundle)
+                require(errors.isEmpty()) { errors.joinToString("; ") }
+                if (payload.bundle.version < currentState.bundle.version) {
+                    error("配置版本低于当前版本: ${payload.bundle.version} < ${currentState.bundle.version}")
+                }
+                payload.bundle
+            }
+
+            is DecodedConfigPayload.SingleSite -> {
+                val site = payload.site
+                val errors = SiteConfigLoader.validate(site)
+                require(errors.isEmpty()) { errors.joinToString("; ") }
+                val existingSite = currentState.bundle.sites.firstOrNull { it.id == site.id }
+                if (existingSite != null && site.version < existingSite.version) {
+                    error("配置版本低于当前版本: ${site.version} < ${existingSite.version}")
+                }
+                val mergedSites = if (existingSite != null) {
+                    currentState.bundle.sites.map { if (it.id == site.id) site else it }
+                } else {
+                    currentState.bundle.sites + site
+                }
+                currentState.bundle.copy(
+                    version = maxOf(currentState.bundle.version, site.version),
+                    sites = mergedSites
+                )
+            }
         }
 
         val savedAt = System.currentTimeMillis()
         writeCache(
-            CachedSiteConfig(
+            CachedSiteConfigBundle(
                 savedAt = savedAt,
-                config = config,
+                bundle = newBundle,
                 etag = etag,
                 lastCheckedAt = savedAt
             )
         )
-        _state.value = SiteConfigState(
-            config = config,
+        val newState = SiteConfigState(
+            bundle = newBundle,
             source = SiteConfigSource.CACHE,
             cachedAt = savedAt,
             etag = etag,
             lastCheckedAt = savedAt
         )
-        config
+        _state.value = newState
+        newState.config
     }.onFailure { error ->
         _state.value = _state.value.copy(lastError = error.message)
     }
@@ -157,7 +213,7 @@ class SiteConfigStore(
     fun clearCache() {
         runCatching { cacheFile.delete() }
         _state.value = SiteConfigState(
-            config = bundled,
+            bundle = bundledBundle,
             source = SiteConfigSource.BUNDLED
         )
     }
@@ -179,7 +235,6 @@ class SiteConfigStore(
 
     @Synchronized
     private fun fail(message: String): SiteConfigRefreshResult {
-        // 失败也是一次“检查过”：记录时间，避免界面同时出现“未检查”和错误行
         markChecked()
         _state.value = _state.value.copy(lastError = message)
         return SiteConfigRefreshResult.Failed(message)
@@ -188,25 +243,23 @@ class SiteConfigStore(
     private fun hydrateFromCache() {
         if (!cacheFile.isFile) return
         val cached = runCatching {
-            SiteConfigLoader.siteConfigJson.decodeFromString(
-                CachedSiteConfig.serializer(),
-                cacheFile.readText()
-            )
+            decodeCachedBundle(cacheFile.readText())
         }.getOrElse { error ->
             invalidate("缓存解析失败: ${error.message}")
             return
         }
 
-        val errors = SiteConfigLoader.validate(cached.config)
+        val errors = SiteConfigLoader.validateBundle(cached.bundle)
         if (errors.isNotEmpty()) {
             invalidate("缓存校验失败: ${errors.joinToString("; ")}")
             return
         }
 
         when {
-            cached.config.version > bundled.version -> {
+            cached.bundle.version > bundledBundle.version -> {
+                val mergedBundle = mergeWithBundledSites(cached.bundle)
                 _state.value = SiteConfigState(
-                    config = cached.config,
+                    bundle = mergedBundle,
                     source = SiteConfigSource.CACHE,
                     cachedAt = cached.savedAt,
                     etag = cached.etag,
@@ -214,10 +267,9 @@ class SiteConfigStore(
                 )
             }
 
-            cached.config.version == bundled.version -> {
-                // 同版本以内置配置为准，但保留缓存里的 ETag/检查时间用于 TTL
+            cached.bundle.version == bundledBundle.version -> {
                 _state.value = SiteConfigState(
-                    config = bundled,
+                    bundle = bundledBundle,
                     source = SiteConfigSource.BUNDLED,
                     cachedAt = cached.savedAt,
                     etag = cached.etag,
@@ -226,35 +278,63 @@ class SiteConfigStore(
             }
 
             else -> {
-                // App 内置配置已更新到更高版本，丢弃旧缓存
                 runCatching { cacheFile.delete() }
             }
+        }
+    }
+
+    private fun mergeWithBundledSites(cached: SiteConfigBundle): SiteConfigBundle {
+        val cachedIds = cached.sites.mapTo(HashSet()) { it.id }
+        val missingBundled = bundledBundle.sites.filter { it.id !in cachedIds }
+        return if (missingBundled.isEmpty()) {
+            cached
+        } else {
+            cached.copy(sites = cached.sites + missingBundled)
+        }
+    }
+
+    private fun decodeCachedBundle(raw: String): CachedSiteConfigBundle {
+        val obj = SiteConfigLoader.siteConfigJson.parseToJsonElement(raw).jsonObject
+        return if ("bundle" in obj) {
+            SiteConfigLoader.siteConfigJson.decodeFromString(CachedSiteConfigBundle.serializer(), raw)
+        } else {
+            val legacy = SiteConfigLoader.siteConfigJson.decodeFromString(
+                LegacyCachedSiteConfig.serializer(),
+                raw
+            )
+            CachedSiteConfigBundle(
+                savedAt = legacy.savedAt,
+                bundle = SiteConfigBundle(
+                    schemaVersion = legacy.config.schemaVersion,
+                    version = legacy.config.version,
+                    sites = listOf(legacy.config)
+                ),
+                etag = legacy.etag,
+                lastCheckedAt = legacy.lastCheckedAt
+            )
         }
     }
 
     private fun invalidate(reason: String) {
         runCatching { cacheFile.delete() }
         _state.value = SiteConfigState(
-            config = bundled,
+            bundle = bundledBundle,
             source = SiteConfigSource.BUNDLED,
             lastError = reason
         )
     }
 
-    private fun readCache(): CachedSiteConfig? = runCatching {
+    private fun readCache(): CachedSiteConfigBundle? = runCatching {
         if (!cacheFile.isFile) return null
-        SiteConfigLoader.siteConfigJson.decodeFromString(
-            CachedSiteConfig.serializer(),
-            cacheFile.readText()
-        )
+        decodeCachedBundle(cacheFile.readText())
     }.getOrNull()
 
-    private fun writeCache(cached: CachedSiteConfig) {
+    private fun writeCache(cached: CachedSiteConfigBundle) {
         val parent = cacheFile.absoluteFile.parentFile ?: return
         parent.mkdirs()
         val tmp = File(parent, "${cacheFile.name}.tmp")
         tmp.writeText(
-            SiteConfigLoader.siteConfigJson.encodeToString(CachedSiteConfig.serializer(), cached)
+            SiteConfigLoader.siteConfigJson.encodeToString(CachedSiteConfigBundle.serializer(), cached)
         )
         if (!tmp.renameTo(cacheFile)) {
             cacheFile.writeText(tmp.readText())

@@ -39,4 +39,27 @@ class DetailVersionSwitchTest {
         composeRule.onNodeWithText("无码流出").assertIsDisplayed().performClick()
         assertEquals(target, clicked)
     }
+
+    @Test
+    fun versionSwitchButton_displaysLtxSemanticLabel() {
+        var clicked: VideoVersionLink? = null
+        val ltxTarget = VideoVersionLink(
+            videoId = "fc2-ppv-4025269",
+            label = "LTX",
+            path = "/video/fc2-ppv-4025269",
+            siteId = "ltxjav"
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                DetailVersionSwitchButton(
+                    version = ltxTarget,
+                    onClick = { clicked = ltxTarget }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("LTX").assertIsDisplayed().performClick()
+        assertEquals(ltxTarget, clicked)
+    }
 }

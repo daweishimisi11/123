@@ -35,4 +35,21 @@ internal object SiteUrls {
         val uri = URI(url)
         return uri.rawPath.orEmpty() + (uri.rawQuery?.let { "?$it" } ?: "")
     }
+
+    /** 将相对路径或协议相对地址解析为基于 [baseUrl] 的绝对 URL */
+    fun resolve(baseUrl: String, pathOrUrl: String): String {
+        val raw = pathOrUrl.trim()
+        if (raw.isBlank()) return ""
+        if (raw.startsWith("http://", ignoreCase = true) ||
+            raw.startsWith("https://", ignoreCase = true)
+        ) {
+            return raw
+        }
+        val cleanBase = baseUrl.trimEnd('/')
+        if (raw.startsWith("//")) {
+            val scheme = runCatching { URI(cleanBase).scheme }.getOrNull() ?: "https"
+            return "$scheme:$raw"
+        }
+        return if (raw.startsWith("/")) "$cleanBase$raw" else "$cleanBase/$raw"
+    }
 }

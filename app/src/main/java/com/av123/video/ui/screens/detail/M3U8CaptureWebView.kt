@@ -24,16 +24,11 @@ internal fun M3U8CaptureWebView(
     targetUrl: String? = null
 ) {
     val context = LocalContext.current
-    val siteConfig = LocalAppContainer.current.siteConfig
+    val siteConfig = LocalAppContainer.current.siteRegistry.siteConfig(video.siteId)
     val allowlist = remember(siteConfig) {
-        HostAllowlist(
-            baseUrl = siteConfig.baseUrl,
-            embedHosts = siteConfig.embedHosts,
-            mediaHosts = siteConfig.mediaHosts,
-            allowDynamicMediaHosts = siteConfig.allowDynamicMediaHosts
-        )
+        HostAllowlist.fromConfig(siteConfig)
     }
-    val resolver = remember(video.id, epoch, targetUrl, allowlist) {
+    val resolver = remember(video.siteId, video.id, epoch, targetUrl, allowlist, siteConfig.sendSiteReferer) {
         PlaybackResolver(
             context = context.applicationContext,
             video = video,
@@ -41,6 +36,7 @@ internal fun M3U8CaptureWebView(
             onCaptured = onCaptured,
             onFailed = onFailed,
             allowlist = allowlist,
+            sendSiteReferer = siteConfig.sendSiteReferer,
             targetUrl = targetUrl
         )
     }

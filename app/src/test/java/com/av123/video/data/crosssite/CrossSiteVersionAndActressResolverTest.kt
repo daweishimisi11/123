@@ -1,0 +1,451 @@
+package com.av123.video.data.crosssite
+
+import com.av123.video.data.db.ActressMappingDao
+import com.av123.video.data.db.ActressMappingEntity
+import com.av123.video.data.model.ActressProfile
+import com.av123.video.data.model.CategoryPage
+import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.model.HomeFeed
+import com.av123.video.data.model.IndexEntry
+import com.av123.video.data.model.Pagination
+import com.av123.video.data.model.Video
+import com.av123.video.data.model.VideoVersionLink
+import com.av123.video.data.net.HttpStatusException
+import com.av123.video.data.source.JsoupSiteConfig
+import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.LtxJavVideoDataSource
+import com.av123.video.data.source.SiteConfigBundle
+import com.av123.video.data.source.SiteRegistry
+import com.av123.video.data.source.VideoDetail
+import com.av123.video.data.source.VideoSite
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CrossSiteVersionAndActressResolverTest {
+
+    private class FakeActressMappingDao : ActressMappingDao {
+        val store = linkedMapOf<String, ActressMappingEntity>()
+
+        override suspend fun get(normalizedJapaneseName: String): ActressMappingEntity? = store[normalizedJapaneseName]
+
+        override suspend fun findBySitePath(path: String): ActressMappingEntity? =
+            store.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
+
+        override suspend fun upsert(entity: ActressMappingEntity) {
+            store[entity.normalizedJapaneseName] = entity
+        }
+
+        override suspend fun clear() {
+            store.clear()
+        }
+    }
+
+    private class FakeVideoSite(
+        private val config: JsoupSiteConfig,
+        private val detailHandler: suspend (Video) -> VideoDetail = { VideoDetail(null, emptyList()) },
+        private val searchHandler: suspend (String, Int) -> CategoryPage = { _, page ->
+            CategoryPage(videos = emptyList(), pagination = Pagination(page, 1), siteId = config.id)
+        },
+        private val pathHandler: suspend (String, String, Int) -> CategoryPage = { _, _, page ->
+            CategoryPage(videos = emptyList(), pagination = Pagination(page, 1), siteId = config.id)
+        }
+    ) : VideoSite {
+        override val siteId: String get() = config.id
+        override val configVersion: String get() = "${config.id}@1"
+
+        override suspend fun fetchHomeFeed(): HomeFeed =
+            HomeFeed(
+                categories = emptyList(),
+                featured = emptyList(),
+                hot = emptyList(),
+                latest = emptyList(),
+                byCategory = emptyMap(),
+                siteId = config.id
+            )
+
+        override suspend fun fetchByCategory(category: String, page: Int): CategoryPage =
+            CategoryPage(videos = emptyList(), pagination = Pagination(page, 1), siteId = config.id)
+
+        override suspend fun fetchByPath(
+            path: String,
+            label: String,
+            page: Int,
+            params: Map<String, String>
+        ): CategoryPage = pathHandler(path, label, page)
+
+        override suspend fun search(keyword: String, page: Int): CategoryPage =
+            searchHandler(keyword, page)
+
+        override suspend fun fetchVideoDetail(reference: Video): VideoDetail =
+            detailHandler(reference)
+
+        override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> =
+            emptyList()
+    }
+
+    private fun testBundle(): SiteConfigBundle = SiteConfigBundle(
+        schemaVersion = 2,
+        version = 1,
+        sites = listOf(
+            JsoupSiteConfig(
+                id = DEFAULT_SITE_ID,
+                displayName = "123av",
+                baseUrl = "https://123av.example",
+                localePath = "cn",
+                videoPathSegment = "v",
+                parserKind = "123av"
+            ),
+            JsoupSiteConfig(
+                id = LTXJAV_SITE_ID,
+                displayName = "LTX",
+                baseUrl = "https://ltxjav.example",
+                localePath = "",
+                videoPathSegment = "video",
+                parserKind = "ltxjav"
+            )
+        )
+    )
+
+    @Test
+    fun `version resolver produces semantic labels for FC2 uncensored and censored+leak cross-site links`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val bundle = testBundle()
+            val registry = SiteRegistry(
+                bundleProvider = { bundle },
+                customSiteFactory = { cfg ->
+                    if (cfg.id == DEFAULT_SITE_ID) {
+                        FakeVideoSite(
+                            config = cfg,
+                            detailHandler = { ref ->
+                                when (ref.id) {
+                                    "fc2-ppv-4025269" -> VideoDetail(
+                                        video = Video(
+                                            id = "fc2-ppv-4025269",
+                                            code = "FC2-PPV-4025269",
+                                            title = "FC2 Uncensored",
+                                            category = "FC2",
+                                            detailPath = "/cn/v/fc2-ppv-4025269",
+                                            siteId = DEFAULT_SITE_ID
+                                        ),
+                                        relatedStatic = emptyList()
+                                    )
+                                    "snos-461" -> VideoDetail(
+                                        video = Video(
+                                            id = "snos-461",
+                                            code = "SNOS-461",
+                                            title = "SNOS-461",
+                                            category = "",
+                                            detailPath = "/cn/v/snos-461",
+                                            siteId = DEFAULT_SITE_ID,
+                                            alternateVersions = listOf(
+                                                VideoVersionLink(
+                                                    videoId = "snos-461-uncensored-leak",
+                                                    label = "无码流出",
+                                                    path = "/cn/v/snos-461-uncensored-leak",
+                                                    siteId = DEFAULT_SITE_ID
+                                                )
+                                            )
+                                        ),
+                                        relatedStatic = emptyList()
+                                    )
+                                    else -> VideoDetail(null, emptyList())
+                                }
+                            }
+                        )
+                    } else {
+                        FakeVideoSite(
+                            config = cfg,
+                            detailHandler = { ref ->
+                                if (ref.id == "snos-461") {
+                                    VideoDetail(
+                                        video = Video(
+                                            id = "snos-461",
+                                            code = "SNOS-461",
+                                            title = "SNOS-461 LTX",
+                                            category = "Restored",
+                                            detailPath = "/video/snos-461",
+                                            siteId = LTXJAV_SITE_ID
+                                        ),
+                                        relatedStatic = emptyList()
+                                    )
+                                } else {
+                                    VideoDetail(null, emptyList())
+                                }
+                            }
+                        )
+                    }
+                }
+            )
+
+            val resolver = CrossSiteVersionResolver(
+                siteRegistry = registry,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            )
+
+            val fc2Links = resolver.resolveVersions(
+                Video(
+                    id = "fc2-ppv-4025269",
+                    code = "FC2-PPV-4025269",
+                    title = "FC2 LTX",
+                    category = "Uncensored",
+                    detailPath = "/video/fc2-ppv-4025269",
+                    siteId = LTXJAV_SITE_ID
+                )
+            )
+            assertEquals(1, fc2Links.size)
+            assertEquals(DEFAULT_SITE_ID, fc2Links[0].siteId)
+            assertEquals("无码版", fc2Links[0].label)
+
+            val avLinks = resolver.resolveVersions(
+                Video(
+                    id = "snos-461",
+                    code = "SNOS-461",
+                    title = "SNOS-461",
+                    category = "",
+                    detailPath = "/cn/v/snos-461",
+                    siteId = DEFAULT_SITE_ID,
+                    alternateVersions = listOf(
+                        VideoVersionLink(
+                            videoId = "snos-461-uncensored-leak",
+                            label = "无码流出",
+                            path = "/cn/v/snos-461-uncensored-leak",
+                            siteId = DEFAULT_SITE_ID
+                        )
+                    )
+                )
+            )
+            assertEquals(2, avLinks.size)
+            assertTrue(avLinks.any { it.siteId == DEFAULT_SITE_ID && it.label == "无码流出" })
+            assertTrue(avLinks.any { it.siteId == LTXJAV_SITE_ID && it.label == "LTX" && it.videoId == "snos-461" })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `actress resolver matches cross-site by normalized Japanese kana and skips when alias absent`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeActressMappingDao()
+            val bundle = testBundle()
+            val registry = SiteRegistry(
+                bundleProvider = { bundle },
+                customSiteFactory = { cfg ->
+                    if (cfg.id == DEFAULT_SITE_ID) {
+                        FakeVideoSite(
+                            config = cfg,
+                            searchHandler = { query, page ->
+                                if (query.contains("ﾐｳ") || query.contains("ミウ")) {
+                                    CategoryPage(
+                                        videos = emptyList(),
+                                        pagination = Pagination(page, 1),
+                                        entries = listOf(
+                                            IndexEntry(
+                                                name = "Suzuki Miu",
+                                                path = "/cn/actresses/miu-suzuki",
+                                                count = "120",
+                                                siteId = DEFAULT_SITE_ID,
+                                                japaneseName = "スズキミウ"
+                                            )
+                                        ),
+                                        isIndex = true,
+                                        siteId = DEFAULT_SITE_ID
+                                    )
+                                } else {
+                                    CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
+                                }
+                            },
+                            pathHandler = { _, _, page ->
+                                CategoryPage(
+                                    videos = emptyList(),
+                                    pagination = Pagination(page, 1),
+                                    entries = listOf(
+                                        IndexEntry(
+                                            name = "Suzuki Miu",
+                                            path = "/ja/actresses/miu-suzuki",
+                                            count = "120",
+                                            siteId = DEFAULT_SITE_ID,
+                                            japaneseName = "スズキミウ"
+                                        )
+                                    ),
+                                    isIndex = true,
+                                    actressProfile = ActressProfile(
+                                        name = "Suzuki Miu",
+                                        japaneseName = "スズキミウ",
+                                        avatarUrl = "https://123.example/miu.jpg",
+                                        siteId = DEFAULT_SITE_ID
+                                    ),
+                                    siteId = DEFAULT_SITE_ID
+                                )
+                            }
+                        )
+                    } else {
+                        FakeVideoSite(config = cfg)
+                    }
+                }
+            )
+
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            )
+
+            // Blank Japanese alias silently returns null
+            val noAlias = resolver.resolvePeerActress(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/unknown-girl",
+                actressName = "Unknown Girl",
+                japaneseName = ""
+            )
+            assertNull(noAlias)
+
+            // Half-width katakana + full-width space matches full-width katakana on 123av
+            val match = resolver.resolvePeerActress(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/miu-suzuki",
+                actressName = "Miu Suzuki",
+                japaneseName = "ｽｽﾞｷ\u3000ﾐｳ"
+            )
+            assertNotNull(match)
+            assertEquals(DEFAULT_SITE_ID, match!!.siteId)
+            assertEquals("/cn/actresses/miu-suzuki", match.path)
+
+            val stored = dao.findBySitePath("/idol/miu-suzuki")
+            assertNotNull(stored)
+            assertEquals("/cn/actresses/miu-suzuki", stored!!.site123avPath)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `actress resolver matches halfwidth katakana to hiragana across sites and skips negative cache on 5xx`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeActressMappingDao()
+            val bundle = testBundle()
+            var failLtxSearch = true
+            val registry = SiteRegistry(
+                bundleProvider = { bundle },
+                customSiteFactory = { cfg ->
+                    if (cfg.id == LTXJAV_SITE_ID) {
+                        FakeVideoSite(
+                            config = cfg,
+                            searchHandler = { query, page ->
+                                if (failLtxSearch) {
+                                    throw HttpStatusException(503)
+                                }
+                                if (query == "大槻ひびき") {
+                                    CategoryPage(
+                                        videos = emptyList(),
+                                        pagination = Pagination(page, 1),
+                                        entries = listOf(
+                                            IndexEntry(
+                                                name = "Hibiki Otsuki",
+                                                path = "/idol/hibiki-otsuki",
+                                                count = "342",
+                                                siteId = LTXJAV_SITE_ID,
+                                                japaneseName = "大槻ひびき"
+                                            )
+                                        ),
+                                        isIndex = true,
+                                        siteId = LTXJAV_SITE_ID
+                                    )
+                                } else {
+                                    CategoryPage(videos = emptyList(), siteId = LTXJAV_SITE_ID)
+                                }
+                            }
+                        )
+                    } else {
+                        FakeVideoSite(config = cfg)
+                    }
+                }
+            )
+
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            )
+
+            // 503 transient failure must NOT write a 12h negative cache entry
+            val transient = resolver.resolvePeerActress(
+                sourceSiteId = DEFAULT_SITE_ID,
+                sourcePath = "/cn/actresses/hibiki-otsuki",
+                actressName = "大槻ﾋﾋﾞｷ",
+                japaneseName = "大槻ﾋﾋﾞｷ"
+            )
+            assertNull(transient)
+            assertTrue(dao.store.isEmpty())
+
+            // Retry succeeds via katakana -> hiragana fallback query & match key folding
+            failLtxSearch = false
+            val matched = resolver.resolvePeerActress(
+                sourceSiteId = DEFAULT_SITE_ID,
+                sourcePath = "/cn/actresses/hibiki-otsuki",
+                actressName = "大槻ﾋﾋﾞｷ",
+                japaneseName = "大槻ﾋﾋﾞｷ"
+            )
+            assertNotNull(matched)
+            assertEquals(LTXJAV_SITE_ID, matched!!.siteId)
+            assertEquals("/idol/hibiki-otsuki", matched.path)
+            assertEquals("大槻ひびき", matched.japaneseName)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `version resolver does not fabricate LTX version on soft-404 redirect html`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val bundle = testBundle()
+            val registry = SiteRegistry(
+                bundleProvider = { bundle },
+                customSiteFactory = { cfg ->
+                    if (cfg.id == LTXJAV_SITE_ID) {
+                        LtxJavVideoDataSource(
+                            configProvider = { cfg },
+                            httpGet = { url, _ ->
+                                if (url.contains("/search/list")) {
+                                    """{"idols":[],"videos":[]}"""
+                                } else {
+                                    "<html><body><h1>Home</h1></body></html>"
+                                }
+                            }
+                        )
+                    } else {
+                        FakeVideoSite(config = cfg)
+                    }
+                }
+            )
+            val resolver = CrossSiteVersionResolver(
+                siteRegistry = registry,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            )
+            val links = resolver.resolveVersions(
+                Video(
+                    id = "nonexistent-999",
+                    code = "NONEXISTENT-999",
+                    title = "Missing",
+                    category = "",
+                    detailPath = "/cn/v/nonexistent-999",
+                    siteId = DEFAULT_SITE_ID
+                )
+            )
+            assertTrue(links.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
+}

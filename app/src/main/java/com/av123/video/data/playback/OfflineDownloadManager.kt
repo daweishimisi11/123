@@ -102,11 +102,12 @@ class OfflineDownloadManager(
         rangeEndMs: Long? = null
     ) {
         if (video.id.isBlank() || source.url.isBlank()) return
-        val key = taskKey(video.id, episodeIndex)
+        val storageId = MediaCache.storageKey(video.siteId, video.id)
+        val key = taskKey(storageId, episodeIndex)
 
         val initial = OfflineDownloadTask(
             taskKey = key,
-            videoId = video.id,
+            videoId = storageId,
             episodeIndex = episodeIndex,
             title = video.title.ifBlank { video.id },
             mode = mode,
@@ -118,22 +119,24 @@ class OfflineDownloadManager(
         val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             try {
                 val meta = MediaCacheVideoMeta(
-                    videoId = video.id,
+                    videoId = storageId,
                     episodeIndex = episodeIndex,
                     title = video.title,
                     code = video.code,
                     coverUrl = video.coverUrl
                 )
-                MediaCache.markDiskCacheUnlocked(video.id)
+                MediaCache.markDiskCacheUnlocked(storageId)
                 MediaCache.saveOfflineVideo(
                     context = appContext,
                     video = video,
                     pinned = true,
                     episodeIndex = episodeIndex
                 )
-                if (video.coverUrl.isNotBlank()) {
-                    OfflineCoverStore.ensureCached(appContext, video.coverUrl)
-                }
+                MediaCache.ensureOfflineCoversCached(
+                    context = appContext,
+                    primaryCoverUrl = video.coverUrl,
+                    fallbackCoverUrl = video.fallbackCoverUrl
+                )
                 val resolved = MediaCache.resolveAndSnapshotManifest(
                     context = appContext,
                     url = source.url,

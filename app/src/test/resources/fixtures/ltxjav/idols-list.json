@@ -1,0 +1,27 @@
+{
+  "items": [
+    {
+      "user_name": "yua-sakuya",
+      "name": "Yua Sakuya",
+      "avatar": "/avatars/yua-sakuya.webp",
+      "videos": 42,
+      "views_label": "21.4K"
+    },
+    {
+      "user_name": "yua-mikami",
+      "name": "Yua Mikami",
+      "avatar": "/avatars/yua-mikami.webp",
+      "videos": 55,
+      "views_label": "18.3K"
+    },
+    {
+      "user_name": "saika-kawakita",
+      "name": "Saika Kawakita",
+      "avatar": "/avatars/saika-kawakita.webp",
+      "videos": 80,
+      "views_label": "35.1K"
+    }
+  ],
+  "total": "1044",
+  "totalPages": 33
+}

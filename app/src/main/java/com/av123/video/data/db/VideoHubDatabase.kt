@@ -8,7 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * 应用本地数据库：观看历史、收藏、收藏夹、关注女演员、搜索词、首页/列表页磁盘缓存。
+ * 应用本地数据库：观看历史、收藏、收藏夹、关注女演员、搜索词、首页/列表页磁盘缓存、
+ * 每日观看时长以及跨站封面/女优映射缓存。
  * 旧的 DataStore 字符串记录由 LegacyDataMigrator 一次性迁移进来。
  */
 @Database(
@@ -20,9 +21,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FollowedActressEntity::class,
         SearchKeywordEntity::class,
         PageCacheEntity::class,
-        WatchDailyEntity::class
+        WatchDailyEntity::class,
+        CoverMappingEntity::class,
+        ActressMappingEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class VideoHubDatabase : RoomDatabase() {
@@ -34,6 +37,8 @@ abstract class VideoHubDatabase : RoomDatabase() {
     abstract fun followedActressDao(): FollowedActressDao
     abstract fun searchKeywordDao(): SearchKeywordDao
     abstract fun pageCacheDao(): PageCacheDao
+    abstract fun coverMappingDao(): CoverMappingDao
+    abstract fun actressMappingDao(): ActressMappingDao
 
     companion object {
         @Volatile
@@ -114,6 +119,184 @@ abstract class VideoHubDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v3 -> v4：多站点隔离与跨站映射表：
+         * 1. 重建 `watch_history`、`favorites`、`favorite_group_items` 为 `(siteId, videoId)` 复合主键（存量默认 `'123av'`）；
+         * 2. 扩展 `followed_actresses` 增加 `primarySiteId`、`japaneseName`、`sitePathsJson`；
+         * 3. 将存量 `page_cache` 无前缀键迁入 `123av:` 命名空间；
+         * 4. 新建 `cover_mappings` 与 `actress_mappings`。
+         */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. watch_history
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `watch_history_new` (
+                        `siteId` TEXT NOT NULL,
+                        `videoId` TEXT NOT NULL,
+                        `videoJson` TEXT NOT NULL,
+                        `positionMs` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `watchedAt` INTEGER NOT NULL,
+                        `episodeIndex` INTEGER NOT NULL,
+                        PRIMARY KEY(`siteId`, `videoId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `watch_history_new` (
+                        `siteId`, `videoId`, `videoJson`, `positionMs`, `durationMs`, `watchedAt`, `episodeIndex`
+                    )
+                    SELECT '123av', `videoId`, `videoJson`, `positionMs`, `durationMs`, `watchedAt`, `episodeIndex`
+                    FROM `watch_history`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `watch_history`")
+                db.execSQL("ALTER TABLE `watch_history_new` RENAME TO `watch_history`")
+
+                // 2. favorites & favorite_group_items（先暂存成员，避免 DROP favorites 时外键受阻）
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `favorites_new` (
+                        `siteId` TEXT NOT NULL,
+                        `videoId` TEXT NOT NULL,
+                        `videoJson` TEXT NOT NULL,
+                        `favoritedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`siteId`, `videoId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `favorites_new` (`siteId`, `videoId`, `videoJson`, `favoritedAt`)
+                    SELECT '123av', `videoId`, `videoJson`, `favoritedAt`
+                    FROM `favorites`
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `favorite_group_items_tmp` (
+                        `groupId` INTEGER NOT NULL,
+                        `siteId` TEXT NOT NULL,
+                        `videoId` TEXT NOT NULL,
+                        `addedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `favorite_group_items_tmp` (`groupId`, `siteId`, `videoId`, `addedAt`)
+                    SELECT `groupId`, '123av', `videoId`, `addedAt`
+                    FROM `favorite_group_items`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `favorite_group_items`")
+                db.execSQL("DROP TABLE `favorites`")
+                db.execSQL("ALTER TABLE `favorites_new` RENAME TO `favorites`")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `favorite_group_items` (
+                        `groupId` INTEGER NOT NULL,
+                        `siteId` TEXT NOT NULL,
+                        `videoId` TEXT NOT NULL,
+                        `addedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`groupId`, `siteId`, `videoId`),
+                        FOREIGN KEY(`groupId`) REFERENCES `favorite_groups`(`groupId`) ON UPDATE NO ACTION ON DELETE CASCADE ,
+                        FOREIGN KEY(`siteId`, `videoId`) REFERENCES `favorites`(`siteId`, `videoId`) ON UPDATE NO ACTION ON DELETE CASCADE 
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_favorite_group_items_groupId` " +
+                        "ON `favorite_group_items` (`groupId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_favorite_group_items_siteId_videoId` " +
+                        "ON `favorite_group_items` (`siteId`, `videoId`)"
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `favorite_group_items` (`groupId`, `siteId`, `videoId`, `addedAt`)
+                    SELECT `groupId`, `siteId`, `videoId`, `addedAt`
+                    FROM `favorite_group_items_tmp`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `favorite_group_items_tmp`")
+
+                // 3. followed_actresses
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `followed_actresses_new` (
+                        `path` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `avatarUrl` TEXT NOT NULL,
+                        `meta` TEXT NOT NULL,
+                        `followedAt` INTEGER NOT NULL,
+                        `primarySiteId` TEXT NOT NULL,
+                        `japaneseName` TEXT NOT NULL,
+                        `sitePathsJson` TEXT NOT NULL,
+                        PRIMARY KEY(`path`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `followed_actresses_new` (
+                        `path`, `name`, `avatarUrl`, `meta`, `followedAt`,
+                        `primarySiteId`, `japaneseName`, `sitePathsJson`
+                    )
+                    SELECT `path`, `name`, `avatarUrl`, `meta`, `followedAt`, '123av', '', '{}'
+                    FROM `followed_actresses`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `followed_actresses`")
+                db.execSQL("ALTER TABLE `followed_actresses_new` RENAME TO `followed_actresses`")
+
+                // 4. page_cache 存量键加上 123av: 前缀
+                db.execSQL(
+                    """
+                    UPDATE OR IGNORE `page_cache`
+                    SET `cacheKey` = '123av:' || `cacheKey`
+                    WHERE `cacheKey` NOT LIKE '123av:%' AND `cacheKey` NOT LIKE 'ltxjav:%'
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "DELETE FROM `page_cache` WHERE `cacheKey` NOT LIKE '123av:%' AND `cacheKey` NOT LIKE 'ltxjav:%'"
+                )
+
+                // 5. cover_mappings & actress_mappings
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cover_mappings` (
+                        `normalizedCode` TEXT NOT NULL,
+                        `canonicalSlug` TEXT NOT NULL,
+                        `coverUrl123av` TEXT NOT NULL,
+                        `isNegativeHit` INTEGER NOT NULL,
+                        `expiresAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`normalizedCode`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `actress_mappings` (
+                        `normalizedJapaneseName` TEXT NOT NULL,
+                        `site123avPath` TEXT NOT NULL,
+                        `siteLtxPath` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `avatarUrl` TEXT NOT NULL,
+                        `isNegativeHit` INTEGER NOT NULL,
+                        `expiresAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`normalizedJapaneseName`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         private const val DATABASE_NAME = "videohub.db"
 
         /**
@@ -126,7 +309,7 @@ abstract class VideoHubDatabase : RoomDatabase() {
                 VideoHubDatabase::class.java,
                 databaseName
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
 
         fun get(context: Context): VideoHubDatabase =

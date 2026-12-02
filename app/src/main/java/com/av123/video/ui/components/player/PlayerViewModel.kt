@@ -13,6 +13,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import com.av123.video.data.net.HttpClient
 import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaCacheVideoMeta
 import com.av123.video.data.prefs.VideoBackBufferSize
@@ -44,6 +45,7 @@ class PlayerViewModel : ViewModel() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private data class MediaKey(
+        val videoId: String,
         val url: String,
         val headers: Map<String, String>
     )
@@ -67,7 +69,7 @@ class PlayerViewModel : ViewModel() {
         videoCoverUrl: String = ""
     ): ExoPlayer {
         updateBufferConfig(wifiBufferSize, cellularBufferSize)
-        val key = MediaKey(url, headers.toMap())
+        val key = MediaKey(videoId, url, headers.toMap())
         val existing = player
         if (existing != null && initializedKey == key) {
             return existing
@@ -86,6 +88,7 @@ class PlayerViewModel : ViewModel() {
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setTransferListener(meter)
+            .setUserAgent(headers["User-Agent"] ?: HttpClient.DEFAULT_USER_AGENT)
             .setDefaultRequestProperties(headers)
         val videoMeta = videoId.takeIf { it.isNotBlank() }?.let {
             MediaCacheVideoMeta(

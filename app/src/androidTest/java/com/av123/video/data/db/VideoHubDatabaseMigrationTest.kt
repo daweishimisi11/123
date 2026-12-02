@@ -40,24 +40,26 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(3, sqlite.version)
+        assertEquals(4, sqlite.version)
 
-        // v1 的历史/收藏/搜索词/列表缓存必须原样保留
+        // v1 的历史/收藏/搜索词/列表缓存必须原样保留，并默认补齐 siteId = '123av'
         sqlite.query(
-            "SELECT positionMs, durationMs, episodeIndex FROM watch_history WHERE videoId = ?",
+            "SELECT siteId, positionMs, durationMs, episodeIndex FROM watch_history WHERE videoId = ?",
             arrayOf<Any?>("v1")
         ).use { cursor ->
             assertTrue(cursor.moveToFirst())
-            assertEquals(12_345L, cursor.getLong(0))
-            assertEquals(600_000L, cursor.getLong(1))
-            assertEquals(2, cursor.getInt(2))
+            assertEquals("123av", cursor.getString(0))
+            assertEquals(12_345L, cursor.getLong(1))
+            assertEquals(600_000L, cursor.getLong(2))
+            assertEquals(2, cursor.getInt(3))
         }
         sqlite.query(
-            "SELECT favoritedAt FROM favorites WHERE videoId = ?",
+            "SELECT siteId, favoritedAt FROM favorites WHERE videoId = ?",
             arrayOf<Any?>("v1")
         ).use { cursor ->
             assertTrue(cursor.moveToFirst())
-            assertEquals(1_700_000_001L, cursor.getLong(0))
+            assertEquals("123av", cursor.getString(0))
+            assertEquals(1_700_000_001L, cursor.getLong(1))
         }
         sqlite.query(
             "SELECT searchedAt FROM search_keywords WHERE keyword = ?",
@@ -68,18 +70,20 @@ class VideoHubDatabaseMigrationTest {
         }
         sqlite.query(
             "SELECT cachedAt FROM page_cache WHERE cacheKey = ?",
-            arrayOf<Any?>("feed")
+            arrayOf<Any?>("123av:feed")
         ).use { cursor ->
             assertTrue(cursor.moveToFirst())
             assertEquals(1_700_000_003L, cursor.getLong(0))
         }
 
-        // v2/v3 新表必须全部建好，且能正常写入
+        // v2/v3/v4 新表必须全部建好，且能正常写入
         listOf(
             "favorite_groups",
             "favorite_group_items",
             "followed_actresses",
-            "watch_daily"
+            "watch_daily",
+            "cover_mappings",
+            "actress_mappings"
         ).forEach { table ->
             assertTrue("缺少迁移表 $table", sqlite.hasTable(table))
         }
@@ -92,6 +96,45 @@ class VideoHubDatabaseMigrationTest {
         ).use { cursor ->
             assertTrue(cursor.moveToFirst())
             assertEquals(1000L, cursor.getLong(0))
+        }
+    }
+
+    @Test
+    fun migrateFromV3_preservesCompositeKeysAndCreatesCrossSiteTables() {
+        createV3Database()
+
+        val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val sqlite = db.openHelper.writableDatabase
+
+        assertEquals(4, sqlite.version)
+        assertTrue(sqlite.hasTable("cover_mappings"))
+        assertTrue(sqlite.hasTable("actress_mappings"))
+
+        sqlite.query(
+            "SELECT siteId, addedAt FROM favorite_group_items WHERE videoId = ?",
+            arrayOf<Any?>("v1")
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("123av", cursor.getString(0))
+            assertEquals(99L, cursor.getLong(1))
+        }
+
+        sqlite.query(
+            "SELECT primarySiteId, japaneseName FROM followed_actresses WHERE path = ?",
+            arrayOf<Any?>("/cn/actresses/a1")
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("123av", cursor.getString(0))
+            assertEquals("", cursor.getString(1))
+        }
+
+        // 确认同一 videoId 可在不同站点各自独立存留（复合主键生效）
+        sqlite.execSQL(
+            "INSERT INTO favorites(siteId, videoId, videoJson, favoritedAt) VALUES('ltxjav', 'v1', '{}', 200)"
+        )
+        sqlite.query("SELECT COUNT(*) FROM favorites WHERE videoId = 'v1'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(2, cursor.getInt(0))
         }
     }
 
@@ -154,6 +197,113 @@ class VideoHubDatabaseMigrationTest {
             raw.execSQL("INSERT INTO search_keywords VALUES('v1', 1700000002)")
             raw.execSQL("INSERT INTO page_cache VALUES('feed', '{}', 1700000003)")
             raw.version = 1
+        } finally {
+            raw.close()
+        }
+    }
+
+    private fun createV3Database() {
+        val raw = context.openOrCreateDatabase(TEST_DB, Context.MODE_PRIVATE, null)
+        try {
+            raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `watch_history` (
+                    `videoId` TEXT NOT NULL,
+                    `videoJson` TEXT NOT NULL,
+                    `positionMs` INTEGER NOT NULL,
+                    `durationMs` INTEGER NOT NULL,
+                    `watchedAt` INTEGER NOT NULL,
+                    `episodeIndex` INTEGER NOT NULL,
+                    PRIMARY KEY(`videoId`)
+                )
+                """.trimIndent()
+            )
+            raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `favorites` (
+                    `videoId` TEXT NOT NULL,
+                    `videoJson` TEXT NOT NULL,
+                    `favoritedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`videoId`)
+                )
+                """.trimIndent()
+            )
+            raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `search_keywords` (
+                    `keyword` TEXT NOT NULL,
+                    `searchedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`keyword`)
+                )
+                """.trimIndent()
+            )
+            raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `page_cache` (
+                    `cacheKey` TEXT NOT NULL,
+                    `payloadJson` TEXT NOT NULL,
+                    `cachedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`cacheKey`)
+                )
+                """.trimIndent()
+            )
+            raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `favorite_groups` (
+                    `groupId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            raw.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_favorite_groups_name` ON `favorite_groups` (`name`)"
+            )
+            raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `favorite_group_items` (
+                    `groupId` INTEGER NOT NULL,
+                    `videoId` TEXT NOT NULL,
+                    `addedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`groupId`, `videoId`),
+                    FOREIGN KEY(`groupId`) REFERENCES `favorite_groups`(`groupId`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`videoId`) REFERENCES `favorites`(`videoId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            raw.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_favorite_group_items_groupId` ON `favorite_group_items` (`groupId`)"
+            )
+            raw.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_favorite_group_items_videoId` ON `favorite_group_items` (`videoId`)"
+            )
+            raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `followed_actresses` (
+                    `path` TEXT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `avatarUrl` TEXT NOT NULL,
+                    `meta` TEXT NOT NULL,
+                    `followedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`path`)
+                )
+                """.trimIndent()
+            )
+            raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `watch_daily` (
+                    `day` TEXT NOT NULL,
+                    `playMs` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`day`)
+                )
+                """.trimIndent()
+            )
+            raw.execSQL("INSERT INTO favorites VALUES('v1', '{}', 100)")
+            raw.execSQL("INSERT INTO favorite_groups(groupId, name, createdAt) VALUES(1, 'g1', 10)")
+            raw.execSQL("INSERT INTO favorite_group_items VALUES(1, 'v1', 99)")
+            raw.execSQL("INSERT INTO followed_actresses VALUES('/cn/actresses/a1', 'Actor1', '', '', 50)")
+            raw.version = 3
         } finally {
             raw.close()
         }

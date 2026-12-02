@@ -9,13 +9,11 @@ import com.av123.video.data.db.HistoryEntity
 import com.av123.video.data.db.SearchKeywordEntity
 import com.av123.video.data.db.VideoHubDatabase
 import com.av123.video.data.db.WatchDailyEntity
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** 备份格式版本：新增字段保持兼容，破坏性变更时递增并拒绝旧客户端导入 */
 internal const val BACKUP_SCHEMA_VERSION = 1
-
-/** 导入上限：避免超大 JSON 或恶意备份造成 OOM/长时间占用 */
 internal const val MAX_BACKUP_CHARS = 20 * 1024 * 1024
 internal const val MAX_BACKUP_ITEMS = 50_000
 
@@ -61,9 +59,8 @@ internal fun decodeBackup(raw: String): BackupData =
     BackupJson.decodeFromString(BackupData.serializer(), raw)
 
 /**
- * 用户数据导出/导入：历史、收藏、收藏夹、关注、搜索词、观看时长。
- * 导入按主键合并（同 ID 以备份为准），收藏夹按名称复用已有分组，
- * 避免直接写入自增 groupId 造成唯一索引冲突。
+ * 用户数据导出/导入：兼容导入无 `siteId` 的旧版备份（自动补全为 `"123av"`），
+ * 同时保留大小与条目安全上限校验及事务隔离。
  */
 class BackupRepository(private val database: VideoHubDatabase) {
 
@@ -104,11 +101,26 @@ class BackupRepository(private val database: VideoHubDatabase) {
             return BackupImportResult.Failure("备份条目过多（上限 $MAX_BACKUP_ITEMS）")
         }
 
+        val normalizedFavorites = data.favorites.map { entity ->
+            if (entity.siteId.isBlank()) entity.copy(siteId = DEFAULT_SITE_ID) else entity
+        }
+        val normalizedHistory = data.history.map { entity ->
+            if (entity.siteId.isBlank()) entity.copy(siteId = DEFAULT_SITE_ID) else entity
+        }
+        val normalizedActresses = data.followedActresses.map { entity ->
+            val site = entity.primarySiteId.ifBlank { DEFAULT_SITE_ID }
+            val paths = entity.sitePathsJson.ifBlank { "{}" }
+            if (entity.primarySiteId == site && entity.sitePathsJson == paths) entity
+            else entity.copy(primarySiteId = site, sitePathsJson = paths)
+        }
+
         return runCatching {
             database.withTransaction {
                 val favoriteDao = database.favoriteDao()
-                favoriteDao.upsertAll(data.favorites)
-                val validFavorites = favoriteDao.getAll().mapTo(HashSet()) { it.videoId }
+                favoriteDao.upsertAll(normalizedFavorites)
+                val validFavorites = favoriteDao.getAll().mapTo(HashSet()) {
+                    it.siteId.ifBlank { DEFAULT_SITE_ID } to it.videoId
+                }
 
                 val groupDao = database.favoriteGroupDao()
                 val groupIdMap = mutableMapOf<Long, Long>()
@@ -120,22 +132,23 @@ class BackupRepository(private val database: VideoHubDatabase) {
                 }
                 val items = data.favoriteGroupItems.mapNotNull { item ->
                     val groupId = groupIdMap[item.groupId] ?: return@mapNotNull null
-                    if (item.videoId !in validFavorites) return@mapNotNull null
-                    item.copy(groupId = groupId)
+                    val siteId = item.siteId.ifBlank { DEFAULT_SITE_ID }
+                    if ((siteId to item.videoId) !in validFavorites) return@mapNotNull null
+                    item.copy(groupId = groupId, siteId = siteId)
                 }
                 groupDao.upsertItems(items)
 
-                database.historyDao().upsertAll(data.history)
-                database.followedActressDao().upsertAll(data.followedActresses)
+                database.historyDao().upsertAll(normalizedHistory)
+                database.followedActressDao().upsertAll(normalizedActresses)
                 database.searchKeywordDao().upsertAll(data.searchKeywords)
                 database.watchDailyDao().upsertAll(data.watchDaily)
 
                 BackupCounts(
-                    history = data.history.size,
-                    favorites = data.favorites.size,
+                    history = normalizedHistory.size,
+                    favorites = normalizedFavorites.size,
                     favoriteGroups = data.favoriteGroups.size,
                     favoriteGroupItems = items.size,
-                    followedActresses = data.followedActresses.size,
+                    followedActresses = normalizedActresses.size,
                     searchKeywords = data.searchKeywords.size,
                     watchDays = data.watchDaily.size
                 )

@@ -24,6 +24,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -38,19 +39,23 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.av123.video.LocalAppContainer
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.NavChannelGroup
 import com.av123.video.data.net.AppError
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.LoadingState
+import com.av123.video.ui.components.SiteSwitcherPill
 import com.av123.video.ui.components.appErrorText
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
+@Immutable
 data class ChannelsUiState(
+    val activeSiteId: String = DEFAULT_SITE_ID,
     val isLoading: Boolean = false,
     val error: AppError? = null,
     val groups: List<NavChannelGroup> = emptyList()
@@ -61,11 +66,13 @@ class ChannelsViewModel(
 ) : ViewModel() {
 
     val uiState: StateFlow<ChannelsUiState> = combine(
+        repository.activeSiteId,
         repository.feed,
         repository.isRefreshing,
         repository.error
-    ) { feed, refreshing, error ->
+    ) { siteId, feed, refreshing, error ->
         ChannelsUiState(
+            activeSiteId = siteId,
             isLoading = refreshing && feed == null,
             error = error,
             groups = feed?.navGroups.orEmpty()
@@ -73,23 +80,26 @@ class ChannelsViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = ChannelsUiState(isLoading = true)
+        initialValue = ChannelsUiState(
+            activeSiteId = repository.activeSiteId.value,
+            isLoading = repository.feed.value == null,
+            groups = repository.feed.value?.navGroups.orEmpty()
+        )
     )
 
     fun refresh() {
-        repository.refresh(force = true)
+        repository.refresh(force = true, siteId = repository.activeSiteId.value)
     }
 }
 
 /**
  * “分栏”页：展示首页顶部导航解析出的全部栏目。
- * 第一个分组为 title=null 的快捷入口（新/热门/最近），其余为下拉菜单组
- * （趋势/类型/集合/业余/国内），点击栏目跳转对应的视频列表页。
+ * 支持顶栏双站切换 `[123av | LTX]`，点击栏目跳转对应站点的视频流/索引页。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChannelsScreen(
-    onChannelClick: (title: String, path: String) -> Unit,
+    onChannelClick: (siteId: String, title: String, path: String) -> Unit,
     scrollToTopTick: Int = 0
 ) {
     val container = LocalAppContainer.current
@@ -104,6 +114,14 @@ fun ChannelsScreen(
                         text = stringResource(R.string.channels_title),
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary
+                    )
+                },
+                actions = {
+                    SiteSwitcherPill(
+                        sites = container.siteRegistry.allConfigs(),
+                        activeSiteId = ui.activeSiteId,
+                        onSelectSite = container::switchActiveSite,
+                        modifier = Modifier.padding(end = 12.dp)
                     )
                 },
                 windowInsets = WindowInsets(0, 0, 0, 0)
@@ -144,8 +162,13 @@ fun ChannelsScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
-                    items(ui.groups, key = { it.title ?: "__quick__" }) { group ->
-                        ChannelGroupSection(group = group, onChannelClick = onChannelClick)
+                    items(ui.groups, key = { "${ui.activeSiteId}_${it.title ?: "__quick__"}" }) { group ->
+                        ChannelGroupSection(
+                            group = group,
+                            onChannelClick = { title, path ->
+                                onChannelClick(ui.activeSiteId, title, path)
+                            }
+                        )
                     }
                 }
             }

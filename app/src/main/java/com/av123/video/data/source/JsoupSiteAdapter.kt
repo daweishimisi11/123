@@ -11,5 +11,6 @@ class JsoupSiteAdapter(
     config: SiteConfig
 ) : VideoSite by delegate {
 
+    override val siteId: String = config.id
     override val configVersion: String = "${config.id}@${config.version}"
 }

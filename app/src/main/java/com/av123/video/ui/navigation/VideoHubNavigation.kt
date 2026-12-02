@@ -190,17 +190,29 @@ private fun CompactShell() {
                     listDestinations(
                         navController = navController,
                         scrollToTopTicks = scrollToTopTicks,
-                        onVideoClick = { videoId -> navController.navigate(Routes.detail(videoId)) },
-                        onPlayVideoClick = { videoId ->
-                            navController.navigate(Routes.detail(videoId, autoPlay = true))
+                        onVideoClick = { siteId, videoId ->
+                            navController.navigate(Routes.detail(videoId = videoId, siteId = siteId))
+                        },
+                        onPlayVideoClick = { siteId, videoId ->
+                            navController.navigate(
+                                Routes.detail(videoId = videoId, autoPlay = true, siteId = siteId)
+                            )
                         }
                     )
                     detailDestination(
                         onBack = { navController.popBackStack() },
-                        onChannelClick = { title, path ->
-                            navController.navigate(Routes.channel(title, path))
+                        onChannelClick = { siteId, title, path ->
+                            navController.navigate(Routes.channel(title, path, siteId))
                         },
-                        onVideoClick = { videoId -> navController.navigate(Routes.detail(videoId)) },
+                        onVideoClick = { siteId, videoId ->
+                            navController.navigate(Routes.detail(videoId = videoId, siteId = siteId))
+                        },
+                        onSwitchVersionNavigate = { targetSiteId, targetVideoId ->
+                            navController.popBackStack()
+                            navController.navigate(
+                                Routes.detail(videoId = targetVideoId, siteId = targetSiteId)
+                            )
+                        },
                         paneCloseButton = false,
                         onFullscreenStateChange = { detailFullscreen = it }
                     )
@@ -304,9 +316,13 @@ private fun ExpandedShell() {
                         navController = listNav,
                         scrollToTopTicks = scrollToTopTicks,
                         // 列表点视频：展开态一律在右栏打开
-                        onVideoClick = { videoId -> detailNav.navigate(Routes.detail(videoId)) },
-                        onPlayVideoClick = { videoId ->
-                            detailNav.navigate(Routes.detail(videoId, autoPlay = true))
+                        onVideoClick = { siteId, videoId ->
+                            detailNav.navigate(Routes.detail(videoId = videoId, siteId = siteId))
+                        },
+                        onPlayVideoClick = { siteId, videoId ->
+                            detailNav.navigate(
+                                Routes.detail(videoId = videoId, autoPlay = true, siteId = siteId)
+                            )
                         }
                     )
                 }
@@ -343,11 +359,19 @@ private fun ExpandedShell() {
                 detailDestination(
                     onBack = { detailNav.popBackStack() },
                     // 详情页胶囊：栏目流始终在左栏打开
-                    onChannelClick = { title, path ->
-                        listNav.navigate(Routes.channel(title, path))
+                    onChannelClick = { siteId, title, path ->
+                        listNav.navigate(Routes.channel(title, path, siteId))
                     },
                     // 相关推荐：右栏内继续下钻
-                    onVideoClick = { videoId -> detailNav.navigate(Routes.detail(videoId)) },
+                    onVideoClick = { siteId, videoId ->
+                        detailNav.navigate(Routes.detail(videoId = videoId, siteId = siteId))
+                    },
+                    onSwitchVersionNavigate = { targetSiteId, targetVideoId ->
+                        detailNav.popBackStack()
+                        detailNav.navigate(
+                            Routes.detail(videoId = targetVideoId, siteId = targetSiteId)
+                        )
+                    },
                     paneCloseButton = true,
                     onFullscreenStateChange = { detailFullscreen = it }
                 )

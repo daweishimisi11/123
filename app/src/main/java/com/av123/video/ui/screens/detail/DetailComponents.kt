@@ -86,6 +86,8 @@ import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoInfoRow
 import com.av123.video.data.model.VideoVersionLink
 import com.av123.video.data.playback.EpisodeCoverageInfo
+import com.av123.video.data.playback.MediaCache
+import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.playback.OfflineDownloadMode
 import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
@@ -117,7 +119,7 @@ internal fun RelatedSection(
     loading: Boolean,
     canLoadMore: Boolean,
     onLoadMore: () -> Unit,
-    onVideoClick: (String) -> Unit
+    onVideoClick: (siteId: String, videoId: String) -> Unit
 ) {
     val haptics = rememberAppHaptics()
     Text(
@@ -133,7 +135,7 @@ internal fun RelatedSection(
                     rowItems.forEach { item ->
                         VideoGridCard(
                             video = item,
-                            onClick = { onVideoClick(item.id) },
+                            onClick = { onVideoClick(item.siteId, item.id) },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -658,7 +660,7 @@ internal fun PlayerArea(
             isFullscreen = isFullscreen,
             startPositionMs = startPositionMs,
             episodeIndex = selectedEpisodeIndex,
-            videoId = video.id,
+            videoId = MediaStorageKeys.storageKey(video.siteId, video.id),
             videoTitle = video.title,
             videoCode = video.code,
             videoCoverUrl = video.coverUrl,
@@ -688,11 +690,25 @@ internal fun PlayerArea(
         ) {
             // 与首页列表流一致的封面图；加载中/无封面时显示波纹空白占位。
             // 全屏换集只铺黑底，不铺封面——整屏封面会和上一集画面割裂
-            if (!isFullscreen && video.coverUrl.isNotBlank()) {
+            var useFallbackCover by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
+            val activeCoverUrl = when {
+                useFallbackCover && video.fallbackCoverUrl.isNotBlank() -> video.fallbackCoverUrl
+                video.coverUrl.isNotBlank() -> video.coverUrl
+                else -> video.fallbackCoverUrl
+            }
+            if (!isFullscreen && activeCoverUrl.isNotBlank()) {
                 AsyncImage(
-                    model = video.coverUrl,
+                    model = activeCoverUrl,
                     contentDescription = video.title,
                     contentScale = ContentScale.Crop,
+                    onError = {
+                        if (!useFallbackCover &&
+                            video.fallbackCoverUrl.isNotBlank() &&
+                            video.fallbackCoverUrl != activeCoverUrl
+                        ) {
+                            useFallbackCover = true
+                        }
+                    },
                     modifier = Modifier.matchParentSize()
                 )
             }

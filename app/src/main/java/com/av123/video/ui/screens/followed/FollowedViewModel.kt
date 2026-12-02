@@ -1,11 +1,15 @@
 package com.av123.video.ui.screens.followed
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.runCatchingCancellable
+import com.av123.video.data.source.SiteConfigBundle
+import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoDataSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -18,6 +22,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 /** 单个关注演员“新片”分区状态：拉取其个人页第一页视频 */
+@Immutable
 data class ActressFeedState(
     val videos: List<Video> = emptyList(),
     val loading: Boolean = false,
@@ -32,8 +37,21 @@ data class ActressFeedState(
  */
 class FollowedViewModel(
     private val followedActressRepository: FollowedActressRepository,
-    private val dataSource: VideoDataSource
+    private val siteRegistry: SiteRegistry,
+    private val preferredSiteId: String = DEFAULT_SITE_ID
 ) : ViewModel() {
+
+    constructor(
+        followedActressRepository: FollowedActressRepository,
+        dataSource: VideoDataSource
+    ) : this(
+        followedActressRepository = followedActressRepository,
+        siteRegistry = SiteRegistry(
+            bundleProvider = { SiteConfigBundle() },
+            customSiteFactory = { dataSource }
+        ),
+        preferredSiteId = dataSource.siteId
+    )
 
     val actresses: StateFlow<List<FollowedActress>> =
         followedActressRepository.actresses.stateIn(
@@ -73,12 +91,11 @@ class FollowedViewModel(
         actresses.value.firstOrNull { it.path == path }?.let { loadActress(it) }
     }
 
-    /** 直接在关注页取消关注 */
-    fun unfollow(path: String) {
+    fun unfollow(path: String, japaneseName: String = "") {
         loaded.remove(path)
         _feeds.update { it - path }
         viewModelScope.launch {
-            followedActressRepository.unfollow(path)
+            followedActressRepository.unfollow(path, japaneseName)
         }
     }
 
@@ -89,15 +106,25 @@ class FollowedViewModel(
         }
     }
 
+    fun preferredSiteAndPath(actress: FollowedActress): Pair<String, String> {
+        val altPath = actress.pathForSite(preferredSiteId)
+        return if (!altPath.isNullOrBlank()) {
+            preferredSiteId to altPath
+        } else {
+            actress.primarySiteId.ifBlank { DEFAULT_SITE_ID } to actress.path
+        }
+    }
+
     private fun loadActress(actress: FollowedActress) {
         _feeds.update { current ->
             current + (actress.path to (current[actress.path] ?: ActressFeedState())
                 .copy(loading = true, error = false))
         }
+        val (targetSiteId, targetPath) = preferredSiteAndPath(actress)
         viewModelScope.launch {
             val result = fetchLock.withPermit {
                 runCatchingCancellable {
-                    dataSource.fetchByPath(actress.path, actress.name, page = 1)
+                    siteRegistry.siteFor(targetSiteId).fetchByPath(targetPath, actress.name, page = 1)
                 }
             }
             if (actress.path !in loaded) return@launch

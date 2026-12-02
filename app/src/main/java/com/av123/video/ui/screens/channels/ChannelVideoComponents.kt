@@ -32,6 +32,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +50,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.av123.video.LocalAppContainer
+import com.av123.video.data.crosssite.CrossSiteActressMatch
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.R
 import com.av123.video.ui.theme.Motion
@@ -76,17 +79,20 @@ import kotlinx.coroutines.flow.map
 @Composable
 internal fun ActressHero(
     profile: ActressProfile,
-    actressPath: String?
+    actressPath: String?,
+    peerActress: CrossSiteActressMatch? = null,
+    onSwitchPeerSite: ((CrossSiteActressMatch) -> Unit)? = null
 ) {
     val container = LocalAppContainer.current
     val followScope = rememberCoroutineScope()
-    // 关注身份只认演员主页基础路径，不带筛选/排序查询串
     val followPath = actressPath?.substringBefore('?')
     val followedState = followPath?.let {
-        container.followedActressRepository.isFollowed(it)
+        container.followedActressRepository.isFollowed(it, profile.japaneseName)
             .collectAsStateWithLifecycle(initialValue = false)
     }
     val isFollowed = followedState?.value == true
+    val siteId = profile.siteId.ifBlank { DEFAULT_SITE_ID }
+    val peerSiteLabel = peerActress?.let { container.siteRegistry.shortBadge(it.siteId) }
 
     ActressHeroCard(
         profile = profile,
@@ -96,18 +102,28 @@ internal fun ActressHero(
             val target = followPath ?: return@ActressHeroCard
             followScope.launch {
                 if (isFollowed) {
-                    container.followedActressRepository.unfollow(target)
+                    container.followedActressRepository.unfollow(target, profile.japaneseName)
                 } else {
                     container.followedActressRepository.follow(
                         FollowedActress(
                             path = target,
                             name = profile.name,
                             avatarUrl = profile.avatarUrl,
-                            meta = profile.meta
+                            meta = profile.meta,
+                            primarySiteId = siteId,
+                            japaneseName = profile.japaneseName,
+                            sitePaths = buildMap {
+                                put(siteId, target)
+                                peerActress?.let { put(it.siteId, it.path) }
+                            }
                         )
                     )
                 }
             }
+        },
+        peerSiteLabel = peerSiteLabel,
+        onSwitchPeerSite = peerActress?.let { match ->
+            { onSwitchPeerSite?.invoke(match) }
         }
     )
 }
@@ -118,7 +134,9 @@ internal fun ActressHeroCard(
     profile: ActressProfile,
     isFollowed: Boolean,
     followEnabled: Boolean,
-    onToggleFollow: () -> Unit
+    onToggleFollow: () -> Unit,
+    peerSiteLabel: String? = null,
+    onSwitchPeerSite: (() -> Unit)? = null
 ) {
     val haptics = rememberAppHaptics()
     // 属性原文按中点拆成独立标签（如「38岁 · 163cm · 88-59-85 · E罩杯」）
@@ -289,6 +307,18 @@ internal fun ActressHeroCard(
                     }
                 }
             }
+            if (!peerSiteLabel.isNullOrBlank() && onSwitchPeerSite != null) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        haptics.tick()
+                        onSwitchPeerSite()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("在 $peerSiteLabel 查看")
+                }
+            }
         }
     }
 }
@@ -297,11 +327,13 @@ internal fun ActressHeroCard(
 @Composable
 internal fun VideosGrid(
     state: CategoryPageState,
-    onVideoClick: (String) -> Unit,
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
     onPreview: (Video) -> Unit,
     onPageSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
     actressPath: String? = null,
+    peerActress: CrossSiteActressMatch? = null,
+    onSwitchPeerSite: ((CrossSiteActressMatch) -> Unit)? = null,
     listLayout: Boolean = false
 ) {
     val gridState = rememberLazyGridState()
@@ -318,7 +350,12 @@ internal fun VideosGrid(
         // 女演员个人页头部资料（.ahero）：始终置顶，翻页加载时也不消失
         state.actressProfile?.let { profile ->
             item(span = { GridItemSpan(maxLineSpan) }) {
-                ActressHero(profile = profile, actressPath = actressPath)
+                ActressHero(
+                    profile = profile,
+                    actressPath = actressPath,
+                    peerActress = peerActress,
+                    onSwitchPeerSite = onSwitchPeerSite
+                )
             }
         }
         // 翻页加载中：顶部进度条（列表不消失，避免整屏闪烁）
@@ -331,18 +368,18 @@ internal fun VideosGrid(
                 )
             }
         }
-        items(state.videos, key = { it.id }) { video ->
+        items(state.videos, key = { "${it.siteId}_${it.id}" }) { video ->
             val onLongClick = { if (video.previewUrl.isNotBlank()) onPreview(video) }
             if (listLayout) {
                 VideoListRow(
                     video = video,
-                    onClick = { onVideoClick(video.id) },
+                    onClick = { onVideoClick(video.siteId, video.id) },
                     onLongClick = onLongClick
                 )
             } else {
                 VideoGridCard(
                     video = video,
-                    onClick = { onVideoClick(video.id) },
+                    onClick = { onVideoClick(video.siteId, video.id) },
                     onLongClick = onLongClick
                 )
             }

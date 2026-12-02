@@ -3,6 +3,7 @@ package com.av123.video.ui.screens.history
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.av123.video.data.model.WatchRecord
+import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.repository.CacheManager
 import com.av123.video.data.repository.HistoryRepository
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,29 +34,31 @@ class HistoryViewModel(
 
     fun clear() {
         viewModelScope.launch {
-            val ids = historyRepository.getAllRecords().map { it.video.id }
+            val storageKeys = historyRepository.getAllRecords()
+                .map { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }
             historyRepository.clear()
-            ids.forEach { cacheManager?.clearUnlockedMediaVideo(it) }
+            storageKeys.forEach { cacheManager?.clearUnlockedMediaVideo(it) }
             onCacheChanged()
         }
     }
 
-    /** 删除单条记录并同步清理该影片未锁定的自动缓存 */
-    fun delete(videoId: String) {
+    /** 删除单条记录并同步清理该影片未锁定的自动缓存（[storageKey] 由 `MediaStorageKeys.storageKey` 生成） */
+    fun delete(storageKey: String) {
+        val (siteId, videoId) = MediaStorageKeys.parseStorageKey(storageKey)
         viewModelScope.launch {
-            historyRepository.delete(videoId)
-            cacheManager?.clearUnlockedMediaVideo(videoId)
+            historyRepository.delete(videoId, siteId)
+            cacheManager?.clearUnlockedMediaVideo(storageKey)
             onCacheChanged()
         }
     }
 
     /** 批量删除（多选删除）并同步清理对应影片未锁定的自动缓存 */
-    fun delete(videoIds: Collection<String>) {
-        if (videoIds.isEmpty()) return
-        val ids = videoIds.toList()
+    fun delete(storageKeys: Collection<String>) {
+        if (storageKeys.isEmpty()) return
+        val keys = storageKeys.toList()
         viewModelScope.launch {
-            historyRepository.delete(ids)
-            ids.forEach { cacheManager?.clearUnlockedMediaVideo(it) }
+            historyRepository.deleteKeys(keys.map(MediaStorageKeys::parseStorageKey))
+            keys.forEach { cacheManager?.clearUnlockedMediaVideo(it) }
             onCacheChanged()
         }
     }

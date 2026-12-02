@@ -29,10 +29,10 @@ class VideoRepositoryDetailCacheTest {
         val entries = mutableMapOf<String, PageCacheEntity>()
         override suspend fun getAll(): List<PageCacheEntity> = entries.values.toList()
         override suspend fun getAllForHydration(): List<PageCacheEntity> =
-            entries.values.filterNot { it.cacheKey.startsWith(PageCacheStore.DET_KEY_PREFIX) }
+            entries.values.filterNot { PageCacheStore.isDetailKey(it.cacheKey) }
         override suspend fun detailKeysBeyond(keep: Int): List<String> =
             entries.values
-                .filter { it.cacheKey.startsWith(PageCacheStore.DET_KEY_PREFIX) }
+                .filter { PageCacheStore.isDetailKey(it.cacheKey) }
                 .sortedByDescending { it.cachedAt }
                 .drop(keep)
                 .map { it.cacheKey }
@@ -187,7 +187,7 @@ class VideoRepositoryDetailCacheTest {
         val hydrated = PageCacheStore(dao).getForHydration()
 
         assertTrue(hydrated.any { it.cacheKey == PageCacheStore.FEED_KEY })
-        assertTrue(hydrated.none { it.cacheKey.startsWith(PageCacheStore.DET_KEY_PREFIX) })
+        assertTrue(hydrated.none { PageCacheStore.isDetailKey(it.cacheKey) })
     }
 
     @Test
@@ -201,7 +201,7 @@ class VideoRepositoryDetailCacheTest {
         store.pruneDetailCache(3)
 
         val remaining = dao.entries.keys.filter {
-            it.startsWith(PageCacheStore.DET_KEY_PREFIX)
+            PageCacheStore.isDetailKey(it)
         }
         assertEquals(3, remaining.size)
         assertTrue(remaining.contains(PageCacheStore.detailKey("v4")))

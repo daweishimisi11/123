@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -204,16 +205,19 @@ data class AppSettings(
     /** 自动缓存总额预算（不含独立离线/锁定视频缓存池） */
     val cacheBudgetPreset: CacheBudgetPreset = CacheBudgetPreset.DEFAULT,
     /** 手动离线缓存是否仅允许在 Wi-Fi 下执行 */
-    val wifiOnlyOfflineDownload: Boolean = true
+    val wifiOnlyOfflineDownload: Boolean = true,
+    /** 当前激活的视频站点标识（"123av" / "ltxjav"） */
+    val activeSiteId: String = DEFAULT_SITE_ID
 )
 
 /**
- * 启动早期同步读取的最小设置快照：只覆盖首帧主题与防截屏。
- * DataStore 是唯一事实源，这里只是给 `attachBaseContext` 用的镜像。
+ * 启动早期同步读取的最小设置快照：只覆盖首帧主题、防截屏与激活站点。
+ * DataStore 是唯一事实源，这里只是给 `attachBaseContext` / 容器初始化用的镜像。
  */
 data class StartupSettings(
     val darkMode: DarkMode = DarkMode.SYSTEM,
-    val secureScreenEnabled: Boolean = true
+    val secureScreenEnabled: Boolean = true,
+    val activeSiteId: String = DEFAULT_SITE_ID
 )
 
 /** 用户偏好仓库（动态取色开关、深色模式、画中画开关） */
@@ -237,7 +241,9 @@ class SettingsStore(context: Context) {
             ?: DarkMode.SYSTEM
         return StartupSettings(
             darkMode = darkMode,
-            secureScreenEnabled = startupPrefs.getBoolean(STARTUP_KEY_SECURE_SCREEN, true)
+            secureScreenEnabled = startupPrefs.getBoolean(STARTUP_KEY_SECURE_SCREEN, true),
+            activeSiteId = startupPrefs.getString(STARTUP_KEY_ACTIVE_SITE_ID, DEFAULT_SITE_ID)
+                ?.trim()?.ifBlank { DEFAULT_SITE_ID } ?: DEFAULT_SITE_ID
         )
     }
 
@@ -296,7 +302,8 @@ class SettingsStore(context: Context) {
                     prefs[KEY_CACHE_BUDGET_PRESET] ?: CacheBudgetPreset.DEFAULT.name
                 )
             }.getOrDefault(CacheBudgetPreset.DEFAULT),
-            wifiOnlyOfflineDownload = prefs[KEY_WIFI_ONLY_OFFLINE_DOWNLOAD] ?: true
+            wifiOnlyOfflineDownload = prefs[KEY_WIFI_ONLY_OFFLINE_DOWNLOAD] ?: true,
+            activeSiteId = prefs[KEY_ACTIVE_SITE_ID]?.trim()?.ifBlank { DEFAULT_SITE_ID } ?: DEFAULT_SITE_ID
         )
     }.onEach { writeStartupMirror(it) }
 
@@ -305,6 +312,7 @@ class SettingsStore(context: Context) {
         startupPrefs.edit()
             .putString(STARTUP_KEY_DARK_MODE, settings.darkMode.name)
             .putBoolean(STARTUP_KEY_SECURE_SCREEN, settings.secureScreenEnabled)
+            .putString(STARTUP_KEY_ACTIVE_SITE_ID, settings.activeSiteId)
             .apply()
     }
 
@@ -392,10 +400,17 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_WIFI_ONLY_OFFLINE_DOWNLOAD] = wifiOnly }
     }
 
+    suspend fun setActiveSiteId(siteId: String) {
+        val clean = siteId.trim().ifBlank { DEFAULT_SITE_ID }
+        startupPrefs.edit().putString(STARTUP_KEY_ACTIVE_SITE_ID, clean).apply()
+        store.edit { it[KEY_ACTIVE_SITE_ID] = clean }
+    }
+
     private companion object {
         const val STARTUP_PREFS = "startup_settings"
         const val STARTUP_KEY_DARK_MODE = "dark_mode"
         const val STARTUP_KEY_SECURE_SCREEN = "secure_screen"
+        const val STARTUP_KEY_ACTIVE_SITE_ID = "active_site_id"
 
         val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val KEY_FLOATING_NAV_BAR = booleanPreferencesKey("floating_nav_bar")
@@ -418,5 +433,6 @@ class SettingsStore(context: Context) {
         val KEY_SPEED_OPTIONS = stringPreferencesKey("playback_speed_options")
         val KEY_CACHE_BUDGET_PRESET = stringPreferencesKey("cache_budget_preset")
         val KEY_WIFI_ONLY_OFFLINE_DOWNLOAD = booleanPreferencesKey("wifi_only_offline_download")
+        val KEY_ACTIVE_SITE_ID = stringPreferencesKey("active_site_id")
     }
 }

@@ -74,19 +74,7 @@ internal class HostAllowlist(
             ?.takeIf { it.isNotBlank() }
 
     private fun matches(patterns: List<String>, host: String): Boolean =
-        patterns.any { raw ->
-            val pattern = raw.trim().lowercase(Locale.ROOT)
-            when {
-                pattern.isBlank() -> false
-                '*' !in pattern -> host == pattern
-                else -> wildcardRegex(pattern).matches(host)
-            }
-        }
-
-    private fun wildcardRegex(pattern: String): Regex {
-        val body = pattern.split('*').joinToString(".*") { Regex.escape(it) }
-        return Regex("^$body$", RegexOption.IGNORE_CASE)
-    }
+        matchesHostPatterns(patterns, host)
 
     /**
      * 动态媒体 host 的最低网络边界：拒绝 localhost、字面量私网/链路本地/组播地址。
@@ -123,15 +111,38 @@ internal class HostAllowlist(
         return bytes.size == 16 && (bytes[0].toInt() and 0xfe) == 0xfc
     }
 
-    private companion object {
-        val IPV4_REGEX = Regex("""^(?:\d{1,3}\.){3}\d{1,3}$""")
+    internal companion object {
+        private val IPV4_REGEX = Regex("""^(?:\d{1,3}\.){3}\d{1,3}$""")
+
+        fun fromConfig(config: JsoupSiteConfig): HostAllowlist = HostAllowlist(
+            baseUrl = config.baseUrl,
+            embedHosts = config.embedHosts,
+            mediaHosts = config.mediaHosts,
+            allowDynamicMediaHosts = config.allowDynamicMediaHosts
+        )
+
+        fun matchesHostPatterns(patterns: List<String>, rawHost: String): Boolean {
+            val host = rawHost.trim().lowercase(Locale.ROOT)
+            if (host.isBlank()) return false
+            return patterns.any { raw ->
+                val pattern = raw.trim().lowercase(Locale.ROOT)
+                when {
+                    pattern.isBlank() -> false
+                    '*' !in pattern -> host == pattern
+                    else -> {
+                        val body = pattern.split('*').joinToString(".*") { Regex.escape(it) }
+                        Regex("^$body$", RegexOption.IGNORE_CASE).matches(host)
+                    }
+                }
+            }
+        }
 
         /**
          * 已知 DNS 重绑定 / 保留内部域名后缀。动态媒体 host 只在主线程做字面量判断、
          * 不做域名→IP 解析，这里按后缀拦截，把 nip.io 这类「把私网/回环地址映射成域名」
          * 的通道堵住；正常 CDN 域名不会用这些后缀，静态 [mediaHosts] 也不受影响。
          */
-        val REBINDING_HOST_SUFFIXES = setOf(
+        private val REBINDING_HOST_SUFFIXES = setOf(
             // 经典 DNS 重绑定：任意 IP（含私网/回环）都可作为前导标签解析
             "nip.io", "sslip.io", "xip.io",
             // 固定解析到 127.0.0.1 的域名

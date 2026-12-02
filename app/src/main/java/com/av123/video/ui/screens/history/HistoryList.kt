@@ -1,5 +1,6 @@
 package com.av123.video.ui.screens.history
 
+import androidx.compose.runtime.Immutable
 import com.av123.video.data.model.WatchRecord
 import com.av123.video.data.repository.FINISHED_THRESHOLD
 import java.time.Instant
@@ -12,6 +13,7 @@ enum class HistoryFilter { ALL, UNFINISHED, FINISHED }
 /** 历史页日期分组 */
 enum class HistoryGroup { TODAY, YESTERDAY, EARLIER }
 
+@Immutable
 data class HistorySection(val group: HistoryGroup, val records: List<WatchRecord>)
 
 /** 看完只看播放进度，避免把「打开未播」误标成已看完（position/duration 的 0 值不参与判定） */

@@ -5,6 +5,7 @@ import androidx.annotation.OptIn
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.AppError
 import com.av123.video.data.net.PlaybackValidator
@@ -26,10 +27,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 用缓存地址起播后，等这么久还没进 READY 就判定失效并重新抓流 */
 private const val CACHED_PLAYBACK_TIMEOUT_MS = 5_000L
@@ -41,7 +44,8 @@ class DetailViewModel(
     private val favoriteRepository: FavoriteRepository,
     private val videoId: String,
     appContext: Context? = null,
-    private val onDiskCacheCommitted: () -> Unit = {}
+    private val onDiskCacheCommitted: () -> Unit = {},
+    private val siteId: String = DEFAULT_SITE_ID
 ) : ViewModel() {
 
     private data class PendingProgress(
@@ -51,13 +55,15 @@ class DetailViewModel(
     )
 
     private val context = appContext?.applicationContext
+    private val normalizedSiteId = siteId.trim().ifBlank { DEFAULT_SITE_ID }
+    private val storageVideoKey = MediaCache.storageKey(normalizedSiteId, videoId)
 
     private val _video = MutableStateFlow<Video?>(null)
     val video: StateFlow<Video?> = _video.asStateFlow()
 
     /** 当前视频是否已收藏，收藏列表变化（其他页面取消收藏）时自动同步 */
-    val isFavorite: StateFlow<Boolean> = favoriteRepository.favoriteIds
-        .map { it.contains(videoId) }
+    val isFavorite: StateFlow<Boolean> = favoriteRepository.favoriteKeys
+        .map { it.contains(normalizedSiteId to videoId) }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),
@@ -103,6 +109,12 @@ class DetailViewModel(
     private val _captureEpoch = MutableStateFlow(0)
     val captureEpoch: StateFlow<Int> = _captureEpoch.asStateFlow()
 
+    /** 站点直解播放源进行中标记：为 true 时暂不挂载无头 WebView */
+    private val _directResolvePending = MutableStateFlow(false)
+    val directResolvePending: StateFlow<Boolean> = _directResolvePending.asStateFlow()
+    private var directResolveJob: Job? = null
+    private var crossSiteEnrichJob: Job? = null
+
     /**
      * 缓存播放地址的起播兜底：用缓存地址起播后若迟迟进不了 READY，
      * 说明这条 m3u8 已失效（站点签名/防盗链），作废缓存并重新抓流。
@@ -147,7 +159,7 @@ class DetailViewModel(
     private val thresholdTracker = WatchThresholdTracker(
         initialHistoryCommitted = false,
         initialDiskCacheCommitted = context?.let {
-            MediaCache.isVideoDiskCacheUnlocked(it, videoId)
+            MediaCache.isVideoDiskCacheUnlocked(it, storageVideoKey)
         } == true
     )
     private var latestPlaybackProgress: PendingProgress? = null
@@ -155,32 +167,24 @@ class DetailViewModel(
     private var pendingDiskMetaUpdate = false
 
     init {
-        // 先用首页缓存的列表条目或离线快照即时渲染封面/标题，消除详情页网络请求期间的黑屏等待；
-        // 详情数据（简介/信息行/播放配置/选集列表）返回后同位置补全
-        _video.value = videoRepository.getCachedVideo(videoId)
-            ?: context?.let { MediaCache.getOfflineVideoSnapshot(it, videoId) }
-        // 用已落盘的分集独立进度预填续播位置表，跨会话切集也能回到对应集上次位置
+        _video.value = videoRepository.getCachedVideo(videoId, normalizedSiteId)
+            ?: context?.let { MediaCache.getOfflineVideoSnapshot(it, storageVideoKey) }
         context?.let { ctx ->
-            MediaCache.getSavedEpisodeProgress(ctx, videoId).forEach { (epIdx, prog) ->
+            MediaCache.getSavedEpisodeProgress(ctx, storageVideoKey).forEach { (epIdx, prog) ->
                 if (prog.durationMs > 0L) {
                     val ended = prog.positionMs >= prog.durationMs
                     episodePositions[epIdx] = if (ended) 0L else prog.positionMs.coerceAtLeast(0L)
                 }
             }
         }
-        // 首集本会话已验证可用的播放地址（或离线快照）直接复用，跳过无头 WebView 抓流与“解析中”等待；
-        // 其他集的缓存命中在详情（含选集列表）到达后处理；看门狗延后至用户真正点击起播时再启动
-        val initialPlayback = videoRepository.getCachedPlayback(videoId, episodeIndex = 0)
-            ?: context?.let { MediaCache.getOfflinePlaybackSource(it, videoId, episodeIndex = 0) }
+        val initialPlayback = videoRepository.getCachedPlayback(videoId, episodeIndex = 0, siteId = normalizedSiteId)
+            ?: context?.let { MediaCache.getOfflinePlaybackSource(it, storageVideoKey, episodeIndex = 0) }
         initialPlayback?.let { cached ->
             _playback.value = cached
             playbackFromCache = true
         }
         viewModelScope.launch {
-            // 先读历史续播信息（位置 + 上次选集），再拉详情：详情返回后若上次停留在
-            // 非首集则自动切到该集；抓流 WebView 只在 isLoading=false 后创建，
-            // 因此不会先白抓一遍首集
-            val saved = historyRepository.getSavedProgress(videoId)
+            val saved = historyRepository.getSavedProgress(videoId, normalizedSiteId)
             _resumePositionMs.value = saved.positionMs
             resumeEpisodeIndex = saved.episodeIndex
             loadDetailOnce()
@@ -199,7 +203,7 @@ class DetailViewModel(
             latestPlaybackProgress = PendingProgress(episodeIndex, positionMs, durationMs)
             if (thresholdTracker.diskCacheCommitted) {
                 context?.let { ctx ->
-                    MediaCache.saveEpisodeProgress(ctx, videoId, episodeIndex, positionMs, durationMs)
+                    MediaCache.saveEpisodeProgress(ctx, storageVideoKey, episodeIndex, positionMs, durationMs)
                 }
             }
         }
@@ -264,7 +268,7 @@ class DetailViewModel(
         val ep = _selectedEpisodeIndex.value
         val source = _playback.value
         val meta = MediaCacheVideoMeta(
-            videoId = videoId,
+            videoId = storageVideoKey,
             episodeIndex = ep,
             title = video?.title.orEmpty(),
             code = video?.code.orEmpty(),
@@ -273,14 +277,14 @@ class DetailViewModel(
         viewModelScope.launch {
             MediaCache.unlockAndCommitStaging(
                 context = ctx,
-                videoId = videoId,
+                videoId = storageVideoKey,
                 videoMeta = meta,
                 fallbackSource = source
             )
             latestPlaybackProgress?.let { prog ->
                 MediaCache.saveEpisodeProgress(
                     ctx,
-                    videoId,
+                    storageVideoKey,
                     prog.episodeIndex,
                     prog.positionMs,
                     prog.durationMs
@@ -305,10 +309,8 @@ class DetailViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        // viewModelScope 已取消；剩余零头交给应用作用域，避免主线程 runBlocking
         flushPending(pendingDay)
-        // 未达到闪存门槛就离开详情页时释放内存临时缓冲，保持零磁盘残留
-        context?.let { MediaCache.clearMemoryStagingIfLocked(it, videoId) }
+        context?.let { MediaCache.clearMemoryStagingIfLocked(it, storageVideoKey) }
     }
 
     /** 标记已点击播放：若当前命中缓存地址，启动 5 秒起播兜底看门狗 */
@@ -325,33 +327,41 @@ class DetailViewModel(
         viewModelScope.launch { loadDetailOnce() }
     }
 
-    /** [loadDetail] 的挂起实现：init 需要等它完成后再恢复选集/缓存 */
     private suspend fun loadDetailOnce() {
         _isLoading.value = true
         _loadError.value = null
-        when (val result = videoRepository.getVideo(videoId)) {
+        when (val result = videoRepository.getVideo(videoId, normalizedSiteId)) {
             is DetailResult.Success -> {
                 applyDetail(result)
-                // 历史记录显示上次停留在非首集：详情（含选集地址）到达后自动切回该集，
-                // 续播位置保持；该集本会话已有缓存播放源则直接起播
                 val savedIndex = resumeEpisodeIndex
                 if (savedIndex > 0 &&
                     savedIndex < result.video.episodes.size &&
                     _selectedEpisodeIndex.value == 0
                 ) {
                     switchEpisode(savedIndex, keepResumePosition = true)
+                } else if (_playback.value == null) {
+                    tryResolveDirectPlayback(result.video, _selectedEpisodeIndex.value)
                 }
-                // 结果来自已过期磁盘缓存：页面先渲染缓存，后台静默拉新，成功后就地补全
                 if (result.staleFromDisk) silentRefreshDetail()
             }
             is DetailResult.Failure -> {
                 val fallback = result.cached
-                    ?: context?.let { MediaCache.getOfflineVideoSnapshot(it, videoId) }
+                    ?: context?.let { MediaCache.getOfflineVideoSnapshot(it, storageVideoKey) }
                 fallback?.let {
                     _video.value = it
                     _loadError.value = null
                     _relatedLoading.value = false
                     if (pendingHistoryCommit) commitHistoryNow()
+                    val epIdx = _selectedEpisodeIndex.value
+                    val offlineSource = context?.let { ctx ->
+                        MediaCache.getOfflinePlaybackSource(ctx, storageVideoKey, epIdx)
+                    }
+                    if (offlineSource != null && (_playback.value == null || playbackFromCache)) {
+                        _playback.value = offlineSource
+                        playbackFromCache = true
+                    } else if (_playback.value == null) {
+                        tryResolveDirectPlayback(it, epIdx)
+                    }
                 }
                 if (fallback == null) {
                     _loadError.value = result.error
@@ -392,6 +402,56 @@ class DetailViewModel(
             AppLog.d(TAG_RELATED, "相关推荐就位 ${result.relatedStatic.size} 条")
         } else {
             AppLog.d(TAG_RELATED, "本次详情无静态推荐，等待无头 WebView 兜底")
+        }
+        scheduleCrossSiteEnrichment(result.video, allRelated)
+    }
+
+    private fun scheduleCrossSiteEnrichment(video: Video, related: List<Video>) {
+        crossSiteEnrichJob?.cancel()
+        crossSiteEnrichJob = viewModelScope.launch {
+            val enriched = videoRepository.enrichCrossSite(video, related)
+            val current = _video.value
+            if (current != null &&
+                current.id == enriched.id &&
+                current.siteId == enriched.siteId &&
+                enriched != current
+            ) {
+                _video.value = enriched
+                context?.let { ctx ->
+                    withContext(Dispatchers.IO) {
+                        val pinned = MediaCache.isVideoPinned(ctx, storageVideoKey)
+                        val unlocked = pinned || MediaCache.isVideoDiskCacheUnlocked(ctx, storageVideoKey)
+                        if (unlocked) {
+                            MediaCache.saveOfflineVideo(ctx, enriched, pinned = pinned)
+                        }
+                        if (pinned && enriched.coverUrl.isNotBlank()) {
+                            MediaCache.ensureOfflineCoversCached(
+                                ctx,
+                                enriched.coverUrl,
+                                enriched.fallbackCoverUrl
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun tryResolveDirectPlayback(video: Video, episodeIndex: Int) {
+        directResolveJob?.cancel()
+        _directResolvePending.value = true
+        directResolveJob = viewModelScope.launch {
+            try {
+                val direct = videoRepository.resolveDirectPlayback(video, episodeIndex)
+                if (direct != null &&
+                    _selectedEpisodeIndex.value == episodeIndex &&
+                    _playback.value == null
+                ) {
+                    onPlaybackCaptured(direct.url, direct.headers)
+                }
+            } finally {
+                _directResolvePending.value = false
+            }
         }
     }
 
@@ -435,7 +495,8 @@ class DetailViewModel(
             AppLog.d(TAG_RELATED, "详情磁盘缓存已过期，后台静默刷新")
             when (val fresh = videoRepository.refreshDetail(
                 videoId,
-                reportFailureSnackbar = false
+                reportFailureSnackbar = false,
+                siteId = normalizedSiteId
             )) {
                 is DetailResult.Success -> applyDetail(fresh)
                 is DetailResult.Failure -> Unit
@@ -464,8 +525,8 @@ class DetailViewModel(
         }
         _resolveFailed.value = false
         cachedPlaybackWatchdog?.cancel()
-        val cached = videoRepository.getCachedPlayback(videoId, index)
-            ?: context?.let { MediaCache.getOfflinePlaybackSource(it, videoId, index) }
+        val cached = videoRepository.getCachedPlayback(videoId, index, normalizedSiteId)
+            ?: context?.let { MediaCache.getOfflinePlaybackSource(it, storageVideoKey, index) }
         if (cached != null) {
             _playback.value = cached
             playbackFromCache = true
@@ -473,28 +534,39 @@ class DetailViewModel(
                 startCachedPlaybackWatchdog(episodeIndex = index, url = cached.url)
             }
         } else {
-            // 播放源置空 -> 播放区显示“解析中”，抓流 WebView 以新代次重建抓该集
             playbackFromCache = false
             _playback.value = null
+            val currentVideo = _video.value
+            if (currentVideo != null) {
+                tryResolveDirectPlayback(currentVideo, index)
+            }
             _captureEpoch.value += 1
         }
     }
 
-    /**
-     * 缓存地址起播兜底：命中缓存的 m3u8 只证明「曾经能播」，起来之前挂一个
-     * [CACHED_PLAYBACK_TIMEOUT_MS] 计时，到点仍未进 READY（ExoPlayer 静默挂住而非抛错）
-     * 就作废缓存并重新抓流。首集 init 命中与 [switchEpisode] 命中共用同一口径。
-     */
+    private fun fallbackToOfflinePlaybackIfPossible(episodeIndex: Int, failedUrl: String?): Boolean {
+        val ctx = context ?: return false
+        val offlineSource = MediaCache.getOfflinePlaybackSource(ctx, storageVideoKey, episodeIndex)
+            ?: return false
+        if (offlineSource.url == failedUrl) return false
+        playbackFromCache = true
+        _resolveFailed.value = false
+        _playback.value = offlineSource
+        return true
+    }
+
     private fun startCachedPlaybackWatchdog(episodeIndex: Int, url: String) {
         cachedPlaybackWatchdog?.cancel()
         cachedPlaybackWatchdog = viewModelScope.launch {
             delay(CACHED_PLAYBACK_TIMEOUT_MS)
             if (playbackFromCache && _playback.value?.url == url) {
-                videoRepository.invalidatePlayback(videoId, episodeIndex)
-                playbackFromCache = false
-                _playback.value = null
-                _resolveFailed.value = false
-                _captureEpoch.value += 1
+                videoRepository.invalidatePlayback(videoId, episodeIndex, normalizedSiteId)
+                if (!fallbackToOfflinePlaybackIfPossible(episodeIndex, url)) {
+                    playbackFromCache = false
+                    _playback.value = null
+                    _resolveFailed.value = false
+                    _captureEpoch.value += 1
+                }
             }
         }
     }
@@ -531,7 +603,8 @@ class DetailViewModel(
             videoRepository.savePlayback(
                 videoId,
                 capturedIndex,
-                PlaybackSource(url, headers)
+                PlaybackSource(url, headers),
+                normalizedSiteId
             )
         }
     }
@@ -548,7 +621,8 @@ class DetailViewModel(
         videoRepository.savePlayback(
             videoId,
             _selectedEpisodeIndex.value,
-            PlaybackSource(current.url, current.headers)
+            PlaybackSource(current.url, current.headers),
+            normalizedSiteId
         )
     }
 
@@ -560,8 +634,10 @@ class DetailViewModel(
     fun onPlaybackError() {
         cachedPlaybackWatchdog?.cancel()
         val wasCached = playbackFromCache
-        videoRepository.invalidatePlayback(videoId, _selectedEpisodeIndex.value)
-        if (wasCached) {
+        val failedUrl = _playback.value?.url
+        val epIdx = _selectedEpisodeIndex.value
+        videoRepository.invalidatePlayback(videoId, epIdx, normalizedSiteId)
+        if (wasCached && !fallbackToOfflinePlaybackIfPossible(epIdx, failedUrl)) {
             playbackFromCache = false
             _playback.value = null
             _resolveFailed.value = false
@@ -588,10 +664,10 @@ class DetailViewModel(
         if (html.isNullOrBlank()) return
         val baseUrl = _video.value?.sourcePageUrl.orEmpty()
         viewModelScope.launch {
-            val list = videoRepository.parseRelated(html, baseUrl, videoId)
+            val list = videoRepository.parseRelated(html, baseUrl, videoId, normalizedSiteId)
             if (list.isNotEmpty()) {
                 replaceRelated(
-                    (allRelated + list).distinctBy { it.id },
+                    (allRelated + list).distinctBy { "${it.siteId}:${it.id}" },
                     preserveExpanded = allRelated.isNotEmpty()
                 )
             }
@@ -617,10 +693,15 @@ class DetailViewModel(
             try {
                 when (val fresh = videoRepository.refreshDetail(
                     videoId,
-                    reportFailureSnackbar = false
+                    reportFailureSnackbar = false,
+                    siteId = normalizedSiteId
                 )) {
                     is DetailResult.Success -> applyDetail(fresh)
                     is DetailResult.Failure -> Unit
+                }
+                val current = _video.value
+                if (current != null && _playback.value == null) {
+                    tryResolveDirectPlayback(current, _selectedEpisodeIndex.value)
                 }
                 _captureEpoch.value += 1
             } finally {
@@ -644,7 +725,7 @@ class DetailViewModel(
     val favoriteGroupIds: StateFlow<Set<Long>> = favoriteRepository.groupItems
         .map { items ->
             items.asSequence()
-                .filter { it.videoId == videoId }
+                .filter { it.videoId == videoId && it.siteId == normalizedSiteId }
                 .map { it.groupId }
                 .toSet()
         }
@@ -662,7 +743,7 @@ class DetailViewModel(
         val video = _video.value ?: return
         viewModelScope.launch {
             favoriteRepository.add(video)
-            favoriteRepository.replaceVideoGroups(video.id, groupIds)
+            favoriteRepository.replaceVideoGroups(video.id, groupIds, video.siteId)
         }
     }
 
@@ -673,7 +754,7 @@ class DetailViewModel(
     /** 取消收藏（收藏夹关系由外键级联清理） */
     fun removeFavorite() {
         val video = _video.value ?: return
-        viewModelScope.launch { favoriteRepository.remove(video.id) }
+        viewModelScope.launch { favoriteRepository.remove(video.id, video.siteId) }
     }
 
     private companion object {

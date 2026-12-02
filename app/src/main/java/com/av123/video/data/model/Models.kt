@@ -3,6 +3,8 @@ package com.av123.video.data.model
 import kotlinx.serialization.Serializable
 import java.util.Locale
 
+const val DEFAULT_SITE_ID = "123av"
+
 /**
  * 视频条目。
  *
@@ -48,7 +50,13 @@ data class Video(
     /** 详情页信息行（代码/类型/发布日期/演员/制作商/系列/类别/标签…），按网页顺序排列 */
     val infoRows: List<VideoInfoRow> = emptyList(),
     /** 同片其他版本快捷跳转（仅网页存在对应链接时填充，如 有码 <-> 无码流出） */
-    val alternateVersions: List<VideoVersionLink> = emptyList()
+    val alternateVersions: List<VideoVersionLink> = emptyList(),
+    /** 所属数据源站点标识（"123av" / "ltxjav"） */
+    val siteId: String = DEFAULT_SITE_ID,
+    /** 原站兜底封面图（当主封面被跨站高清封面替换失败时可用于展示兜底） */
+    val fallbackCoverUrl: String = "",
+    /** 主封面是否已由对端站点高清封面替换 */
+    val isCoverResolvedFromPeer: Boolean = false
 ) {
     /** 观看数展示文本：优先使用页面原文，否则按数值格式化为 K/M */
     val viewsDisplay: String
@@ -65,7 +73,8 @@ data class Video(
 data class VideoVersionLink(
     val videoId: String,
     val label: String,
-    val path: String
+    val path: String,
+    val siteId: String = DEFAULT_SITE_ID
 )
 
 /**
@@ -115,6 +124,15 @@ data class VideoInfoRow(
     val chips: List<InfoChip> = emptyList()
 )
 
+/** 首页通用附加区块（如 LtxJav 的 Jasna LTX Restored、Uncensored） */
+@Serializable
+data class HomeSection(
+    val title: String,
+    val videos: List<Video>,
+    val morePath: String = "",
+    val siteId: String = DEFAULT_SITE_ID
+)
+
 /** 首页聚合数据：分类、精选、热门、最新以及按分类分组的全部视频 */
 @Serializable
 data class HomeFeed(
@@ -128,11 +146,16 @@ data class HomeFeed(
     /** "热门"区块右上角"查看全部"链接的相对路径（如 /cn/trending）；空串表示网页未提供 */
     val hotMorePath: String = "",
     /** "最新"区块右上角"查看全部"链接的相对路径（如 /cn/new）；空串表示网页未提供 */
-    val latestMorePath: String = ""
+    val latestMorePath: String = "",
+    /** 所属站点标识 */
+    val siteId: String = DEFAULT_SITE_ID,
+    /** 站点自定义附加推荐区块（按顺序展示） */
+    val extraSections: List<HomeSection> = emptyList()
 ) {
     /** 所有视频的去重汇总，方便按 id 查找 */
     val allVideos: List<Video> by lazy {
-        (featured + hot + latest + byCategory.values.flatten()).distinctBy { it.id }
+        (featured + hot + latest + extraSections.flatMap { it.videos } + byCategory.values.flatten())
+            .distinctBy { "${it.siteId}:${it.id}" }
     }
 }
 
@@ -194,7 +217,9 @@ data class CategoryPage(
     /** 筛选表单内的文本搜索框（女演员页 .asearch，参数 q）；无则 null */
     val searchField: FilterSearchField? = null,
     /** 女演员个人页（/cn/actresses/&lt;slug&gt;）头部 .ahero 资料；其他页为 null */
-    val actressProfile: ActressProfile? = null
+    val actressProfile: ActressProfile? = null,
+    /** 所属站点标识 */
+    val siteId: String = DEFAULT_SITE_ID
 )
 
 /**
@@ -226,7 +251,9 @@ data class FilterGroup(
     val label: String,
     val options: List<FilterOption>,
     val selectedValue: String = "",
-    val columns: Int = 1
+    val columns: Int = 1,
+    /** 预留多选扩展点（当前默认单选 = 1，未来 Tag 可扩到 5） */
+    val maxSelections: Int = 1
 ) {
     /** 当前选中选项的显示文案；找不到匹配项时回退到首个选项（通常是“全部”） */
     val selectedLabel: String
@@ -273,7 +300,11 @@ data class IndexEntry(
     /** 关注者数，如 "16,291" */
     val followers: String = "",
     /** 关注按钮上的紧凑关注数，如 "16.3K"（右侧胶囊展示） */
-    val followersLabel: String = ""
+    val followersLabel: String = "",
+    /** 所属站点标识 */
+    val siteId: String = DEFAULT_SITE_ID,
+    /** 日文原名（跨站女优映射与展示用） */
+    val japaneseName: String = ""
 )
 
 /**
@@ -296,7 +327,8 @@ data class ActressProfile(
     val followers: String = "",
     val debut: String = "",
     val followersLabel: String = "",
-    val japaneseName: String = ""
+    val japaneseName: String = "",
+    val siteId: String = DEFAULT_SITE_ID
 ) {
     /** 若含有效日文名则格式化为 `英文名 (日文名)`，否则原样返回 [name] */
     fun displayName(): String =

@@ -1,6 +1,7 @@
 package com.av123.video.data.playback
 
 import com.av123.video.data.db.AppJson
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -76,7 +77,9 @@ data class CachedVideoMedia(
     val hasOfflineManifest: Boolean,
     val lastCachedAt: Long,
     val watchedPositionMs: Long = 0L,
-    val watchedDurationMs: Long = 0L
+    val watchedDurationMs: Long = 0L,
+    val siteId: String = DEFAULT_SITE_ID,
+    val rawVideoId: String = videoId
 ) {
     val isKnownVideo: Boolean get() = videoId.isNotBlank()
     val cacheItemKey: String get() = if (videoId.isBlank()) "" else "$videoId#$episodeIndex"
@@ -237,14 +240,15 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     ) {
         if (video.id.isBlank()) return
         ensureLoadedLocked()
-        val existing = videos[video.id]
+        val storageId = MediaStorageKeys.storageKey(video.siteId, video.id)
+        val existing = videos[storageId]
         val encoded = runCatching { AppJson.encodeToString(Video.serializer(), video) }.getOrNull().orEmpty()
         val updatedPinnedEpisodes = when {
             !pinned -> existing?.pinnedEpisodes.orEmpty()
             episodeIndex != null -> existing?.pinnedEpisodes.orEmpty() + episodeIndex.coerceAtLeast(0)
             else -> existing?.pinnedEpisodes.orEmpty()
         }
-        videos[video.id] = (existing ?: StoredMediaVideoEntry(title = video.title)).copy(
+        videos[storageId] = (existing ?: StoredMediaVideoEntry(title = video.title)).copy(
             title = video.title.ifBlank { existing?.title.orEmpty() },
             code = video.code.ifBlank { existing?.code.orEmpty() },
             coverUrl = video.coverUrl.ifBlank { existing?.coverUrl.orEmpty() },
@@ -552,13 +556,15 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
             val epCount = maxOf(decodedVideo?.episodeCount ?: 1, maxEpIdx + 1)
             val epLabel = decodedVideo?.episodes?.getOrNull(epIdx)?.name.orEmpty()
             val epProgress = entry.episodeProgress[epIdx]
+            val (parsedSite, parsedRawId) = MediaStorageKeys.parseStorageKey(videoId)
+            val resolvedSiteId = decodedVideo?.siteId?.ifBlank { parsedSite } ?: parsedSite
 
             CachedVideoMedia(
                 videoId = videoId,
                 episodeIndex = epIdx,
                 episodeCount = epCount,
                 episodeLabel = epLabel,
-                title = entry.title.ifBlank { videoId },
+                title = entry.title.ifBlank { parsedRawId },
                 code = entry.code,
                 coverUrl = entry.coverUrl,
                 bytes = totalBytes,
@@ -572,7 +578,9 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 hasOfflineManifest = hasOfflineManifest,
                 lastCachedAt = entry.updatedAt,
                 watchedPositionMs = epProgress?.positionMs ?: 0L,
-                watchedDurationMs = epProgress?.durationMs ?: 0L
+                watchedDurationMs = epProgress?.durationMs ?: 0L,
+                siteId = resolvedSiteId,
+                rawVideoId = parsedRawId
             )
         }.sortedWith(
             compareByDescending<CachedVideoMedia> { it.isPinned }

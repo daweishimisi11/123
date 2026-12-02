@@ -1,0 +1,369 @@
+package com.av123.video.data.source
+
+import com.av123.video.data.model.CategoryPage
+import com.av123.video.data.model.FilterGroup
+import com.av123.video.data.model.HomeFeed
+import com.av123.video.data.model.IndexEntry
+import com.av123.video.data.model.Video
+import com.av123.video.data.net.HttpClient
+import com.av123.video.data.repository.PlaybackSource
+import com.av123.video.data.runCatchingCancellable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import java.net.URLEncoder
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * LtxJav 数据源实现：
+ * - 首页仅保留 `Jasna LTX Restored` 与 `Uncensored` 两个附加推荐区（跳过 `New Videos`）
+ * - 分类/筛选列表走 JSON `/videos/list`（32 条/页）
+ * - 搜索走 `/search/list?q=`（无服务端分页，强约束 `pagination = null`）
+ * - 女优列表 `/idols/list`、个人页 `/idol/{slug}` + `/idol/media`
+ * - 播放地址通过 1 次轻量 `GET /embed/{slug}` 正则直出 `playlist.m3u8`
+ */
+class LtxJavVideoDataSource(
+    private val configProvider: () -> JsoupSiteConfig,
+    private val httpGet: suspend (url: String, headers: Map<String, String>) -> String = { url, headers ->
+        HttpClient.getString(url, headers)
+    }
+) : VideoDataSource {
+
+    constructor(config: JsoupSiteConfig) : this(configProvider = { config })
+
+    private val config: JsoupSiteConfig
+        get() = configProvider()
+
+    override val siteId: String
+        get() = config.id.ifBlank { LTXJAV_SITE_ID }
+
+    override val configVersion: String
+        get() = "${siteId}@${config.version}"
+
+    private val categoryPathCache = ConcurrentHashMap<String, String>()
+    private val cachedVideoFilters = AtomicReference<List<FilterGroup>?>(null)
+
+    override suspend fun resolveDirectPlayback(video: Video, episodeIndex: Int): PlaybackSource? =
+        withContext(Dispatchers.IO) {
+            val baseUrl = config.baseUrl
+            val candidateEmbed = video.episodes.getOrNull(episodeIndex)?.url.orEmpty()
+                .ifBlank { video.embedUrl }
+                .ifBlank {
+                    video.id.takeIf { it.isNotBlank() }?.let { SiteUrls.resolve(baseUrl, "/embed/$it") }.orEmpty()
+                }
+            if (candidateEmbed.isBlank()) return@withContext null
+
+            val html = runCatchingCancellable {
+                httpGet(candidateEmbed, emptyMap())
+            }.getOrNull() ?: return@withContext null
+
+            val m3u8Url = LtxJavParsers.parseEmbedM3u8Url(html) ?: return@withContext null
+            PlaybackSource(url = m3u8Url, headers = emptyMap())
+        }
+
+    override suspend fun fetchHomeFeed(): HomeFeed = withContext(Dispatchers.IO) {
+        val baseUrl = config.baseUrl
+        val html = httpGet(SiteUrls.resolve(baseUrl, "/"), emptyMap())
+        val chipMap = LtxJavParsers.parseTopChipMap(html)
+        if (chipMap.isNotEmpty()) {
+            categoryPathCache.putAll(chipMap)
+        }
+        LtxJavParsers.parseHomeFeed(html, baseUrl)
+    }
+
+    override suspend fun fetchByCategory(category: String, page: Int): CategoryPage {
+        val path = resolveCategoryPath(category)
+        return fetchByPath(path = path, label = category, page = page, params = emptyMap())
+    }
+
+    override suspend fun fetchByPath(
+        path: String,
+        label: String,
+        page: Int,
+        params: Map<String, String>
+    ): CategoryPage = withContext(Dispatchers.IO) {
+        val baseUrl = config.baseUrl
+        val relative = toRelativePathAndQuery(path)
+        val pathOnly = relative.substringBefore('?').trimEnd('/').ifBlank { "/" }
+        val safePage = page.coerceAtLeast(1)
+
+        when {
+            pathOnly == "/search" || pathOnly == "/search/list" -> {
+                val merged = mergeParams(relative, params)
+                val keyword = merged["q"].orEmpty().ifBlank { merged["keyword"].orEmpty() }
+                search(keyword, safePage)
+            }
+
+            pathOnly == "/idols" || pathOnly == "/idols/list" -> {
+                fetchIdolsList(baseUrl, relative, safePage, params)
+            }
+
+            isIdolDetailPath(pathOnly) -> {
+                fetchIdolDetail(baseUrl, relative, safePage, params)
+            }
+
+            else -> {
+                fetchVideosList(baseUrl, relative, safePage, params)
+            }
+        }
+    }
+
+    override suspend fun fetchVideoDetail(reference: Video): VideoDetail = withContext(Dispatchers.IO) {
+        val baseUrl = config.baseUrl
+        val slug = reference.id.trim().ifBlank {
+            extractSlugFromVideoPath(reference.detailPath).orEmpty()
+        }
+        if (slug.isBlank()) return@withContext VideoDetail(video = null)
+        val detailPath = reference.detailPath.trim()
+            .takeIf { it.isNotBlank() }
+            ?.let(::toRelativePathAndQuery)
+            ?: "/video/$slug"
+        val url = SiteUrls.resolve(baseUrl, detailPath)
+        val html = httpGet(url, emptyMap())
+        val parsed = LtxJavParsers.parseVideoDetail(
+            html = html,
+            baseUrl = baseUrl,
+            videoId = slug,
+            requestPath = detailPath
+        ) ?: return@withContext VideoDetail(video = null)
+        val mergedVideo = if (parsed.coverUrl.isBlank() && reference.coverUrl.isNotBlank()) {
+            parsed.copy(coverUrl = reference.coverUrl)
+        } else {
+            parsed
+        }
+        val related = LtxJavParsers.parseRelatedVideosFromDetailHtml(html, baseUrl)
+        VideoDetail(video = mergedVideo, relatedStatic = related)
+    }
+
+    override suspend fun search(keyword: String, page: Int): CategoryPage = withContext(Dispatchers.IO) {
+        val trimmed = keyword.trim()
+        if (trimmed.isBlank()) {
+            return@withContext CategoryPage(
+                videos = emptyList(),
+                pagination = null,
+                totalCount = 0,
+                totalCountText = "0 个视频",
+                siteId = siteId
+            )
+        }
+        val baseUrl = config.baseUrl
+        val encoded = URLEncoder.encode(trimmed, "UTF-8")
+        val url = SiteUrls.resolve(baseUrl, "/search/list?q=$encoded")
+        val body = httpGet(url, JSON_HEADERS)
+        if (body.trimStart().startsWith("<")) {
+            LtxJavParsers.parseSearchHtml(body, baseUrl)
+        } else {
+            LtxJavParsers.parseSearchListJson(body, baseUrl)
+        }
+    }
+
+    /** 供跨站女优引擎按日文原名/英文名查询 `/search/list` 命中的女优 */
+    suspend fun searchIdols(keyword: String): List<IndexEntry> = withContext(Dispatchers.IO) {
+        val trimmed = keyword.trim()
+        if (trimmed.isBlank()) return@withContext emptyList()
+        val baseUrl = config.baseUrl
+        val encoded = URLEncoder.encode(trimmed, "UTF-8")
+        val url = SiteUrls.resolve(baseUrl, "/search/list?q=$encoded")
+        val body = httpGet(url, JSON_HEADERS)
+        if (body.trimStart().startsWith("<")) return@withContext emptyList()
+        LtxJavParsers.parseSearchIdolsJson(body, baseUrl)
+    }
+
+    override suspend fun parseRelatedFromRenderedHtml(
+        html: String,
+        baseUrlHint: String
+    ): List<Video> = withContext(Dispatchers.Default) {
+        val base = baseUrlHint.ifBlank { config.baseUrl }
+        LtxJavParsers.parseRelatedVideosFromDetailHtml(html, base)
+    }
+
+    private suspend fun fetchVideosList(
+        baseUrl: String,
+        relative: String,
+        page: Int,
+        params: Map<String, String>
+    ): CategoryPage = coroutineScope {
+        val mergedParams = mergeParams(relative, params)
+            .filterKeys { it != "duration" && it != "ethnicity" }
+            .toMutableMap()
+        mergedParams["page"] = page.toString()
+
+        val query = buildQueryString(mergedParams)
+        val jsonPath = if (query.isBlank()) "/videos/list" else "/videos/list?$query"
+        val jsonDeferred = async { httpGet(SiteUrls.resolve(baseUrl, jsonPath), JSON_HEADERS) }
+        val filtersDeferred = if (cachedVideoFilters.get() == null) {
+            async {
+                runCatchingCancellable {
+                    val ssrHtml = httpGet(SiteUrls.resolve(baseUrl, "/videos"), emptyMap())
+                    val extracted = LtxJavParsers.extractVideoFiltersFromHtml(ssrHtml, "")
+                    if (extracted.isNotEmpty()) {
+                        cachedVideoFilters.compareAndSet(null, extracted)
+                    }
+                }
+            }
+        } else {
+            null
+        }
+
+        val body = jsonDeferred.await()
+        filtersDeferred?.await()
+
+        val baseFilters = cachedVideoFilters.get() ?: LtxJavParsers.defaultVideoFilters()
+        val requestPathAndQuery = if (query.isBlank()) "/videos" else "/videos?$query"
+        if (body.trimStart().startsWith("<")) {
+            LtxJavParsers.parseVideosHtml(body, baseUrl, page, requestPathAndQuery)
+        } else {
+            LtxJavParsers.parseVideosListJson(
+                jsonText = body,
+                baseUrl = baseUrl,
+                page = page,
+                requestPathAndQuery = requestPathAndQuery,
+                baseFilters = baseFilters
+            )
+        }
+    }
+
+    private suspend fun fetchIdolsList(
+        baseUrl: String,
+        relative: String,
+        page: Int,
+        params: Map<String, String>
+    ): CategoryPage {
+        val mergedParams = mergeParams(relative, params).toMutableMap()
+        if (mergedParams["sort"].isNullOrBlank()) {
+            mergedParams["sort"] = "trending"
+        }
+        mergedParams["page"] = page.toString()
+        val query = buildQueryString(mergedParams)
+        val jsonPath = "/idols/list?$query"
+        val requestPathAndQuery = "/idols?$query"
+        val body = httpGet(SiteUrls.resolve(baseUrl, jsonPath), JSON_HEADERS)
+        return if (body.trimStart().startsWith("<")) {
+            LtxJavParsers.parseIdolsHtml(body, baseUrl, page, requestPathAndQuery)
+        } else {
+            LtxJavParsers.parseIdolsListJson(body, baseUrl, page, requestPathAndQuery)
+        }
+    }
+
+    private suspend fun fetchIdolDetail(
+        baseUrl: String,
+        relative: String,
+        page: Int,
+        params: Map<String, String>
+    ): CategoryPage = coroutineScope {
+        val pathOnly = relative.substringBefore('?')
+        val slug = extractActressSlugFromPath(pathOnly).orEmpty()
+        val mergedParams = mergeParams(relative, params)
+        val sort = mergedParams["sort"]?.takeIf { it.isNotBlank() } ?: "recent"
+        val needMediaApi = slug.isNotBlank() && (page > 1 || mergedParams.containsKey("sort"))
+
+        val profileDeferred = async {
+            val profilePath = if (!needMediaApi && page > 1) "$pathOnly?page=$page" else pathOnly
+            httpGet(SiteUrls.resolve(baseUrl, profilePath), emptyMap())
+        }
+        val mediaDeferred = if (needMediaApi) {
+            async {
+                runCatchingCancellable {
+                    val encodedUser = URLEncoder.encode(slug, "UTF-8")
+                    val encodedSort = URLEncoder.encode(sort, "UTF-8")
+                    httpGet(
+                        SiteUrls.resolve(
+                            baseUrl,
+                            "/idol/media?u=$encodedUser&type=videos&sort=$encodedSort&page=$page"
+                        ),
+                        JSON_HEADERS
+                    )
+                }.getOrNull()
+            }
+        } else {
+            null
+        }
+
+        val profileHtml = profileDeferred.await()
+        val mediaJson = mediaDeferred?.await()
+        val html = if (needMediaApi && mediaJson == null && page > 1) {
+            httpGet(SiteUrls.resolve(baseUrl, "$pathOnly?page=$page"), emptyMap())
+        } else {
+            profileHtml
+        }
+        val query = buildQueryString(mergedParams)
+        val reqPath = if (query.isBlank()) pathOnly else "$pathOnly?$query"
+        LtxJavParsers.parseIdolDetailHtml(
+            html = html,
+            baseUrl = baseUrl,
+            page = page,
+            requestPathAndQuery = reqPath,
+            mediaJsonText = mediaJson
+        )
+    }
+
+    private fun resolveCategoryPath(category: String): String {
+        val trimmed = category.trim()
+        if (trimmed.isBlank() || trimmed == "全部" || trimmed.equals("All", ignoreCase = true)) {
+            return "/videos"
+        }
+        categoryPathCache[trimmed]?.let { return it }
+        return when (trimmed.lowercase(Locale.ROOT)) {
+            "drama" -> "/videos?cat=drama"
+            "amateur" -> "/videos?cat=amateur"
+            "chinese av", "chinese-av" -> "/videos?cat=chinese-av"
+            "jasna ltx restored", "ltx restored", "ltx-restored" -> "/videos?category=ltx-restored"
+            "uncensored" -> "/videos?category=uncensored"
+            else -> {
+                val slug = trimmed.lowercase(Locale.ROOT)
+                    .replace(Regex("""[^a-z0-9]+"""), "-")
+                    .trim('-')
+                if (slug.isBlank()) "/videos" else "/videos?tag=$slug"
+            }
+        }
+    }
+
+    private fun isIdolDetailPath(pathOnly: String): Boolean {
+        val normalized = pathOnly.lowercase(Locale.ROOT)
+        if (normalized == "/idols" || normalized == "/idol/media") return false
+        return normalized.startsWith("/idol/") || normalized.startsWith("/ja/idol/")
+    }
+
+    private fun toRelativePathAndQuery(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return "/videos"
+        return if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            SiteUrls.pathAndQuery(trimmed)
+        } else {
+            if (trimmed.startsWith("/")) trimmed else "/$trimmed"
+        }
+    }
+
+    private fun mergeParams(relativePath: String, overrideParams: Map<String, String>): Map<String, String> {
+        val merged = linkedMapOf<String, String>()
+        merged.putAll(LtxJavParsers.parseQueryParams(relativePath))
+        overrideParams.forEach { (key, value) ->
+            if (value.isBlank()) merged.remove(key)
+            else merged[key] = value.trim()
+        }
+        return merged
+    }
+
+    private fun buildQueryString(params: Map<String, String>): String =
+        params.entries
+            .filter { (k, v) -> k.isNotBlank() && v.isNotBlank() }
+            .joinToString("&") { (k, v) ->
+                "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
+            }
+
+    private fun extractSlugFromVideoPath(path: String): String? {
+        val clean = path.substringBefore('?').substringBefore('#').trimEnd('/')
+        val idx = clean.indexOf("/video/")
+        if (idx < 0) return null
+        return clean.substring(idx + "/video/".length).trim('/').takeIf { it.isNotBlank() }
+    }
+
+    private companion object {
+        val JSON_HEADERS = mapOf("Accept" to "application/json")
+    }
+}

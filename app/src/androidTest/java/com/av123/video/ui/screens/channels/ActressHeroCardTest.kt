@@ -116,4 +116,30 @@ class ActressHeroCardTest {
         assertFalse(layouts.first().hasVisualOverflow)
         assertEquals(expectedFontSp, layouts.first().layoutInput.style.fontSize.value, 0.01f)
     }
+
+    @Test
+    fun actressHeroCard_rendersCrossSiteSwitchPillAndTriggersCallback() {
+        var switched = false
+        val profile = ActressProfile(
+            name = "Hibiki Otsuki",
+            japaneseName = "大槻ひびき",
+            siteId = "123av"
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                ActressHeroCard(
+                    profile = profile,
+                    isFollowed = false,
+                    followEnabled = true,
+                    onToggleFollow = {},
+                    peerSiteLabel = "LTX",
+                    onSwitchPeerSite = { switched = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("在 LTX 查看").assertIsDisplayed().performClick()
+        assertTrue(switched)
+    }
 }

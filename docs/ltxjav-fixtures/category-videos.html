@@ -1,0 +1,109 @@
+﻿<!-- Sanitized core HTML fixture from https://ltxjav.com/videos (category/filter/pagination listing) -->
+<div class="flex gap-2 overflow-x-auto snap-x snap-proximity scroll-pl-4 desktop:scroll-pl-7 px-margin-mobile desktop:px-margin-desktop pb-1 [&::-webkit-scrollbar]:hidden [scrollbar-width:none]" id="vidChipsRow">
+      <a href="/videos" data-cat="" aria-current="true" class="inline-flex items-center shrink-0 border border-border rounded-full px-3 py-1.5 text-[12px] font-semibold hover:border-primary-hover bg-primary text-on-primary">All</a>
+                          <a href="/videos?cat=drama" data-cat="drama" aria-current="false" class="inline-flex items-center shrink-0 border border-border rounded-full px-3 py-1.5 text-[12px] font-semibold hover:border-primary-hover bg-surface-alt text-on-surface">Drama</a>
+                          <a href="/videos?cat=amateur" data-cat="amateur" aria-current="false" class="inline-flex items-center shrink-0 border border-border rounded-full px-3 py-1.5 text-[12px] font-semibold hover:border-primary-hover bg-surface-alt text-on-surface">Amateur</a>
+                          <a href="/videos?cat=chinese-av" data-cat="chinese-av" aria-current="false" class="inline-flex items-center shrink-0 border border-border rounded-full px-3 py-1.5 text-[12px] font-semibold hover:border-primary-hover bg-surface-alt text-on-surface">Chinese AV</a>
+    </div>
+    <button id="vidChipsPrev" aria-label="Scroll left" class="hidden desktop:flex absolute left-0 top-0 bottom-1 w-16 z-10 items-center cursor-pointer" style="padding-left:20px;background:linear-gradient(to right, var(--color-neutral) 45%, transparent)">
+      <span class="w-8 h-8 rounded-full bg-surface border border-border flex items-center justify-center text-on-surface hover:bg-surface-alt">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+      </span>
+    </button>
+    <button id="vidChipsNext" aria-label="Scroll right" class="hidden desktop:flex absolute right-0 top-0 bottom-1 w-16 z-10 items-center justify-end cursor-pointer" style="padding-right:20px;background:linear-gradient(to left, var(--color-neutral) 45%, transparent)">
+      <span class="w-8 h-8 rounded-full bg-surface border border-border flex items-center justify-center text-on-surface hover:bg-surface-alt">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+      </span>
+    </button>
+  </div>
+</div>
+                <div class="px-margin-mobile desktop:px-margin-desktop mb-3 pt-1">
+          <div class="flex items-center gap-2">
+            <button id="vidMobFltBtn" aria-expanded="false" aria-haspopup="true" class="desktop:hidden shrink-0 flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-surface border border-primary-hover/50 text-on-surface text-[12px] font-bold cursor-pointer relative" aria-label="Filters">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2" fill="var(--color-surface)"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="var(--color-surface)"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2" fill="var(--color-surface)"/></svg>
+              Filter
+              <span id="vidMobFltDot" class="hidden absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-primary border-2 border-neutral"></span>
+            </button>
+            <div class="inline-flex bg-surface-alt rounded-full p-1 overflow-x-auto [&::-webkit-scrollbar]:hidden" id="vidsSortBar">
+              <button class="sort-chip bg-primary text-on-primary border-0 text-[12px] font-bold py-[7px] px-3.5 rounded-full cursor-pointer whitespace-nowrap" data-sort="newest">Newest</button>
+              <button class="sort-chip bg-transparent text-on-surface-dim border-0 text-[12px] font-bold py-[7px] px-3.5 rounded-full cursor-pointer whitespace-nowrap" data-sort="views">Most views</button>
+              <button class="sort-chip bg-transparent text-on-surface-dim border-0 text-[12px] font-bold py-[7px] px-3.5 rounded-full cursor-pointer whitespace-nowrap" data-sort="longest">Longest</button>
+              <button class="sort-chip bg-transparent text-on-surface-dim border-0 text-[12px] font-bold py-[7px] px-3.5 rounded-full cursor-pointer whitespace-nowrap" data-sort="oldest">Oldest</button>
+            </div>
+          </div>
+        </div>
+        
+<div id="vidFltBar" class="hidden desktop:block px-margin-mobile desktop:px-margin-desktop mb-3">
+          <div class="flex flex-wrap items-center gap-2">
+                        <select data-filter id="videoFilterCategory" class="bg-surface border border-border rounded-sm text-[12px] font-semibold text-on-surface px-3 py-2 cursor-pointer appearance-none pr-8 bg-[length:14px] bg-[right_8px_center] bg-no-repeat" style="background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23909098%22 stroke-width=%222.5%22%3E%3Cpolyline points=%226 9 12 15 18 9%22/%3E%3C/svg%3E')"><option value="">Type: All</option></select>
+                                    <select data-filter id="videoFilterEthnicity" class="bg-surface border border-border rounded-sm text-[12px] font-semibold text-on-surface px-3 py-2 cursor-pointer appearance-none pr-8 bg-[length:14px] bg-[right_8px_center] bg-no-repeat" style="background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23909098%22 stroke-width=%222.5%22%3E%3Cpolyline points=%226 9 12 15 18 9%22/%3E%3C/svg%3E')"><option value="">Ethnicity: All</option></select>
+            <select data-filter id="vidFltStudio" class="bg-surface border border-border rounded-sm text-[12px] font-semibold text-on-surface px-3 py-2 cursor-pointer appearance-none pr-8 bg-[length:14px] bg-[right_8px_center] bg-no-repeat" style="background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23909098%22 stroke-width=%222.5%22%3E%3Cpolyline points=%226 9 12 15 18 9%22/%3E%3C/svg%3E')"><option value="">Studio: All</option></select>
+            <select data-filter id="vidFltCat" class="bg-surface border border-border rounded-sm text-[12px] font-semibold text-on-surface px-3 py-2 cursor-pointer appearance-none pr-8 bg-[length:14px] bg-[right_8px_center] bg-no-repeat" style="background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23909098%22 stroke-width=%222.5%22%3E%3Cpolyline points=%226 9 12 15 18 9%22/%3E%3C/svg%3E')"><option value="">Category: All</option></select>
+            <select multiple data-filter-multi data-label="Tag: All" id="vidFltTag" class="bg-surface border border-border rounded-sm text-[12px] font-semibold text-on-surface px-3 py-2 cursor-pointer appearance-none pr-8 bg-[length:14px] bg-[right_8px_center] bg-no-repeat" style="background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2214%22 height=%2214%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23909098%22 stroke-width=%222.5%22%3E%3Cpolyline points=%226 9 12 15 18 9%22/%3E%3C/svg%3E')"></select>
+            <input type="hidden" id="vidFltDuration" data-range data-max="60" data-step="5" data-label="Duration: All">
+            <button id="vidFltApply" class="bg-primary text-on-primary border-0 text-[12px] font-bold py-2 px-4 rounded-sm cursor-pointer">Filter</button>
+            <button id="vidClearFlts" class="text-primary-hover text-[12px] font-bold bg-transparent border-0 cursor-pointer px-1 hidden">Clear</button>
+          </div>
+        </div>
+        
+<div class="vid-grid-1col px-margin-mobile desktop:px-margin-desktop" id="vidsGrid">
+<a href="/video/ssni-935" class="vid-card snap-start shrink-0 w-full desktop:max-w-[260px] block">
+  
+  <div class="relative aspect-video rounded-md overflow-hidden bg-neutral">
+          
+      
+      <img  src="/thumbnail/ssni-935/cover.webp"  alt="[Jasna LTX Restored SSNI-935] She Came So Hard She Wet Myself! And Yet Her Man Keeps On Fucking!! Watch Her Get Fucked So Hard She Losses Control Of Her Piss For The First Time Ever Tsubaki Sannomiya" aria-hidden="true"  fetchpriority="high"  decoding="async" class="absolute inset-0 w-full h-full object-contain">
+        <span class="absolute bottom-2 right-2 bg-black/70 text-on-surface text-[11px] font-semibold px-[6px] py-[3px] rounded">1:59:29</span>
+  </div>
+  <div class="pt-2.5 px-0.5">
+    <div class="text-[13px] font-semibold leading-[1.3] line-clamp-2">[Jasna LTX Restored SSNI-935] She Came So Hard She Wet Myself! And Yet Her Man Keeps On Fucking!! Watch Her Get Fucked So Hard She Losses Control Of Her Piss For The First Time Ever Tsubaki Sannomiya</div>
+    
+            <div class="flex items-center gap-[3px] mt-1.5 text-[11px] text-on-surface-dim">
+      Tsubaki Sannomiya
+      <svg class="text-primary-hover shrink-0" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1 14.5 3.5 18 3l1 3.5L22.5 8 21 11.5 22.5 15 19 16 18 19.5 14.5 19 12 21.5 9.5 19 6 19.5 5 16 1.5 15 3 11.5 1.5 8 5 6.5 6 3 9.5 3.5z"/><path d="M8.5 12.5l2.5 2.5 4.5-5" stroke="#16161e" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
+        <div class="text-[11px] text-on-surface-faint mt-0.5">10 views · <time datetime="2026-11-30T11:20:05+00:00">1 hour ago</time></div>
+  </div>
+</a>
+                      
+            
+<a href="/video/fc2-ppv-2744998" class="vid-card snap-start shrink-0 w-full desktop:max-w-[260px] block">
+  
+  <div class="relative aspect-video rounded-md overflow-hidden bg-neutral">
+          
+      
+      <img  src="/thumbnail/fc2-ppv-2744998/thumbnail.webp"  alt="[Jasna LTX Restored FC2-PPV-2744998] Farewell Party Orgy: A Five-Star Hotel&#039;s Female Front Desk Staffer × A Flashy Salaryman, 3 People ②" aria-hidden="true"  fetchpriority="high"  decoding="async" class="absolute inset-0 w-full h-full object-contain">
+        <span class="absolute bottom-2 right-2 bg-black/70 text-on-surface text-[11px] font-semibold px-[6px] py-[3px] rounded">1:34:29</span>
+  </div>
+  <div class="pt-2.5 px-0.5">
+    <div class="text-[13px] font-semibold leading-[1.3] line-clamp-2">[Jasna LTX Restored FC2-PPV-2744998] Farewell Party Orgy: A Five-Star Hotel&#039;s Female Front Desk Staffer × A Flashy Salaryman, 3 People ②</div>
+    
+            <div class="flex items-center gap-[3px] mt-1.5 text-[11px] text-on-surface-dim">
+      Amateur
+      <svg class="text-primary-hover shrink-0" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1 14.5 3.5 18 3l1 3.5L22.5 8 21 11.5 22.5 15 19 16 18 19.5 14.5 19 12 21.5 9.5 19 6 19.5 5 16 1.5 15 3 11.5 1.5 8 5 6.5 6 3 9.5 3.5z"/><path d="M8.5 12.5l2.5 2.5 4.5-5" stroke="#16161e" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
+        <div class="text-[11px] text-on-surface-faint mt-0.5">211 views · <time datetime="2026-11-30T08:55:05+00:00">2 hours ago</time></div>
+  </div>
+</a>
+                      
+            
+  <!-- ... 32 items per page (VIDEOS_PAGE_SIZE = 32); JSON API: /videos/list?... ... -->
+</div>
+<div class="flex items-center justify-center gap-1.5 mt-6 px-margin-mobile desktop:px-margin-desktop overflow-x-auto flex-nowrap [scrollbar-width:none]" id="vidsPagination" data-url-pager><span class="pager-btn shrink-0 h-11 px-5 rounded-sm flex items-center justify-center text-[13px] font-extrabold cursor-pointer border-0 bg-primary text-on-primary" style="opacity:.35;cursor:not-allowed" aria-disabled="true">Prev</span>
+            <a href="/videos" data-page="1"  aria-current="page"        class="pager-btn shrink-0 h-11 min-w-[44px] px-3 rounded-sm flex items-center justify-center text-[15px] font-extrabold cursor-pointer border-2 bg-surface-alt text-on-surface border-primary">1</a>
+          <a href="/videos?page=2" data-page="2"        class="pager-btn shrink-0 h-11 min-w-[44px] px-3 rounded-sm flex items-center justify-center text-[15px] font-extrabold cursor-pointer border-2 bg-surface-alt text-on-surface-dim border-transparent hover:border-primary-hover hover:text-on-surface">2</a>
+            <span class="shrink-0 h-11 flex items-center justify-center px-1 text-on-surface-faint font-bold">···</span>
+        <a href="/videos?page=117" data-page="117"        class="pager-btn shrink-0 h-11 min-w-[44px] px-3 rounded-sm flex items-center justify-center text-[15px] font-extrabold cursor-pointer border-2 bg-surface-alt text-on-surface-dim border-transparent hover:border-primary-hover hover:text-on-surface">117</a>
+        <a href="/videos?page=2" rel="next" class="pager-btn shrink-0 h-11 px-5 rounded-sm flex items-center justify-center text-[13px] font-extrabold cursor-pointer border-0 bg-primary text-on-primary" data-page="next" aria-label="Next page">Next</a>
+  </div>
+<script>
+// Core filter option registries injected by SSR:
+const countries = [{"slug":"japan","name":"Japan"}];
+const ethnicities = [];
+const VIDEOS_PAGE_SIZE = 32;
+const javCategories = [{"slug":"drama","name":"Drama"},{"slug":"amateur","name":"Amateur"},{"slug":"chinese-av","name":"Chinese AV"}];
+const videoCategories = [{"slug":"ltx-restored","name":"Jasna LTX Restored"},{"slug":"uncensored","name":"Uncensored"}];
+const VIDEO_FILTER_LISTS = { category: [videoCategories, 'slug'], country: [countries, 'slug'], ethnicity: [ethnicities, 'code'], studio: [studios, 'slug'], cat: [javCategories, 'slug'], tag: [tags, 'code'] };
+// const studios = [ /* studios with name/slug, e.g. {"name":"S1 NO.1 STYLE","slug":"s1-no1-style"} */ ];
+// const tags = [ /* tags with code/name, e.g. {"code":"big-tits","name":"Big Tits"} */ ];
+</script>

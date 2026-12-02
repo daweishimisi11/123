@@ -16,13 +16,11 @@ class SearchViewModel(
 ) : ViewModel() {
 
     init {
-        // 仓库搜索状态是进程级单例：每次新进入搜索页（新的返回栈条目/ViewModel）
-        // 都清空上次结果与关键词，回到初始引导页。
-        // 搜索结果 -> 详情页 -> 返回 复用的是同一个 ViewModel，结果不受影响。
         repository.clearSearch()
+        repository.switchSearchSite(repository.activeSiteId.value)
     }
 
-    /** 搜索状态直接来自仓库：关键词、结果列表、加载/错误标记 */
+    /** 搜索状态直接来自仓库：站点、关键词、结果列表、加载/错误标记 */
     val uiState: StateFlow<SearchState> = repository.searchState
 
     /** 搜索历史（最近搜索在前，最多 20 条），未加载完成前先展示空列表 */
@@ -33,16 +31,19 @@ class SearchViewModel(
             initialValue = emptyList()
         )
 
-    /** 提交关键词搜索（请求 /cn/search?keyword=<关键词>[&page=<页码>]） */
+    fun switchSite(siteId: String) {
+        repository.switchSearchSite(siteId)
+    }
+
+    /** 提交关键词搜索 */
     fun search(keyword: String, page: Int = 1) {
         val kw = keyword.trim()
         val state = repository.searchState.value
         if (kw.isBlank() || state.isLoading) return
-        // 仅在搜索新词时写入历史（翻页为同一关键词，不重复置顶）
         if (kw != state.keyword) {
             viewModelScope.launch { searchHistoryRepository.add(kw) }
         }
-        repository.search(kw, page)
+        repository.search(kw, page, state.siteId)
     }
 
     /** 删除单条搜索历史（chip 尾部 X） */

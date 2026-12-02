@@ -90,8 +90,10 @@ internal fun isGenresIndexPath(path: String): Boolean =
  * 该页条目用竖向卡片网格，且带服务端搜索框与身高/罩杯/年龄/排序筛选。
  * 注意 /cn/actresses/<name> 是某位演员的视频流页，末段不是 actresses。
  */
-internal fun isActressesIndexPath(path: String): Boolean =
-    path.substringBefore('?').trimEnd('/').substringAfterLast('/') == "actresses"
+internal fun isActressesIndexPath(path: String): Boolean {
+    val seg = path.substringBefore('?').trimEnd('/').substringAfterLast('/')
+    return seg == "actresses" || seg == "idols"
+}
 
 /**
  * 索引聚合页：
@@ -481,7 +483,8 @@ internal fun ActressCard(entry: IndexEntry, onClick: () -> Unit) {
     val haptics = rememberAppHaptics()
     // 关注身份只认演员主页基础路径，不带筛选/排序查询串
     val followPath = entry.path.substringBefore('?')
-    val isFollowed by container.followedActressRepository.isFollowed(followPath)
+    val isFollowed by container.followedActressRepository
+        .isFollowed(followPath, entry.japaneseName)
         .collectAsStateWithLifecycle(initialValue = false)
     val followLabel = stringResource(
         if (isFollowed) R.string.actress_followed
@@ -570,14 +573,17 @@ internal fun ActressCard(entry: IndexEntry, onClick: () -> Unit) {
                         haptics.tick()
                         followScope.launch {
                             if (isFollowed) {
-                                container.followedActressRepository.unfollow(followPath)
+                                container.followedActressRepository.unfollow(followPath, entry.japaneseName)
                             } else {
                                 container.followedActressRepository.follow(
                                     FollowedActress(
                                         path = followPath,
                                         name = entry.name,
                                         avatarUrl = entry.avatarUrl,
-                                        meta = entry.meta
+                                        meta = entry.meta,
+                                        primarySiteId = entry.siteId,
+                                        japaneseName = entry.japaneseName,
+                                        sitePaths = mapOf(entry.siteId to followPath)
                                     )
                                 )
                             }

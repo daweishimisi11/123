@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -18,6 +19,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,11 +43,16 @@ import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.util.formatRelativeDayTimestamp
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 /** 诊断页一屏的数据快照 */
+@Immutable
 internal data class DiagnosticsData(
     val result: DataSourceProbeResult,
+    val siteResults: List<DataSourceProbeResult>,
     val env: NetworkEnvironment,
     val cache: CacheUsage,
     val metrics: DiagnosticsMetricsSnapshot,
@@ -71,12 +78,18 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     LaunchedEffect(epoch) {
         loading = true
         val snapshot = withContext(Dispatchers.IO) {
-            val result = container.dataSourceProbe.probe()
+            val siteConfigs = container.siteRegistry.allConfigs()
+            val siteResults = coroutineScope {
+                siteConfigs.map { cfg ->
+                    async { container.dataSourceProbeFor(cfg.id).probe() }
+                }.awaitAll()
+            }
+            val primaryResult = siteResults.firstOrNull() ?: container.dataSourceProbe.probe()
             val env = NetworkEnvironment.collect(context.applicationContext)
             val cache = container.cacheManager.usage()
             val metrics = DiagnosticsMetrics.snapshot()
             val webViewProcesses = countWebViewProcesses(context.applicationContext)
-            DiagnosticsData(result, env, cache, metrics, webViewProcesses)
+            DiagnosticsData(primaryResult, siteResults, env, cache, metrics, webViewProcesses)
         }
         data = snapshot
         loading = false
@@ -142,7 +155,10 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
 
         val checkedAtText = diagnosticStamp(snapshot.result.checkedAt)
 
-        val configVersionText = "${configState.config.id}@${configState.config.version}"
+        val configVersionText = configState.bundle.sites
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString(" · ") { "${it.id}@${it.version}" }
+            ?: "${configState.config.id}@${configState.config.version}"
         val configUpdatedText = configState.cachedAt
             ?.let { diagnosticStamp(it) }
             ?: stringResource(R.string.diagnostics_dash)
@@ -166,7 +182,9 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            item { SiteDiagnosticsCard(result = snapshot.result) }
+            items(snapshot.siteResults, key = { it.siteUrl }) { siteResult ->
+                SiteDiagnosticsCard(result = siteResult)
+            }
             item {
                 SiteConfigCard(
                     source = configState.source,
