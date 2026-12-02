@@ -9,6 +9,17 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v0.6.0",
+        date = "2026-12-02 10:45",
+        highlights = listOf(
+            "新增 LtxJav（https://ltxjav.com）数据源：支持首页推荐（Jasna LTX Restored / Uncensored）、分类分页流（32 条/页）、站内检索与 `/embed/{slug}` 一键直解播放，并保留 WebView 嗅探兜底",
+            "双站联动与视图隔离：首页与分栏顶栏新增 `[123av | LTX]` 快捷切换，搜索、历史、收藏、存储空间与网络诊断全面接入 `siteId` 隔离；本地数据库升级至 v4（支持历史/收藏/关注与缓存无缝迁移及旧版备份兼容导入）",
+            "同番号 123av 封面复用：浏览 LtxJav 列表与详情时先展示原站封面，后台按并发与令牌桶限流检索 123av 同番号高清封面平滑升级，并支持主封面失败兜底与 12 小时负缓存保护",
+            "视频与女优跨站切换：视频详情页后台聚合对端站点版本（`有码版`/`无码版`/`无码流出`/`LTX`）支持原地无堆叠切换且切源立即释放旧播放器；女优个人页基于归一化日文原名实现跨站原地跳转，关注状态与「我的关注」跨站统一合并",
+            "离线体验加固：LTX 升级 123av 封面同步持久化到离线封面库（含原封面兜底），并在断网/缓存起播异常时优先回退本地已缓存分支清单，保障飞行模式下 LTX 离线分片与封面正常加载"
+        )
+    ),
+    ChangelogEntry(
         version = "v0.5.0",
         date = "2026-12-01 21:33",
         highlights = listOf(
