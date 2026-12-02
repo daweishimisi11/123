@@ -219,4 +219,43 @@ class LtxJavParsersTest {
         assertEquals(2, idolPage2.videos.size)
         assertTrue(idolPage2.videos.any { it.id == "page2-tek-071" })
     }
+
+    @Test
+    fun resolveDirectPlayback_attachesSiteRefererOriginAndUserAgentHeaders() = runBlocking {
+        val embedHtml = readFixture("embed-player.html")
+        var capturedEmbedHeaders: Map<String, String> = emptyMap()
+        val ds = LtxJavVideoDataSource(
+            configProvider = {
+                JsoupSiteConfig(
+                    id = LTXJAV_SITE_ID,
+                    version = 2,
+                    baseUrl = baseUrl,
+                    sendSiteReferer = true,
+                    userAgent = "CustomAgent/1.0"
+                )
+            },
+            httpGet = { _, headers ->
+                capturedEmbedHeaders = headers
+                embedHtml
+            }
+        )
+
+        val video = com.av123.video.data.model.Video(
+            id = "snos-461",
+            title = "SNOS-461",
+            category = "",
+            sourcePageUrl = "https://ltxjav.com/video/snos-461",
+            embedUrl = "https://ltxjav.com/embed/snos-461",
+            siteId = LTXJAV_SITE_ID
+        )
+
+        val source = ds.resolveDirectPlayback(video, 0)
+        assertNotNull(source)
+        assertEquals("https://media8.ltxjav.com/videos/snos-461/playlist.m3u8", source!!.url)
+        assertEquals("https://ltxjav.com/embed/snos-461", source.headers["Referer"])
+        assertEquals("https://ltxjav.com", source.headers["Origin"])
+        assertEquals("CustomAgent/1.0", source.headers["User-Agent"])
+        assertEquals("https://ltxjav.com/video/snos-461", capturedEmbedHeaders["Referer"])
+        assertEquals("https://ltxjav.com", capturedEmbedHeaders["Origin"])
+    }
 }

@@ -29,11 +29,11 @@ class SiteRegistryHeaderAndAllowlistTest {
             JsoupSiteConfig(
                 schemaVersion = 2,
                 id = LTXJAV_SITE_ID,
-                version = 1,
+                version = 2,
                 displayName = "LtxJav",
                 shortBadge = "LTX",
                 parserKind = "ltxjav",
-                sendSiteReferer = false,
+                sendSiteReferer = true,
                 baseUrl = "https://ltxjav.com/",
                 localePath = "",
                 embedHosts = emptyList(),
@@ -44,7 +44,7 @@ class SiteRegistryHeaderAndAllowlistTest {
     )
 
     @Test
-    fun routeHeadersForUrl_injectsRefererOnlyFor123avDomains() {
+    fun routeHeadersForUrl_injectsRefererForConfiguredSites_andSkipsWhenDisabledOrThirdParty() {
         val registry = SiteRegistry(bundleProvider = ::testBundle)
 
         val avPageHeaders = registry.routeHeadersForUrl("https://123av.com/cn/v/snos-461")
@@ -57,9 +57,23 @@ class SiteRegistryHeaderAndAllowlistTest {
         val avMediaHeaders = registry.routeHeadersForUrl("https://cdn.truecdn.site/hls/master.m3u8")
         assertEquals("https://123av.com/", avMediaHeaders["Referer"])
 
-        assertTrue(registry.routeHeadersForUrl("https://ltxjav.com/embed/snos-461").isEmpty())
-        assertTrue(registry.routeHeadersForUrl("https://media8.ltxjav.com/abc/playlist.m3u8").isEmpty())
-        assertTrue(registry.routeHeadersForUrl("https://media6.ltxjav.com/thumbnail/snos-461.webp").isEmpty())
+        val ltxEmbedHeaders = registry.routeHeadersForUrl("https://ltxjav.com/embed/snos-461")
+        assertEquals("https://ltxjav.com/", ltxEmbedHeaders["Referer"])
+        assertEquals("https://ltxjav.com", ltxEmbedHeaders["Origin"])
+
+        val ltxMediaHeaders = registry.routeHeadersForUrl("https://media8.ltxjav.com/abc/playlist.m3u8")
+        assertEquals("https://ltxjav.com/", ltxMediaHeaders["Referer"])
+        assertEquals("https://ltxjav.com", ltxMediaHeaders["Origin"])
+
+        assertTrue(registry.routeHeadersForUrl("https://example-cdn.invalid/cover.jpg").isEmpty())
+
+        val noRefererRegistry = SiteRegistry(
+            bundleProvider = {
+                val base = testBundle()
+                base.copy(sites = base.sites.map { it.copy(sendSiteReferer = false) })
+            }
+        )
+        assertTrue(noRefererRegistry.routeHeadersForUrl("https://ltxjav.com/embed/snos-461").isEmpty())
     }
 
     @Test

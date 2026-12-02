@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": 3,
+  "version": 4,
   "sites": [
     {
       "schemaVersion": 2,
@@ -104,11 +104,11 @@
     {
       "schemaVersion": 2,
       "id": "ltxjav",
-      "version": 1,
+      "version": 2,
       "displayName": "LtxJav",
       "shortBadge": "LTX",
       "parserKind": "ltxjav",
-      "sendSiteReferer": false,
+      "sendSiteReferer": true,
       "baseUrl": "https://ltxjav.com/",
       "localePath": "",
       "userAgent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",

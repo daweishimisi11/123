@@ -85,11 +85,16 @@ class PlayerViewModel : ViewModel() {
         // 单例在应用内复用，供自适应码率选择使用
         val meter = DefaultBandwidthMeter.getSingletonInstance(appContext)
 
+        val routedHeaders = HttpClient.siteHeaderRouter?.invoke(url).orEmpty()
+        val effectiveHeaders = buildMap {
+            putAll(routedHeaders)
+            putAll(headers)
+        }
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setTransferListener(meter)
-            .setUserAgent(headers["User-Agent"] ?: HttpClient.DEFAULT_USER_AGENT)
-            .setDefaultRequestProperties(headers)
+            .setUserAgent(effectiveHeaders["User-Agent"] ?: HttpClient.DEFAULT_USER_AGENT)
+            .setDefaultRequestProperties(effectiveHeaders)
         val videoMeta = videoId.takeIf { it.isNotBlank() }?.let {
             MediaCacheVideoMeta(
                 videoId = it,

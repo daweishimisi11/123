@@ -1,10 +1,13 @@
 package com.av123.video.data.source
 
+import com.av123.video.data.diagnostics.DiagnosticLogStore
+import com.av123.video.data.diagnostics.DiagnosticStage
 import com.av123.video.data.model.CategoryPage
 import com.av123.video.data.model.FilterGroup
 import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Video
+import com.av123.video.data.net.AppError
 import com.av123.video.data.net.HttpClient
 import com.av123.video.data.repository.PlaybackSource
 import com.av123.video.data.runCatchingCancellable
@@ -56,13 +59,71 @@ class LtxJavVideoDataSource(
                 }
             if (candidateEmbed.isBlank()) return@withContext null
 
+            val embedHeaders = buildEmbedRequestHeaders(baseUrl, video)
             val html = runCatchingCancellable {
-                httpGet(candidateEmbed, emptyMap())
+                httpGet(candidateEmbed, embedHeaders)
+            }.onFailure { throwable ->
+                val error = AppError.from(throwable)
+                DiagnosticLogStore.record(
+                    stage = DiagnosticStage.PLAYBACK_DIRECT_RESOLVE,
+                    summary = "直解嵌入页请求失败: ${error.detailMessage ?: throwable.message ?: error.kind.name}",
+                    siteId = siteId,
+                    videoId = video.id,
+                    episodeIndex = episodeIndex,
+                    requestUrl = error.requestUrl ?: candidateEmbed,
+                    pageUrl = video.sourcePageUrl,
+                    httpCode = error.httpCode,
+                    errorCodeName = error.exceptionName.orEmpty(),
+                    requestHeaders = embedHeaders,
+                    responseSnippet = error.responseSnippet.orEmpty(),
+                    stackTrace = error.stackTrace.orEmpty()
+                )
             }.getOrNull() ?: return@withContext null
 
-            val m3u8Url = LtxJavParsers.parseEmbedM3u8Url(html) ?: return@withContext null
-            PlaybackSource(url = m3u8Url, headers = emptyMap())
+            val m3u8Url = LtxJavParsers.parseEmbedM3u8Url(html)
+            if (m3u8Url == null) {
+                DiagnosticLogStore.record(
+                    stage = DiagnosticStage.PLAYBACK_DIRECT_RESOLVE,
+                    summary = "嵌入页未解析到 m3u8 地址（将回退 WebView 抓流）",
+                    siteId = siteId,
+                    videoId = video.id,
+                    episodeIndex = episodeIndex,
+                    requestUrl = candidateEmbed,
+                    pageUrl = video.sourcePageUrl,
+                    requestHeaders = embedHeaders,
+                    responseSnippet = html.trim().take(400)
+                )
+                return@withContext null
+            }
+            PlaybackSource(
+                url = m3u8Url,
+                headers = buildPlaybackHeaders(baseUrl = baseUrl, embedUrl = candidateEmbed)
+            )
         }
+
+    private fun buildEmbedRequestHeaders(baseUrl: String, video: Video): Map<String, String> = buildMap {
+        if (config.sendSiteReferer) {
+            val origin = SiteUrls.origin(baseUrl)
+            val referer = video.sourcePageUrl.takeIf { it.startsWith("http", ignoreCase = true) }
+                ?: origin.takeIf { it.isNotBlank() }?.let { "$it/" }.orEmpty()
+            if (referer.isNotBlank()) put("Referer", referer)
+            if (origin.isNotBlank()) put("Origin", origin)
+        }
+        val ua = config.userAgent.ifBlank { HttpClient.DEFAULT_USER_AGENT }
+        put("User-Agent", ua)
+    }
+
+    private fun buildPlaybackHeaders(baseUrl: String, embedUrl: String): Map<String, String> = buildMap {
+        if (config.sendSiteReferer) {
+            val origin = SiteUrls.origin(embedUrl).ifBlank { SiteUrls.origin(baseUrl) }
+            val referer = embedUrl.takeIf { it.startsWith("http", ignoreCase = true) }
+                ?: origin.takeIf { it.isNotBlank() }?.let { "$it/" }.orEmpty()
+            if (referer.isNotBlank()) put("Referer", referer)
+            if (origin.isNotBlank()) put("Origin", origin)
+        }
+        val ua = config.userAgent.ifBlank { HttpClient.DEFAULT_USER_AGENT }
+        put("User-Agent", ua)
+    }
 
     override suspend fun fetchHomeFeed(): HomeFeed = withContext(Dispatchers.IO) {
         val baseUrl = config.baseUrl

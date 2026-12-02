@@ -55,11 +55,11 @@ object SiteConfigLoader {
     private val fallbackLtxJav: SiteConfig = SiteConfig(
         schemaVersion = CURRENT_SCHEMA_VERSION,
         id = "ltxjav",
-        version = 1,
+        version = 2,
         displayName = "LtxJav",
         shortBadge = "LTX",
         parserKind = "ltxjav",
-        sendSiteReferer = false,
+        sendSiteReferer = true,
         baseUrl = "https://ltxjav.com/",
         localePath = "",
         embedHosts = emptyList(),
@@ -74,7 +74,7 @@ object SiteConfigLoader {
 
     val fallbackBundle: SiteConfigBundle = SiteConfigBundle(
         schemaVersion = CURRENT_SCHEMA_VERSION,
-        version = 3,
+        version = 4,
         sites = listOf(fallback123av, fallbackLtxJav)
     )
 

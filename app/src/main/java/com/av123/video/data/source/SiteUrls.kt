@@ -30,6 +30,14 @@ internal object SiteUrls {
     fun host(url: String): String? =
         runCatching { URI(url).host }.getOrNull()
 
+    /** URL 的 origin（如 https://ltxjav.com）；非法或缺少 scheme/authority 返回空串 */
+    fun origin(url: String): String = runCatching {
+        val uri = URI(url)
+        val scheme = uri.scheme
+        val authority = uri.authority
+        if (!scheme.isNullOrBlank() && !authority.isNullOrBlank()) "$scheme://$authority" else ""
+    }.getOrDefault("")
+
     /** 取 path + query（如 /cn/v/abc?page=2），用于同站链接规范化 */
     fun pathAndQuery(url: String): String {
         val uri = URI(url)

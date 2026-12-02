@@ -72,8 +72,8 @@ class SiteRegistry(
 
     /**
      * 按请求 URL 域名决定是否注入站点 `Referer` / `Origin`：
-     * - 仅当命中站点配置且 `sendSiteReferer == true`（如 `123av`）时注入该站 `Referer`/`Origin`
-     * - 对 `ltxjav.com` / `media*.ltxjav.com`（`sendSiteReferer == false`）与第三方图床/公网接口返回空 Map
+     * - 仅当命中站点配置且 `sendSiteReferer == true`（如 `123av`、`ltxjav`）时注入该站 `Referer`/`Origin`
+     * - 对 `sendSiteReferer == false` 的站点与未匹配的第三方图床/公网接口返回空 Map
      */
     fun routeHeadersForUrl(url: String): Map<String, String> {
         val host = SiteUrls.host(url) ?: return emptyMap()
