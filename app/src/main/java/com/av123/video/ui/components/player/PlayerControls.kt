@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -234,7 +233,6 @@ internal fun PlayerControls(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .displayCutoutPadding()
                         .padding(start = 4.dp, end = 8.dp, top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -306,7 +304,6 @@ internal fun PlayerControls(
                         endY = with(LocalDensity.current) { 120.dp.toPx() }
                     )
                 )
-                .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
                 .padding(start = 12.dp, top = 36.dp, end = 12.dp, bottom = 8.dp)
         ) {
             PlayerProgressSlider(

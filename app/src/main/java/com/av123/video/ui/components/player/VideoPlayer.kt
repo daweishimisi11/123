@@ -29,7 +29,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -82,6 +81,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.av123.video.MainActivity
 import com.av123.video.R
+import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.model.Episode
 import com.av123.video.ui.icons.AppIconSize
 import com.av123.video.ui.icons.AppIcons
@@ -261,6 +261,20 @@ fun VideoPlayer(
     var playWhenReady by remember(player) { mutableStateOf(player.playWhenReady) }
     var playbackState by remember(player) { mutableIntStateOf(player.playbackState) }
     var error by remember(player) { mutableStateOf<PlaybackException?>(player.playerError) }
+    var errorDiagnostic by remember(player) {
+        mutableStateOf<DiagnosticLogEntry?>(
+            player.playerError?.let { initialError ->
+                recordPlaybackErrorLog(
+                    context = context.applicationContext,
+                    error = initialError,
+                    storageVideoKey = videoId,
+                    episodeIndex = episodeIndex,
+                    playbackUrl = url,
+                    playbackHeaders = headers
+                )
+            }
+        )
+    }
     var retryAttempts by remember(player) { mutableIntStateOf(0) }
     var isControllerVisible by remember { mutableStateOf(true) }
     var controlInteractionTick by remember { mutableIntStateOf(0) }
@@ -479,7 +493,19 @@ fun VideoPlayer(
             override fun onPlayerErrorChanged(e: PlaybackException?) {
                 error = e
                 AppLog.e(TAG, "播放失败: ${e?.errorCodeName} ${e?.message}")
-                if (e != null) playbackErrorCallback()
+                if (e != null) {
+                    errorDiagnostic = recordPlaybackErrorLog(
+                        context = context.applicationContext,
+                        error = e,
+                        storageVideoKey = videoId,
+                        episodeIndex = episodeIndex,
+                        playbackUrl = url,
+                        playbackHeaders = headers
+                    )
+                    playbackErrorCallback()
+                } else {
+                    errorDiagnostic = null
+                }
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -857,10 +883,14 @@ fun VideoPlayer(
                     } else {
                         retryAttempts += 1
                         error = null
+                        errorDiagnostic = null
                         player.prepare()
                         player.playWhenReady = true
                     }
                 },
+                playbackUrl = url,
+                playbackHeaders = headers,
+                diagnosticEntry = errorDiagnostic,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -894,34 +924,24 @@ fun VideoPlayer(
             )
         }
 
-        // 全屏锁定键：左右各放一个并适配挖孔安全区，任一侧被遮挡时仍可操作
+        // 全屏锁定键：置于右侧居中，避开横屏时左侧居中的打孔屏摄像头；锁定态下超时隐藏，点画面重新唤出
         val showLockControl = if (isLocked) isLockControlVisible else isControllerVisible
         if (isFullscreen && showLockControl && !isControlPopupVisible) {
-            val onLockClick: () -> Unit = {
-                if (isLocked) {
-                    isLocked = false
-                    isLockControlVisible = false
-                    isControllerVisible = true
-                } else {
-                    isLocked = true
-                    isLockControlVisible = true
-                    lockControlInteractionTick++
-                }
-            }
             LockButton(
                 locked = isLocked,
-                onClick = onLockClick,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .displayCutoutPadding()
-                    .padding(start = 10.dp)
-            )
-            LockButton(
-                locked = isLocked,
-                onClick = onLockClick,
+                onClick = {
+                    if (isLocked) {
+                        isLocked = false
+                        isLockControlVisible = false
+                        isControllerVisible = true
+                    } else {
+                        isLocked = true
+                        isLockControlVisible = true
+                        lockControlInteractionTick++
+                    }
+                },
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .displayCutoutPadding()
                     .padding(end = 10.dp)
             )
         }
@@ -933,7 +953,6 @@ fun VideoPlayer(
                 onDismiss = { showPlaybackStats = false },
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
                     .padding(
                         start = 12.dp,
                         end = 12.dp,
@@ -958,7 +977,6 @@ fun VideoPlayer(
             exit = fadeOut(Motion.Overlay),
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .displayCutoutPadding()
                 .padding(start = 4.dp, top = bufferHealthTopPadding)
         ) {
             PlayerBufferHealthBadge(progressState = progressState)
@@ -1156,7 +1174,7 @@ private fun MiniSeekBar(
     }
 }
 
-/** 全屏锁定键：左右各一枚，锁定时是唯一可点目标，点一下解锁 */
+/** 全屏锁定键：锁定时是唯一可点目标，点一下解锁 */
 @Composable
 private fun LockButton(
     locked: Boolean,
