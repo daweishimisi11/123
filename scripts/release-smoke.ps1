@@ -1,5 +1,5 @@
 ﻿param(
-    [Parameter(Mandatory = $true)][string]$Apk,
+    [Parameter(Position = 0)][string]$Apk,
     [string]$Serial = $env:ANDROID_SERIAL,
     [string]$Package = 'com.av123.video',
     [int]$WaitSeconds = 5,
@@ -22,7 +22,7 @@ function Invoke-Adb {
         $ErrorActionPreference = $previous
     }
     if ($code -ne 0) {
-        throw "adb $($args -join ' ') 失败：`n$output"
+        throw "adb $($args -join ' ') 失败：`n$($output -join "`n")"
     }
     return $output
 }
@@ -31,8 +31,15 @@ if (-not (Get-Command adb -ErrorAction SilentlyContinue)) {
     throw '找不到 adb，请先把 Android SDK platform-tools 加入 PATH。'
 }
 
+if (-not $SkipInstall -and [string]::IsNullOrWhiteSpace($Apk)) {
+    throw '未指定 -Apk；如需跳过安装直接复测已安装应用，请传 -SkipInstall。'
+}
+
 if (-not $Serial) {
-    $devices = & adb devices
+    $devices = & adb devices 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "adb devices 执行失败：`n$($devices -join "`n")"
+    }
     $online = @($devices | Select-String '^\S+\s+device$')
     if ($online.Count -ne 1) {
         throw '检测到 0 个或多个在线设备；请传 -Serial，或设置 ANDROID_SERIAL。'
@@ -40,9 +47,8 @@ if (-not $Serial) {
     $Serial = ($online[0].Line -split '\s+')[0]
 }
 
-$apkPath = (Resolve-Path $Apk).Path
-
 if (-not $SkipInstall) {
+    $apkPath = (Resolve-Path $Apk).Path
     Write-Host "安装 $apkPath ..."
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
@@ -62,14 +68,25 @@ if (-not $SkipInstall) {
     Write-Host $installText.Trim()
 }
 
-Invoke-Adb logcat -c | Out-Null
+try {
+    Invoke-Adb logcat -b all -c | Out-Null
+} catch {
+    Invoke-Adb logcat -c | Out-Null
+}
 Invoke-Adb shell am force-stop $Package | Out-Null
 Invoke-Adb shell input keyevent KEYCODE_WAKEUP | Out-Null
 Invoke-Adb shell wm dismiss-keyguard | Out-Null
 
 $start = Invoke-Adb shell am start -W -n "$Package/.MainActivity"
-$total = ($start | Select-String 'TotalTime' | Select-Object -First 1).Line
-Write-Host "冷启动：$total"
+$startText = $start -join "`n"
+if ($startText -match '(?m)^Error:') {
+    throw "冷启动失败：`n$startText"
+}
+$totalMatch = $start | Select-String 'TotalTime' | Select-Object -First 1
+if (-not $totalMatch) {
+    throw "冷启动未返回 TotalTime：`n$startText"
+}
+Write-Host "冷启动：$($totalMatch.Line.Trim())"
 
 Start-Sleep -Seconds $WaitSeconds
 $pidText = (Invoke-Adb shell pidof $Package | Out-String).Trim()
@@ -79,9 +96,31 @@ if (-not $pidText) {
 Write-Host "进程：$pidText"
 
 $remote = '/sdcard/release-smoke.xml'
-Invoke-Adb shell uiautomator dump $remote | Out-Null
 $local = Join-Path $env:TEMP '123av-release-smoke.xml'
-Invoke-Adb pull $remote $local | Out-Null
+try {
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        try {
+            Invoke-Adb shell uiautomator dump --compressed $remote | Out-Null
+            break
+        } catch {
+            try {
+                Invoke-Adb shell uiautomator dump $remote | Out-Null
+                break
+            } catch {
+                if ($attempt -eq 2) { throw }
+                Start-Sleep -Seconds 1
+            }
+        }
+    }
+    Invoke-Adb pull $remote $local | Out-Null
+} finally {
+    try {
+        if ($Serial) { & adb -s $Serial shell rm -f $remote *> $null }
+        else { & adb shell rm -f $remote *> $null }
+    } catch {
+        # 清理失败不影响主流程判定
+    }
+}
 if (-not (Test-Path $local)) {
     throw "uiautomator dump 拉取失败：$local"
 }
@@ -89,7 +128,8 @@ $xml = Get-Content -Raw -Encoding UTF8 $local
 
 $missing = @()
 foreach ($marker in @('首页', '分栏', '历史', '我的')) {
-    if ($xml -notmatch [regex]::Escape($marker)) {
+    $pattern = '(?:text|content-desc)="' + [regex]::Escape($marker) + '"'
+    if ($xml -notmatch $pattern) {
         $missing += $marker
     }
 }
@@ -103,8 +143,9 @@ if ($crashText -match [regex]::Escape($Package)) {
     throw "崩溃缓冲区出现 $Package：`n$crashText"
 }
 
-$version = (Invoke-Adb shell dumpsys package $Package |
+$versionMatch = Invoke-Adb shell dumpsys package $Package |
     Select-String 'versionName=' |
-    Select-Object -First 1).Line
+    Select-Object -First 1
+$version = if ($versionMatch) { $versionMatch.Line.Trim() } else { '(未知)' }
 Write-Host "版本：$version"
 Write-Host 'PASS：安装、冷启动、底部导航与崩溃检查均通过。'

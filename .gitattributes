@@ -1,0 +1,8 @@
+# 统一跨平台换行符，防止 Windows 检出导致 gradlew 在 Linux/WSL 下执行失败
+* text=auto
+gradlew text eol=lf
+*.sh text eol=lf
+gradlew.bat text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

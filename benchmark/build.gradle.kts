@@ -2,14 +2,19 @@ plugins {
     alias(libs.plugins.android.test)
 }
 
+val benchmarkSuppressErrors = providers.gradleProperty("benchmarkSuppressErrors").orNull
+
 android {
     namespace = "com.av123.video.benchmark"
-    compileSdk = 37
+    compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
-        minSdk = 26
-        targetSdk = 36
+        minSdk = libs.versions.minSdk.get().toInt()
+        targetSdk = libs.versions.targetSdk.get().toInt()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        if (!benchmarkSuppressErrors.isNullOrBlank()) {
+            testInstrumentationRunnerArguments["androidx.benchmark.suppressErrors"] = benchmarkSuppressErrors
+        }
     }
 
     buildTypes {

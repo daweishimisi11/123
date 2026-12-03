@@ -67,7 +67,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: ./gradlew :benchmark:connectedBenchmarkAndroidTest --console=plain --stacktrace
+          script: ./gradlew :benchmark:connectedBenchmarkAndroidTest -PbenchmarkSuppressErrors=EMULATOR --console=plain --stacktrace
 
       - name: Print instrumented test summary
         if: always()

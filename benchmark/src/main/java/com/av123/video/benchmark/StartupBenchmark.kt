@@ -36,7 +36,9 @@ class StartupBenchmark {
         setupBlock = { pressHome() }
     ) {
         startActivityAndWait()
-        device.wait(Until.hasObject(By.pkg(PACKAGE_NAME).depth(0)), 5_000)
+        check(device.wait(Until.hasObject(By.pkg(PACKAGE_NAME).depth(0)), 5_000)) {
+            "冷启动超时：5 秒内未检测到 $PACKAGE_NAME 界面窗口"
+        }
     }
 
     private companion object {

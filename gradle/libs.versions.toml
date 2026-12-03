@@ -1,4 +1,7 @@
 [versions]
+compileSdk = "37"
+minSdk = "26"
+targetSdk = "36"
 agp = "9.4.1"
 kotlin = "2.3.20"
 coreKtx = "1.19.1"
