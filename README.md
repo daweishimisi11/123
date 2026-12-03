@@ -11,7 +11,7 @@
 ![AGP](https://img.shields.io/badge/AGP-9.4.1-3DDC84?logo=androidstudio&logoColor=white)
 ![minSdk](https://img.shields.io/badge/minSdk-26-555555)
 ![targetSdk](https://img.shields.io/badge/targetSdk-36-555555)
-![Version](https://img.shields.io/badge/release-v1.2.0-FF5B79)
+![Version](https://img.shields.io/badge/release-v1.3.0-FF5B79)
 
 </div>
 

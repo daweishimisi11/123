@@ -9,6 +9,14 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.3.0",
+        date = "2026-12-03 16:30",
+        highlights = listOf(
+            "全新扁平几何「123」品牌图标：桌面图标、Android 12+ 冷启动闪屏页与 Android 13+ 单色主题图层统一替换为「123」扁平渐变字标，完整复用 App 内部珊瑚粉渐变色（#FF8A5C → #FF4D8D）",
+            "新增桌面图标风格切换：主图标升级为「莓果酒红」渐变底板，并在「我的 → 外观 → 桌面图标」提供带缩略预览的选择面板，支持自由切换为「淡樱柔粉」浅色渐变底板"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.2.0",
         date = "2026-12-03 04:05",
         highlights = listOf(
