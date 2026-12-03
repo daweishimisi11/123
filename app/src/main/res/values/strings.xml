@@ -219,6 +219,13 @@
     <string name="profile_dark_mode_system_desc">根据系统设置自动切换浅色 / 深色</string>
     <string name="profile_dark_mode_light_desc">始终使用浅色主题</string>
     <string name="profile_dark_mode_dark_desc">始终使用深色主题</string>
+    <string name="profile_launcher_icon">桌面图标</string>
+    <string name="profile_launcher_icon_sheet_hint">切换后部分手机桌面可能需要几秒刷新，且仅影响未开启系统“主题图标”时的样式。</string>
+    <string name="profile_launcher_icon_berry">莓果酒红（默认）</string>
+    <string name="profile_launcher_icon_berry_desc">深邃酒红渐变底板，高对比衬托 123 珊瑚粉字标</string>
+    <string name="profile_launcher_icon_sakura">淡樱柔粉</string>
+    <string name="profile_launcher_icon_sakura_desc">浅樱粉柔光底板，风格轻盈通透</string>
+    <string name="profile_launcher_icon_switched">已切换为「%1$s」桌面图标，部分桌面可能需要几秒刷新</string>
     <string name="profile_data_source">网络诊断</string>
     <string name="profile_data_source_value">数据源状态</string>
     <!-- profile_probe_* 文案由网络诊断页复用 -->

@@ -1,4 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108" role="img" aria-label="123">
-  <rect width="108" height="108" rx="24" fill="#FF5B79"/>
-  <path d="M44,38 L72,54 L44,70 Z" fill="#FFFFFF"/>
+  <defs>
+    <linearGradient id="bgGradient" x1="18" y1="18" x2="90" y2="90" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6E1D3D"/>
+      <stop offset="100%" stop-color="#3E1023"/>
+    </linearGradient>
+    <linearGradient id="brandGradient" x1="25" y1="39" x2="82" y2="69" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF8A5C"/>
+      <stop offset="100%" stop-color="#FF4D8D"/>
+    </linearGradient>
+  </defs>
+  <rect width="108" height="108" rx="24" fill="url(#bgGradient)"/>
+  <path d="M32,39 L38,39 L38,69 L32,69 L32,46.5 L27,49.5 L25,45.2 Z M43.2,47.8 C43.2,42.4 46.8,39 51.5,39 C56.4,39 59.8,42.2 59.8,47.2 C59.8,52.0 57.5,55.5 54.4,59.0 L50.4,63.5 L60,63.5 L60,69 L43,69 L43,64.2 L49.0,56.6 C52.8,52.8 54.0,50.5 54.0,47.5 C54.0,45.4 52.8,44.2 51.4,44.2 C49.8,44.2 48.8,45.6 48.8,48.0 Z M64.8,46.8 C65.2,41.6 68.6,39 73.2,39 C78.2,39 81.4,42.0 81.4,46.6 C81.4,49.8 79.8,52.0 77.2,53.2 C80.4,54.4 82.0,57.2 82.0,60.8 C82.0,65.8 78.4,69 73.2,69 C68.2,69 64.8,66.2 64.5,61.0 L70.0,60.6 C70.2,62.8 71.4,64.0 73.2,64.0 C75.2,64.0 76.4,62.6 76.4,60.4 C76.4,57.8 74.8,56.2 71.8,56.2 L70.2,56.2 L70.2,51.4 L71.8,51.4 C74.4,51.4 75.8,50.0 75.8,47.4 C75.8,45.4 74.6,44.2 73.0,44.2 C71.4,44.2 70.4,45.2 70.2,47.2 Z" fill="url(#brandGradient)"/>
 </svg>

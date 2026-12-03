@@ -6,6 +6,6 @@
     <color name="window_background">#FFF8F7</color>
     <!-- 启动页 Logo 色调（浅色）：品牌主题粉 -->
     <color name="splash_logo_tint">#FF5B79</color>
-    <!-- 桌面图标背景：品牌粉 -->
-    <color name="ic_launcher_background">#FF5B79</color>
+    <!-- 桌面图标基础底色：莓果酒红起始色（自适应图标已改用渐变矢量底板） -->
+    <color name="ic_launcher_background">#6E1D3D</color>
 </resources>

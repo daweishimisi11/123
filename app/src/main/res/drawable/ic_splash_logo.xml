@@ -1,23 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp"
-    android:height="48dp"
-    android:viewportWidth="48"
-    android:viewportHeight="48">
-    <!-- 圆润播放三角：三个尖角用二次贝塞尔（Q）收圆，控制点为原顶点 -->
-    <!-- group 以画布中心(24,24)等比放大 1.4 倍，让三角在系统启动屏图标区内更大气 -->
-    <group
-        android:pivotX="24"
-        android:pivotY="24"
-        android:scaleX="1.4"
-        android:scaleY="1.4">
-        <path
-            android:fillColor="@color/splash_logo_tint"
-            android:pathData="M18,18.2
-                L18,29.8
-                Q18,33 20.828,31.503
-                L32.172,25.497
-                Q35,24 32.172,22.503
-                L20.828,16.497
-                Q18,15 18,18.2 Z" />
-    </group>
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 扁平渐变 "123" 字标：108×108 视口与自适应图标对齐，主体位于中心 61% 安全区内，适配 Android 12+ SplashScreen 圆形遮罩 -->
+    <path
+        android:fillColor="@color/brand_gradient_123"
+        android:pathData="M32,39 L38,39 L38,69 L32,69 L32,46.5 L27,49.5 L25,45.2 Z M43.2,47.8 C43.2,42.4 46.8,39 51.5,39 C56.4,39 59.8,42.2 59.8,47.2 C59.8,52.0 57.5,55.5 54.4,59.0 L50.4,63.5 L60,63.5 L60,69 L43,69 L43,64.2 L49.0,56.6 C52.8,52.8 54.0,50.5 54.0,47.5 C54.0,45.4 52.8,44.2 51.4,44.2 C49.8,44.2 48.8,45.6 48.8,48.0 Z M64.8,46.8 C65.2,41.6 68.6,39 73.2,39 C78.2,39 81.4,42.0 81.4,46.6 C81.4,49.8 79.8,52.0 77.2,53.2 C80.4,54.4 82.0,57.2 82.0,60.8 C82.0,65.8 78.4,69 73.2,69 C68.2,69 64.8,66.2 64.5,61.0 L70.0,60.6 C70.2,62.8 71.4,64.0 73.2,64.0 C75.2,64.0 76.4,62.6 76.4,60.4 C76.4,57.8 74.8,56.2 71.8,56.2 L70.2,56.2 L70.2,51.4 L71.8,51.4 C74.4,51.4 75.8,50.0 75.8,47.4 C75.8,45.4 74.6,44.2 73.0,44.2 C71.4,44.2 70.4,45.2 70.2,47.2 Z" />
 </vector>

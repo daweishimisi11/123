@@ -64,6 +64,7 @@ import com.av123.video.ui.lock.AppLockToggleAction
 import com.av123.video.ui.lock.authenticateAppLock
 import com.av123.video.ui.lock.canAuthenticateAppLock
 import com.av123.video.ui.lock.resolveAppLockToggleAction
+import com.av123.video.ui.util.LauncherIconManager
 import com.av123.video.ui.util.appVersionName
 import com.av123.video.ui.util.findActivity
 import com.av123.video.ui.util.formatWatchDurationMs
@@ -106,6 +107,8 @@ fun ProfileScreen(
     val floatingNavBar = settings.floatingNavBar
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var showDarkModeSheet by remember { mutableStateOf(false) }
+    var showLauncherIconSheet by remember { mutableStateOf(false) }
+    var launcherIconStyle by remember { mutableStateOf(LauncherIconManager.current(context)) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showAboutSheet by remember { mutableStateOf(false) }
     var showLockUnavailableDialog by remember { mutableStateOf(false) }
@@ -130,6 +133,7 @@ fun ProfileScreen(
     val resumeTick = rememberResumeTick()
 
     LaunchedEffect(resumeTick, offlineRevision) {
+        launcherIconStyle = LauncherIconManager.current(context)
         cacheSizeBytes = runCatching { container.cacheManager.sizeBytes() }.getOrNull()
         offlineStats = runCatching {
             val items = container.cacheManager.mediaVideos()
@@ -597,6 +601,28 @@ fun ProfileScreen(
                         },
                         onClick = { showDarkModeSheet = true }
                     )
+                    SettingsDivider()
+                    SettingsItem(
+                        icon = AppIcons.ImageOutline,
+                        iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        title = stringResource(R.string.profile_launcher_icon),
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = stringResource(launcherIconStyle.labelRes),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Icon(
+                                    AppIcons.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        onClick = { showLauncherIconSheet = true }
+                    )
                 }
             }
 
@@ -796,6 +822,30 @@ fun ProfileScreen(
             onSelect = { mode ->
                 scope.launch { container.settingsStore.setDarkMode(mode) }
                 showDarkModeSheet = false
+            }
+        )
+    }
+
+    if (showLauncherIconSheet) {
+        LauncherIconSheet(
+            current = launcherIconStyle,
+            onDismiss = { showLauncherIconSheet = false },
+            onSelect = { target ->
+                showLauncherIconSheet = false
+                val changed = LauncherIconManager.apply(context, target)
+                if (changed) {
+                    launcherIconStyle = target
+                    val label = resources.getString(target.labelRes)
+                    scope.launch {
+                        snackbarHostState.showAppSnackbar(
+                            message = resources.getString(
+                                R.string.profile_launcher_icon_switched,
+                                label
+                            ),
+                            tone = SnackbarTone.Success
+                        )
+                    }
+                }
             }
         )
     }

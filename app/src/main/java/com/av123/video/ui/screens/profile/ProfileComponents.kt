@@ -4,6 +4,7 @@ import com.av123.video.ui.icons.AppIcons
 
 import com.av123.video.ui.theme.AppShapes
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -40,8 +42,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,6 +67,7 @@ import com.av123.video.ui.components.videoBackBufferSizeTierLabel
 import com.av123.video.ui.components.videoBufferSizeDesc
 import com.av123.video.ui.components.videoBufferSizeLabel
 import com.av123.video.ui.components.videoBufferSizeTierLabel
+import com.av123.video.ui.util.LauncherIconStyle
 import com.av123.video.ui.util.rememberAppHaptics
 
 /** 头部用户卡片：头像 + 名称 + 数据统计（三格均可点） */
@@ -333,6 +339,98 @@ internal fun DarkModeSheet(
                     )
                     Text(
                         text = darkModeDesc(mode),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** 桌面图标风格选择底部弹窗（带渐变底板与 123 缩略预览） */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LauncherIconSheet(
+    current: LauncherIconStyle,
+    onDismiss: () -> Unit,
+    onSelect: (LauncherIconStyle) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState()
+    val haptics = rememberAppHaptics()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Text(
+            text = stringResource(R.string.profile_launcher_icon),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp)
+        )
+        Text(
+            text = stringResource(R.string.profile_launcher_icon_sheet_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp)
+        )
+        LauncherIconStyle.entries.forEach { style ->
+            val selected = current == style
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        haptics.tick()
+                        onSelect(style)
+                    }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(
+                    selected = selected,
+                    onClick = {
+                        haptics.tick()
+                        onSelect(style)
+                    }
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(style.bgStartColor, style.bgEndColor)
+                            )
+                        )
+                        .border(
+                            width = 0.8.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(11.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_launcher_foreground),
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .graphicsLayer {
+                                scaleX = 1.45f
+                                scaleY = 1.45f
+                            }
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(style.labelRes),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(style.descRes),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
