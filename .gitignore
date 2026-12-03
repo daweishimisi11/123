@@ -1,20 +1,39 @@
+# Gradle / Kotlin / IDE
 *.iml
-.gradle
-/local.properties
-/.idea
-.DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+.gradle/
+.kotlin/
+/.idea/
+.navigation/
 local.properties
-/app/build
-/benchmark/build
+.externalNativeBuild/
+.cxx/
+*.hprof
 
-.kotlin
-/app/release
+# 构建与打包产物
+/build/
+/app/build/
+/app/release/
+/benchmark/build/
+/benchmark/release/
+/captures/
+*.apk
+*.ap_
+*.aab
 
-# Release 签名凭据（严禁入库）
+# Release 签名凭据与本地环境变量（严禁入库）
 keystore.properties
 *.jks
 *.keystore
+*.p12
+*.pfx
+.env
+.env.*
+
+# 系统与编辑器临时文件
+.DS_Store
+Thumbs.db
+desktop.ini
+*~
+*.swp
+*.tmp
+.vscode/
