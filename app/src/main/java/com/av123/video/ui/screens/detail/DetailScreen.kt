@@ -61,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.util.UnstableApi
 import com.av123.video.LocalAppContainer
+import com.av123.video.MainActivity
 import com.av123.video.R
 import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.model.DEFAULT_SITE_ID
@@ -304,8 +305,11 @@ fun DetailScreen(
         isInMultiWindow = isInMultiWindow,
         rotationFallbackElapsed = rotationFallbackElapsed
     )
+    val isInPipMode = (hostActivity as? MainActivity)?.isInPipMode == true
+    val displayAsFullscreen = effectiveFullscreen || isInPipMode
     val isRotationTransitioning = !isExpandedScreen &&
         !isInMultiWindow &&
+        !isInPipMode &&
         requestedFullscreen != effectiveFullscreen
     SideEffect {
         wasEffectiveFullscreen = effectiveFullscreen
@@ -318,12 +322,12 @@ fun DetailScreen(
         onExitFullscreen = { requestedFullscreen = false }
     )
 
-    // 外壳层（CompactShell 撤去系统栏内边距 / ExpandedShell 收起左栏）跟随实际视觉全屏态
+    // 外壳层（CompactShell 撤去系统栏内边距 / ExpandedShell 收起左栏）跟随实际视觉全屏或 PiP 态
     var lastReportedFullscreen by remember { mutableStateOf<Boolean?>(null) }
     SideEffect {
-        if (lastReportedFullscreen != effectiveFullscreen) {
-            lastReportedFullscreen = effectiveFullscreen
-            onFullscreenStateChange?.invoke(effectiveFullscreen)
+        if (lastReportedFullscreen != displayAsFullscreen) {
+            lastReportedFullscreen = displayAsFullscreen
+            onFullscreenStateChange?.invoke(displayAsFullscreen)
         }
     }
     DisposableEffect(Unit) {
@@ -481,13 +485,13 @@ fun DetailScreen(
 
     val detailTextMetrics = rememberDetailTextMetrics()
     val animatedScaffoldColor by animateColorAsState(
-        targetValue = if (effectiveFullscreen) Color.Black else MaterialTheme.colorScheme.background,
+        targetValue = if (displayAsFullscreen) Color.Black else MaterialTheme.colorScheme.background,
         animationSpec = Motion.MorphColorSpring,
         label = "detailScaffoldBg"
     )
     val scaffoldContainerColor = if (isExpandedScreen) {
         animatedScaffoldColor
-    } else if (effectiveFullscreen) {
+    } else if (displayAsFullscreen) {
         Color.Black
     } else {
         MaterialTheme.colorScheme.background
@@ -567,13 +571,13 @@ fun DetailScreen(
         topBar = {
             if (isExpandedScreen) {
                 AnimatedVisibility(
-                    visible = !effectiveFullscreen,
+                    visible = !displayAsFullscreen,
                     enter = fadeIn(Motion.Overlay) + expandVertically(Motion.fadeThrough<IntSize>()),
                     exit = fadeOut(Motion.Overlay) + shrinkVertically(Motion.overlay<IntSize>())
                 ) {
                     renderTopAppBar()
                 }
-            } else if (!effectiveFullscreen) {
+            } else if (!displayAsFullscreen) {
                 renderTopAppBar()
             }
         },
@@ -693,6 +697,7 @@ fun DetailScreen(
                     resolveFailed = resolveFailed,
                     resolveError = resolveError,
                     isFullscreen = effectiveFullscreen,
+                    fillPlayerInContainer = displayAsFullscreen,
                     requestedFullscreen = requestedFullscreen,
                     isRotationTransitioning = isRotationTransitioning,
                     animatePaneTransitions = isExpandedScreen,
@@ -957,6 +962,7 @@ private fun DetailContent(
     resolveFailed: Boolean,
     resolveError: DiagnosticLogEntry? = null,
     isFullscreen: Boolean,
+    fillPlayerInContainer: Boolean = isFullscreen,
     requestedFullscreen: Boolean = isFullscreen,
     isRotationTransitioning: Boolean = false,
     animatePaneTransitions: Boolean = false,
@@ -1008,7 +1014,7 @@ private fun DetailContent(
             onRetry = onRetry,
             playerUiConfig = playerUiConfig,
             playerUiCallbacks = playerUiCallbacks,
-            modifier = if (isFullscreen) {
+            modifier = if (fillPlayerInContainer) {
                 Modifier.fillMaxSize()
             } else {
                 Modifier
@@ -1049,10 +1055,10 @@ private fun DetailContent(
 
         if (animatePaneTransitions) {
             AnimatedVisibility(
-                visible = !isFullscreen,
+                visible = !fillPlayerInContainer,
                 enter = fadeIn(Motion.Overlay) + expandVertically(Motion.fadeThrough<IntSize>()),
                 exit = fadeOut(Motion.Overlay) + shrinkVertically(Motion.overlay<IntSize>()),
-                modifier = if (isFullscreen) {
+                modifier = if (fillPlayerInContainer) {
                     Modifier.fillMaxWidth()
                 } else {
                     Modifier
@@ -1062,7 +1068,7 @@ private fun DetailContent(
             ) {
                 renderDetailBody()
             }
-        } else if (!isFullscreen) {
+        } else if (!fillPlayerInContainer) {
             Box(
                 modifier = Modifier
                     .weight(1f)

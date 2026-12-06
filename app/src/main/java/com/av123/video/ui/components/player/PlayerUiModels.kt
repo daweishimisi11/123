@@ -68,6 +68,7 @@ internal data class PlayerControlsCallbacks(
     val onTrackSelected: (VideoTrack?) -> Unit = {},
     val onControlPopupVisibleChange: (Boolean) -> Unit = {},
     val onToggleFullscreen: () -> Unit = {},
+    val onEnterPip: () -> Unit = {},
     val onShowPlaybackStats: () -> Unit = {},
     val onSetAbPointA: () -> Unit = {},
     val onSetAbPointB: () -> Unit = {},

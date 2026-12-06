@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -225,5 +226,75 @@ class PlayerControlsTest {
         composeRule.onNodeWithText("A-B").assertIsDisplayed()
         composeRule.onNodeWithText("1x").assertDoesNotExist()
         composeRule.onNodeWithText("选集1").assertDoesNotExist()
+    }
+
+    @Test
+    fun playerControls_portraitHidesAbShowsResolutionAndPip() {
+        var pipClicks = 0
+        composeRule.setContent {
+            PlayerControls(
+                title = "TEST-001",
+                isFullscreen = false,
+                isPlaying = true,
+                isEnded = false,
+                progressState = PlaybackProgressState(
+                    initialPositionMs = 10_000L,
+                    initialDurationMs = 120_000L,
+                    initialBufferedPositionMs = 30_000L
+                ),
+                selectedSpeed = 1f,
+                availableTracks = emptyList(),
+                selectedTrack = null,
+                activeTrackHeight = 720,
+                episodes = emptyList(),
+                selectedEpisodeIndex = 0,
+                canEnterPip = true,
+                uiConfig = PlayerUiConfig(
+                    showSpeedButton = true,
+                    showTrackButton = true
+                ),
+                controlsCallbacks = PlayerControlsCallbacks(
+                    onEnterPip = { pipClicks++ }
+                )
+            )
+        }
+
+        composeRule.onNodeWithText("A-B").assertDoesNotExist()
+        composeRule.onNodeWithText("720p").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("画中画").assertIsDisplayed().performClick()
+        assertEquals(1, pipClicks)
+    }
+
+    @Test
+    fun playerControls_fullscreenShowsPipButtonInTopBar() {
+        var pipClicks = 0
+        composeRule.setContent {
+            PlayerControls(
+                title = "TEST-001",
+                isFullscreen = true,
+                isPlaying = true,
+                isEnded = false,
+                progressState = PlaybackProgressState(
+                    initialPositionMs = 10_000L,
+                    initialDurationMs = 120_000L,
+                    initialBufferedPositionMs = 30_000L
+                ),
+                selectedSpeed = 1f,
+                availableTracks = emptyList(),
+                selectedTrack = null,
+                activeTrackHeight = 1080,
+                episodes = emptyList(),
+                selectedEpisodeIndex = 0,
+                canEnterPip = true,
+                controlsCallbacks = PlayerControlsCallbacks(
+                    onEnterPip = { pipClicks++ }
+                )
+            )
+        }
+
+        composeRule.onNodeWithText("A-B").assertIsDisplayed()
+        composeRule.onNodeWithText("1080p").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("画中画").assertIsDisplayed().performClick()
+        assertEquals(1, pipClicks)
     }
 }

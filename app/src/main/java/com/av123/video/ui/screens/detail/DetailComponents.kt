@@ -832,71 +832,47 @@ internal fun PlayerArea(
                     onDismiss = { showZoomableCover = false }
                 )
             }
-            // 底部暗色渐变遮罩，保证播放按钮与提示文字可读
+            // 中央状态图标：独立居中，位置不随下方提示出现/消失而移动，
+            // 避免“正在解析”提示消失时按钮突然下坠的跳动。
+            // 保持封面原图亮度，不叠加全图暗色遮罩或黑圈底，仅在图标背后加极轻柔光保证浅色封面可读
             Box(
                 modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.35f to Color.Black.copy(alpha = 0.15f),
-                            1f to Color.Black.copy(alpha = 0.55f)
-                        )
-                    )
-            )
-            // 中央圆形按钮：独立居中，位置不随下方提示出现/消失而移动，
-            // 避免“正在解析”提示消失时按钮突然下坠的跳动
-            // 流行播放按钮样式：半透明深色圆底 + 白色描边 + 柔光；
-            // 内部图标随解析状态切换为 转圈/重试/播放三角
-            Box(contentAlignment = Alignment.Center) {
-                // 柔光用径向渐变手绘，不用 shadowElevation：
-                // Android 硬件阴影对圆形 Outline 只做凸多边形近似，投影会呈八边形，
-                // 按钮半透明、叠在明亮封面上时该八边形阴影隐约可见
-                Box(
-                    modifier = Modifier
-                        .size(96.dp)
-                        .drawBehind {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        Color.Black.copy(alpha = 0.5f),
-                                        Color.Black.copy(alpha = 0f)
-                                    )
+                    .size(56.dp)
+                    .drawBehind {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.26f),
+                                    Color.Transparent
                                 )
                             )
-                        }
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.45f),
-                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.75f)),
-                    modifier = Modifier.size(76.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        when {
-                            isResolving -> CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 3.dp,
-                                modifier = Modifier.size(40.dp)
-                            )
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    isResolving -> CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(30.dp)
+                    )
 
-                            resolveFailed -> Icon(
-                                imageVector = AppIcons.Replay,
-                                contentDescription = stringResource(R.string.detail_retry),
-                                tint = Color.White,
-                                modifier = Modifier.size(38.dp)
-                            )
+                    resolveFailed -> Icon(
+                        imageVector = AppIcons.Replay,
+                        contentDescription = stringResource(R.string.detail_retry),
+                        tint = Color.White,
+                        modifier = Modifier.size(34.dp)
+                    )
 
-                            else -> Icon(
-                                imageVector = AppIcons.PlayArrow,
-                                contentDescription = stringResource(R.string.detail_play),
-                                tint = Color.White,
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    // 三角形视觉重心偏左，右移 2dp 做光学居中
-                                    .offset(x = 2.dp)
-                            )
-                        }
-                    }
+                    else -> Icon(
+                        imageVector = AppIcons.PlayArrow,
+                        contentDescription = stringResource(R.string.detail_play),
+                        tint = Color.White,
+                        modifier = Modifier
+                            .size(36.dp)
+                            // 三角形视觉重心偏左，右移 1.dp 做光学居中
+                            .offset(x = 1.dp)
+                    )
                 }
             }
 

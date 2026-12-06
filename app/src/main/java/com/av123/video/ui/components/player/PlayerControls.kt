@@ -51,13 +51,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -96,6 +99,7 @@ internal fun PlayerControls(
     episodes: List<Episode>,
     selectedEpisodeIndex: Int,
     abLoopState: AbLoopState = AbLoopState(),
+    canEnterPip: Boolean = false,
     uiConfig: PlayerUiConfig = PlayerUiConfig(),
     uiCallbacks: PlayerUiCallbacks = PlayerUiCallbacks(),
     controlsCallbacks: PlayerControlsCallbacks = PlayerControlsCallbacks(),
@@ -109,7 +113,13 @@ internal fun PlayerControls(
     val enterFullscreenDescription = stringResource(R.string.player_enter_fullscreen)
     val muteDescription = stringResource(R.string.player_mute)
     val unmuteDescription = stringResource(R.string.player_unmute)
+    val pipDescription = stringResource(R.string.player_pip)
     val trackAutoLabel = stringResource(R.string.player_track_auto)
+    val hasResolutionInfo = shouldShowTrackButton(
+        showTrackButton = uiConfig.showTrackButton,
+        availableTrackCount = availableTracks.size,
+        activeTrackHeight = activeTrackHeight
+    )
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
@@ -171,7 +181,7 @@ internal fun PlayerControls(
         if (!isFullscreen) {
             showEpisodeSheet = false
             showSettingsSheet = false
-            showTrackSheet = false
+            showAbRepeatSheet = false
         }
     }
 
@@ -181,8 +191,8 @@ internal fun PlayerControls(
     LaunchedEffect(uiConfig.showEpisodeButton) {
         if (!uiConfig.showEpisodeButton) showEpisodeSheet = false
     }
-    LaunchedEffect(uiConfig.showTrackButton) {
-        if (!uiConfig.showTrackButton) showTrackSheet = false
+    LaunchedEffect(hasResolutionInfo) {
+        if (!hasResolutionInfo) showTrackSheet = false
     }
 
     val popupVisibleChangeCallback by rememberUpdatedState(controlsCallbacks.onControlPopupVisibleChange)
@@ -260,6 +270,8 @@ internal fun PlayerControls(
                         modifier = Modifier.weight(1f)
                     )
                     FullscreenSystemStatusRow(
+                        canEnterPip = canEnterPip,
+                        onEnterPip = controlsCallbacks.onEnterPip,
                         onOpenSettings = {
                             haptics.tick()
                             showEpisodeSheet = false
@@ -304,7 +316,12 @@ internal fun PlayerControls(
                         endY = with(LocalDensity.current) { 120.dp.toPx() }
                     )
                 )
-                .padding(start = 12.dp, top = 36.dp, end = 12.dp, bottom = 8.dp)
+                .padding(
+                    start = if (isFullscreen) 12.dp else 8.dp,
+                    top = 36.dp,
+                    end = if (isFullscreen) 12.dp else 8.dp,
+                    bottom = 8.dp
+                )
         ) {
             PlayerProgressSlider(
                 progressState = progressState,
@@ -314,6 +331,9 @@ internal fun PlayerControls(
                 abLoopState = abLoopState,
                 cachedSlots = uiConfig.cachedSlots
             )
+
+            val bottomIconButtonSize = if (isFullscreen) 36.dp else 32.dp
+            val bottomPillGap = if (isFullscreen) 8.dp else 5.dp
 
             Row(
                 modifier = Modifier
@@ -326,13 +346,13 @@ internal fun PlayerControls(
                         haptics.tick()
                         controlsCallbacks.onTogglePlay()
                     },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(bottomIconButtonSize)
                 ) {
                     Icon(
                         imageVector = if (isPlaying) AppIcons.Pause else AppIcons.PlayArrow,
                         contentDescription = if (isPlaying) pauseDescription else playDescription,
                         tint = Color.White,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(if (isFullscreen) 24.dp else 22.dp)
                     )
                 }
 
@@ -343,137 +363,141 @@ internal fun PlayerControls(
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                Box {
-                    val abLabel = when {
-                        abLoopState.isActive -> stringResource(R.string.player_ab_repeat)
-                        abLoopState.pointAMs != null -> "A·${formatDuration(abLoopState.pointAMs)}"
-                        else -> stringResource(R.string.player_ab_repeat)
-                    }
-                    PlayerControlPillButton(
-                        text = abLabel,
-                        active = showAbRepeatSheet || abLoopState.pointAMs != null,
-                        onClick = {
-                            haptics.tick()
-                            showSpeedSheet = false
-                            showEpisodeSheet = false
-                            showTrackSheet = false
-                            showSettingsSheet = false
-                            showAbRepeatSheet = !showAbRepeatSheet
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(bottomPillGap),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (shouldShowAbRepeatButton(isFullscreen)) {
+                        Box {
+                            val abLabel = when {
+                                abLoopState.isActive -> stringResource(R.string.player_ab_repeat)
+                                abLoopState.pointAMs != null -> "A·${formatDuration(abLoopState.pointAMs)}"
+                                else -> stringResource(R.string.player_ab_repeat)
+                            }
+                            PlayerControlPillButton(
+                                text = abLabel,
+                                active = showAbRepeatSheet || abLoopState.pointAMs != null,
+                                onClick = {
+                                    haptics.tick()
+                                    showSpeedSheet = false
+                                    showEpisodeSheet = false
+                                    showTrackSheet = false
+                                    showSettingsSheet = false
+                                    showAbRepeatSheet = !showAbRepeatSheet
+                                }
+                            )
+                            AbRepeatPopupMenu(
+                                expanded = showAbRepeatSheet,
+                                abLoopState = abLoopState,
+                                onSetPointA = {
+                                    controlsCallbacks.onSetAbPointA()
+                                    showAbRepeatSheet = false
+                                },
+                                onSetPointB = {
+                                    controlsCallbacks.onSetAbPointB()
+                                    showAbRepeatSheet = false
+                                },
+                                onClear = {
+                                    controlsCallbacks.onClearAbLoop()
+                                    showAbRepeatSheet = false
+                                },
+                                onDismiss = { showAbRepeatSheet = false }
+                            )
                         }
-                    )
-                    AbRepeatPopupMenu(
-                        expanded = showAbRepeatSheet,
-                        abLoopState = abLoopState,
-                        onSetPointA = {
-                            controlsCallbacks.onSetAbPointA()
-                            showAbRepeatSheet = false
-                        },
-                        onSetPointB = {
-                            controlsCallbacks.onSetAbPointB()
-                            showAbRepeatSheet = false
-                        },
-                        onClear = {
-                            controlsCallbacks.onClearAbLoop()
-                            showAbRepeatSheet = false
-                        },
-                        onDismiss = { showAbRepeatSheet = false }
-                    )
-                }
-
-                if (uiConfig.showSpeedButton) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box {
-                        PlayerControlPillButton(
-                            text = "${formatPlaybackSpeed(selectedSpeed)}x",
-                            active = showSpeedSheet,
-                            onClick = {
-                                haptics.tick()
-                                showAbRepeatSheet = false
-                                showEpisodeSheet = false
-                                showTrackSheet = false
-                                showSettingsSheet = false
-                                showSpeedSheet = !showSpeedSheet
-                            }
-                        )
-                        SpeedPopupMenu(
-                            expanded = showSpeedSheet,
-                            selected = selectedSpeed,
-                            speedOptions = uiConfig.speedOptions,
-                            onSelected = {
-                                controlsCallbacks.onSpeedChange(it)
-                                showSpeedSheet = false
-                            },
-                            onDismiss = { showSpeedSheet = false }
-                        )
                     }
-                }
 
-                // 选集：只在全屏、开启按钮显示且确实有多集时出现，与倍速/清晰度统一采用上方浮动选项卡
-                if (uiConfig.showEpisodeButton && isFullscreen && episodes.size > 1) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box {
-                        PlayerControlPillButton(
-                            text = stringResource(
-                                R.string.player_episodes_n, selectedEpisodeIndex + 1
-                            ),
-                            active = showEpisodeSheet,
-                            onClick = {
-                                haptics.tick()
-                                showAbRepeatSheet = false
-                                showSpeedSheet = false
-                                showTrackSheet = false
-                                showSettingsSheet = false
-                                showEpisodeSheet = !showEpisodeSheet
-                            }
-                        )
-                        EpisodePopupMenu(
-                            expanded = showEpisodeSheet,
-                            episodes = episodes,
-                            selectedEpisodeIndex = selectedEpisodeIndex,
-                            onSelectEpisode = { index ->
-                                uiCallbacks.onSelectEpisode(index)
-                                showEpisodeSheet = false
-                            },
-                            onDismiss = { showEpisodeSheet = false }
-                        )
+                    if (uiConfig.showSpeedButton) {
+                        Box {
+                            PlayerControlPillButton(
+                                text = "${formatPlaybackSpeed(selectedSpeed)}x",
+                                active = showSpeedSheet,
+                                onClick = {
+                                    haptics.tick()
+                                    showAbRepeatSheet = false
+                                    showEpisodeSheet = false
+                                    showTrackSheet = false
+                                    showSettingsSheet = false
+                                    showSpeedSheet = !showSpeedSheet
+                                }
+                            )
+                            SpeedPopupMenu(
+                                expanded = showSpeedSheet,
+                                selected = selectedSpeed,
+                                speedOptions = uiConfig.speedOptions,
+                                onSelected = {
+                                    controlsCallbacks.onSpeedChange(it)
+                                    showSpeedSheet = false
+                                },
+                                onDismiss = { showSpeedSheet = false }
+                            )
+                        }
                     }
-                }
 
-                if (uiConfig.showTrackButton && isFullscreen && availableTracks.isNotEmpty()) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box {
-                        PlayerControlPillButton(
-                            text = resolveAutoTrackButtonLabel(
-                                selectedTrack = selectedTrack,
+                    // 选集：只在全屏、开启按钮显示且确实有多集时出现，与倍速/清晰度统一采用上方浮动选项卡
+                    if (uiConfig.showEpisodeButton && isFullscreen && episodes.size > 1) {
+                        Box {
+                            PlayerControlPillButton(
+                                text = stringResource(
+                                    R.string.player_episodes_n, selectedEpisodeIndex + 1
+                                ),
+                                active = showEpisodeSheet,
+                                onClick = {
+                                    haptics.tick()
+                                    showAbRepeatSheet = false
+                                    showSpeedSheet = false
+                                    showTrackSheet = false
+                                    showSettingsSheet = false
+                                    showEpisodeSheet = !showEpisodeSheet
+                                }
+                            )
+                            EpisodePopupMenu(
+                                expanded = showEpisodeSheet,
+                                episodes = episodes,
+                                selectedEpisodeIndex = selectedEpisodeIndex,
+                                onSelectEpisode = { index ->
+                                    uiCallbacks.onSelectEpisode(index)
+                                    showEpisodeSheet = false
+                                },
+                                onDismiss = { showEpisodeSheet = false }
+                            )
+                        }
+                    }
+
+                    if (hasResolutionInfo) {
+                        Box {
+                            PlayerControlPillButton(
+                                text = resolveAutoTrackButtonLabel(
+                                    selectedTrack = selectedTrack,
+                                    activeHeight = activeTrackHeight,
+                                    autoFallbackLabel = trackAutoLabel
+                                ),
+                                active = showTrackSheet,
+                                maxWidth = if (isFullscreen) 96.dp else 72.dp,
+                                onClick = {
+                                    haptics.tick()
+                                    showAbRepeatSheet = false
+                                    showSpeedSheet = false
+                                    showEpisodeSheet = false
+                                    showSettingsSheet = false
+                                    showTrackSheet = !showTrackSheet
+                                }
+                            )
+                            TrackPopupMenu(
+                                expanded = showTrackSheet,
+                                tracks = availableTracks,
+                                selected = selectedTrack,
                                 activeHeight = activeTrackHeight,
-                                autoFallbackLabel = trackAutoLabel
-                            ),
-                            active = showTrackSheet,
-                            maxWidth = 96.dp,
-                            onClick = {
-                                haptics.tick()
-                                showAbRepeatSheet = false
-                                showSpeedSheet = false
-                                showEpisodeSheet = false
-                                showSettingsSheet = false
-                                showTrackSheet = !showTrackSheet
-                            }
-                        )
-                        TrackPopupMenu(
-                            expanded = showTrackSheet,
-                            tracks = availableTracks,
-                            selected = selectedTrack,
-                            activeHeight = activeTrackHeight,
-                            onSelected = {
-                                controlsCallbacks.onTrackSelected(it)
-                                showTrackSheet = false
-                            },
-                            onDismiss = { showTrackSheet = false }
-                        )
+                                onSelected = {
+                                    controlsCallbacks.onTrackSelected(it)
+                                    showTrackSheet = false
+                                },
+                                onDismiss = { showTrackSheet = false }
+                            )
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(if (isFullscreen) 4.dp else 2.dp))
 
                 IconButton(
                     onClick = {
@@ -515,14 +539,31 @@ internal fun PlayerControls(
                             }
                         }
                     },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(bottomIconButtonSize)
                 ) {
                     Icon(
                         imageVector = if (effectivelyMuted) AppIcons.VolumeOff else AppIcons.VolumeUp,
                         contentDescription = if (effectivelyMuted) unmuteDescription else muteDescription,
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(if (isFullscreen) 20.dp else 19.dp)
                     )
+                }
+
+                if (!isFullscreen && canEnterPip) {
+                    IconButton(
+                        onClick = {
+                            haptics.tick()
+                            controlsCallbacks.onEnterPip()
+                        },
+                        modifier = Modifier.size(bottomIconButtonSize)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.PictureInPictureAlt,
+                            contentDescription = pipDescription,
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
 
                 IconButton(
@@ -530,7 +571,7 @@ internal fun PlayerControls(
                         haptics.tick()
                         controlsCallbacks.onToggleFullscreen()
                     },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(bottomIconButtonSize)
                 ) {
                     Icon(
                         imageVector = if (isFullscreen)
@@ -538,7 +579,7 @@ internal fun PlayerControls(
                         contentDescription = if (isFullscreen) exitFullscreenDescription
                         else enterFullscreenDescription,
                         tint = Color.White,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(if (isFullscreen) 21.dp else 20.dp)
                     )
                 }
             }
@@ -569,9 +610,12 @@ internal fun PlayerControls(
  */
 @Composable
 private fun FullscreenSystemStatusRow(
+    canEnterPip: Boolean,
+    onEnterPip: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptics = rememberAppHaptics()
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     var timeText by remember { mutableStateOf(timeFormatter.format(Date())) }
     LaunchedEffect(timeFormatter) {
@@ -667,16 +711,34 @@ private fun FullscreenSystemStatusRow(
                 fontSize = AppTypeScale.Caption
             )
         }
-        IconButton(
-            onClick = onOpenSettings,
-            modifier = Modifier.size(40.dp)
-        ) {
-            Icon(
-                imageVector = AppIcons.Settings,
-                contentDescription = stringResource(R.string.player_settings),
-                tint = Color.White,
-                modifier = Modifier.size(AppIconSize.Inline)
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (canEnterPip) {
+                IconButton(
+                    onClick = {
+                        haptics.tick()
+                        onEnterPip()
+                    },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.PictureInPictureAlt,
+                        contentDescription = stringResource(R.string.player_pip),
+                        tint = Color.White,
+                        modifier = Modifier.size(AppIconSize.Inline)
+                    )
+                }
+            }
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = AppIcons.Settings,
+                    contentDescription = stringResource(R.string.player_settings),
+                    tint = Color.White,
+                    modifier = Modifier.size(AppIconSize.Inline)
+                )
+            }
         }
     }
 }
@@ -771,9 +833,9 @@ private fun BatteryGlyph(level: Int, charging: Boolean) {
     )
 }
 
-/** 播放器玻璃圆钮：半透明玻璃底 + 细描边 + 手绘柔光，按压轻微回弹 */
+/** 播放器居中操作图标：去掉黑圈底与白边，保留极轻柔光保证浅色画面可读，按压轻微回弹 */
 @Composable
-private fun GlassCircleButton(
+private fun CenterIconButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
@@ -782,53 +844,40 @@ private fun GlassCircleButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
+        targetValue = if (pressed) 0.90f else 1f,
         animationSpec = Motion.PressSpring,
-        label = "glassCircleScale"
+        label = "centerIconScale"
     )
     Box(
-        modifier = modifier.size(96.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        // 手绘径向柔光：不用 shadow，圆形 Outline 的硬件阴影会露出八边形
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .drawBehind {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.45f),
-                                Color.Transparent
-                            )
+        modifier = modifier
+            .size(56.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.28f),
+                            Color.Transparent
                         )
                     )
-                }
+                )
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(AppIconSize.Hero)
         )
-        Box(
-            modifier = Modifier
-                .size(72.dp)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.52f))
-                .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                .clickable(
-                    interactionSource = interaction,
-                    indication = null,
-                    onClick = onClick
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = Color.White,
-                modifier = Modifier.size(AppIconSize.Hero)
-            )
-        }
     }
 }
 
@@ -842,7 +891,7 @@ private fun CenterPlayButton(
     val description = stringResource(
         if (isPlaying) R.string.common_pause else R.string.common_play
     )
-    GlassCircleButton(
+    CenterIconButton(
         icon = if (isPlaying) AppIcons.Pause else AppIcons.PlayArrow,
         contentDescription = description,
         onClick = onClick,
@@ -850,7 +899,7 @@ private fun CenterPlayButton(
     )
 }
 
-/** 播完（最后一集/关闭自动连播）的居中重播按钮：玻璃圆钮 + 重播文字 */
+/** 播完（最后一集/关闭自动连播）的居中重播按钮：无圈图标 + 重播文字 */
 @Composable
 internal fun ReplayEndedButton(
     onClick: () -> Unit,
@@ -861,17 +910,24 @@ internal fun ReplayEndedButton(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        GlassCircleButton(
+        CenterIconButton(
             icon = AppIcons.Replay,
             contentDescription = replayDescription,
             onClick = onClick
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             text = replayDescription,
             color = Color.White,
-            fontSize = AppTypeScale.Label,
-            fontWeight = FontWeight.Medium
+            style = TextStyle(
+                fontSize = AppTypeScale.Label,
+                fontWeight = FontWeight.Medium,
+                shadow = Shadow(
+                    color = Color.Black.copy(alpha = 0.65f),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 6f
+                )
+            )
         )
     }
 }

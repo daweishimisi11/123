@@ -424,6 +424,16 @@ internal fun parseVideoTracks(tracks: Tracks): List<VideoTrack> {
 internal fun formatResolutionBadge(height: Int): String? =
     height.takeIf { it > 0 }?.let { "${it}p" }
 
+/** A-B 循环按钮仅在全屏模式下显示，竖屏保持紧凑 */
+internal fun shouldShowAbRepeatButton(isFullscreen: Boolean): Boolean = isFullscreen
+
+/** 清晰度（分辨率）按钮在开启开关且存在可用轨道或已识别分辨率时显示（竖屏与全屏通用） */
+internal fun shouldShowTrackButton(
+    showTrackButton: Boolean,
+    availableTrackCount: Int,
+    activeTrackHeight: Int
+): Boolean = showTrackButton && (availableTrackCount > 0 || activeTrackHeight > 0)
+
 /** 底部清晰度按钮文案：手动锁定某轨道时显示轨道名，自动档直接展示当前实际播放分辨率 */
 internal fun resolveAutoTrackButtonLabel(
     selectedTrack: VideoTrack?,

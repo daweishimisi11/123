@@ -358,6 +358,8 @@ fun VideoPlayer(
     }
 
     val mainActivity = activity as? MainActivity
+    val supportsPip = remember(mainActivity) { mainActivity?.supportsPictureInPicture() == true }
+    val canEnterPip = supportsPip && error == null && playbackState != Player.STATE_ENDED
 
     // 屏幕常亮标志统一交由 PlayerView.keepScreenOn 管理（避免与 Window Flag 重复操作）
     val keepScreenOn = shouldKeepScreenOn(
@@ -694,7 +696,7 @@ fun VideoPlayer(
         }
     }
 
-    val controlsCallbacks = remember(player, uiCallbacks, isFullscreen) {
+    val controlsCallbacks = remember(player, uiCallbacks, isFullscreen, mainActivity) {
         PlayerControlsCallbacks(
             onTitleBack = { fullscreenChangeCallback(false) },
             onTogglePlay = {
@@ -713,6 +715,13 @@ fun VideoPlayer(
             },
             onControlPopupVisibleChange = { isControlPopupVisible = it },
             onToggleFullscreen = { fullscreenChangeCallback(!isFullscreen) },
+            onEnterPip = {
+                if (mainActivity != null) {
+                    isControllerVisible = false
+                    isControlPopupVisible = false
+                    mainActivity.enterPictureInPictureNow()
+                }
+            },
             onShowPlaybackStats = { showPlaybackStats = true },
             onSetAbPointA = {
                 abLoopState = setAbLoopPointA(
@@ -928,6 +937,7 @@ fun VideoPlayer(
                 episodes = episodes,
                 selectedEpisodeIndex = episodeIndex,
                 abLoopState = abLoopState,
+                canEnterPip = canEnterPip,
                 uiConfig = uiConfig,
                 uiCallbacks = uiCallbacks,
                 controlsCallbacks = controlsCallbacks,

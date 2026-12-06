@@ -9,6 +9,7 @@ import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.drawable.Icon
@@ -60,6 +61,10 @@ class MainActivity : FragmentActivity() {
      */
     @Volatile
     var pipEligibilityProvider: () -> Boolean = { false }
+
+    /** 画中画模式可观察状态：供详情页在竖屏发起 PiP 时铺满小窗区域 */
+    var isInPipMode by mutableStateOf(false)
+        private set
 
     /** 画中画模式变化监听器（播放器注册以隐藏控件、保持播放） */
     @Volatile
@@ -116,7 +121,10 @@ class MainActivity : FragmentActivity() {
         )
     }
 
-    private fun buildPipParams(eligible: Boolean): Pair<PictureInPictureParams, PipParamsSnapshot> {
+    private fun buildPipParams(
+        eligible: Boolean,
+        includeActions: Boolean = eligible || isInPictureInPictureMode
+    ): Pair<PictureInPictureParams, PipParamsSnapshot> {
         val rawRatio = pipAspectRatioProvider?.invoke()
         val aspectRatio = if (rawRatio != null && rawRatio.numerator > 0 && rawRatio.denominator > 0) {
             val value = rawRatio.toFloat()
@@ -138,7 +146,7 @@ class MainActivity : FragmentActivity() {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(aspectRatio)
             .setActions(
-                if (eligible || isInPictureInPictureMode) {
+                if (includeActions) {
                     listOf(buildPipPlayPauseAction(isPlaying))
                 } else {
                     emptyList()
@@ -158,6 +166,23 @@ class MainActivity : FragmentActivity() {
             sourceRect = sourceRect
         )
         return builder.build() to snapshot
+    }
+
+    /** 检查当前设备是否支持画中画模式 */
+    fun supportsPictureInPicture(): Boolean =
+        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    /** 播放器内主动触发进入画中画（竖屏/全屏均可立即小窗） */
+    fun enterPictureInPictureNow(): Boolean {
+        if (!supportsPictureInPicture()) return false
+        if (isInPictureInPictureMode) return true
+        val eligible = runCatching { pipEligibilityProvider() }.getOrDefault(false)
+        val (params, snapshot) = buildPipParams(eligible = eligible, includeActions = true)
+        return runCatching {
+            lastPipParamsSnapshot = snapshot
+            enterPictureInPictureMode(params)
+        }.onFailure { AppLog.w(TAG_PIP, "手动进入画中画失败: ${it.message}") }
+            .isSuccess
     }
 
     /**
@@ -185,6 +210,7 @@ class MainActivity : FragmentActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
         pipModeChangedListener?.invoke(isInPictureInPictureMode)
     }
 

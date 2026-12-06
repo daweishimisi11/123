@@ -103,12 +103,16 @@ internal fun PlaybackTimeText(
             text = formatDuration(position),
             color = Color.White,
             fontSize = AppTypeScale.Label,
-            fontWeight = FontWeight.Medium
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false
         )
         Text(
             text = " / ${formatDuration(duration)}",
             color = Color.White.copy(alpha = 0.65f),
-            fontSize = AppTypeScale.Label
+            fontSize = AppTypeScale.Label,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

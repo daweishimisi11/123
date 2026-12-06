@@ -335,6 +335,7 @@
     <!-- 播放器 -->
     <string name="player_enter_fullscreen">全屏</string>
     <string name="player_exit_fullscreen">退出全屏</string>
+    <string name="player_pip">画中画</string>
     <string name="player_seek_back">后退 10 秒</string>
     <string name="player_seek_forward">前进 10 秒</string>
     <string name="player_seek_preview">拖动以快进 / 快退</string>

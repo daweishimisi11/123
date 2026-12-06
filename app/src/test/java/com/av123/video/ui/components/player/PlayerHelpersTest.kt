@@ -485,4 +485,15 @@ class PlayerHelpersTest {
         // 起点/终点 0 位移首次触发时不显示 +0s/-0s
         assertNull(accumulateDoubleSeekFeedback(current = null, direction = -1, actualDeltaMs = 0L))
     }
+
+    @Test
+    fun `bottom control visibility rules hide A-B in portrait and allow single-track resolution everywhere`() {
+        assertFalse(shouldShowAbRepeatButton(isFullscreen = false))
+        assertTrue(shouldShowAbRepeatButton(isFullscreen = true))
+
+        assertFalse(shouldShowTrackButton(showTrackButton = false, availableTrackCount = 2, activeTrackHeight = 720))
+        assertFalse(shouldShowTrackButton(showTrackButton = true, availableTrackCount = 0, activeTrackHeight = 0))
+        assertTrue(shouldShowTrackButton(showTrackButton = true, availableTrackCount = 1, activeTrackHeight = 0))
+        assertTrue(shouldShowTrackButton(showTrackButton = true, availableTrackCount = 0, activeTrackHeight = 720))
+    }
 }
