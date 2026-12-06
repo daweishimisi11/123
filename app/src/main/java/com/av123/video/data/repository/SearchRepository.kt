@@ -108,17 +108,20 @@ class SearchRepository(
             }
             runCatchingCancellable { siteProvider(targetSite).search(kw, targetPage) }
                 .onSuccess { result ->
+                    val preVideos = coverResolver?.let { resolver ->
+                        runCatchingCancellable { resolver.applyCachedCovers(result.videos) }.getOrNull()
+                    } ?: result.videos
                     _state.update {
                         it.copy(
                             siteId = targetSite,
-                            videos = result.videos,
+                            videos = preVideos,
                             pagination = result.pagination,
                             totalCount = result.totalCount,
                             page = targetPage,
                             isLoading = false
                         )
                     }
-                    scheduleCoverEnrichmentIfNeeded(targetSite, kw, targetPage, result.videos)
+                    scheduleCoverEnrichmentIfNeeded(targetSite, kw, targetPage, preVideos)
                 }
                 .onFailure { throwable ->
                     val error = AppError.from(throwable)

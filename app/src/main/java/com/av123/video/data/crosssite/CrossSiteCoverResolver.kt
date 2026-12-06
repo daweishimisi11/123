@@ -127,6 +127,21 @@ class CrossSiteCoverResolver(
         onProgress = {}
     )
 
+    private data class DbPassResult(
+        val videos: MutableList<Video>,
+        val changed: Boolean,
+        val probeIndices: List<Int>
+    )
+
+    /**
+     * 零网络批量复用本地 `cover_mappings` 已记录的 123av 标准封面，
+     * 供页面首次渲染前直接替换已命中条目，避免发出多余的 LTX 原图请求。
+     */
+    suspend fun applyCachedCovers(videos: List<Video>): List<Video> {
+        if (videos.isEmpty() || !siteRegistry.hasSite(DEFAULT_SITE_ID)) return videos
+        return runCachedCoverPass(videos, maxCount = 0, allowSearchFallback = false).videos
+    }
+
     /**
      * 分两阶段渐进式批量替换封面：
      * 1) 零网络先批量读取 Room `cover_mappings`，已命中的卡片立即回传刷新 UI；
@@ -140,54 +155,14 @@ class CrossSiteCoverResolver(
     ): List<Video> {
         if (videos.isEmpty() || !siteRegistry.hasSite(DEFAULT_SITE_ID)) return videos
 
-        val mutable = videos.toMutableList()
-        val codeByIndex = videos.map { video ->
-            VideoCodeNormalizer.normalizeCode(video.id.ifBlank { video.code })
-        }
-        val existingMap = fetchCoverMappingsBatch(codeByIndex.filter { it.isNotBlank() }.distinct())
-        val now = clockMs()
-
         // 顺带把列表中已有的 123av 标准封面写入映射表
         cacheKnown123AvCovers(videos)
 
-        var changedInDbPass = false
-        val probeIndices = mutableListOf<Int>()
-        for (i in videos.indices) {
-            val video = videos[i]
-            val siteId = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
-            val normSlug = VideoCodeNormalizer.normalizeSlug(video.id.ifBlank { video.code })
-            val normCode = codeByIndex[i]
-            if (normSlug.isBlank() || normCode.isBlank()) continue
+        val dbPass = runCachedCoverPass(videos, maxCount = maxCount, allowSearchFallback = allowSearchFallback)
+        val mutable = dbPass.videos
+        val probeIndices = dbPass.probeIndices
 
-            val isStandard123 = siteId == DEFAULT_SITE_ID &&
-                video.id.trim().equals(normSlug, ignoreCase = true)
-            if (siteId != LTXJAV_SITE_ID && (siteId != DEFAULT_SITE_ID || isStandard123)) continue
-
-            val cached = existingMap[normCode]
-            if (cached != null) {
-                if (!cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) {
-                    val upgraded = applyPeerCover(video, cached.coverUrl123av)
-                    if (upgraded != video) {
-                        mutable[i] = upgraded
-                        changedInDbPass = true
-                    }
-                    continue
-                }
-                val shouldAllowSearch = allowSearchFallback ||
-                    !video.id.trim().equals(normSlug, ignoreCase = true)
-                if (cached.isNegativeHit &&
-                    cached.expiresAt > now &&
-                    (!shouldAllowSearch || cached.canonicalSlug.endsWith(SEARCHED_NEGATIVE_SUFFIX))
-                ) {
-                    continue
-                }
-            }
-            if (probeIndices.size < maxCount) {
-                probeIndices += i
-            }
-        }
-
-        if (changedInDbPass) {
+        if (dbPass.changed) {
             onProgress(mutable.toList())
         }
         if (probeIndices.isEmpty()) {
@@ -240,6 +215,57 @@ class CrossSiteCoverResolver(
             onProgress(finalSnapshot)
         }
         return mutable.toList()
+    }
+
+    private suspend fun runCachedCoverPass(
+        videos: List<Video>,
+        maxCount: Int,
+        allowSearchFallback: Boolean
+    ): DbPassResult {
+        val mutable = videos.toMutableList()
+        val codeByIndex = videos.map { video ->
+            VideoCodeNormalizer.normalizeCode(video.id.ifBlank { video.code })
+        }
+        val existingMap = fetchCoverMappingsBatch(codeByIndex.filter { it.isNotBlank() }.distinct())
+        val now = clockMs()
+
+        var changedInDbPass = false
+        val probeIndices = mutableListOf<Int>()
+        for (i in videos.indices) {
+            val video = videos[i]
+            val siteId = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
+            val normSlug = VideoCodeNormalizer.normalizeSlug(video.id.ifBlank { video.code })
+            val normCode = codeByIndex[i]
+            if (normSlug.isBlank() || normCode.isBlank()) continue
+
+            val isStandard123 = siteId == DEFAULT_SITE_ID &&
+                video.id.trim().equals(normSlug, ignoreCase = true)
+            if (siteId != LTXJAV_SITE_ID && (siteId != DEFAULT_SITE_ID || isStandard123)) continue
+
+            val cached = existingMap[normCode]
+            if (cached != null) {
+                if (!cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) {
+                    val upgraded = applyPeerCover(video, cached.coverUrl123av)
+                    if (upgraded != video) {
+                        mutable[i] = upgraded
+                        changedInDbPass = true
+                    }
+                    continue
+                }
+                val shouldAllowSearch = allowSearchFallback ||
+                    !video.id.trim().equals(normSlug, ignoreCase = true)
+                if (cached.isNegativeHit &&
+                    cached.expiresAt > now &&
+                    (!shouldAllowSearch || cached.canonicalSlug.endsWith(SEARCHED_NEGATIVE_SUFFIX))
+                ) {
+                    continue
+                }
+            }
+            if (probeIndices.size < maxCount) {
+                probeIndices += i
+            }
+        }
+        return DbPassResult(mutable, changedInDbPass, probeIndices)
     }
 
     private suspend fun fetchCoverMappingsBatch(codes: List<String>): Map<String, CoverMappingEntity> {

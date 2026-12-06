@@ -175,12 +175,16 @@ class DetailRepository(
         baseUrlHint: String,
         currentVideoId: String,
         siteId: String = DEFAULT_SITE_ID
-    ): List<Video> =
-        runCatchingCancellable {
+    ): List<Video> {
+        val parsed = runCatchingCancellable {
             siteProvider(normalizeSiteId(siteId)).parseRelatedFromRenderedHtml(html, baseUrlHint)
         }
             .getOrDefault(emptyList())
             .let { dedupRelated(it, currentVideoId, RELATED_MAX_POOL) }
+        return coverResolver?.let { resolver ->
+            runCatchingCancellable { resolver.applyCachedCovers(parsed) }.getOrNull()
+        } ?: parsed
+    }
 
     private suspend fun fetchDetailFromNetwork(
         videoId: String,
@@ -221,7 +225,10 @@ class DetailRepository(
             if (pendingPath.isNotEmpty()) {
                 pendingDetailPaths.remove(pendingKey, pendingPath)
             }
-            val related = dedupRelated(detail.relatedStatic, merged.id, RELATED_MAX_POOL)
+            val rawRelated = dedupRelated(detail.relatedStatic, merged.id, RELATED_MAX_POOL)
+            val related = coverResolver?.let { resolver ->
+                runCatchingCancellable { resolver.applyCachedCovers(rawRelated) }.getOrNull()
+            } ?: rawRelated
             pageCacheStore.putDetail(merged.id, merged, related, merged.siteId)
             DetailResult.Success(merged, related)
         } else {

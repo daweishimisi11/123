@@ -232,7 +232,15 @@ class CategoryRepository(
         }
         runCatchingCancellable { siteProvider(siteId).fetchByCategory(category, page) }
             .onSuccess { rawResult ->
-                val result = if (rawResult.siteId.isBlank()) rawResult.copy(siteId = siteId) else rawResult
+                val baseResult = if (rawResult.siteId.isBlank()) rawResult.copy(siteId = siteId) else rawResult
+                val preVideos = if (baseResult.videos.isNotEmpty()) {
+                    coverResolver?.let { resolver ->
+                        runCatchingCancellable { resolver.applyCachedCovers(baseResult.videos) }.getOrNull()
+                    } ?: baseResult.videos
+                } else {
+                    baseResult.videos
+                }
+                val result = if (preVideos != baseResult.videos) baseResult.copy(videos = preVideos) else baseResult
                 updateCategoryState(siteId, category) { prev ->
                     CategoryPageState(
                         videos = result.videos,
@@ -496,7 +504,15 @@ class CategoryRepository(
             resolveChannelPage(siteId, path, label, page, queryParams)
         }
             .onSuccess { (resolvedPage, rawResult) ->
-                val result = if (rawResult.siteId.isBlank()) rawResult.copy(siteId = siteId) else rawResult
+                val baseResult = if (rawResult.siteId.isBlank()) rawResult.copy(siteId = siteId) else rawResult
+                val preVideos = if (baseResult.videos.isNotEmpty()) {
+                    coverResolver?.let { resolver ->
+                        runCatchingCancellable { resolver.applyCachedCovers(baseResult.videos) }.getOrNull()
+                    } ?: baseResult.videos
+                } else {
+                    baseResult.videos
+                }
+                val result = if (preVideos != baseResult.videos) baseResult.copy(videos = preVideos) else baseResult
                 updateChannelState(siteId, path) { prev ->
                     CategoryPageState(
                         videos = result.videos,

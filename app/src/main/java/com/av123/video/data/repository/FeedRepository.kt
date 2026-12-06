@@ -145,7 +145,22 @@ class FeedRepository(
 
         runCatchingCancellable { siteProvider(targetSite).fetchHomeFeed() }
             .onSuccess { rawFeed ->
-                val feed = if (rawFeed.siteId.isBlank()) rawFeed.copy(siteId = targetSite) else rawFeed
+                val baseFeed = if (rawFeed.siteId.isBlank()) rawFeed.copy(siteId = targetSite) else rawFeed
+                val resolver = coverResolver
+                val feed = if (resolver != null &&
+                    baseFeed.siteId == LTXJAV_SITE_ID &&
+                    baseFeed.extraSections.isNotEmpty()
+                ) {
+                    val preSections = baseFeed.extraSections.map { sec ->
+                        val resolved = runCatchingCancellable {
+                            resolver.applyCachedCovers(sec.videos)
+                        }.getOrDefault(sec.videos)
+                        if (resolved != sec.videos) sec.copy(videos = resolved) else sec
+                    }
+                    baseFeed.copy(extraSections = preSections)
+                } else {
+                    baseFeed
+                }
                 feedsBySite[targetSite] = feed
                 cachedAtBySite[targetSite] = System.currentTimeMillis()
                 if (_activeSiteId.value == targetSite) {

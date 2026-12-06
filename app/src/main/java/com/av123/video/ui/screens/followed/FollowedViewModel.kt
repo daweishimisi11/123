@@ -3,6 +3,7 @@ package com.av123.video.ui.screens.followed
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.repository.FollowedActress
@@ -11,6 +12,7 @@ import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.SiteConfigBundle
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoDataSource
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -38,7 +40,8 @@ data class ActressFeedState(
 class FollowedViewModel(
     private val followedActressRepository: FollowedActressRepository,
     private val siteRegistry: SiteRegistry,
-    private val preferredSiteId: String = DEFAULT_SITE_ID
+    private val preferredSiteId: String = DEFAULT_SITE_ID,
+    private val coverResolver: CrossSiteCoverResolver? = null
 ) : ViewModel() {
 
     constructor(
@@ -50,7 +53,8 @@ class FollowedViewModel(
             bundleProvider = { SiteConfigBundle() },
             customSiteFactory = { dataSource }
         ),
-        preferredSiteId = dataSource.siteId
+        preferredSiteId = dataSource.siteId,
+        coverResolver = null
     )
 
     val actresses: StateFlow<List<FollowedActress>> =
@@ -66,6 +70,7 @@ class FollowedViewModel(
     /** 已自动加载过的演员 path，避免重组/回页面时重复拉取 */
     private val loaded = mutableSetOf<String>()
     private val fetchLock = Semaphore(MAX_CONCURRENCY)
+    private val coverEnrichJobs = mutableMapOf<String, Job>()
 
     init {
         // 首次订阅时为已有关注加载；之后关注列表变化（去关注页关注新演员后返回）自动补拉
@@ -80,6 +85,8 @@ class FollowedViewModel(
 
     /** 手动刷新：全部演员重新拉取 */
     fun refresh() {
+        coverEnrichJobs.values.forEach { it.cancel() }
+        coverEnrichJobs.clear()
         val current = actresses.value
         loaded.clear()
         loaded.addAll(current.map { it.path })
@@ -92,6 +99,7 @@ class FollowedViewModel(
     }
 
     fun unfollow(path: String, japaneseName: String = "") {
+        coverEnrichJobs.remove(path)?.cancel()
         loaded.remove(path)
         _feeds.update { it - path }
         viewModelScope.launch {
@@ -121,6 +129,7 @@ class FollowedViewModel(
                 .copy(loading = true, error = false))
         }
         val (targetSiteId, targetPath) = preferredSiteAndPath(actress)
+        coverEnrichJobs.remove(actress.path)?.cancel()
         viewModelScope.launch {
             val result = fetchLock.withPermit {
                 runCatchingCancellable {
@@ -128,12 +137,28 @@ class FollowedViewModel(
                 }
             }
             if (actress.path !in loaded) return@launch
+            val preResolvedVideos = result.getOrNull()?.videos?.let { rawVideos ->
+                val resolver = coverResolver
+                if (resolver == null || rawVideos.isEmpty()) {
+                    rawVideos
+                } else {
+                    if (targetSiteId == DEFAULT_SITE_ID) {
+                        runCatchingCancellable { resolver.cacheKnown123AvCovers(rawVideos) }
+                    }
+                    runCatchingCancellable { resolver.applyCachedCovers(rawVideos) }.getOrDefault(rawVideos)
+                }
+            }
+            if (actress.path !in loaded) return@launch
             _feeds.update { current ->
                 if (actress.path !in loaded) return@update current
                 val previous = current[actress.path]
                 current + (actress.path to result.fold(
-                    onSuccess = { page ->
-                        ActressFeedState(videos = page.videos, loading = false, error = false)
+                    onSuccess = {
+                        ActressFeedState(
+                            videos = preResolvedVideos.orEmpty(),
+                            loading = false,
+                            error = false
+                        )
                     },
                     onFailure = {
                         // 保留已加载内容（手动刷新失败时不清空）
@@ -145,11 +170,52 @@ class FollowedViewModel(
                     }
                 ))
             }
+            val resolver = coverResolver
+            if (resolver != null && !preResolvedVideos.isNullOrEmpty()) {
+                scheduleCoverEnrichment(actress.path, preResolvedVideos, resolver)
+            }
+        }
+    }
+
+    private fun scheduleCoverEnrichment(
+        actressPath: String,
+        videos: List<Video>,
+        resolver: CrossSiteCoverResolver
+    ) {
+        coverEnrichJobs.remove(actressPath)?.cancel()
+        val originalIds = videos.map { it.id }
+        coverEnrichJobs[actressPath] = viewModelScope.launch {
+            val resolved = runCatchingCancellable {
+                resolver.resolveCoverBatchProgressive(
+                    videos = videos,
+                    maxCount = COVER_ENRICH_CAP,
+                    allowSearchFallback = true
+                ) { partial ->
+                    updateActressFeedVideos(actressPath, originalIds, partial)
+                }
+            }.getOrNull()
+            if (resolved != null && resolved != videos) {
+                updateActressFeedVideos(actressPath, originalIds, resolved)
+            }
+        }
+    }
+
+    private fun updateActressFeedVideos(
+        actressPath: String,
+        expectedIds: List<String>,
+        updatedVideos: List<Video>
+    ) {
+        if (actressPath !in loaded) return
+        _feeds.update { current ->
+            val existing = current[actressPath] ?: return@update current
+            if (existing.videos.map { it.id } != expectedIds) return@update current
+            current + (actressPath to existing.copy(videos = updatedVideos))
         }
     }
 
     private companion object {
         /** 同时进行的演员新片请求上限 */
         const val MAX_CONCURRENCY = 4
+        const val COVER_ENRICH_CAP = 24
     }
 }

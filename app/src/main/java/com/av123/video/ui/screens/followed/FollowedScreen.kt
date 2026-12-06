@@ -87,7 +87,8 @@ fun FollowedScreen(
         FollowedViewModel(
             followedActressRepository = container.followedActressRepository,
             siteRegistry = container.siteRegistry,
-            preferredSiteId = activeSiteId
+            preferredSiteId = activeSiteId,
+            coverResolver = container.crossSiteCoverResolver
         )
     }
     val actresses by viewModel.actresses.collectAsStateWithLifecycle()
