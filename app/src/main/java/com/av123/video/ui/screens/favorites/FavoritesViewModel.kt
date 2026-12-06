@@ -66,6 +66,10 @@ data class FavoritesUiState(
             memberships[key]?.contains(groupId) == true
         }.take(limit)
 
+    /** 未分组的预览记录（总览卡片封面用）：按收藏时间倒序取前 [limit] 条 */
+    fun ungroupedPreview(limit: Int = 8): List<FavoriteRecord> =
+        filtered(FavoritesFilter.Ungrouped).take(limit)
+
     /** 按筛选条件过滤后的收藏（保持收藏时间倒序） */
     fun filtered(filter: FavoritesFilter): List<FavoriteRecord> = when (filter) {
         FavoritesFilter.All -> records

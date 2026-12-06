@@ -7,11 +7,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,9 +46,15 @@ import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.rememberAppHaptics
 
+private val OVERVIEW_AVATAR_SIZE = 42.dp
+private val OVERVIEW_AVATAR_ICON_SIZE = 20.dp
+private val OVERVIEW_AVATAR_GAP = 8.dp
+private const val GROUP_CARD_COLUMNS = 3
+private const val GROUP_CARD_ROWS = 2
+
 /**
  * 关注总览：分组优先。
- * 顶部「全部关注」大卡 + 未分组快捷行 + 两列分组卡（2×2 头像拼贴）+ 虚线新建卡。
+ * 顶部「全部关注」大卡 + 「未分组」预览卡 + 两列分组卡（3×2 正圆头像网格）+ 虚线新建卡。
  */
 @Composable
 internal fun FollowedOverview(
@@ -70,8 +76,8 @@ internal fun FollowedOverview(
         return
     }
 
-    val ungroupedCount = remember(actresses, memberships) {
-        actresses.count { memberships[it.path].isNullOrEmpty() }
+    val ungroupedActresses = remember(actresses, memberships) {
+        actresses.filter { memberships[it.path].isNullOrEmpty() }
     }
     val actressesByGroup = remember(actresses, memberships, groups) {
         groups.associate { group ->
@@ -87,15 +93,18 @@ internal fun FollowedOverview(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            FollowedHero(
+            ActressPreviewCard(
+                title = stringResource(R.string.followed_all_actresses),
                 count = actresses.size,
-                previews = actresses.take(4),
+                previews = actresses,
                 onClick = { onOpenFilter(FollowedFilter.All) }
             )
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            UngroupedFollowRow(
-                count = ungroupedCount,
+            ActressPreviewCard(
+                title = stringResource(R.string.followed_ungrouped_label),
+                count = ungroupedActresses.size,
+                previews = ungroupedActresses,
                 onClick = { onOpenFilter(FollowedFilter.Ungrouped) }
             )
         }
@@ -122,7 +131,7 @@ internal fun FollowedOverview(
             val members = actressesByGroup[group.id].orEmpty()
             FollowGroupCard(
                 group = group,
-                previews = members.take(4),
+                previews = members.take(GROUP_CARD_COLUMNS * GROUP_CARD_ROWS),
                 count = members.size,
                 onClick = { onOpenFilter(FollowedFilter.Group(group.id)) },
                 onLongClick = { onGroupActions(group) }
@@ -137,94 +146,87 @@ internal fun FollowedOverview(
     }
 }
 
+/**
+ * 顶部「全部关注」/「未分组」预览大卡：
+ * 顶部一行标题与总数，下方自适应多行正圆头像（最多 3 行）；为空时自动收起为紧凑单行。
+ */
 @Composable
-private fun FollowedHero(
+private fun ActressPreviewCard(
+    title: String,
     count: Int,
     previews: List<FollowedActress>,
     onClick: () -> Unit
 ) {
     val haptics = rememberAppHaptics()
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(AppShapes.Large)
+            .clip(if (previews.isEmpty()) AppShapes.Medium else AppShapes.Large)
             .background(appCardContainerColor())
             .clickable {
                 haptics.tick()
                 onClick()
             }
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        AvatarCollage(previews, Modifier.size(88.dp))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                text = stringResource(R.string.followed_all_actresses),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f)
             )
             Text(
                 text = stringResource(R.string.followed_group_count, count),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(top = 2.dp)
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.width(2.dp))
+            Icon(
+                imageVector = AppIcons.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
             )
         }
-        Icon(
-            imageVector = AppIcons.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        if (previews.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            AdaptiveActressAvatarGrid(
+                actresses = previews,
+                maxRows = 3
+            )
+        }
     }
 }
 
 @Composable
-private fun UngroupedFollowRow(count: Int, onClick: () -> Unit) {
-    val haptics = rememberAppHaptics()
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(AppShapes.Medium)
-            .background(appCardContainerColor())
-            .clickable {
-                haptics.tick()
-                onClick()
-            }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(AppShapes.Small)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = AppIcons.Inbox,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
+private fun AdaptiveActressAvatarGrid(
+    actresses: List<FollowedActress>,
+    maxRows: Int
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val columns = remember(maxWidth) {
+            ((maxWidth.value + OVERVIEW_AVATAR_GAP.value) /
+                (OVERVIEW_AVATAR_SIZE.value + OVERVIEW_AVATAR_GAP.value))
+                .toInt()
+                .coerceIn(5, 8)
         }
-        Text(
-            text = stringResource(R.string.followed_ungrouped_label),
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 10.dp)
-        )
-        Text(
-            text = stringResource(R.string.followed_group_count, count),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Icon(
-            imageVector = AppIcons.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp)
-        )
+        val rows = remember(actresses, columns, maxRows) {
+            actresses.take(columns * maxRows).chunked(columns)
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(OVERVIEW_AVATAR_GAP)
+        ) {
+            rows.forEach { rowItems ->
+                AvatarGridRow(
+                    actresses = rowItems,
+                    columns = columns
+                )
+            }
+        }
     }
 }
 
@@ -253,29 +255,38 @@ private fun FollowGroupCard(
                     onLongClick()
                 }
             )
+            .padding(10.dp)
     ) {
-        AvatarCollage(
-            actresses = previews,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(96.dp)
-        )
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(OVERVIEW_AVATAR_GAP)
         ) {
-            Text(
-                text = group.name,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = stringResource(R.string.followed_group_count, count),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp)
-            )
+            repeat(GROUP_CARD_ROWS) { rowIndex ->
+                val start = rowIndex * GROUP_CARD_COLUMNS
+                val rowItems = if (start < previews.size) {
+                    previews.subList(start, minOf(start + GROUP_CARD_COLUMNS, previews.size))
+                } else {
+                    emptyList()
+                }
+                AvatarGridRow(
+                    actresses = rowItems,
+                    columns = GROUP_CARD_COLUMNS
+                )
+            }
         }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = group.name,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = stringResource(R.string.followed_group_count, count),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp)
+        )
     }
 }
 
@@ -290,7 +301,7 @@ private fun NewFollowGroupCard(enabled: Boolean, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 150.dp)
+            .heightIn(min = 160.dp)
             .clip(AppShapes.Large)
             .border(
                 width = 1.5.dp,
@@ -337,39 +348,30 @@ private fun NewFollowGroupCard(enabled: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** 2×2 圆形头像拼贴：有关注成员的格子渲染圆形头像，空位保持浅底背景 */
+/** 等宽分栏渲染一行正圆头像，空位保持固定高度与留白 */
 @Composable
-private fun AvatarCollage(actresses: List<FollowedActress>, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .clip(AppShapes.Medium)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+private fun AvatarGridRow(
+    actresses: List<FollowedActress>,
+    columns: Int
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(OVERVIEW_AVATAR_GAP)
     ) {
-        repeat(2) { row ->
-            Row(
+        repeat(columns) { col ->
+            val actress = actresses.getOrNull(col)
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    .height(OVERVIEW_AVATAR_SIZE),
+                contentAlignment = Alignment.Center
             ) {
-                repeat(2) { col ->
-                    val actress = actresses.getOrNull(row * 2 + col)
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (actress != null) {
-                            ActressAvatar(
-                                url = actress.avatarUrl,
-                                modifier = Modifier.fillMaxSize(0.88f),
-                                iconSize = 18.dp
-                            )
-                        }
-                    }
+                if (actress != null) {
+                    ActressAvatar(
+                        url = actress.avatarUrl,
+                        modifier = Modifier.size(OVERVIEW_AVATAR_SIZE),
+                        iconSize = OVERVIEW_AVATAR_ICON_SIZE
+                    )
                 }
             }
         }

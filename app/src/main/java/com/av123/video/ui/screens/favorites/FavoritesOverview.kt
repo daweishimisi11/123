@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +41,7 @@ import coil.compose.AsyncImage
 import com.av123.video.R
 import com.av123.video.data.model.FavoriteRecord
 import com.av123.video.data.playback.CoverCacheManager
+import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.repository.FavoriteGroup
 import com.av123.video.data.repository.MAX_FAVORITE_GROUPS
 import com.av123.video.ui.components.EmptyState
@@ -85,8 +87,12 @@ internal fun FavoritesOverview(
             )
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
+            val ungroupedPreviews = remember(state.records, state.memberships) {
+                state.ungroupedPreview(limit = 8)
+            }
             UngroupedRow(
                 count = state.ungroupedCount,
+                previews = ungroupedPreviews,
                 onClick = { onOpenFilter(FavoritesFilter.Ungrouped) }
             )
         }
@@ -181,54 +187,79 @@ private fun FavoritesHero(
     }
 }
 
-/** 未分组：一条 48dp 快捷行，不再与「全部收藏」平分两列 */
+/** 未分组：有内容时显示标题 + 封面网格（最多 2 行 × 4 列），为空时回退为紧凑单行 */
 @Composable
-private fun UngroupedRow(count: Int, onClick: () -> Unit) {
+private fun UngroupedRow(
+    count: Int,
+    previews: List<FavoriteRecord>,
+    onClick: () -> Unit
+) {
     val haptics = rememberAppHaptics()
-    Row(
+    val hasPreviews = count > 0 && previews.isNotEmpty()
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(AppShapes.Medium)
+            .clip(if (hasPreviews) AppShapes.Large else AppShapes.Medium)
             .background(appCardContainerColor())
             .clickable {
                 haptics.tick()
                 onClick()
             }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(AppShapes.Small)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Text(
+                text = stringResource(R.string.favorites_ungrouped_label),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = stringResource(R.string.favorites_group_count, count),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.width(2.dp))
             Icon(
-                imageVector = AppIcons.Inbox,
+                imageVector = AppIcons.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
         }
-        Text(
-            text = stringResource(R.string.favorites_ungrouped_label),
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 10.dp)
-        )
-        Text(
-            text = stringResource(R.string.favorites_group_count, count),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Icon(
-            imageVector = AppIcons.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp)
-        )
+        if (hasPreviews) {
+            Spacer(Modifier.height(10.dp))
+            val columns = 4
+            val rows = remember(previews) { previews.take(columns * 2).chunked(columns) }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                rows.forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        repeat(columns) { col ->
+                            val record = rowItems.getOrNull(col)
+                            if (record != null) {
+                                FavoriteCoverThumb(
+                                    record = record,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
+                                        .clip(AppShapes.Small)
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -345,7 +376,6 @@ private fun NewFolderCard(enabled: Boolean, onClick: () -> Unit) {
 /** 2×2 封面拼贴；不足四张的格子留主题底，不拉伸、不重复 */
 @Composable
 private fun CoverCollage(records: List<FavoriteRecord>, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
     Column(
         modifier = modifier
             .clip(AppShapes.Medium)
@@ -355,42 +385,52 @@ private fun CoverCollage(records: List<FavoriteRecord>, modifier: Modifier = Mod
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 repeat(2) { col ->
                     val record = records.getOrNull(row * 2 + col)
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                        if (record != null && record.video.coverUrl.isNotBlank()) {
-                            val model = remember(
-                                record.video.coverUrl,
-                                record.video.fallbackCoverUrl,
-                                record.video.code,
-                                record.video.id,
-                                record.video.siteId,
-                                record.video.isCoverResolvedFromPeer
-                            ) {
-                                CoverCacheManager.buildCardImageRequest(
-                                    context = context,
-                                    rawCoverUrl = record.video.coverUrl,
-                                    fallbackCoverUrl = record.video.fallbackCoverUrl,
-                                    codeOrId = record.video.code.ifBlank { record.video.id },
-                                    isStandard123 = CoverCacheManager.isStandard123Cover(record.video)
-                                )
-                            }
-                            AsyncImage(
-                                model = model,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-                                    )
-                            )
-                        }
-                    }
+                    FavoriteCoverThumb(
+                        record = record,
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                    )
                 }
             }
+        }
+    }
+}
+
+/** 单个视频封面缩略图：有封面时加载缓存请求，缺失时显示浅主题底 */
+@Composable
+private fun FavoriteCoverThumb(record: FavoriteRecord?, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Box(modifier = modifier) {
+        if (record != null && record.video.coverUrl.isNotBlank()) {
+            val model = remember(
+                record.video.coverUrl,
+                record.video.fallbackCoverUrl,
+                record.video.code,
+                record.video.id,
+                record.video.siteId,
+                record.video.isCoverResolvedFromPeer
+            ) {
+                CoverCacheManager.buildCardImageRequest(
+                    context = context,
+                    rawCoverUrl = record.video.coverUrl,
+                    fallbackCoverUrl = record.video.fallbackCoverUrl,
+                    codeOrId = record.video.code.ifBlank { record.video.id },
+                    isStandard123 = CoverCacheManager.isStandard123Cover(record.video)
+                )
+            }
+            AsyncImage(
+                model = model,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                    )
+            )
         }
     }
 }
