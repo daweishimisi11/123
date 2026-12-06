@@ -65,4 +65,22 @@ class PageCacheStoreTest {
 
         assertEquals(6L, store.totalBytes())
     }
+
+    @Test
+    fun pruneToLimit_keepsNewestEntriesAcrossAllPageTypes() = runBlocking {
+        val dao = database.pageCacheDao()
+        dao.upsert(PageCacheEntity(PageCacheStore.feedKey(), "{}", 10L))
+        dao.upsert(PageCacheEntity(PageCacheStore.categoryKey("censored"), "{}", 20L))
+        dao.upsert(PageCacheEntity(PageCacheStore.detailKey("d1"), "{}", 30L))
+        dao.upsert(PageCacheEntity(PageCacheStore.detailKey("d2"), "{}", 40L))
+
+        val evicted = store.pruneToLimit(2)
+
+        assertEquals(2, evicted)
+        val remaining = dao.getAll().map { it.cacheKey }.toSet()
+        assertEquals(
+            setOf(PageCacheStore.detailKey("d1"), PageCacheStore.detailKey("d2")),
+            remaining
+        )
+    }
 }

@@ -1,7 +1,5 @@
 package com.av123.video.ui.screens.storage
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +9,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +19,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -30,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
@@ -51,13 +51,32 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
-import com.av123.video.data.prefs.CacheBudgetPreset
+import com.av123.video.data.prefs.AppSettings
+import com.av123.video.data.prefs.CacheLimitParseResult
+import com.av123.video.data.prefs.IMAGE_CACHE_LIMIT_PRESETS_MB
+import com.av123.video.data.prefs.MAX_IMAGE_CACHE_MB
+import com.av123.video.data.prefs.MAX_MEDIA_CACHE_GB
+import com.av123.video.data.prefs.MAX_PAGE_CACHE_ENTRIES
+import com.av123.video.data.prefs.MEDIA_CACHE_LIMIT_PRESETS_BYTES
+import com.av123.video.data.prefs.MIN_IMAGE_CACHE_MB
+import com.av123.video.data.prefs.MIN_MEDIA_CACHE_GB
+import com.av123.video.data.prefs.MIN_PAGE_CACHE_ENTRIES
+import com.av123.video.data.prefs.PAGE_CACHE_LIMIT_PRESETS
+import com.av123.video.data.prefs.formatImageCacheLimitMb
+import com.av123.video.data.prefs.formatMediaCacheInputGb
+import com.av123.video.data.prefs.formatMediaCacheLimitGb
+import com.av123.video.data.prefs.imageMbToBytes
+import com.av123.video.data.prefs.parseImageCacheLimitMbInput
+import com.av123.video.data.prefs.parseMediaCacheLimitGbInput
+import com.av123.video.data.prefs.parsePageCacheEntriesInput
 import com.av123.video.data.repository.CacheBreakdown
 import com.av123.video.data.repository.CacheKind
 import com.av123.video.data.repository.formatCacheSize
@@ -69,10 +88,13 @@ import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.rememberResumeTick
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+private enum class CacheLimitCategory { MEDIA, IMAGE, PAGE }
 
 /**
- * 存储空间总览：环形占用 + 行内勾选 + 自动缓存上限调节。
- * 勾选只由复选框切换（点行文字进只读明细），默认全选；
+ * 存储空间总览：环形占用 + 行内勾选 + 分类自动缓存上限调节。
+ * 勾选只由复选框切换（点行文字进只读明细），默认不预勾选；
  * 清理按钮按选中项求和。手动离线与锁定视频独立统计，不占自动缓存上限。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,19 +110,23 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
 
     var breakdown by remember { mutableStateOf<CacheBreakdown?>(null) }
     var selected by remember { mutableStateOf<Set<CacheKind>>(emptySet()) }
-    var selectionReady by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf(false) }
     var showConfirm by remember { mutableStateOf(false) }
-    var showBudgetSheet by remember { mutableStateOf(false) }
+    var activeLimitSheet by remember { mutableStateOf<CacheLimitCategory?>(null) }
+    var activeCustomDialog by remember { mutableStateOf<CacheLimitCategory?>(null) }
 
-    LaunchedEffect(resumeTick, appSettings.cacheBudgetPreset) {
+    LaunchedEffect(
+        resumeTick,
+        appSettings.mediaCacheLimitBytes,
+        appSettings.imageCacheLimitMb,
+        appSettings.pageCacheMaxEntries
+    ) {
         val current = runCatching { container.cacheManager.breakdown() }.getOrNull()
         breakdown = current
         if (current != null) {
             val eligible = eligibleKinds(current)
-            // 首次进入默认全选；之后刷新只剔除已清空/不可清理的项，保留用户的手动选择
-            selected = if (selectionReady) selected.intersect(eligible) else eligible
-            selectionReady = true
+            // 默认不预勾选；刷新时只剔除已清空/不可清理的项，保留用户的手动选择
+            selected = selected.intersect(eligible)
         }
     }
 
@@ -184,12 +210,12 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
             item {
                 StorageSummaryCard(
                     breakdown = breakdown,
-                    budgetBytes = appSettings.cacheBudgetPreset.bytes,
+                    settings = appSettings,
                     onKindClick = onOpenKind
                 )
             }
 
-            item { StorageSectionTitle() }
+            item { StorageSectionTitle(stringResource(R.string.storage_section_kinds)) }
             item {
                 StorageListCard {
                     CacheKind.entries.forEachIndexed { index, kind ->
@@ -205,13 +231,13 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
                     }
                 }
             }
+            item { StorageSectionTitle(stringResource(R.string.storage_budget_title)) }
             item {
                 StorageBudgetCard(
-                    budgetPreset = appSettings.cacheBudgetPreset,
-                    wifiOnlyOffline = appSettings.wifiOnlyOfflineDownload,
-                    onOpenBudgetPicker = {
+                    settings = appSettings,
+                    onOpenCategoryLimitPicker = { category ->
                         haptics.tick()
-                        showBudgetSheet = true
+                        activeLimitSheet = category
                     },
                     onWifiOnlyChange = { enabled ->
                         scope.launch { container.settingsStore.setWifiOnlyOfflineDownload(enabled) }
@@ -309,25 +335,111 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
         }
     }
 
-    if (showBudgetSheet) {
-        CacheBudgetPickerSheet(
-            current = appSettings.cacheBudgetPreset,
-            onSelect = { preset ->
-                showBudgetSheet = false
-                scope.launch {
-                    container.settingsStore.setCacheBudgetPreset(preset)
-                    val applied = container.cacheManager.applyDefaultBudget(preset.bytes)
-                    breakdown = runCatching { container.cacheManager.breakdown() }.getOrNull()
-                    val label = formatCacheSize(preset.bytes)
-                    val (msg, tone) = if (applied.deferred) {
-                        resources.getString(R.string.storage_budget_deferred, label) to SnackbarTone.Neutral
-                    } else {
-                        resources.getString(R.string.storage_budget_applied, label) to SnackbarTone.Success
-                    }
-                    snackbarHostState.showAppSnackbar(message = msg, tone = tone)
-                }
+    fun applyMediaLimitChange(limitBytes: Long) {
+        scope.launch {
+            container.settingsStore.setMediaCacheLimitBytes(limitBytes)
+            val applied = container.cacheManager.applyMediaLimit(limitBytes)
+            breakdown = runCatching { container.cacheManager.breakdown() }.getOrNull()
+            val label = formatMediaCacheLimitGb(applied.capBytes)
+            val (msg, tone) = when {
+                applied.deferred -> resources.getString(
+                    R.string.storage_limit_media_deferred,
+                    label
+                ) to SnackbarTone.Neutral
+                applied.trimmedBytes > 0L -> resources.getString(
+                    R.string.storage_limit_media_applied_trimmed,
+                    label,
+                    formatCacheSize(applied.trimmedBytes)
+                ) to SnackbarTone.Success
+                else -> resources.getString(
+                    R.string.storage_limit_media_applied,
+                    label
+                ) to SnackbarTone.Success
+            }
+            snackbarHostState.showAppSnackbar(message = msg, tone = tone)
+        }
+    }
+
+    fun applyImageLimitChange(limitMb: Int) {
+        scope.launch {
+            container.settingsStore.setImageCacheLimitMb(limitMb)
+            val applied = container.cacheManager.applyImageLimit(imageMbToBytes(limitMb))
+            breakdown = runCatching { container.cacheManager.breakdown() }.getOrNull()
+            val label = formatImageCacheLimitMb(limitMb)
+            val msg = if (applied.trimmedBytes > 0L) {
+                resources.getString(
+                    R.string.storage_limit_image_applied_trimmed,
+                    label,
+                    formatCacheSize(applied.trimmedBytes)
+                )
+            } else {
+                resources.getString(R.string.storage_limit_image_applied, label)
+            }
+            snackbarHostState.showAppSnackbar(message = msg, tone = SnackbarTone.Success)
+        }
+    }
+
+    fun applyPageLimitChange(maxEntries: Int) {
+        scope.launch {
+            container.settingsStore.setPageCacheMaxEntries(maxEntries)
+            val applied = container.cacheManager.applyPageLimit(maxEntries)
+            breakdown = runCatching { container.cacheManager.breakdown() }.getOrNull()
+            val msg = if (applied.evictedCount > 0) {
+                resources.getString(
+                    R.string.storage_limit_page_applied_trimmed,
+                    applied.maxEntries,
+                    applied.evictedCount
+                )
+            } else {
+                resources.getString(R.string.storage_limit_page_applied, applied.maxEntries)
+            }
+            snackbarHostState.showAppSnackbar(message = msg, tone = SnackbarTone.Success)
+        }
+    }
+
+    val sheetCategory = activeLimitSheet
+    if (sheetCategory != null) {
+        CacheLimitPickerSheet(
+            category = sheetCategory,
+            settings = appSettings,
+            onSelectMedia = { bytes ->
+                activeLimitSheet = null
+                applyMediaLimitChange(bytes)
             },
-            onDismiss = { showBudgetSheet = false }
+            onSelectImage = { mb ->
+                activeLimitSheet = null
+                applyImageLimitChange(mb)
+            },
+            onSelectPage = { entries ->
+                activeLimitSheet = null
+                applyPageLimitChange(entries)
+            },
+            onOpenCustom = {
+                activeLimitSheet = null
+                activeCustomDialog = sheetCategory
+            },
+            onDismiss = { activeLimitSheet = null }
+        )
+    }
+
+    val dialogCategory = activeCustomDialog
+    if (dialogCategory != null) {
+        CustomCacheLimitDialog(
+            category = dialogCategory,
+            settings = appSettings,
+            onConfirmMedia = { bytes ->
+                activeCustomDialog = null
+                applyMediaLimitChange(bytes)
+            },
+            onConfirmImage = { mb ->
+                activeCustomDialog = null
+                applyImageLimitChange(mb)
+            },
+            onConfirmPage = { entries ->
+                activeCustomDialog = null
+                applyPageLimitChange(entries)
+            },
+            onDismiss = { activeCustomDialog = null }
         )
     }
 }
@@ -338,11 +450,10 @@ private fun eligibleKinds(breakdown: CacheBreakdown): Set<CacheKind> =
 @Composable
 private fun StorageSummaryCard(
     breakdown: CacheBreakdown?,
-    budgetBytes: Long,
+    settings: AppSettings,
     onKindClick: (CacheKind) -> Unit
 ) {
     StorageCard {
-        val total = breakdown?.totalBytes ?: 0L
         CacheDonut(
             breakdown = breakdown,
             onKindClick = onKindClick,
@@ -352,40 +463,33 @@ private fun StorageSummaryCard(
         )
 
         Spacer(Modifier.height(10.dp))
-        val used = formatCacheSize(total)
-        val limitBytes = budgetBytes.coerceAtLeast(1L)
-        val limitLabel = formatCacheSize(limitBytes)
-        val percent = (total * 100L / limitBytes).toInt()
+        val mediaLimitLabel = formatMediaCacheLimitGb(settings.mediaCacheLimitBytes)
+        val imageLimitLabel = formatImageCacheLimitMb(settings.imageCacheLimitMb)
+        val summaryLimitsText = if (breakdown != null) {
+            stringResource(
+                R.string.storage_summary_limits,
+                formatCacheSize(breakdown.mediaBytes),
+                mediaLimitLabel,
+                formatCacheSize(breakdown.imageBytes),
+                imageLimitLabel,
+                breakdown.countOf(CacheKind.PAGE),
+                settings.pageCacheMaxEntries
+            )
+        } else {
+            stringResource(
+                R.string.storage_summary_limits_preset,
+                mediaLimitLabel,
+                imageLimitLabel,
+                settings.pageCacheMaxEntries
+            )
+        }
         Text(
-            text = stringResource(R.string.storage_used_of_limit, used, limitLabel, percent),
+            text = summaryLimitsText,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth(),
             textAlign = TextAlign.Center
         )
-
-        if (breakdown != null) {
-            val fraction by animateFloatAsState(
-                targetValue = (total.toFloat() / limitBytes).coerceIn(0f, 1f),
-                animationSpec = tween(400),
-                label = "cacheUsage"
-            )
-            Spacer(Modifier.height(8.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(fraction)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.primary)
-                )
-            }
-        }
 
         Spacer(Modifier.height(6.dp))
         val caption = when {
@@ -423,46 +527,31 @@ private fun StorageSummaryCard(
 
 @Composable
 private fun StorageBudgetCard(
-    budgetPreset: CacheBudgetPreset,
-    wifiOnlyOffline: Boolean,
-    onOpenBudgetPicker: () -> Unit,
+    settings: AppSettings,
+    onOpenCategoryLimitPicker: (CacheLimitCategory) -> Unit,
     onWifiOnlyChange: (Boolean) -> Unit
 ) {
     StorageListCard {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onOpenBudgetPicker)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.storage_budget_title),
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = stringResource(R.string.storage_budget_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = formatCacheSize(budgetPreset.bytes),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
-            Icon(
-                imageVector = AppIcons.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        StorageLimitSettingRow(
+            title = stringResource(R.string.storage_limit_media_title),
+            subtitle = stringResource(R.string.storage_limit_media_desc),
+            value = formatMediaCacheLimitGb(settings.mediaCacheLimitBytes),
+            onClick = { onOpenCategoryLimitPicker(CacheLimitCategory.MEDIA) }
+        )
+        StorageDivider()
+        StorageLimitSettingRow(
+            title = stringResource(R.string.storage_limit_image_title),
+            subtitle = stringResource(R.string.storage_limit_image_desc),
+            value = formatImageCacheLimitMb(settings.imageCacheLimitMb),
+            onClick = { onOpenCategoryLimitPicker(CacheLimitCategory.IMAGE) }
+        )
+        StorageDivider()
+        StorageLimitSettingRow(
+            title = stringResource(R.string.storage_limit_page_title),
+            subtitle = stringResource(R.string.storage_limit_page_desc),
+            value = stringResource(R.string.storage_limit_page_value, settings.pageCacheMaxEntries),
+            onClick = { onOpenCategoryLimitPicker(CacheLimitCategory.PAGE) }
+        )
         StorageDivider()
         Row(
             modifier = Modifier
@@ -485,21 +574,91 @@ private fun StorageBudgetCard(
             }
             Spacer(Modifier.width(10.dp))
             Switch(
-                checked = wifiOnlyOffline,
+                checked = settings.wifiOnlyOfflineDownload,
                 onCheckedChange = onWifiOnlyChange
             )
         }
     }
 }
 
+@Composable
+private fun StorageLimitSettingRow(
+    title: String,
+    subtitle: String,
+    value: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold
+        )
+        Icon(
+            imageVector = AppIcons.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CacheBudgetPickerSheet(
-    current: CacheBudgetPreset,
-    onSelect: (CacheBudgetPreset) -> Unit,
+private fun CacheLimitPickerSheet(
+    category: CacheLimitCategory,
+    settings: AppSettings,
+    onSelectMedia: (Long) -> Unit,
+    onSelectImage: (Int) -> Unit,
+    onSelectPage: (Int) -> Unit,
+    onOpenCustom: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val titleRes = when (category) {
+        CacheLimitCategory.MEDIA -> R.string.storage_limit_media_title
+        CacheLimitCategory.IMAGE -> R.string.storage_limit_image_title
+        CacheLimitCategory.PAGE -> R.string.storage_limit_page_title
+    }
+    val descRes = when (category) {
+        CacheLimitCategory.MEDIA -> R.string.storage_limit_media_desc
+        CacheLimitCategory.IMAGE -> R.string.storage_limit_image_desc
+        CacheLimitCategory.PAGE -> R.string.storage_limit_page_desc
+    }
+    val matchesPreset = when (category) {
+        CacheLimitCategory.MEDIA -> MEDIA_CACHE_LIMIT_PRESETS_BYTES.any {
+            abs(it - settings.mediaCacheLimitBytes) <= 1024L
+        }
+        CacheLimitCategory.IMAGE -> settings.imageCacheLimitMb in IMAGE_CACHE_LIMIT_PRESETS_MB
+        CacheLimitCategory.PAGE -> settings.pageCacheMaxEntries in PAGE_CACHE_LIMIT_PRESETS
+    }
+    val currentLabel = when (category) {
+        CacheLimitCategory.MEDIA -> formatMediaCacheLimitGb(settings.mediaCacheLimitBytes)
+        CacheLimitCategory.IMAGE -> formatImageCacheLimitMb(settings.imageCacheLimitMb)
+        CacheLimitCategory.PAGE -> stringResource(R.string.storage_limit_page_value, settings.pageCacheMaxEntries)
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
@@ -511,46 +670,247 @@ private fun CacheBudgetPickerSheet(
                 .padding(bottom = 28.dp)
         ) {
             Text(
-                text = stringResource(R.string.storage_budget_title),
+                text = stringResource(titleRes),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = stringResource(R.string.storage_budget_desc),
+                text = stringResource(descRes),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(12.dp))
-            CacheBudgetPreset.entries.forEach { preset ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(AppShapes.Medium)
-                        .clickable { onSelect(preset) }
-                        .padding(vertical = 10.dp, horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(
-                        selected = preset == current,
-                        onClick = { onSelect(preset) }
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = formatCacheSize(preset.bytes),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (preset == current) FontWeight.SemiBold else FontWeight.Normal
-                    )
+
+            when (category) {
+                CacheLimitCategory.MEDIA -> {
+                    MEDIA_CACHE_LIMIT_PRESETS_BYTES.forEach { presetBytes ->
+                        val isSelected = abs(presetBytes - settings.mediaCacheLimitBytes) <= 1024L
+                        LimitPresetRadioRow(
+                            label = formatMediaCacheLimitGb(presetBytes),
+                            selected = isSelected,
+                            onClick = { onSelectMedia(presetBytes) }
+                        )
+                    }
                 }
+                CacheLimitCategory.IMAGE -> {
+                    IMAGE_CACHE_LIMIT_PRESETS_MB.forEach { presetMb ->
+                        val isSelected = presetMb == settings.imageCacheLimitMb
+                        LimitPresetRadioRow(
+                            label = formatImageCacheLimitMb(presetMb),
+                            selected = isSelected,
+                            onClick = { onSelectImage(presetMb) }
+                        )
+                    }
+                }
+                CacheLimitCategory.PAGE -> {
+                    PAGE_CACHE_LIMIT_PRESETS.forEach { presetEntries ->
+                        val isSelected = presetEntries == settings.pageCacheMaxEntries
+                        LimitPresetRadioRow(
+                            label = stringResource(R.string.storage_limit_page_value, presetEntries),
+                            selected = isSelected,
+                            onClick = { onSelectPage(presetEntries) }
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(AppShapes.Medium)
+                    .clickable(onClick = onOpenCustom)
+                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(
+                    selected = !matchesPreset,
+                    onClick = onOpenCustom
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (matchesPreset) {
+                        stringResource(R.string.storage_limit_custom)
+                    } else {
+                        stringResource(R.string.storage_limit_custom_current, currentLabel)
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (!matchesPreset) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = AppIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }
 }
 
 @Composable
-private fun StorageSectionTitle() {
+private fun LimitPresetRadioRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AppShapes.Medium)
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = onClick
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+        )
+    }
+}
+
+@Composable
+private fun CustomCacheLimitDialog(
+    category: CacheLimitCategory,
+    settings: AppSettings,
+    onConfirmMedia: (Long) -> Unit,
+    onConfirmImage: (Int) -> Unit,
+    onConfirmPage: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val resources = LocalResources.current
+    val initialText = remember(category, settings) {
+        when (category) {
+            CacheLimitCategory.MEDIA -> formatMediaCacheInputGb(settings.mediaCacheLimitBytes)
+            CacheLimitCategory.IMAGE -> settings.imageCacheLimitMb.toString()
+            CacheLimitCategory.PAGE -> settings.pageCacheMaxEntries.toString()
+        }
+    }
+    var text by remember(category) { mutableStateOf(initialText) }
+    var errorText by remember(category) { mutableStateOf<String?>(null) }
+
+    val titleRes = when (category) {
+        CacheLimitCategory.MEDIA -> R.string.storage_limit_custom_media_title
+        CacheLimitCategory.IMAGE -> R.string.storage_limit_custom_image_title
+        CacheLimitCategory.PAGE -> R.string.storage_limit_custom_page_title
+    }
+    val labelRes = when (category) {
+        CacheLimitCategory.MEDIA -> R.string.storage_limit_media_input_label
+        CacheLimitCategory.IMAGE -> R.string.storage_limit_image_input_label
+        CacheLimitCategory.PAGE -> R.string.storage_limit_page_input_label
+    }
+    val unitRes = when (category) {
+        CacheLimitCategory.MEDIA -> R.string.storage_limit_unit_gb
+        CacheLimitCategory.IMAGE -> R.string.storage_limit_unit_mb
+        CacheLimitCategory.PAGE -> R.string.storage_limit_unit_entries
+    }
+    val rangeHint = when (category) {
+        CacheLimitCategory.MEDIA -> stringResource(
+            R.string.storage_limit_media_range_hint,
+            formatMediaCacheInputGb(com.av123.video.data.prefs.MIN_MEDIA_CACHE_BYTES),
+            MAX_MEDIA_CACHE_GB.toInt().toString()
+        )
+        CacheLimitCategory.IMAGE -> stringResource(
+            R.string.storage_limit_image_range_hint,
+            MIN_IMAGE_CACHE_MB,
+            MAX_IMAGE_CACHE_MB
+        )
+        CacheLimitCategory.PAGE -> stringResource(
+            R.string.storage_limit_page_range_hint,
+            MIN_PAGE_CACHE_ENTRIES,
+            MAX_PAGE_CACHE_ENTRIES
+        )
+    }
+
+    fun submit() {
+        when (category) {
+            CacheLimitCategory.MEDIA -> when (val res = parseMediaCacheLimitGbInput(text)) {
+                is CacheLimitParseResult.Valid -> onConfirmMedia(res.value)
+                CacheLimitParseResult.InvalidFormat ->
+                    errorText = resources.getString(R.string.storage_limit_error_format)
+                CacheLimitParseResult.OutOfRange ->
+                    errorText = resources.getString(
+                        R.string.storage_limit_error_media_range,
+                        formatMediaCacheInputGb(com.av123.video.data.prefs.MIN_MEDIA_CACHE_BYTES),
+                        MAX_MEDIA_CACHE_GB.toInt().toString()
+                    )
+            }
+            CacheLimitCategory.IMAGE -> when (val res = parseImageCacheLimitMbInput(text)) {
+                is CacheLimitParseResult.Valid -> onConfirmImage(res.value)
+                CacheLimitParseResult.InvalidFormat ->
+                    errorText = resources.getString(R.string.storage_limit_error_format)
+                CacheLimitParseResult.OutOfRange ->
+                    errorText = resources.getString(
+                        R.string.storage_limit_error_image_range,
+                        MIN_IMAGE_CACHE_MB,
+                        MAX_IMAGE_CACHE_MB
+                    )
+            }
+            CacheLimitCategory.PAGE -> when (val res = parsePageCacheEntriesInput(text)) {
+                is CacheLimitParseResult.Valid -> onConfirmPage(res.value)
+                CacheLimitParseResult.InvalidFormat ->
+                    errorText = resources.getString(R.string.storage_limit_error_format)
+                CacheLimitParseResult.OutOfRange ->
+                    errorText = resources.getString(
+                        R.string.storage_limit_error_page_range,
+                        MIN_PAGE_CACHE_ENTRIES,
+                        MAX_PAGE_CACHE_ENTRIES
+                    )
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(titleRes)) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = {
+                    text = it
+                    errorText = null
+                },
+                singleLine = true,
+                isError = errorText != null,
+                label = { Text(stringResource(labelRes)) },
+                suffix = { Text(stringResource(unitRes)) },
+                supportingText = { Text(errorText ?: rangeHint) },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (category == CacheLimitCategory.MEDIA) {
+                        KeyboardType.Decimal
+                    } else {
+                        KeyboardType.Number
+                    },
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = ::submit) {
+                Text(stringResource(R.string.common_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun StorageSectionTitle(title: String) {
     Text(
-        text = stringResource(R.string.storage_section_kinds),
+        text = title,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onSurfaceVariant,

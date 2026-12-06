@@ -1,10 +1,19 @@
 package com.av123.video.data.repository
 
+import com.av123.video.data.db.PageCacheDao
+import com.av123.video.data.db.PageCacheEntity
+import com.av123.video.data.db.PageCacheStatRow
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.WatchRecord
 import com.av123.video.data.playback.CachedVideoMedia
 import com.av123.video.data.playback.SegmentCacheState
-import com.av123.video.data.prefs.CacheBudgetPreset
+import com.av123.video.data.playback.selectLruItemsToEvict
+import com.av123.video.data.prefs.DEFAULT_IMAGE_CACHE_BYTES
+import com.av123.video.data.prefs.DEFAULT_MEDIA_CACHE_BYTES
+import com.av123.video.data.prefs.DEFAULT_PAGE_CACHE_ENTRIES
+import com.av123.video.data.prefs.MAX_PAGE_CACHE_ENTRIES
+import com.av123.video.data.prefs.MIN_PAGE_CACHE_ENTRIES
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -67,9 +76,86 @@ class CacheManagerCompletedFilterTest {
     }
 
     @Test
-    fun `cache budget presets strictly ascend from 512MB to 8GB`() {
-        val sizes = CacheBudgetPreset.entries.map { it.bytes }
-        assertEquals(listOf(512L, 1024L, 2048L, 4096L, 8192L).map { it * 1024L * 1024L }, sizes)
+    fun `category cache limits default to 1GB media, 256MB image, and 300 page entries`() {
+        val defaults = CategoryCacheLimits()
+        assertEquals(DEFAULT_MEDIA_CACHE_BYTES, defaults.mediaLimitBytes)
+        assertEquals(DEFAULT_IMAGE_CACHE_BYTES, defaults.imageLimitBytes)
+        assertEquals(DEFAULT_PAGE_CACHE_ENTRIES, defaults.pageMaxEntries)
+    }
+
+    @Test
+    fun `applyPageLimitOnStore clamps limit, updates store maxEntries, and evicts oldest records`() =
+        runBlocking {
+            val entries = linkedMapOf(
+                "feed" to PageCacheEntity("feed", "{}", 10L),
+                "cat:a" to PageCacheEntity("cat:a", "{}", 20L),
+                "det:1" to PageCacheEntity("det:1", "{}", 30L)
+            )
+            repeat(22) { idx ->
+                val key = "det:extra$idx"
+                entries[key] = PageCacheEntity(key, "{}", 100L + idx)
+            }
+            val dao = object : PageCacheDao {
+                override suspend fun getAll() = entries.values.toList()
+                override suspend fun stats() = entries.values.map {
+                    PageCacheStatRow(it.cacheKey, it.payloadJson.length.toLong())
+                }
+                override suspend fun getAllForHydration() = emptyList<PageCacheEntity>()
+                override suspend fun detailKeysBeyond(keep: Int) = emptyList<String>()
+                override suspend fun allKeysBeyond(keep: Int) = entries.values
+                    .sortedByDescending { it.cachedAt }
+                    .drop(keep)
+                    .map { it.cacheKey }
+                override suspend fun deleteByKeysChunk(cacheKeys: List<String>) {
+                    cacheKeys.forEach { entries.remove(it) }
+                }
+                override suspend fun totalBytes() = 0L
+                override suspend fun get(cacheKey: String) = entries[cacheKey]
+                override suspend fun upsert(entity: PageCacheEntity) {
+                    entries[entity.cacheKey] = entity
+                }
+                override suspend fun delete(cacheKey: String) {
+                    entries.remove(cacheKey)
+                }
+                override suspend fun clear() {
+                    entries.clear()
+                }
+            }
+            val store = PageCacheStore(dao)
+
+            val appliedMin = CacheManager.applyPageLimitOnStore(store, 5)
+            assertEquals(MIN_PAGE_CACHE_ENTRIES, appliedMin.maxEntries)
+            assertEquals(MIN_PAGE_CACHE_ENTRIES, store.maxEntries)
+            assertEquals(5, appliedMin.evictedCount)
+            assertEquals(MIN_PAGE_CACHE_ENTRIES, entries.size)
+
+            val appliedMax = CacheManager.applyPageLimitOnStore(store, 99_999)
+            assertEquals(MAX_PAGE_CACHE_ENTRIES, appliedMax.maxEntries)
+            assertEquals(0, appliedMax.evictedCount)
+        }
+
+    @Test
+    fun `selectLruItemsToEvict removes oldest touched items until within maxBytes`() {
+        data class FakeSpan(val id: String, val length: Long, val lastTouch: Long)
+        val spans = listOf(
+            FakeSpan("new", 40L, 300L),
+            FakeSpan("oldest", 30L, 100L),
+            FakeSpan("middle", 50L, 200L)
+        )
+
+        val evicted = selectLruItemsToEvict(
+            items = spans,
+            currentBytes = 120L,
+            maxBytes = 50L,
+            lengthOf = { it.length },
+            lastTouchOf = { it.lastTouch }
+        )
+
+        assertEquals(listOf("oldest", "middle"), evicted.map { it.id })
+        assertEquals(
+            emptyList<FakeSpan>(),
+            selectLruItemsToEvict(spans, 50L, 50L, { it.length }, { it.lastTouch })
+        )
     }
 
     private fun cachedItem(

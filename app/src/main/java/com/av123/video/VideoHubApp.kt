@@ -4,9 +4,11 @@ import android.app.Application
 import android.content.Context
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
+import coil.imageLoader
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import com.av123.video.data.crosssite.CrossSiteActressResolver
@@ -23,9 +25,12 @@ import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.OfflineDownloadManager
 import com.av123.video.data.prefs.AppSettings
+import com.av123.video.data.prefs.BYTES_PER_MB
+import com.av123.video.data.prefs.MIN_IMAGE_CACHE_MB
 import com.av123.video.data.prefs.SettingsStore
 import com.av123.video.data.repository.BackupRepository
 import com.av123.video.data.repository.CacheManager
+import com.av123.video.data.repository.CategoryCacheLimits
 import com.av123.video.data.repository.FavoriteRepository
 import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.repository.HistoryRepository
@@ -68,33 +73,69 @@ class VideoHubApp : Application(), ImageLoaderFactory {
     /**
      * 全 App 唯一的图片加载器：
      * - 网络层复用 [HttpClient] 的 OkHttpClient（连接池/Dispatcher 共享）；
-     * - 显式内存缓存（可用内存 25%）与磁盘缓存（cacheDir/image_cache，150MB LRU），
+     * - 显式内存缓存（可用内存 25%）与磁盘缓存（cacheDir/image-cache，按用户设置上限 LRU），
      *   冷启动与断网时封面可直接从本地显示，不依赖默认实现的隐式行为；
      * - 200ms 淡入，避免图片逐张突兀出现。
      */
     override fun newImageLoader(): ImageLoader {
-        return ImageLoader.Builder(this)
-            .okHttpClient(HttpClient.client)
-            // 忽略 CDN 的 no-cache/no-store/max-age=0 头，确保断网时仍可直接读出本地已缓存封面
-            .respectCacheHeaders(false)
-            .components {
-                add(CoverCacheManager.SmartCoverInterceptor(this@VideoHubApp))
-                add(CoverCacheManager.OfflineCoverFallbackInterceptor(this@VideoHubApp))
+        val startupLimitBytes = if (::container.isInitialized) {
+            container.settingsStore.readStartupSettings().imageCacheLimitBytes
+        } else {
+            SettingsStore(this).readStartupSettings().imageCacheLimitBytes
+        }
+        return buildImageLoader(this, startupLimitBytes)
+    }
+
+    companion object {
+        private const val IMAGE_CACHE_DIR = "image-cache"
+
+        fun buildImageLoader(context: Context, maxDiskCacheBytes: Long): ImageLoader {
+            val appContext = context.applicationContext
+            val safeMaxBytes = maxDiskCacheBytes.coerceAtLeast(MIN_IMAGE_CACHE_MB * BYTES_PER_MB)
+            return ImageLoader.Builder(appContext)
+                .okHttpClient(HttpClient.client)
+                // 忽略 CDN 的 no-cache/no-store/max-age=0 头，确保断网时仍可直接读出本地已缓存封面
+                .respectCacheHeaders(false)
+                .components {
+                    add(CoverCacheManager.SmartCoverInterceptor(appContext))
+                    add(CoverCacheManager.OfflineCoverFallbackInterceptor(appContext))
+                }
+                .memoryCache {
+                    MemoryCache.Builder(appContext)
+                        .maxSizePercent(0.25)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(java.io.File(appContext.cacheDir, IMAGE_CACHE_DIR))
+                        .maxSizeBytes(safeMaxBytes)
+                        .build()
+                }
+                .crossfade(200)
+                .networkCachePolicy(CachePolicy.ENABLED)
+                .build()
+        }
+
+        /**
+         * 同步运行期 Coil 磁盘缓存上限并立即触发一次 LRU 裁剪：
+         * 当用户调整图片缓存上限时替换全局 ImageLoader 并在 IO 线程访问 diskCache.size 触发同步 trimToSize。
+         */
+        @OptIn(coil.annotation.ExperimentalCoilApi::class)
+        fun syncImageCacheLimit(context: Context, maxDiskCacheBytes: Long) {
+            val appContext = context.applicationContext
+            val safeMaxBytes = maxDiskCacheBytes.coerceAtLeast(MIN_IMAGE_CACHE_MB * BYTES_PER_MB)
+            val currentLoader = appContext.imageLoader
+            val currentDiskCache = currentLoader.diskCache
+            val needsRebuild = currentDiskCache == null ||
+                currentDiskCache.maxSize != safeMaxBytes ||
+                currentDiskCache.size > safeMaxBytes
+            if (needsRebuild) {
+                val newLoader = buildImageLoader(appContext, safeMaxBytes)
+                Coil.setImageLoader(newLoader)
+                currentLoader.shutdown()
+                newLoader.diskCache?.size
             }
-            .memoryCache {
-                MemoryCache.Builder(this)
-                    .maxSizePercent(0.25)
-                    .build()
-            }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(java.io.File(cacheDir, "image-cache"))
-                    .maxSizeBytes(150L * 1024L * 1024L)
-                    .build()
-            }
-            .crossfade(200)
-            .networkCachePolicy(CachePolicy.ENABLED)
-            .build()
+        }
     }
 }
 
@@ -115,9 +156,14 @@ class AppContainer(context: Context) {
     }
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    val settingsStore: SettingsStore = SettingsStore(appContext)
+    private val startupSettings = settingsStore.readStartupSettings()
+
     /** Room 数据库 + 首页/列表磁盘缓存 */
     val database = VideoHubDatabase.get(appContext)
-    val pageCacheStore = PageCacheStore(database.pageCacheDao())
+    val pageCacheStore = PageCacheStore(database.pageCacheDao()).apply {
+        setMaxEntries(startupSettings.pageCacheMaxEntries)
+    }
 
     /** 内置 → 本地缓存 → 代码兜底的多站点配置包；启动 2s 后按 TTL 静默刷新远程配置 */
     val siteConfigStore: SiteConfigStore = SiteConfigStore(
@@ -140,8 +186,6 @@ class AppContainer(context: Context) {
     val dataSource: JsoupVideoDataSource by lazy { JsoupVideoDataSource(siteConfig) }
     val videoSite: VideoSite
         get() = siteRegistry.siteFor(videoRepository.activeSiteId.value)
-
-    val settingsStore: SettingsStore = SettingsStore(appContext)
 
     /** 全局瞬时错误事件总线（页面有内容时的网络失败经此发全局 Snackbar） */
     val errorReporter: ErrorReporter = ErrorReporter()
@@ -167,7 +211,7 @@ class AppContainer(context: Context) {
         scope = appScope,
         errorReporter = errorReporter,
         pageCacheStore = pageCacheStore,
-        initialSiteId = settingsStore.readStartupSettings().activeSiteId,
+        initialSiteId = startupSettings.activeSiteId,
         coverResolver = crossSiteCoverResolver,
         versionResolver = crossSiteVersionResolver,
         followedActressDao = database.followedActressDao(),
@@ -223,12 +267,18 @@ class AppContainer(context: Context) {
         appScope.launch {
             // 错开首页首帧与图片加载，避免启动期扫盘争抢 I/O
             delay(1_500)
-            // 按用户设置的自动缓存总额预算下发视频分片 LRU 上限（并在设置变化时同步更新）
+            // 按用户设置的分类缓存上限下发（并在设置变化时同步更新）
             settingsStore.settings
-                .map { it.cacheBudgetPreset.bytes }
+                .map {
+                    CategoryCacheLimits(
+                        mediaLimitBytes = it.mediaCacheLimitBytes,
+                        imageLimitBytes = it.imageCacheLimitBytes,
+                        pageMaxEntries = it.pageCacheMaxEntries
+                    )
+                }
                 .distinctUntilChanged()
-                .collect { budgetBytes ->
-                    cacheManager.applyDefaultBudget(budgetBytes)
+                .collect { limits ->
+                    cacheManager.applyCategoryLimits(limits)
                 }
         }
         appScope.launch {

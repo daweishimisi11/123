@@ -57,8 +57,8 @@ object MediaCache {
     private const val OFFLINE_CACHE_DIR_NAME = "offline-media"
     private const val INDEX_FILE_NAME = "exo-media-index.json"
 
-    /** 预算下发前的初始视频分片上限；正式总额由 CacheManager 启动时按设置下发 */
-    const val MAX_CACHE_BYTES = 512L * 1024L * 1024L
+    /** 预算下发前的初始视频分片上限；正式上限由 CacheManager 启动时按设置下发 */
+    const val MAX_CACHE_BYTES = 1L * 1024L * 1024L * 1024L
     private const val MIN_CACHE_BYTES = 1L * 1024L * 1024L
 
     /** 增大磁盘写入缓冲（64 KB，默认 20 KB），合并小块写盘系统调用 */
@@ -81,6 +81,9 @@ object MediaCache {
 
     @Volatile
     private var databaseProvider: StandaloneDatabaseProvider? = null
+
+    @Volatile
+    private var appContextRef: Context? = null
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -134,6 +137,42 @@ object MediaCache {
         releaseAutoLocked()
     }
 
+    /**
+     * 空闲时立即按当前 [maxBytes] 裁剪自动缓存池（`exo-media`），按最久未访问顺序淘汰超限分片；
+     * 若正在播放中则记录待重建并返回 0，由 [onPlayerReleased] 后置触发；绝不触碰 `offline-media`。
+     */
+    @Synchronized
+    fun trimAutoCacheIfNeeded(context: Context): Long {
+        val appContext = context.applicationContext
+        appContextRef = appContext
+        if (activePlayers.get() > 0) {
+            pendingRebuild = true
+            return 0L
+        }
+        val cacheDir = File(appContext.cacheDir, AUTO_CACHE_DIR_NAME)
+        if (!cacheDir.exists()) return 0L
+        val cache = get(appContext)
+        val before = cache.cacheSpace
+        val limit = maxBytes
+        if (before <= limit) return 0L
+        val spans = ArrayList<androidx.media3.datasource.cache.CacheSpan>()
+        for (key in cache.keys) {
+            spans.addAll(cache.getCachedSpans(key))
+        }
+        val toEvict = selectLruItemsToEvict(
+            items = spans,
+            currentBytes = before,
+            maxBytes = limit,
+            lengthOf = { it.length },
+            lastTouchOf = { it.lastTouchTimestamp }
+        )
+        for (span in toEvict) {
+            runCatching { cache.removeSpan(span) }
+        }
+        val after = cache.cacheSpace
+        return (before - after).coerceAtLeast(0L)
+    }
+
     fun onPlayerCreated(videoId: String = "") {
         activePlayers.incrementAndGet()
         if (videoId.isNotBlank()) {
@@ -149,8 +188,14 @@ object MediaCache {
         }
         activePlayers.updateAndGet { current -> maxOf(0, current - 1) }
         if (activePlayers.get() == 0) {
-            synchronized(this) {
+            val shouldTrim = synchronized(this) {
+                val hadPending = pendingRebuild
                 if (pendingRebuild) releaseAutoLocked()
+                hadPending
+            }
+            val ctx = appContextRef
+            if (shouldTrim && ctx != null) {
+                ioScope.launch { trimAutoCacheIfNeeded(ctx) }
             }
             val store = indexStore
             if (store != null) {
@@ -196,6 +241,7 @@ object MediaCache {
     fun get(context: Context): SimpleCache {
         return autoCache ?: run {
             val appContext = context.applicationContext
+            appContextRef = appContext
             val cacheDir = File(appContext.cacheDir, AUTO_CACHE_DIR_NAME).apply { mkdirs() }
             SimpleCache(
                 cacheDir,
@@ -1533,4 +1579,24 @@ internal fun selectPrefetchStartSegmentIndex(
         accumulatedUs += segDurationUs
     }
     return segmentDurationsUs.lastIndex
+}
+
+/** 按最久未访问顺序选出需要淘汰的缓存项，直到总占用不超过 [maxBytes] */
+internal fun <T> selectLruItemsToEvict(
+    items: List<T>,
+    currentBytes: Long,
+    maxBytes: Long,
+    lengthOf: (T) -> Long,
+    lastTouchOf: (T) -> Long
+): List<T> {
+    if (currentBytes <= maxBytes || items.isEmpty()) return emptyList()
+    val sorted = items.sortedBy(lastTouchOf)
+    val evicted = ArrayList<T>()
+    var remaining = currentBytes
+    for (item in sorted) {
+        if (remaining <= maxBytes) break
+        evicted += item
+        remaining = (remaining - lengthOf(item).coerceAtLeast(0L)).coerceAtLeast(0L)
+    }
+    return evicted
 }

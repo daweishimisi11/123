@@ -194,6 +194,13 @@ interface PageCacheDao {
     )
     suspend fun detailKeysBeyond(keep: Int): List<String>
 
+    /** 按最近写入排序，返回超出总保留条数上限的旧页面缓存 key（涵盖首页/列表/详情） */
+    @Query(
+        "SELECT cacheKey FROM page_cache " +
+            "ORDER BY cachedAt DESC LIMIT -1 OFFSET :keep"
+    )
+    suspend fun allKeysBeyond(keep: Int): List<String>
+
     @Query("DELETE FROM page_cache WHERE cacheKey IN (:cacheKeys)")
     suspend fun deleteByKeysChunk(cacheKeys: List<String>)
 

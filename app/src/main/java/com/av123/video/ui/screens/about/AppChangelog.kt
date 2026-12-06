@@ -9,6 +9,15 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.3.5",
+        date = "2026-12-06 22:10",
+        highlights = listOf(
+            "存储空间页清理项改为默认不勾选，避免误清缓存，由用户按需手动勾选",
+            "取消单一总缓存预算，拆分为三类独立上限配置：视频分片（GB 快捷档位与自定义小数输入）、图片缓存（MB 快捷档位与自定义整数输入）、页面缓存（首页/列表/详情 JSON 保留条数与自定义输入）",
+            "调整各类缓存上限后立即同步运行期配置并按新上限触发对应裁剪（媒体 LRU、Coil 磁盘缓存与 Room 页面缓存按条数淘汰），同时保持手动离线与锁定缓存独立隔离"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.3.4",
         date = "2026-12-06 21:48",
         highlights = listOf(

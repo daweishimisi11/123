@@ -36,6 +36,11 @@ class VideoRepositoryDetailCacheTest {
                 .sortedByDescending { it.cachedAt }
                 .drop(keep)
                 .map { it.cacheKey }
+        override suspend fun allKeysBeyond(keep: Int): List<String> =
+            entries.values
+                .sortedByDescending { it.cachedAt }
+                .drop(keep)
+                .map { it.cacheKey }
         override suspend fun deleteByKeysChunk(cacheKeys: List<String>) {
             cacheKeys.forEach { entries.remove(it) }
         }
@@ -206,6 +211,53 @@ class VideoRepositoryDetailCacheTest {
         assertEquals(3, remaining.size)
         assertTrue(remaining.contains(PageCacheStore.detailKey("v4")))
         assertFalse(remaining.contains(PageCacheStore.detailKey("v0")))
+    }
+
+    @Test
+    fun pruneToLimit_evictsOldestAcrossFeedListAndDetailEntries() = runBlocking {
+        val store = PageCacheStore(dao)
+        dao.entries[PageCacheStore.feedKey("123av")] =
+            PageCacheEntity(PageCacheStore.feedKey("123av"), "{}", 10L)
+        dao.entries[PageCacheStore.categoryKey("uncensored")] =
+            PageCacheEntity(PageCacheStore.categoryKey("uncensored"), "{}", 20L)
+        dao.entries[PageCacheStore.channelKey("/cn/hot")] =
+            PageCacheEntity(PageCacheStore.channelKey("/cn/hot"), "{}", 30L)
+        dao.entries[PageCacheStore.detailKey("v1")] =
+            PageCacheEntity(PageCacheStore.detailKey("v1"), "{}", 40L)
+        dao.entries[PageCacheStore.detailKey("v2")] =
+            PageCacheEntity(PageCacheStore.detailKey("v2"), "{}", 50L)
+
+        val evicted = store.pruneToLimit(3)
+
+        assertEquals(2, evicted)
+        assertEquals(
+            setOf(
+                PageCacheStore.channelKey("/cn/hot"),
+                PageCacheStore.detailKey("v1"),
+                PageCacheStore.detailKey("v2")
+            ),
+            dao.entries.keys
+        )
+    }
+
+    @Test
+    fun putDetail_automaticallyEnforcesConfiguredMaxEntries() = runBlocking {
+        val store = PageCacheStore(dao)
+        store.setMaxEntries(20)
+        repeat(25) { index ->
+            dao.entries[PageCacheStore.detailKey("old$index")] =
+                PageCacheEntity(PageCacheStore.detailKey("old$index"), "{}", index.toLong())
+        }
+
+        store.putDetail(
+            videoId = "newest",
+            video = Video(id = "newest", title = "最新", category = ""),
+            related = emptyList()
+        )
+
+        assertEquals(20, dao.entries.size)
+        assertTrue(dao.entries.containsKey(PageCacheStore.detailKey("newest")))
+        assertFalse(dao.entries.containsKey(PageCacheStore.detailKey("old0")))
     }
 
     @Test

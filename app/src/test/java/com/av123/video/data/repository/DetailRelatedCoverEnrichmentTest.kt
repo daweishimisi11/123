@@ -35,6 +35,7 @@ class DetailRelatedCoverEnrichmentTest {
         override suspend fun getAll(): List<PageCacheEntity> = entries.values.toList()
         override suspend fun getAllForHydration(): List<PageCacheEntity> = emptyList()
         override suspend fun detailKeysBeyond(keep: Int): List<String> = emptyList()
+        override suspend fun allKeysBeyond(keep: Int): List<String> = emptyList()
         override suspend fun deleteByKeysChunk(cacheKeys: List<String>) {}
         override suspend fun totalBytes(): Long = 0L
         override suspend fun stats(): List<PageCacheStatRow> = emptyList()

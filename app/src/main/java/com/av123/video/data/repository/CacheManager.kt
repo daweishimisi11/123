@@ -3,11 +3,20 @@ package com.av123.video.data.repository
 import android.content.Context
 import androidx.media3.common.util.UnstableApi
 import coil.imageLoader
+import com.av123.video.VideoHubApp
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.WatchRecord
 import com.av123.video.data.playback.CachedVideoMedia
 import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaStorageKeys
+import com.av123.video.data.prefs.BYTES_PER_MB
+import com.av123.video.data.prefs.DEFAULT_IMAGE_CACHE_BYTES
+import com.av123.video.data.prefs.DEFAULT_MEDIA_CACHE_BYTES
+import com.av123.video.data.prefs.DEFAULT_PAGE_CACHE_ENTRIES
+import com.av123.video.data.prefs.MAX_IMAGE_CACHE_MB
+import com.av123.video.data.prefs.MIN_IMAGE_CACHE_MB
+import com.av123.video.data.prefs.clampMediaCacheLimitBytes
+import com.av123.video.data.prefs.clampPageCacheMaxEntries
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -23,11 +32,38 @@ data class CompletedCacheClearResult(
     val freedBytes: Long
 )
 
-/** 总预算应用结果：[mediaCapBytes] 下发后的视频分片预算，[deferred] 表示播放中推迟到下次起播 */
-data class CacheBudgetApply(
-    val mediaCapBytes: Long,
+/** 分类自动缓存上限配置（不含独立离线/锁定池与网页临时文件） */
+data class CategoryCacheLimits(
+    val mediaLimitBytes: Long = DEFAULT_MEDIA_CACHE_BYTES,
+    val imageLimitBytes: Long = DEFAULT_IMAGE_CACHE_BYTES,
+    val pageMaxEntries: Int = DEFAULT_PAGE_CACHE_ENTRIES
+)
+
+data class MediaLimitApply(
+    val capBytes: Long,
     val deferred: Boolean,
     val trimmedBytes: Long
+)
+
+data class ImageLimitApply(
+    val capBytes: Long,
+    val trimmedBytes: Long
+)
+
+data class PageLimitApply(
+    val maxEntries: Int,
+    val evictedCount: Int
+)
+
+/** 分类预算应用结果 */
+data class CacheBudgetApply(
+    val mediaCapBytes: Long,
+    val imageCapBytes: Long,
+    val pageMaxEntries: Int,
+    val mediaDeferred: Boolean,
+    val trimmedMediaBytes: Long = 0L,
+    val trimmedImageBytes: Long = 0L,
+    val evictedPageEntries: Int = 0
 )
 
 /** 诊断页缓存占用明细（图片 / ExoPlayer 分片 / 页面 JSON） */
@@ -83,7 +119,8 @@ data class CacheBreakdown(
  */
 class CacheManager(
     private val context: Context,
-    private val pageCacheStore: PageCacheStore
+    private val pageCacheStore: PageCacheStore,
+    private val imageLimitSyncer: ((Long) -> Unit)? = null
 ) {
     @androidx.annotation.OptIn(UnstableApi::class)
     suspend fun breakdown(): CacheBreakdown = withContext(Dispatchers.IO) {
@@ -96,8 +133,7 @@ class CacheManager(
         var tempBytes = 0L
 
         // 单次遍历 cacheRoot、按顶层目录归类到四桶，替代旧实现「image/media/webView 各扫一遍、
-        // 再为 temp 把整个根目录扫一遍」的重复扫盘；applyDefaultBudget 冷启动最多调用 4 次，
-        // 1GB 媒体缓存下重复遍历会被放大成十几轮文件树扫描。
+        // 再为 temp 把整个根目录扫一遍」的重复扫盘；applyCategoryLimits 冷启动最多调用 1 次。
         runCatching {
             cacheRoot.listFiles()?.forEach { top ->
                 val files = top.walkTopDown().filter { it.isFile }
@@ -253,44 +289,85 @@ class CacheManager(
         }
 
     /**
-     * 把总额预算 [budgetBytes]（默认 1 GB，可在存储空间页手动调节）落到四类自动缓存上：
-     * - 总额减去图片/页面/网页临时后的余量全部交给自动视频分片 LRU；
-     * - 独立离线/锁定池（`offline-media`）不参与此预算，绝不被自动缓存挤占；
-     * - 非媒体部分自己就超过总额时，按「页面 → 图片 → 网页临时」的顺序让位。
+     * 更新媒体分片自动缓存上限并立即触发裁剪（播放中则推迟至播放结束后生效）；
+     * 独立离线/锁定池（`offline-media`）不受影响。
      */
     @androidx.annotation.OptIn(UnstableApi::class)
-    @OptIn(coil.annotation.ExperimentalCoilApi::class)
-    suspend fun applyDefaultBudget(
-        budgetBytes: Long = DEFAULT_TOTAL_BUDGET_BYTES
-    ): CacheBudgetApply = withContext(Dispatchers.IO) {
-        val safeBudget = budgetBytes.coerceAtLeast(MIN_BUDGET_BYTES)
-        val before = breakdown()
-        var pageBytes = before.pageBytes
-        var imageBytes = before.imageBytes
-        var otherBytes = before.otherBytes
-        fun nonMedia(): Long = pageBytes + imageBytes + otherBytes
-        if (nonMedia() > safeBudget) {
-            pageCacheStore.clearAll()
-            pageBytes = 0L
+    suspend fun applyMediaLimit(limitBytes: Long): MediaLimitApply = withContext(Dispatchers.IO) {
+        val safeLimit = clampMediaCacheLimitBytes(limitBytes)
+        MediaCache.setMaxBytes(safeLimit)
+        val deferred = MediaCache.isPlaybackActive
+        val trimmed = if (!deferred) {
+            runCatching { MediaCache.trimAutoCacheIfNeeded(context) }.getOrDefault(0L)
+        } else {
+            0L
         }
-        if (nonMedia() > safeBudget) {
-            runCatching { context.imageLoader.diskCache?.clear() }
-            imageBytes = 0L
-        }
-        if (nonMedia() > safeBudget) {
-            clearOtherFiles()
-            otherBytes = 0L
-        }
-        val mediaCap = (safeBudget - nonMedia()).coerceAtLeast(0L)
-        MediaCache.setMaxBytes(mediaCap)
-        val trimmedBytes = ((before.pageBytes - pageBytes) +
-            (before.imageBytes - imageBytes) +
-            (before.otherBytes - otherBytes)).coerceAtLeast(0L)
-        CacheBudgetApply(
-            mediaCapBytes = mediaCap,
-            deferred = MediaCache.isPlaybackActive,
-            trimmedBytes = trimmedBytes
+        MediaLimitApply(
+            capBytes = safeLimit,
+            deferred = deferred,
+            trimmedBytes = trimmed
         )
+    }
+
+    /**
+     * 更新图片缓存（Coil DiskCache）上限并立即同步运行期配置与执行磁盘 LRU 裁剪；
+     * 离线封面池（`offline-covers`）独立存储，不受此上限约束。
+     */
+    suspend fun applyImageLimit(limitBytes: Long): ImageLimitApply = withContext(Dispatchers.IO) {
+        val safeLimit = limitBytes.coerceIn(
+            MIN_IMAGE_CACHE_MB * BYTES_PER_MB,
+            MAX_IMAGE_CACHE_MB * BYTES_PER_MB
+        )
+        val imageDir = File(context.cacheDir, IMAGE_CACHE_DIR)
+        val beforeBytes = directoryBytes(imageDir)
+        runCatching {
+            val syncer = imageLimitSyncer
+            if (syncer != null) {
+                syncer.invoke(safeLimit)
+            } else {
+                VideoHubApp.syncImageCacheLimit(context, safeLimit)
+            }
+        }
+        val afterBytes = directoryBytes(imageDir)
+        ImageLimitApply(
+            capBytes = safeLimit,
+            trimmedBytes = (beforeBytes - afterBytes).coerceAtLeast(0L)
+        )
+    }
+
+    /**
+     * 更新页面缓存保留条数上限，并立即按最近写入时间淘汰超限旧记录（覆盖首页/列表/详情 JSON）。
+     */
+    suspend fun applyPageLimit(maxEntries: Int): PageLimitApply = withContext(Dispatchers.IO) {
+        applyPageLimitOnStore(pageCacheStore, maxEntries)
+    }
+
+    /**
+     * 按三类独立上限（媒体分片容量 / 图片缓存容量 / 页面缓存条数）下发并裁剪自动缓存；
+     * 网页与临时文件不做自动上限裁剪，离线/锁定缓存池（`offline-media`、`offline-covers`）完全隔离。
+     */
+    suspend fun applyCategoryLimits(
+        limits: CategoryCacheLimits = CategoryCacheLimits()
+    ): CacheBudgetApply = withContext(Dispatchers.IO) {
+        val mediaRes = applyMediaLimit(limits.mediaLimitBytes)
+        val imageRes = applyImageLimit(limits.imageLimitBytes)
+        val pageRes = applyPageLimit(limits.pageMaxEntries)
+        CacheBudgetApply(
+            mediaCapBytes = mediaRes.capBytes,
+            imageCapBytes = imageRes.capBytes,
+            pageMaxEntries = pageRes.maxEntries,
+            mediaDeferred = mediaRes.deferred,
+            trimmedMediaBytes = mediaRes.trimmedBytes,
+            trimmedImageBytes = imageRes.trimmedBytes,
+            evictedPageEntries = pageRes.evictedCount
+        )
+    }
+
+    private fun directoryBytes(dir: File): Long {
+        if (!dir.exists()) return 0L
+        return runCatching {
+            dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }.getOrDefault(0L)
     }
 
     /** 网页缓存与临时文件：删掉 cacheDir 下除图片、媒体与锁文件外的内容 */
@@ -303,15 +380,24 @@ class CacheManager(
     }
 
     companion object {
-        /** 四类自动缓存合计的默认预算（可在存储空间调整） */
-        const val DEFAULT_TOTAL_BUDGET_BYTES = 1L * 1024 * 1024 * 1024
-        private const val MIN_BUDGET_BYTES = 128L * 1024 * 1024
-
         private const val IMAGE_CACHE_DIR = "image-cache"
         private const val MEDIA_CACHE_DIR = "exo-media"
         private const val OFFLINE_CACHE_DIR = "offline-media"
         private const val OFFLINE_COVER_DIR = "offline-covers"
         private const val WEBVIEW_CACHE_DIR = "WebView"
+
+        internal suspend fun applyPageLimitOnStore(
+            store: PageCacheStore,
+            maxEntries: Int
+        ): PageLimitApply {
+            val safeLimit = clampPageCacheMaxEntries(maxEntries)
+            store.setMaxEntries(safeLimit)
+            val evicted = store.pruneToLimit(safeLimit)
+            return PageLimitApply(
+                maxEntries = safeLimit,
+                evictedCount = evicted
+            )
+        }
     }
 }
 

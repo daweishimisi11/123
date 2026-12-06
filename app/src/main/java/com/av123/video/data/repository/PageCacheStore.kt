@@ -7,6 +7,8 @@ import com.av123.video.data.model.CategoryPage
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.Video
+import com.av123.video.data.prefs.DEFAULT_PAGE_CACHE_ENTRIES
+import com.av123.video.data.prefs.clampPageCacheMaxEntries
 import com.av123.video.data.source.VideoCodeNormalizer
 import kotlinx.serialization.Serializable
 
@@ -44,6 +46,14 @@ internal data class CachedDetail(
  */
 class PageCacheStore(private val dao: PageCacheDao) {
 
+    @Volatile
+    var maxEntries: Int = DEFAULT_PAGE_CACHE_ENTRIES
+        private set
+
+    fun setMaxEntries(limit: Int) {
+        maxEntries = clampPageCacheMaxEntries(limit)
+    }
+
     /** 全部缓存条目（诊断/兼容用途） */
     suspend fun getAll(): List<PageCacheEntity> = dao.getAll()
 
@@ -62,6 +72,14 @@ class PageCacheStore(private val dao: PageCacheDao) {
         if (maxEntries <= 0) return
         val staleKeys = dao.detailKeysBeyond(maxEntries)
         if (staleKeys.isNotEmpty()) dao.deleteByKeys(staleKeys)
+    }
+
+    /** 页面缓存（首页/列表/详情 JSON）按最近写入时间保留 [limit] 条，淘汰超限旧记录 */
+    suspend fun pruneToLimit(limit: Int = maxEntries): Int {
+        if (limit <= 0) return 0
+        val staleKeys = dao.allKeysBeyond(limit)
+        if (staleKeys.isNotEmpty()) dao.deleteByKeys(staleKeys)
+        return staleKeys.size
     }
 
     /** 缓存载荷占用字节数（用于设置页展示） */
@@ -122,6 +140,7 @@ class PageCacheStore(private val dao: PageCacheDao) {
                 cachedAt = System.currentTimeMillis()
             )
         )
+        pruneToLimit()
     }
 
     internal suspend fun getList(cacheKey: String): Pair<CachedListPage, Long>? =
@@ -163,6 +182,7 @@ class PageCacheStore(private val dao: PageCacheDao) {
                 cachedAt = System.currentTimeMillis()
             )
         )
+        pruneToLimit()
     }
 
     // —— 详情页缓存 ——
@@ -216,7 +236,7 @@ class PageCacheStore(private val dao: PageCacheDao) {
                 cachedAt = System.currentTimeMillis()
             )
         )
-        pruneDetailCache()
+        pruneToLimit()
     }
 
     companion object {

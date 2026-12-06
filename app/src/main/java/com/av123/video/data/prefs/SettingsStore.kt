@@ -1,15 +1,20 @@
 package com.av123.video.data.prefs
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToLong
 
 private val Context.settingsDataStore by preferencesDataStore(name = "app_settings")
 
@@ -151,17 +156,98 @@ enum class VideoBackBufferSize(val durationMs: Int) {
     }
 }
 
-/** 自动媒体/图片/页面缓存总预算档位（不含手动离线/已锁定视频缓存） */
-enum class CacheBudgetPreset(val bytes: Long) {
-    MB_512(512L * 1024L * 1024L),
-    GB_1(1L * 1024L * 1024L * 1024L),
-    GB_2(2L * 1024L * 1024L * 1024L),
-    GB_4(4L * 1024L * 1024L * 1024L),
-    GB_8(8L * 1024L * 1024L * 1024L);
+const val BYTES_PER_MB: Long = 1024L * 1024L
+const val BYTES_PER_GB: Long = 1024L * 1024L * 1024L
 
-    companion object {
-        val DEFAULT = GB_1
+/** 媒体分片（视频自动缓存）上限快捷档位（GB）及上下限 */
+val MEDIA_CACHE_LIMIT_PRESETS_GB: List<Double> = listOf(0.5, 1.0, 2.0, 4.0)
+const val MIN_MEDIA_CACHE_GB: Double = 0.1
+const val MAX_MEDIA_CACHE_GB: Double = 64.0
+const val DEFAULT_MEDIA_CACHE_GB: Double = 1.0
+val MIN_MEDIA_CACHE_BYTES: Long = gbToBytes(MIN_MEDIA_CACHE_GB)
+val MAX_MEDIA_CACHE_BYTES: Long = gbToBytes(MAX_MEDIA_CACHE_GB)
+val DEFAULT_MEDIA_CACHE_BYTES: Long = gbToBytes(DEFAULT_MEDIA_CACHE_GB)
+val MEDIA_CACHE_LIMIT_PRESETS_BYTES: List<Long> = MEDIA_CACHE_LIMIT_PRESETS_GB.map(::gbToBytes)
+
+/** 图片缓存（封面与头像）上限快捷档位（MB）及上下限 */
+val IMAGE_CACHE_LIMIT_PRESETS_MB: List<Int> = listOf(100, 256, 512)
+const val MIN_IMAGE_CACHE_MB: Int = 32
+const val MAX_IMAGE_CACHE_MB: Int = 4096
+const val DEFAULT_IMAGE_CACHE_MB: Int = 256
+val DEFAULT_IMAGE_CACHE_BYTES: Long = DEFAULT_IMAGE_CACHE_MB * BYTES_PER_MB
+
+/** 页面缓存（首页/列表/详情 JSON）最多保留条数快捷档位及上下限 */
+val PAGE_CACHE_LIMIT_PRESETS: List<Int> = listOf(100, 300, 500)
+const val MIN_PAGE_CACHE_ENTRIES: Int = 20
+const val MAX_PAGE_CACHE_ENTRIES: Int = 5000
+const val DEFAULT_PAGE_CACHE_ENTRIES: Int = 300
+
+sealed interface CacheLimitParseResult<out T> {
+    data class Valid<T>(val value: T) : CacheLimitParseResult<T>
+    data object InvalidFormat : CacheLimitParseResult<Nothing>
+    data object OutOfRange : CacheLimitParseResult<Nothing>
+}
+
+fun gbToBytes(gb: Double): Long = (gb * BYTES_PER_GB).roundToLong()
+
+fun bytesToGb(bytes: Long): Double = bytes.toDouble() / BYTES_PER_GB
+
+fun clampMediaCacheLimitBytes(bytes: Long): Long =
+    bytes.coerceIn(MIN_MEDIA_CACHE_BYTES, MAX_MEDIA_CACHE_BYTES)
+
+fun clampImageCacheLimitMb(mb: Int): Int =
+    mb.coerceIn(MIN_IMAGE_CACHE_MB, MAX_IMAGE_CACHE_MB)
+
+fun imageMbToBytes(mb: Int): Long =
+    clampImageCacheLimitMb(mb).toLong() * BYTES_PER_MB
+
+fun clampPageCacheMaxEntries(entries: Int): Int =
+    entries.coerceIn(MIN_PAGE_CACHE_ENTRIES, MAX_PAGE_CACHE_ENTRIES)
+
+fun formatMediaCacheInputGb(bytes: Long): String {
+    val raw = String.format(Locale.ROOT, "%.2f", bytesToGb(bytes))
+    return if ('.' in raw) raw.trimEnd('0').trimEnd('.') else raw
+}
+
+fun formatMediaCacheLimitGb(bytes: Long): String = "${formatMediaCacheInputGb(bytes)} GB"
+
+fun formatImageCacheLimitMb(mb: Int): String = "$mb MB"
+
+fun parseMediaCacheLimitGbInput(raw: String): CacheLimitParseResult<Long> {
+    val gb = raw.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+        ?: return CacheLimitParseResult.InvalidFormat
+    if (gb < MIN_MEDIA_CACHE_GB || gb > MAX_MEDIA_CACHE_GB) {
+        return CacheLimitParseResult.OutOfRange
     }
+    return CacheLimitParseResult.Valid(clampMediaCacheLimitBytes(gbToBytes(gb)))
+}
+
+fun parseImageCacheLimitMbInput(raw: String): CacheLimitParseResult<Int> {
+    val mb = raw.trim().toIntOrNull() ?: return CacheLimitParseResult.InvalidFormat
+    if (mb < MIN_IMAGE_CACHE_MB || mb > MAX_IMAGE_CACHE_MB) {
+        return CacheLimitParseResult.OutOfRange
+    }
+    return CacheLimitParseResult.Valid(mb)
+}
+
+fun parsePageCacheEntriesInput(raw: String): CacheLimitParseResult<Int> {
+    val count = raw.trim().toIntOrNull() ?: return CacheLimitParseResult.InvalidFormat
+    if (count < MIN_PAGE_CACHE_ENTRIES || count > MAX_PAGE_CACHE_ENTRIES) {
+        return CacheLimitParseResult.OutOfRange
+    }
+    return CacheLimitParseResult.Valid(count)
+}
+
+internal fun resolveLegacyMediaLimitBytes(legacyPresetName: String?): Long? {
+    val bytes = when (legacyPresetName) {
+        "MB_512" -> 512L * BYTES_PER_MB
+        "GB_1" -> 1L * BYTES_PER_GB
+        "GB_2" -> 2L * BYTES_PER_GB
+        "GB_4" -> 4L * BYTES_PER_GB
+        "GB_8" -> 8L * BYTES_PER_GB
+        else -> null
+    }
+    return bytes?.let(::clampMediaCacheLimitBytes)
 }
 
 /** 全局外观与播放设置 */
@@ -202,22 +288,31 @@ data class AppSettings(
     val showTrackButton: Boolean = true,
     /** 倍速菜单中显示的可选倍速列表 */
     val speedOptions: List<Float> = DEFAULT_PLAYBACK_SPEEDS,
-    /** 自动缓存总额预算（不含独立离线/锁定视频缓存池） */
-    val cacheBudgetPreset: CacheBudgetPreset = CacheBudgetPreset.DEFAULT,
+    /** 媒体分片（自动视频缓存）上限，单位字节（不含独立离线/锁定视频缓存池） */
+    val mediaCacheLimitBytes: Long = DEFAULT_MEDIA_CACHE_BYTES,
+    /** 图片缓存（封面与头像磁盘缓存）上限，单位 MB */
+    val imageCacheLimitMb: Int = DEFAULT_IMAGE_CACHE_MB,
+    /** 页面缓存（首页/列表/详情 JSON）最多保留条数 */
+    val pageCacheMaxEntries: Int = DEFAULT_PAGE_CACHE_ENTRIES,
     /** 手动离线缓存是否仅允许在 Wi-Fi 下执行 */
     val wifiOnlyOfflineDownload: Boolean = true,
     /** 当前激活的视频站点标识（"123av" / "ltxjav"） */
     val activeSiteId: String = DEFAULT_SITE_ID
-)
+) {
+    val imageCacheLimitBytes: Long
+        get() = imageMbToBytes(imageCacheLimitMb)
+}
 
 /**
- * 启动早期同步读取的最小设置快照：只覆盖首帧主题、防截屏与激活站点。
+ * 启动早期同步读取的最小设置快照：覆盖首帧主题、防截屏、激活站点及图片/页面缓存初始上限。
  * DataStore 是唯一事实源，这里只是给 `attachBaseContext` / 容器初始化用的镜像。
  */
 data class StartupSettings(
     val darkMode: DarkMode = DarkMode.SYSTEM,
     val secureScreenEnabled: Boolean = true,
-    val activeSiteId: String = DEFAULT_SITE_ID
+    val activeSiteId: String = DEFAULT_SITE_ID,
+    val imageCacheLimitBytes: Long = DEFAULT_IMAGE_CACHE_BYTES,
+    val pageCacheMaxEntries: Int = DEFAULT_PAGE_CACHE_ENTRIES
 )
 
 /** 用户偏好仓库（动态取色开关、深色模式、画中画开关） */
@@ -239,11 +334,19 @@ class SettingsStore(context: Context) {
         val darkMode = storedMode
             ?.let { runCatching { DarkMode.valueOf(it) }.getOrNull() }
             ?: DarkMode.SYSTEM
+        val imageLimitMb = clampImageCacheLimitMb(
+            startupPrefs.getInt(STARTUP_KEY_IMAGE_CACHE_LIMIT_MB, DEFAULT_IMAGE_CACHE_MB)
+        )
+        val pageMaxEntries = clampPageCacheMaxEntries(
+            startupPrefs.getInt(STARTUP_KEY_PAGE_CACHE_MAX_ENTRIES, DEFAULT_PAGE_CACHE_ENTRIES)
+        )
         return StartupSettings(
             darkMode = darkMode,
             secureScreenEnabled = startupPrefs.getBoolean(STARTUP_KEY_SECURE_SCREEN, true),
             activeSiteId = startupPrefs.getString(STARTUP_KEY_ACTIVE_SITE_ID, DEFAULT_SITE_ID)
-                ?.trim()?.ifBlank { DEFAULT_SITE_ID } ?: DEFAULT_SITE_ID
+                ?.trim()?.ifBlank { DEFAULT_SITE_ID } ?: DEFAULT_SITE_ID,
+            imageCacheLimitBytes = imageMbToBytes(imageLimitMb),
+            pageCacheMaxEntries = pageMaxEntries
         )
     }
 
@@ -297,15 +400,23 @@ class SettingsStore(context: Context) {
             showEpisodeButton = prefs[KEY_SHOW_EPISODE_BUTTON] ?: true,
             showTrackButton = prefs[KEY_SHOW_TRACK_BUTTON] ?: true,
             speedOptions = parsePlaybackSpeedOptions(prefs[KEY_SPEED_OPTIONS]),
-            cacheBudgetPreset = runCatching {
-                CacheBudgetPreset.valueOf(
-                    prefs[KEY_CACHE_BUDGET_PRESET] ?: CacheBudgetPreset.DEFAULT.name
-                )
-            }.getOrDefault(CacheBudgetPreset.DEFAULT),
+            mediaCacheLimitBytes = resolveMediaCacheLimitBytes(prefs),
+            imageCacheLimitMb = clampImageCacheLimitMb(
+                prefs[KEY_IMAGE_CACHE_LIMIT_MB] ?: DEFAULT_IMAGE_CACHE_MB
+            ),
+            pageCacheMaxEntries = clampPageCacheMaxEntries(
+                prefs[KEY_PAGE_CACHE_MAX_ENTRIES] ?: DEFAULT_PAGE_CACHE_ENTRIES
+            ),
             wifiOnlyOfflineDownload = prefs[KEY_WIFI_ONLY_OFFLINE_DOWNLOAD] ?: true,
             activeSiteId = prefs[KEY_ACTIVE_SITE_ID]?.trim()?.ifBlank { DEFAULT_SITE_ID } ?: DEFAULT_SITE_ID
         )
     }.onEach { writeStartupMirror(it) }
+
+    private fun resolveMediaCacheLimitBytes(prefs: Preferences): Long {
+        prefs[KEY_MEDIA_CACHE_LIMIT_BYTES]?.let { return clampMediaCacheLimitBytes(it) }
+        return resolveLegacyMediaLimitBytes(prefs[KEY_CACHE_BUDGET_PRESET])
+            ?: DEFAULT_MEDIA_CACHE_BYTES
+    }
 
     /** 每次设置变化刷新启动镜像；下次冷启动由 [readStartupSettings] 同步读取 */
     private fun writeStartupMirror(settings: AppSettings) {
@@ -313,6 +424,8 @@ class SettingsStore(context: Context) {
             .putString(STARTUP_KEY_DARK_MODE, settings.darkMode.name)
             .putBoolean(STARTUP_KEY_SECURE_SCREEN, settings.secureScreenEnabled)
             .putString(STARTUP_KEY_ACTIVE_SITE_ID, settings.activeSiteId)
+            .putInt(STARTUP_KEY_IMAGE_CACHE_LIMIT_MB, settings.imageCacheLimitMb)
+            .putInt(STARTUP_KEY_PAGE_CACHE_MAX_ENTRIES, settings.pageCacheMaxEntries)
             .apply()
     }
 
@@ -392,8 +505,21 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_SPEED_OPTIONS] = serializePlaybackSpeedOptions(speeds) }
     }
 
-    suspend fun setCacheBudgetPreset(preset: CacheBudgetPreset) {
-        store.edit { it[KEY_CACHE_BUDGET_PRESET] = preset.name }
+    suspend fun setMediaCacheLimitBytes(bytes: Long) {
+        val clamped = clampMediaCacheLimitBytes(bytes)
+        store.edit { it[KEY_MEDIA_CACHE_LIMIT_BYTES] = clamped }
+    }
+
+    suspend fun setImageCacheLimitMb(mb: Int) {
+        val clamped = clampImageCacheLimitMb(mb)
+        startupPrefs.edit().putInt(STARTUP_KEY_IMAGE_CACHE_LIMIT_MB, clamped).apply()
+        store.edit { it[KEY_IMAGE_CACHE_LIMIT_MB] = clamped }
+    }
+
+    suspend fun setPageCacheMaxEntries(entries: Int) {
+        val clamped = clampPageCacheMaxEntries(entries)
+        startupPrefs.edit().putInt(STARTUP_KEY_PAGE_CACHE_MAX_ENTRIES, clamped).apply()
+        store.edit { it[KEY_PAGE_CACHE_MAX_ENTRIES] = clamped }
     }
 
     suspend fun setWifiOnlyOfflineDownload(wifiOnly: Boolean) {
@@ -411,6 +537,8 @@ class SettingsStore(context: Context) {
         const val STARTUP_KEY_DARK_MODE = "dark_mode"
         const val STARTUP_KEY_SECURE_SCREEN = "secure_screen"
         const val STARTUP_KEY_ACTIVE_SITE_ID = "active_site_id"
+        const val STARTUP_KEY_IMAGE_CACHE_LIMIT_MB = "image_cache_limit_mb"
+        const val STARTUP_KEY_PAGE_CACHE_MAX_ENTRIES = "page_cache_max_entries"
 
         val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val KEY_FLOATING_NAV_BAR = booleanPreferencesKey("floating_nav_bar")
@@ -432,6 +560,9 @@ class SettingsStore(context: Context) {
         val KEY_SHOW_TRACK_BUTTON = booleanPreferencesKey("show_track_button")
         val KEY_SPEED_OPTIONS = stringPreferencesKey("playback_speed_options")
         val KEY_CACHE_BUDGET_PRESET = stringPreferencesKey("cache_budget_preset")
+        val KEY_MEDIA_CACHE_LIMIT_BYTES = longPreferencesKey("media_cache_limit_bytes")
+        val KEY_IMAGE_CACHE_LIMIT_MB = intPreferencesKey("image_cache_limit_mb")
+        val KEY_PAGE_CACHE_MAX_ENTRIES = intPreferencesKey("page_cache_max_entries")
         val KEY_WIFI_ONLY_OFFLINE_DOWNLOAD = booleanPreferencesKey("wifi_only_offline_download")
         val KEY_ACTIVE_SITE_ID = stringPreferencesKey("active_site_id")
     }

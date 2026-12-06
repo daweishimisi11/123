@@ -75,6 +75,9 @@ import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaStorageKeys
+import com.av123.video.data.prefs.AppSettings
+import com.av123.video.data.prefs.formatImageCacheLimitMb
+import com.av123.video.data.prefs.formatMediaCacheLimitGb
 import com.av123.video.data.repository.CacheBreakdown
 import com.av123.video.data.repository.CacheKind
 import com.av123.video.data.repository.formatCacheSize
@@ -106,6 +109,8 @@ fun StorageDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val resumeTick = rememberResumeTick()
     val revision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()
+    val appSettingsState by container.appSettingsState.collectAsStateWithLifecycle()
+    val appSettings = appSettingsState.settings
     var breakdown by remember { mutableStateOf<CacheBreakdown?>(null) }
     var mediaVideos by remember { mutableStateOf<List<CachedVideoMedia>>(emptyList()) }
     var watchPercents by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
@@ -287,7 +292,7 @@ fun StorageDetailScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item { StorageDetailSummaryCard(kind = kind, breakdown = breakdown) }
-            item { StorageCompositionCard(kind = kind, breakdown = breakdown) }
+            item { StorageCompositionCard(kind = kind, breakdown = breakdown, settings = appSettings) }
             if (kind == CacheKind.MEDIA) {
                 item {
                     StorageCachedVideosCard(
@@ -536,7 +541,11 @@ private fun StorageDetailSummaryCard(kind: CacheKind, breakdown: CacheBreakdown?
 }
 
 @Composable
-private fun StorageCompositionCard(kind: CacheKind, breakdown: CacheBreakdown?) {
+private fun StorageCompositionCard(
+    kind: CacheKind,
+    breakdown: CacheBreakdown?,
+    settings: AppSettings
+) {
     StorageCard {
         Text(
             text = stringResource(R.string.storage_composition),
@@ -551,6 +560,10 @@ private fun StorageCompositionCard(kind: CacheKind, breakdown: CacheBreakdown?) 
                 StorageMetricRow(
                     label = stringResource(R.string.storage_media_segments),
                     value = stringResource(R.string.storage_count_segments, breakdown?.mediaCount ?: 0)
+                )
+                StorageMetricRow(
+                    label = stringResource(R.string.storage_media_limit),
+                    value = formatMediaCacheLimitGb(settings.mediaCacheLimitBytes)
                 )
                 if ((breakdown?.offlineBytes ?: 0L) > 0L) {
                     StorageMetricRow(
@@ -572,6 +585,10 @@ private fun StorageCompositionCard(kind: CacheKind, breakdown: CacheBreakdown?) 
                 StorageMetricRow(
                     label = stringResource(R.string.storage_image_count),
                     value = stringResource(R.string.storage_count_images, breakdown?.imageCount ?: 0)
+                )
+                StorageMetricRow(
+                    label = stringResource(R.string.storage_image_limit),
+                    value = formatImageCacheLimitMb(settings.imageCacheLimitMb)
                 )
                 StorageMetricRow(
                     label = stringResource(R.string.storage_share),
@@ -607,7 +624,7 @@ private fun StorageCompositionCard(kind: CacheKind, breakdown: CacheBreakdown?) 
                 )
                 StorageMetricRow(
                     label = stringResource(R.string.storage_page_limit),
-                    value = stringResource(R.string.storage_page_limit_value)
+                    value = stringResource(R.string.storage_page_limit_value, settings.pageCacheMaxEntries)
                 )
             }
 

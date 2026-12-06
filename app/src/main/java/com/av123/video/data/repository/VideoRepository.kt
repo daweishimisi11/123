@@ -111,7 +111,7 @@ class VideoRepository(
             val cached = pageCacheStore.getForHydration()
             val feedCachedAt = feedRepository.hydrate(cached)
             categoryRepository.hydrate(cached)
-            pageCacheStore.pruneDetailCache()
+            pageCacheStore.pruneToLimit()
             val cachedFeed = feedRepository.feed.value
             val stale = cachedFeed == null ||
                 System.currentTimeMillis() - feedCachedAt > FeedRepository.FEED_STALE_MS
