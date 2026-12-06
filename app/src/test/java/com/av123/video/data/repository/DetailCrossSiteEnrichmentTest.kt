@@ -220,7 +220,7 @@ class DetailCrossSiteEnrichmentTest {
                 errorReporter = ErrorReporter(),
                 cachedVideoProvider = { _, _ -> null },
                 siteRegistry = cnRegistry,
-                crossSiteRateLimiter = CrossSiteRateLimiter(2, 0L, scope)
+                crossSiteRateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
             )
 
             val cachedHitResult = cnRepo.enrichCrossSite(
@@ -243,7 +243,7 @@ class DetailCrossSiteEnrichmentTest {
                 errorReporter = ErrorReporter(),
                 cachedVideoProvider = { _, _ -> null },
                 siteRegistry = enRegistry,
-                crossSiteRateLimiter = CrossSiteRateLimiter(2, 0L, scope)
+                crossSiteRateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
             )
             val networkHitResult = enRepo.enrichCrossSite(
                 Video(
@@ -370,7 +370,7 @@ class DetailCrossSiteEnrichmentTest {
                 }
             )
 
-            val rateLimiter = CrossSiteRateLimiter(2, 0L, scope)
+            val rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
             val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
             val actressResolver = CrossSiteActressResolver(
                 siteRegistry = registry,
