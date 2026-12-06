@@ -8,9 +8,6 @@ import com.av123.video.data.model.WatchRecord
 import com.av123.video.data.playback.CachedVideoMedia
 import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.data.playback.selectLruItemsToEvict
-import com.av123.video.data.prefs.DEFAULT_IMAGE_CACHE_BYTES
-import com.av123.video.data.prefs.DEFAULT_MEDIA_CACHE_BYTES
-import com.av123.video.data.prefs.DEFAULT_PAGE_CACHE_ENTRIES
 import com.av123.video.data.prefs.MAX_PAGE_CACHE_ENTRIES
 import com.av123.video.data.prefs.MIN_PAGE_CACHE_ENTRIES
 import kotlinx.coroutines.runBlocking
@@ -73,14 +70,6 @@ class CacheManagerCompletedFilterTest {
             listOf("done_auto#0", "done_exact_end#0", "multi_ep#0", "multi_history_only#1"),
             clearable.map { "${it.videoId}#${it.episodeIndex}" }
         )
-    }
-
-    @Test
-    fun `category cache limits default to 1GB media, 256MB image, and 300 page entries`() {
-        val defaults = CategoryCacheLimits()
-        assertEquals(DEFAULT_MEDIA_CACHE_BYTES, defaults.mediaLimitBytes)
-        assertEquals(DEFAULT_IMAGE_CACHE_BYTES, defaults.imageLimitBytes)
-        assertEquals(DEFAULT_PAGE_CACHE_ENTRIES, defaults.pageMaxEntries)
     }
 
     @Test

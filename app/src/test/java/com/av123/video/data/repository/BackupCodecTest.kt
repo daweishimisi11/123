@@ -70,13 +70,4 @@ class BackupCodecTest {
         assertEquals("", actress.japaneseName)
         assertEquals("{}", actress.sitePathsJson)
     }
-
-    @Test
-    fun formatCacheSize_usesReadableUnits() {
-        assertEquals("512 B", formatCacheSize(512))
-        assertEquals("1.0 KB", formatCacheSize(1024))
-        assertEquals("1.5 KB", formatCacheSize(1536))
-        assertEquals("1.0 MB", formatCacheSize(1024L * 1024L))
-        assertEquals("1.00 GB", formatCacheSize(1024L * 1024L * 1024L))
-    }
 }

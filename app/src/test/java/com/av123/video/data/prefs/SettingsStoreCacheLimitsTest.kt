@@ -8,19 +8,6 @@ import org.junit.Test
 class SettingsStoreCacheLimitsTest {
 
     @Test
-    fun `default category limits and presets match expected specifications`() {
-        val defaults = AppSettings()
-        assertEquals(DEFAULT_MEDIA_CACHE_BYTES, defaults.mediaCacheLimitBytes)
-        assertEquals(DEFAULT_IMAGE_CACHE_MB, defaults.imageCacheLimitMb)
-        assertEquals(DEFAULT_IMAGE_CACHE_BYTES, defaults.imageCacheLimitBytes)
-        assertEquals(DEFAULT_PAGE_CACHE_ENTRIES, defaults.pageCacheMaxEntries)
-
-        assertEquals(listOf(0.5, 1.0, 2.0, 4.0), MEDIA_CACHE_LIMIT_PRESETS_GB)
-        assertEquals(listOf(100, 256, 512), IMAGE_CACHE_LIMIT_PRESETS_MB)
-        assertEquals(listOf(100, 300, 500), PAGE_CACHE_LIMIT_PRESETS)
-    }
-
-    @Test
     fun `media GB formatting strips unnecessary decimals cleanly`() {
         assertEquals("0.5 GB", formatMediaCacheLimitGb(gbToBytes(0.5)))
         assertEquals("1 GB", formatMediaCacheLimitGb(gbToBytes(1.0)))

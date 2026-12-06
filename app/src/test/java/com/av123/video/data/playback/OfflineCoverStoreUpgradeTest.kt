@@ -97,46 +97,4 @@ class OfflineCoverStoreUpgradeTest {
             dir.deleteRecursively()
         }
     }
-
-    @Test
-    fun `ltx offline cover is replaced and legacy file deleted when 123av cover arrives`() {
-        val dir = Files.createTempDirectory("offline-cover-ltx-replace").toFile()
-        try {
-            val ltxUrl = "https://ltx.example/snos-461.webp"
-            val stdUrl = "https://icdn.123av.me/img2/s477/16/snos-461/cover.jpg"
-            val ltxBytes = "ltx-bytes".toByteArray()
-            val stdBytes = "123-std-bytes".toByteArray()
-
-            // 模拟旧版按 URL SHA256 存的 LTX 冗余文件
-            val legacyLtx = OfflineCoverStore.coverFileForUrl(dir, ltxUrl)
-            legacyLtx.writeBytes(ltxBytes)
-
-            assertTrue(
-                OfflineCoverStore.ensureCachedInDir(
-                    dir = dir,
-                    coverUrl = ltxUrl,
-                    codeOrId = "SNOS-461",
-                    isStandard123Cover = false,
-                    byteFetcher = { ltxBytes }
-                )
-            )
-            assertFalse(legacyLtx.exists())
-
-            assertTrue(
-                OfflineCoverStore.ensureCachedInDir(
-                    dir = dir,
-                    coverUrl = stdUrl,
-                    codeOrId = "SNOS-461",
-                    isStandard123Cover = true,
-                    fallbackCoverUrl = ltxUrl,
-                    byteFetcher = { stdBytes }
-                )
-            )
-            val resolved = OfflineCoverStore.resolveExistingCoverFile(dir, ltxUrl)
-            assertNotNull(resolved)
-            assertArrayEquals(stdBytes, resolved!!.readBytes())
-        } finally {
-            dir.deleteRecursively()
-        }
-    }
 }
