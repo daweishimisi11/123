@@ -9,6 +9,16 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.3.3",
+        date = "2026-12-06 21:06",
+        highlights = listOf(
+            "适配 LTX 修复版新标题前缀 `[LTX abc-123]`，统一归一化展示为 `ABC-123-L 剩余标题`（仅修复版追加 `-L`）",
+            "LTX 详情页合并解析 `.crew-row` 共演女优至「女优」胶囊栏，支持日文原名匹配与点击跳转对应女优作品页",
+            "123av 与 LTX 视频详情页女优胶囊左侧支持展示圆形小头像（LTX 直接提取页面头像，123av 优先命中本地缓存并后台异步补全头像）",
+            "LTX 视频详情页支持自动跨站补全同番号 123av 影片简介（优先读本地缓存，简介语言跟随当前 123av 站点设置）"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.3.2",
         date = "2026-12-06 20:55",
         highlights = listOf(
