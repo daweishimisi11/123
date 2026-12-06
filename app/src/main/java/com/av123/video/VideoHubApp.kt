@@ -169,7 +169,11 @@ class AppContainer(context: Context) {
         pageCacheStore = pageCacheStore,
         initialSiteId = settingsStore.readStartupSettings().activeSiteId,
         coverResolver = crossSiteCoverResolver,
-        versionResolver = crossSiteVersionResolver
+        versionResolver = crossSiteVersionResolver,
+        followedActressDao = database.followedActressDao(),
+        actressMappingDao = database.actressMappingDao(),
+        actressResolver = crossSiteActressResolver,
+        crossSiteRateLimiter = crossSiteRateLimiter
     )
     val backupRepository: BackupRepository by lazy { BackupRepository(database) }
     val cacheManager: CacheManager = CacheManager(appContext, pageCacheStore)

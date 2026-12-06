@@ -30,10 +30,10 @@ class VideoCodeNormalizerTest {
     fun normalizeVideoPresentation_unifiesLtxRestoredAnd123UncensoredIdempotently() {
         val ltxRestored = Video(
             id = "snos-461",
-            title = "[Jasna LTX Restored SNOS-461] Surprise Guerrilla Sex",
+            title = "[LTX snos-461] Surprise Guerrilla Sex",
             category = "LTX Restored",
-            code = "SNOS-461",
-            infoRows = listOf(VideoInfoRow(label = "番号", value = "SNOS-461")),
+            code = "snos-461",
+            infoRows = listOf(VideoInfoRow(label = "番号", value = "snos-461")),
             siteId = LTXJAV_SITE_ID
         )
         val normalizedLtx = VideoCodeNormalizer.normalizeVideoPresentation(ltxRestored)
@@ -50,6 +50,15 @@ class VideoCodeNormalizerTest {
             siteId = LTXJAV_SITE_ID
         )
         assertEquals(ltxNonRestored, VideoCodeNormalizer.normalizeVideoPresentation(ltxNonRestored))
+
+        val ltxNonRestoredBracketed = Video(
+            id = "abp-123",
+            title = "[ABP-123] Uncut Original",
+            category = "",
+            code = "ABP-123",
+            siteId = LTXJAV_SITE_ID
+        )
+        assertEquals(ltxNonRestoredBracketed, VideoCodeNormalizer.normalizeVideoPresentation(ltxNonRestoredBracketed))
 
         val leaked123 = Video(
             id = "cawb-069-uncensored-leaked",

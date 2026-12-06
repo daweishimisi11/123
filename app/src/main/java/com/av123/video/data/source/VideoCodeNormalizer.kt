@@ -17,7 +17,7 @@ object VideoCodeNormalizer {
     private val FC2_PPV_REGEX = Regex("""^fc2-ppv-(\d+)$""", RegexOption.IGNORE_CASE)
     private val NON_ALNUM_SEP = Regex("""[\s_]+""")
     private val LTX_RESTORED_PREFIX_REGEX = Regex(
-        """^\[Jasna\s+LTX\s+Restored\s+([^\]]+)\]""",
+        """^\[LTX\s+([^\]]+)\]""",
         RegexOption.IGNORE_CASE
     )
     private val LTX_NORMALIZED_CODE_PREFIX_REGEX = Regex(
@@ -125,17 +125,16 @@ object VideoCodeNormalizer {
         }
     }
 
-    /** 判断 LTX 影片是否带有 `Jasna LTX Restored` 修复标记（含已归一为 `-L` 的幂等态）。 */
+    /** 判断 LTX 影片是否带有 `[LTX CODE]` 修复标记（含已归一为 `-L` 的幂等态）。 */
     fun isLtxRestoredPresentation(video: Video): Boolean {
         if (video.siteId != LTXJAV_SITE_ID) return false
         val trimmedTitle = video.title.trim()
         return LTX_RESTORED_PREFIX_REGEX.containsMatchIn(trimmedTitle) ||
-            trimmedTitle.contains("Jasna LTX Restored", ignoreCase = true) ||
             video.code.trim().endsWith("-L", ignoreCase = true) ||
             LTX_NORMALIZED_CODE_PREFIX_REGEX.containsMatchIn(trimmedTitle)
     }
 
-    /** 从 `[Jasna LTX Restored CODE]` 前缀中提取原始番号，未命中返回空串。 */
+    /** 从 `[LTX CODE]` 前缀中提取原始番号，未命中返回空串。 */
     fun extractLtxRestoredCode(rawTitle: String): String =
         LTX_RESTORED_PREFIX_REGEX.find(rawTitle.trim())
             ?.groupValues
@@ -174,7 +173,7 @@ object VideoCodeNormalizer {
 
     /**
      * 归一化用于界面展示的标题文本：
-     * - `[Jasna LTX Restored CODE] ...` -> `CODE-L ...`（无该字样保持原样不加 `-L`）；
+     * - `[LTX abc-123] ...` -> `ABC-123-L ...`（无该字样保持原样不加 `-L`）；
      * - `CODE-Uncensored-Leaked ...` -> `CODE-U ...`；
      * - 幂等：重复调用结果不变。
      */

@@ -151,7 +151,12 @@ class LtxJavParsersTest {
         assertEquals("https://media6.ltxjav.com/poster/snos-461/cover.jpg", video.coverUrl)
         assertEquals(2026, video.year)
         assertTrue(video.infoRows.any { it.label == "发行日期" && it.value == "2026-11-06" })
-        assertTrue(video.infoRows.any { row -> row.chips.any { it.path == "/idol/kanna-seto" } })
+        assertTrue(video.infoRows.any { row ->
+            row.label == "女优" && row.chips.any {
+                it.path == "/idol/kanna-seto" &&
+                    it.avatarUrl == "https://ltxjav.com/avatars/kanna-seto.webp"
+            }
+        })
         assertTrue(video.infoRows.any { row -> row.chips.any { it.path == "/videos?tag=big-tits" } })
 
         val related = LtxJavParsers.parseRelatedVideosFromDetailHtml(detailHtml, baseUrl)
@@ -316,7 +321,7 @@ class LtxJavParsersTest {
                     url.endsWith("/ja/video/snos-461") -> jaVideoHtml
                     url.endsWith("/video/snos-461") -> detailHtml
                     url.endsWith("/video/snis-488") -> detailHtml
-                        .replace("[Jasna LTX Restored SNOS-461]", "[SNIS-488]")
+                        .replace("[LTX SNOS-461]", "[SNIS-488]")
                         .replace("SNOS-461", "SNIS-488")
                     url.endsWith("/ja/idol/yua-mikami") -> jaIdolHtml
                     url.endsWith("/idol/yua-mikami") -> idolHtmlNoAlias
@@ -354,5 +359,77 @@ class LtxJavParsersTest {
         val idolPage = ds.fetchByPath("/idol/yua-mikami", "Yua Mikami", 1)
         assertEquals("三上悠亜", idolPage.actressProfile?.japaneseName)
         assertEquals("Yua Mikami (三上悠亜)", idolPage.actressProfile?.displayName())
+    }
+
+    @Test
+    fun parseVideoDetail_mergesCrewRowCollabActressesWithAvatarsAndJapaneseNames() {
+        val enHtml = """
+            <div class="watch">
+              <div class="deck-main">
+                <iframe id="vidFrame" src="/embed/abc-123"></iframe>
+                <h1 class="text-lg font-bold">[LTX abc-123] Co-starring Special</h1>
+                <div class="idol-row">
+                  <a href="/idol/kanna-seto">
+                    <span class="relative block overflow-hidden">
+                      <span>K</span>
+                      <img src="/avatars/kanna-seto.webp" alt="Kanna Seto">
+                    </span>
+                    <div><div class="text-sm font-bold">Kanna Seto</div></div>
+                  </a>
+                </div>
+                <div class="crew-row" aria-label="Collab with">
+                  <span class="text-on-surface-faint text-[12px] font-semibold">Collab with:</span>
+                  <a href="/idol/nana-aida" class="crew-chip">
+                    <span class="relative block overflow-hidden bg-surface-alt crew-avatar">
+                      <span class="absolute inset-0">N</span>
+                      <img src="/avatars/nana-aida.webp" alt="Nana Aida" class="absolute inset-0">
+                    </span>
+                    <span class="crew-name">Nana Aida</span>
+                  </a>
+                  <a href="/idol/yua-mikami" class="crew-chip">
+                    <span class="relative block overflow-hidden bg-surface-alt crew-avatar">
+                      <span class="absolute inset-0">Y</span>
+                      <img src="data:image/svg+xml,%3Csvg/%3E" alt="Yua Mikami">
+                    </span>
+                    <span class="crew-name">Yua Mikami</span>
+                  </a>
+                </div>
+              </div>
+            </div>
+        """.trimIndent()
+        val jaHtml = enHtml
+            .replace(">Kanna Seto<", ">瀬戸環奈<")
+            .replace(">Nana Aida<", ">相田なな<")
+            .replace(">Yua Mikami<", ">三上悠亜<")
+
+        val video = LtxJavParsers.parseVideoDetail(
+            html = enHtml,
+            baseUrl = baseUrl,
+            videoId = "abc-123",
+            jaHtml = jaHtml
+        )
+        assertNotNull(video)
+        video!!
+        assertEquals("ABC-123-L", video.code)
+        assertEquals("ABC-123-L Co-starring Special", video.title)
+        assertEquals("LTX Restored", video.category)
+
+        val actressRow = video.infoRows.single { it.label == "女优" }
+        assertEquals(3, actressRow.chips.size)
+
+        assertEquals("Kanna Seto", actressRow.chips[0].text)
+        assertEquals("/idol/kanna-seto", actressRow.chips[0].path)
+        assertEquals("瀬戸環奈", actressRow.chips[0].japaneseName)
+        assertEquals("https://ltxjav.com/avatars/kanna-seto.webp", actressRow.chips[0].avatarUrl)
+
+        assertEquals("Nana Aida", actressRow.chips[1].text)
+        assertEquals("/idol/nana-aida", actressRow.chips[1].path)
+        assertEquals("相田なな", actressRow.chips[1].japaneseName)
+        assertEquals("https://ltxjav.com/avatars/nana-aida.webp", actressRow.chips[1].avatarUrl)
+
+        assertEquals("Yua Mikami", actressRow.chips[2].text)
+        assertEquals("/idol/yua-mikami", actressRow.chips[2].path)
+        assertEquals("三上悠亜", actressRow.chips[2].japaneseName)
+        assertEquals("", actressRow.chips[2].avatarUrl)
     }
 }

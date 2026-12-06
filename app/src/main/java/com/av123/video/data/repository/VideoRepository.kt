@@ -1,7 +1,11 @@
 package com.av123.video.data.repository
 
+import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
+import com.av123.video.data.crosssite.CrossSiteRateLimiter
 import com.av123.video.data.crosssite.CrossSiteVersionResolver
+import com.av123.video.data.db.ActressMappingDao
+import com.av123.video.data.db.FollowedActressDao
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.Video
@@ -25,7 +29,11 @@ class VideoRepository(
     private val pageCacheStore: PageCacheStore,
     initialSiteId: String = DEFAULT_SITE_ID,
     coverResolver: CrossSiteCoverResolver? = null,
-    versionResolver: CrossSiteVersionResolver? = null
+    versionResolver: CrossSiteVersionResolver? = null,
+    followedActressDao: FollowedActressDao? = null,
+    actressMappingDao: ActressMappingDao? = null,
+    actressResolver: CrossSiteActressResolver? = null,
+    crossSiteRateLimiter: CrossSiteRateLimiter? = null
 ) {
     /** 单站点构造兼容重载（既有单元测试与早期调用方使用） */
     constructor(
@@ -78,7 +86,12 @@ class VideoRepository(
         errorReporter = errorReporter,
         cachedVideoProvider = { siteId, videoId -> findCachedVideo(videoId, siteId) },
         coverResolver = coverResolver,
-        versionResolver = versionResolver
+        versionResolver = versionResolver,
+        siteRegistry = siteRegistry,
+        followedActressDao = followedActressDao,
+        actressMappingDao = actressMappingDao,
+        actressResolver = actressResolver,
+        crossSiteRateLimiter = crossSiteRateLimiter
     )
 
     private val playbackCache = PlaybackCache()
@@ -219,6 +232,12 @@ class VideoRepository(
 
     suspend fun enrichCrossSite(video: Video, related: List<Video> = emptyList()): Video =
         detailRepository.enrichCrossSite(video, related)
+
+    suspend fun enrichActressAvatars(
+        video: Video,
+        related: List<Video> = emptyList(),
+        onProgress: suspend (Video) -> Unit = {}
+    ): Video = detailRepository.enrichActressAvatars(video, related, onProgress)
 
     suspend fun enrichRelatedCovers(
         related: List<Video>,

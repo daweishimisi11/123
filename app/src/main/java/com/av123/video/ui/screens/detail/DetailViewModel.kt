@@ -9,6 +9,7 @@ import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.diagnostics.DiagnosticLogStore
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
+import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.net.AppError
 import com.av123.video.data.net.PlaybackValidator
 import com.av123.video.data.playback.CoverCacheManager
@@ -122,6 +123,7 @@ class DetailViewModel(
     val directResolvePending: StateFlow<Boolean> = _directResolvePending.asStateFlow()
     private var directResolveJob: Job? = null
     private var crossSiteEnrichJob: Job? = null
+    private var actressAvatarEnrichJob: Job? = null
     private var relatedEnrichJob: Job? = null
 
     /**
@@ -388,13 +390,14 @@ class DetailViewModel(
      * 静默刷新（池已初始化）时保留用户当前展开的条数，避免列表突然收缩。
      */
     private fun applyDetail(result: DetailResult.Success) {
-        _video.value = result.video
+        val mergedInitial = mergePreserveEnrichedFields(result.video, _video.value)
+        _video.value = mergedInitial
         if (pendingHistoryCommit) commitHistoryNow()
         if (pendingDiskMetaUpdate) {
             pendingDiskMetaUpdate = false
             commitDiskCacheNow()
         }
-        preloadHighResCover(result.video)
+        preloadHighResCover(mergedInitial)
         if (result.relatedStatic.isNotEmpty()) {
             replaceRelated(result.relatedStatic, preserveExpanded = allRelated.isNotEmpty())
             _relatedLoading.value = false
@@ -402,7 +405,7 @@ class DetailViewModel(
         } else {
             AppLog.d(TAG_RELATED, "本次详情无静态推荐，等待无头 WebView 兜底")
         }
-        scheduleCrossSiteEnrichment(result.video, allRelated)
+        scheduleCrossSiteEnrichment(mergedInitial, allRelated)
     }
 
     private fun preloadHighResCover(video: Video) {
@@ -428,36 +431,109 @@ class DetailViewModel(
         crossSiteEnrichJob?.cancel()
         crossSiteEnrichJob = viewModelScope.launch {
             val enriched = videoRepository.enrichCrossSite(video, allRelated.ifEmpty { related })
-            val current = _video.value
-            if (current != null &&
-                current.id == enriched.id &&
-                current.siteId == enriched.siteId &&
-                enriched != current
-            ) {
-                _video.value = enriched
-                preloadHighResCover(enriched)
-                context?.let { ctx ->
-                    withContext(Dispatchers.IO) {
-                        val pinned = MediaCache.isVideoPinned(ctx, storageVideoKey)
-                        val unlocked = pinned || MediaCache.isVideoDiskCacheUnlocked(ctx, storageVideoKey)
-                        if (unlocked) {
-                            MediaCache.saveOfflineVideo(ctx, enriched, pinned = pinned)
-                        }
-                        if (pinned && enriched.coverUrl.isNotBlank()) {
-                            MediaCache.ensureOfflineCoversCached(
-                                context = ctx,
-                                primaryCoverUrl = enriched.coverUrl,
-                                fallbackCoverUrl = enriched.fallbackCoverUrl,
-                                normalizedCode = enriched.code.ifBlank { enriched.id },
-                                siteId = enriched.siteId,
-                                isCoverResolvedFromPeer = enriched.isCoverResolvedFromPeer
-                            )
-                        }
-                    }
+            applyEnrichedVideoUpdate { current ->
+                mergeCrossSiteFields(current = current, enriched = enriched)
+            }
+        }
+        scheduleActressAvatarEnrichment(video, related)
+        scheduleRelatedCoverEnrichment(related)
+    }
+
+    private fun scheduleActressAvatarEnrichment(video: Video, related: List<Video>) {
+        actressAvatarEnrichJob?.cancel()
+        actressAvatarEnrichJob = viewModelScope.launch {
+            videoRepository.enrichActressAvatars(
+                video = video,
+                related = allRelated.ifEmpty { related }
+            ) { updated ->
+                applyEnrichedVideoUpdate { current ->
+                    mergeAvatarFields(current = current, enriched = updated)
                 }
             }
         }
-        scheduleRelatedCoverEnrichment(related)
+    }
+
+    private suspend fun applyEnrichedVideoUpdate(transform: (Video) -> Video) {
+        val current = _video.value ?: return
+        val updated = transform(current)
+        if (updated == current) return
+        _video.value = updated
+        if (updated.coverUrl != current.coverUrl) {
+            preloadHighResCover(updated)
+        }
+        context?.let { ctx ->
+            withContext(Dispatchers.IO) {
+                val pinned = MediaCache.isVideoPinned(ctx, storageVideoKey)
+                val unlocked = pinned || MediaCache.isVideoDiskCacheUnlocked(ctx, storageVideoKey)
+                if (unlocked) {
+                    MediaCache.saveOfflineVideo(ctx, updated, pinned = pinned)
+                }
+                if (pinned && updated.coverUrl.isNotBlank() && updated.coverUrl != current.coverUrl) {
+                    MediaCache.ensureOfflineCoversCached(
+                        context = ctx,
+                        primaryCoverUrl = updated.coverUrl,
+                        fallbackCoverUrl = updated.fallbackCoverUrl,
+                        normalizedCode = updated.code.ifBlank { updated.id },
+                        siteId = updated.siteId,
+                        isCoverResolvedFromPeer = updated.isCoverResolvedFromPeer
+                    )
+                }
+            }
+        }
+    }
+
+    private fun mergePreserveEnrichedFields(incoming: Video, previous: Video?): Video {
+        if (previous == null || previous.id != incoming.id || previous.siteId != incoming.siteId) {
+            return incoming
+        }
+        val withAvatars = mergeAvatarFields(incoming, previous)
+        val mergedSynopsis = withAvatars.synopsis.ifBlank { previous.synopsis }
+        return if (mergedSynopsis == withAvatars.synopsis) withAvatars
+        else withAvatars.copy(synopsis = mergedSynopsis)
+    }
+
+    private fun mergeCrossSiteFields(current: Video, enriched: Video): Video {
+        if (current.id != enriched.id || current.siteId != enriched.siteId) return current
+        return current.copy(
+            coverUrl = enriched.coverUrl.ifBlank { current.coverUrl },
+            fallbackCoverUrl = enriched.fallbackCoverUrl.ifBlank { current.fallbackCoverUrl },
+            isCoverResolvedFromPeer = current.isCoverResolvedFromPeer || enriched.isCoverResolvedFromPeer,
+            alternateVersions = enriched.alternateVersions.ifEmpty { current.alternateVersions },
+            synopsis = current.synopsis.ifBlank { enriched.synopsis }
+        )
+    }
+
+    private fun mergeAvatarFields(current: Video, enriched: Video): Video {
+        if (current.id != enriched.id || current.siteId != enriched.siteId) return current
+        val avatarsByPath = enriched.infoRows
+            .asSequence()
+            .flatMap { it.chips.asSequence() }
+            .filter { isUsableAvatarUrl(it.avatarUrl) }
+            .associate { it.path to it.avatarUrl }
+        if (avatarsByPath.isEmpty() || current.infoRows.isEmpty()) return current
+        var changed = false
+        val updatedRows = current.infoRows.map { row ->
+            if (row.chips.isEmpty()) row
+            else {
+                var rowChanged = false
+                val updatedChips = row.chips.map { chip ->
+                    val resolved = avatarsByPath[chip.path]
+                    if (resolved != null && !isUsableAvatarUrl(chip.avatarUrl)) {
+                        rowChanged = true
+                        chip.copy(avatarUrl = resolved)
+                    } else {
+                        chip
+                    }
+                }
+                if (rowChanged) {
+                    changed = true
+                    row.copy(chips = updatedChips)
+                } else {
+                    row
+                }
+            }
+        }
+        return if (changed) current.copy(infoRows = updatedRows) else current
     }
 
     private fun scheduleRelatedCoverEnrichment(related: List<Video>) {

@@ -55,7 +55,7 @@ class StorageCodeFormatTest {
             "SSNI-935-L",
             formatCompactCacheCode(
                 "",
-                "[Jasna LTX Restored SSNI-935] She Came So Hard",
+                "[LTX ssni-935] She Came So Hard",
                 "ltxjav:ssni-935"
             )
         )
@@ -77,7 +77,7 @@ class StorageCodeFormatTest {
         )
         assertEquals(
             "She Came So Hard",
-            extractCleanCacheTitle("[Jasna LTX Restored SSNI-935] She Came So Hard", "SSNI-935-L")
+            extractCleanCacheTitle("[LTX ssni-935] She Came So Hard", "SSNI-935-L")
         )
         assertEquals(
             "【初体验/首次拍摄】",

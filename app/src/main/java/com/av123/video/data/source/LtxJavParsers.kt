@@ -14,6 +14,7 @@ import com.av123.video.data.model.NavChannelGroup
 import com.av123.video.data.model.Pagination
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoInfoRow
+import com.av123.video.data.model.isUsableAvatarUrl
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import org.jsoup.Jsoup
@@ -34,7 +35,8 @@ internal object LtxJavParsers {
         coerceInputValues = true
     }
 
-    private val titleCodeRegex = Regex("""^\[(?:Jasna LTX Restored\s+)?([^\]]+)\]""", RegexOption.IGNORE_CASE)
+    private val titleCodeRegex = Regex("""^\[(?:LTX\s+)?([^\]]+)\]""", RegexOption.IGNORE_CASE)
+    private val ltxRestoredTitlePrefixRegex = Regex("""^\[LTX\s+[^\]]+\]""", RegexOption.IGNORE_CASE)
     private val jwPlayerFileRegex = Regex("""\bfile\s*:\s*["']([^"']+\.m3u8[^"']*)["']""")
     private val jsStudiosRegex = Regex("""(?:const|let|var)\s+studios\s*=\s*(\[[\s\S]*?\])\s*;""")
     private val jsTagsRegex = Regex("""(?:const|let|var)\s+tags\s*=\s*(\[[\s\S]*?\])\s*;""")
@@ -443,7 +445,8 @@ internal object LtxJavParsers {
             doc.selectFirst("iframe#vidFrame") != null ||
             doc.selectFirst("img#vidPoster") != null ||
             doc.selectFirst(".prop-row .prop-group") != null ||
-            doc.selectFirst(".idol-row") != null
+            doc.selectFirst(".idol-row") != null ||
+            doc.selectFirst(".crew-row") != null
         if (!hasDetailMarker) return null
 
         val main = deckMain ?: doc.body()
@@ -468,16 +471,25 @@ internal object LtxJavParsers {
             .orEmpty()
 
         val infoRows = mutableListOf<VideoInfoRow>()
-        val actressChips = main.select(".idol-row a[href*=\"/idol/\"]").mapNotNull { link ->
-            val name = link.selectFirst("div.text-sm.font-bold")?.text()?.trim()
-                ?.takeIf { it.isNotBlank() }
-                ?: link.text().trim()
+        val mainActressLinks = main.select(".idol-row a[href*=\"/idol/\"]")
+        val collabActressLinks = main.select(".crew-row a[href*=\"/idol/\"]")
+        val seenActressKeys = LinkedHashSet<String>()
+        val actressChips = (mainActressLinks + collabActressLinks).mapNotNull { link ->
+            val name = extractLtxActressName(link)
             val path = normalizeRelativePath(link.attr("href"))
             if (name.isBlank() || path.isBlank()) null
             else {
                 val actressSlug = extractActressSlugFromPath(path)?.lowercase(Locale.ROOT)
+                val dedupKey = actressSlug ?: path.lowercase(Locale.ROOT)
+                if (!seenActressKeys.add(dedupKey)) return@mapNotNull null
                 val jaName = actressSlug?.let(jaActressNames::get).orEmpty()
-                InfoChip(text = name, path = path, japaneseName = jaName)
+                val avatarUrl = extractLtxActressAvatarUrl(link, baseUrl)
+                InfoChip(
+                    text = name,
+                    path = path,
+                    japaneseName = jaName,
+                    avatarUrl = avatarUrl
+                )
             }
         }
         if (actressChips.isNotEmpty()) {
@@ -563,18 +575,30 @@ internal object LtxJavParsers {
         buildMap {
             val jaDoc = Jsoup.parse(jaHtml)
             val root = jaDoc.selectFirst("div.deck-main") ?: jaDoc.body()
-            root.select(".idol-row a[href*=\"/idol/\"]").forEach { link ->
+            root.select(".idol-row a[href*=\"/idol/\"], .crew-row a[href*=\"/idol/\"]").forEach { link ->
                 val path = normalizeRelativePath(link.attr("href"))
                 val slug = extractActressSlugFromPath(path)?.lowercase(Locale.ROOT) ?: return@forEach
-                val rawName = link.selectFirst("div.text-sm.font-bold")?.text()?.trim()
-                    ?.takeIf { it.isNotBlank() }
-                    ?: link.text().trim()
+                val rawName = extractLtxActressName(link)
                 val normalized = normalizeJapaneseKana(rawName)
                 if (normalized.isNotBlank() && hasJapaneseScript(normalized)) {
                     put(slug, normalized)
                 }
             }
         }
+
+    private fun extractLtxActressName(link: Element): String =
+        link.selectFirst(".crew-name")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            ?: link.selectFirst("div.text-sm.font-bold")?.text()?.trim()?.takeIf { it.isNotBlank() }
+            ?: link.ownText().trim().takeIf { it.isNotBlank() }
+            ?: link.selectFirst("img[alt]")?.attr("alt")?.trim()?.takeIf { it.isNotBlank() }
+            ?: link.text().trim()
+
+    private fun extractLtxActressAvatarUrl(link: Element, baseUrl: String): String {
+        val img = link.selectFirst("img") ?: return ""
+        val raw = img.attr("src").trim().ifBlank { img.attr("data-src").trim() }
+        if (!isUsableAvatarUrl(raw)) return ""
+        return SiteUrls.resolve(baseUrl, raw)
+    }
 
     private fun extractJapaneseNameFromIdolHtml(jaHtml: String): String {
         val jaDoc = Jsoup.parse(jaHtml)
@@ -903,7 +927,7 @@ internal object LtxJavParsers {
     }
 
     private fun inferCategoryFromTitle(title: String): String =
-        if (title.contains("Jasna LTX Restored", ignoreCase = true)) "LTX Restored" else ""
+        if (ltxRestoredTitlePrefixRegex.containsMatchIn(title.trim())) "LTX Restored" else ""
 
     private fun splitViewsAndAgo(statsText: String): Pair<String, String> {
         val normalized = statsText.trim()

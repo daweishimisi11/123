@@ -1,0 +1,441 @@
+package com.av123.video.data.repository
+
+import com.av123.video.data.crosssite.CrossSiteActressResolver
+import com.av123.video.data.crosssite.CrossSiteRateLimiter
+import com.av123.video.data.db.ActressMappingDao
+import com.av123.video.data.db.ActressMappingEntity
+import com.av123.video.data.db.FollowedActressDao
+import com.av123.video.data.db.FollowedActressEntity
+import com.av123.video.data.db.PageCacheDao
+import com.av123.video.data.db.PageCacheEntity
+import com.av123.video.data.db.PageCacheStatRow
+import com.av123.video.data.model.ActressProfile
+import com.av123.video.data.model.CategoryPage
+import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.model.HomeFeed
+import com.av123.video.data.model.IndexEntry
+import com.av123.video.data.model.InfoChip
+import com.av123.video.data.model.Pagination
+import com.av123.video.data.model.Video
+import com.av123.video.data.model.VideoInfoRow
+import com.av123.video.data.net.ErrorReporter
+import com.av123.video.data.source.JsoupSiteConfig
+import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.SiteConfigBundle
+import com.av123.video.data.source.SiteRegistry
+import com.av123.video.data.source.VideoDetail
+import com.av123.video.data.source.VideoSite
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DetailCrossSiteEnrichmentTest {
+
+    private class InMemoryPageCacheDao : PageCacheDao {
+        val entries = mutableMapOf<String, PageCacheEntity>()
+        override suspend fun getAll(): List<PageCacheEntity> = entries.values.toList()
+        override suspend fun getAllForHydration(): List<PageCacheEntity> = emptyList()
+        override suspend fun detailKeysBeyond(keep: Int): List<String> = emptyList()
+        override suspend fun deleteByKeysChunk(cacheKeys: List<String>) {}
+        override suspend fun totalBytes(): Long = 0L
+        override suspend fun stats(): List<PageCacheStatRow> = emptyList()
+        override suspend fun get(cacheKey: String): PageCacheEntity? = entries[cacheKey]
+        override suspend fun upsert(entity: PageCacheEntity) {
+            entries[entity.cacheKey] = entity
+        }
+        override suspend fun delete(cacheKey: String) {
+            entries.remove(cacheKey)
+        }
+        override suspend fun clear() {
+            entries.clear()
+        }
+    }
+
+    private class InMemoryFollowedActressDao(
+        initial: List<FollowedActressEntity> = emptyList()
+    ) : FollowedActressDao {
+        val store = initial.associateByTo(linkedMapOf()) { it.path }
+        private val flow = MutableStateFlow(store.values.toList())
+        override fun observeAll(): Flow<List<FollowedActressEntity>> = flow
+        override fun observeByPath(path: String): Flow<FollowedActressEntity?> =
+            MutableStateFlow(store[path])
+        override fun observeByJapaneseName(japaneseName: String): Flow<FollowedActressEntity?> =
+            MutableStateFlow(store.values.firstOrNull { it.japaneseName == japaneseName })
+        override suspend fun get(path: String): FollowedActressEntity? = store[path]
+        override suspend fun getByJapaneseName(japaneseName: String): FollowedActressEntity? =
+            store.values.firstOrNull { it.japaneseName == japaneseName }
+        override suspend fun getAll(): List<FollowedActressEntity> = store.values.toList()
+        override suspend fun upsert(entity: FollowedActressEntity) {
+            store[entity.path] = entity
+            flow.value = store.values.toList()
+        }
+        override suspend fun upsertAll(entities: List<FollowedActressEntity>) {
+            entities.forEach { store[it.path] = it }
+            flow.value = store.values.toList()
+        }
+        override suspend fun delete(path: String) {
+            store.remove(path)
+            flow.value = store.values.toList()
+        }
+        override suspend fun clear() {
+            store.clear()
+            flow.value = emptyList()
+        }
+    }
+
+    private class InMemoryActressMappingDao(
+        initial: List<ActressMappingEntity> = emptyList()
+    ) : ActressMappingDao {
+        val store = initial.associateByTo(linkedMapOf()) { it.normalizedJapaneseName }
+        override suspend fun get(normalizedJapaneseName: String): ActressMappingEntity? =
+            store[normalizedJapaneseName]
+        override suspend fun findBySitePath(path: String): ActressMappingEntity? =
+            store.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
+        override suspend fun upsert(entity: ActressMappingEntity) {
+            store[entity.normalizedJapaneseName] = entity
+        }
+        override suspend fun clear() {
+            store.clear()
+        }
+    }
+
+    private class FakeVideoSite(
+        override val siteId: String,
+        private val detailHandler: suspend (Video) -> VideoDetail = { VideoDetail(null, emptyList()) },
+        private val pathHandler: suspend (String, String, Int) -> CategoryPage = { _, _, page ->
+            CategoryPage(videos = emptyList(), pagination = Pagination(page, 1), siteId = siteId)
+        },
+        private val searchHandler: suspend (String, Int) -> CategoryPage = { _, page ->
+            CategoryPage(videos = emptyList(), pagination = Pagination(page, 1), siteId = siteId)
+        }
+    ) : VideoSite {
+        override val configVersion: String = "$siteId@1"
+        override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
+        override suspend fun fetchByCategory(category: String, page: Int): CategoryPage =
+            throw NotImplementedError()
+        override suspend fun fetchByPath(
+            path: String,
+            label: String,
+            page: Int,
+            params: Map<String, String>
+        ): CategoryPage = pathHandler(path, label, page)
+        override suspend fun search(keyword: String, page: Int): CategoryPage =
+            searchHandler(keyword, page)
+        override suspend fun fetchVideoDetail(reference: Video): VideoDetail =
+            detailHandler(reference)
+        override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> =
+            emptyList()
+    }
+
+    private fun testRegistry(
+        localePath123: String = "/cn",
+        avSite: VideoSite,
+        ltxSite: VideoSite
+    ): SiteRegistry = SiteRegistry(
+        bundleProvider = {
+            SiteConfigBundle(
+                schemaVersion = 2,
+                version = 1,
+                sites = listOf(
+                    JsoupSiteConfig(
+                        id = DEFAULT_SITE_ID,
+                        displayName = "123av",
+                        baseUrl = "https://123av.example",
+                        localePath = localePath123,
+                        videoPathSegment = "v",
+                        parserKind = "123av"
+                    ),
+                    JsoupSiteConfig(
+                        id = LTXJAV_SITE_ID,
+                        displayName = "LTX",
+                        baseUrl = "https://ltx.example",
+                        localePath = "",
+                        videoPathSegment = "video",
+                        parserKind = "ltxjav"
+                    )
+                )
+            )
+        },
+        customSiteFactory = { cfg -> if (cfg.id == LTXJAV_SITE_ID) ltxSite else avSite }
+    )
+
+    @Test
+    fun `enrichCrossSite fills LTX blank synopsis from 123av cache first then current locale fetch`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val cacheDao = InMemoryPageCacheDao()
+            val pageCacheStore = PageCacheStore(cacheDao)
+            val fetchedDetailPaths = mutableListOf<String>()
+
+            // 1) 命中本地 123av 详情缓存：零网络直接填充
+            pageCacheStore.putDetail(
+                videoId = "fc2-ppv-4025269",
+                video = Video(
+                    id = "fc2-ppv-4025269",
+                    code = "FC2-PPV-4025269",
+                    title = "FC2",
+                    category = "",
+                    synopsis = "来自本地缓存的中文简介",
+                    detailPath = "/cn/v/fc2-ppv-4025269",
+                    siteId = DEFAULT_SITE_ID
+                ),
+                related = emptyList(),
+                siteId = DEFAULT_SITE_ID
+            )
+
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                detailHandler = { ref ->
+                    fetchedDetailPaths += ref.detailPath
+                    when (ref.id) {
+                        "snos-461" -> VideoDetail(
+                            video = Video(
+                                id = "snos-461",
+                                code = "SNOS-461",
+                                title = "SNOS-461",
+                                category = "",
+                                synopsis = "English synopsis from 123av",
+                                detailPath = ref.detailPath,
+                                siteId = DEFAULT_SITE_ID
+                            ),
+                            relatedStatic = emptyList()
+                        )
+                        else -> VideoDetail(null, emptyList())
+                    }
+                }
+            )
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+
+            val cnRegistry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val cnRepo = DetailRepository(
+                siteProvider = { cnRegistry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                siteRegistry = cnRegistry,
+                crossSiteRateLimiter = CrossSiteRateLimiter(2, 0L, scope)
+            )
+
+            val cachedHitResult = cnRepo.enrichCrossSite(
+                Video(
+                    id = "fc2-ppv-4025269",
+                    code = "FC2-PPV-4025269-L",
+                    title = "FC2-PPV-4025269-L Title",
+                    category = "LTX Restored",
+                    siteId = LTXJAV_SITE_ID
+                )
+            )
+            assertEquals("来自本地缓存的中文简介", cachedHitResult.synopsis)
+            assertTrue(fetchedDetailPaths.isEmpty())
+
+            // 2) 未命中本地缓存：按当前 123av 站点语种 (/en) 请求，并写回 LTX 详情缓存
+            val enRegistry = testRegistry(localePath123 = "/en", avSite = avSite, ltxSite = ltxSite)
+            val enRepo = DetailRepository(
+                siteProvider = { enRegistry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                siteRegistry = enRegistry,
+                crossSiteRateLimiter = CrossSiteRateLimiter(2, 0L, scope)
+            )
+            val networkHitResult = enRepo.enrichCrossSite(
+                Video(
+                    id = "snos-461",
+                    code = "SNOS-461-L",
+                    title = "SNOS-461-L Title",
+                    category = "LTX Restored",
+                    siteId = LTXJAV_SITE_ID
+                )
+            )
+            assertEquals("English synopsis from 123av", networkHitResult.synopsis)
+            assertEquals(listOf("/en/v/snos-461"), fetchedDetailPaths)
+            assertEquals(
+                "English synopsis from 123av",
+                pageCacheStore.getDetail("snos-461", LTXJAV_SITE_ID)?.first?.video?.synopsis
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `enrichActressAvatars prioritizes local caches and falls back to actress page and cross-site`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val cacheDao = InMemoryPageCacheDao()
+            val pageCacheStore = PageCacheStore(cacheDao)
+
+            // 本地 1：已关注演员表
+            val followedDao = InMemoryFollowedActressDao(
+                listOf(
+                    FollowedActressEntity(
+                        path = "/cn/actresses/followed-one",
+                        name = "Followed One",
+                        avatarUrl = "https://cdn.example/followed.jpg",
+                        meta = "",
+                        followedAt = 1L,
+                        japaneseName = "フォロー"
+                    )
+                )
+            )
+            // 本地 2：actress_mappings 表
+            val mappingDao = InMemoryActressMappingDao(
+                listOf(
+                    ActressMappingEntity(
+                        normalizedJapaneseName = "まっぷ",
+                        site123avPath = "/cn/actresses/mapped-two",
+                        siteLtxPath = "/idol/mapped-two",
+                        displayName = "Mapped Two",
+                        avatarUrl = "https://cdn.example/mapped.jpg",
+                        isNegativeHit = false,
+                        expiresAt = Long.MAX_VALUE,
+                        updatedAt = 1L
+                    )
+                )
+            )
+            // 本地 3：page_cache 演员页缓存
+            pageCacheStore.putList(
+                cacheKey = PageCacheStore.channelKey("/cn/actresses/cached-three", DEFAULT_SITE_ID),
+                label = "Cached Three",
+                page = CategoryPage(
+                    videos = emptyList(),
+                    actressProfile = ActressProfile(
+                        name = "Cached Three",
+                        avatarUrl = "https://cdn.example/cached.jpg",
+                        siteId = DEFAULT_SITE_ID
+                    ),
+                    siteId = DEFAULT_SITE_ID
+                )
+            )
+
+            val fetchedPaths = mutableListOf<String>()
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                pathHandler = { path, _, page ->
+                    fetchedPaths += path
+                    when (path) {
+                        "/cn/actresses/network-four" -> CategoryPage(
+                            videos = emptyList(),
+                            pagination = Pagination(page, 1),
+                            actressProfile = ActressProfile(
+                                name = "Network Four",
+                                avatarUrl = "https://cdn.example/network4.jpg",
+                                siteId = DEFAULT_SITE_ID
+                            ),
+                            siteId = DEFAULT_SITE_ID
+                        )
+                        // 123av 返回 SVG 占位（视为无头像），触发跨站 LTX 匹配
+                        "/cn/actresses/cross-five" -> CategoryPage(
+                            videos = emptyList(),
+                            pagination = Pagination(page, 1),
+                            actressProfile = ActressProfile(
+                                name = "Cross Five",
+                                avatarUrl = "data:image/svg+xml,%3Csvg/%3E",
+                                japaneseName = "クロス五",
+                                siteId = DEFAULT_SITE_ID
+                            ),
+                            siteId = DEFAULT_SITE_ID
+                        )
+                        else -> CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
+                    }
+                }
+            )
+            val ltxSite = FakeVideoSite(
+                siteId = LTXJAV_SITE_ID,
+                searchHandler = { query, _ ->
+                    if (query == "クロス五") {
+                        CategoryPage(
+                            videos = emptyList(),
+                            entries = listOf(
+                                IndexEntry(
+                                    name = "Cross Five",
+                                    path = "/idol/cross-five",
+                                    avatarUrl = "https://ltx.example/avatars/cross-five.webp",
+                                    siteId = LTXJAV_SITE_ID,
+                                    japaneseName = "クロス五"
+                                )
+                            ),
+                            siteId = LTXJAV_SITE_ID
+                        )
+                    } else {
+                        CategoryPage(videos = emptyList(), siteId = LTXJAV_SITE_ID)
+                    }
+                }
+            )
+
+            val rateLimiter = CrossSiteRateLimiter(2, 0L, scope)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val actressResolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = mappingDao,
+                rateLimiter = rateLimiter
+            )
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                siteRegistry = registry,
+                followedActressDao = followedDao,
+                actressMappingDao = mappingDao,
+                actressResolver = actressResolver,
+                crossSiteRateLimiter = rateLimiter
+            )
+
+            val inputVideo = Video(
+                id = "test-001",
+                code = "TEST-001",
+                title = "TEST-001",
+                category = "",
+                infoRows = listOf(
+                    VideoInfoRow(
+                        label = "演员",
+                        value = "Followed One, Mapped Two, Cached Three, Network Four, Cross Five",
+                        chips = listOf(
+                            InfoChip("Followed One", "/cn/actresses/followed-one"),
+                            InfoChip("Mapped Two", "/cn/actresses/mapped-two"),
+                            InfoChip("Cached Three", "/cn/actresses/cached-three"),
+                            InfoChip("Network Four", "/cn/actresses/network-four"),
+                            InfoChip("Cross Five", "/cn/actresses/cross-five")
+                        )
+                    )
+                ),
+                siteId = DEFAULT_SITE_ID
+            )
+
+            val progressUpdates = mutableListOf<Video>()
+            val result = repo.enrichActressAvatars(inputVideo) { progressUpdates += it }
+
+            // 应触发两次进度回调：先本地缓存秒出，再网络补全
+            assertEquals(2, progressUpdates.size)
+            val localChips = progressUpdates[0].infoRows.single().chips
+            assertEquals("https://cdn.example/followed.jpg", localChips[0].avatarUrl)
+            assertEquals("https://cdn.example/mapped.jpg", localChips[1].avatarUrl)
+            assertEquals("https://cdn.example/cached.jpg", localChips[2].avatarUrl)
+            assertEquals("", localChips[3].avatarUrl)
+
+            // 本地命中的前三位不应触发网络请求
+            assertEquals(
+                setOf("/cn/actresses/network-four", "/cn/actresses/cross-five"),
+                fetchedPaths.toSet()
+            )
+
+            val finalChips = result.infoRows.single().chips
+            assertEquals("https://cdn.example/network4.jpg", finalChips[3].avatarUrl)
+            assertEquals("https://ltx.example/avatars/cross-five.webp", finalChips[4].avatarUrl)
+
+            // 验证详情缓存已回写
+            val cachedDetail = pageCacheStore.getDetail("test-001", DEFAULT_SITE_ID)?.first?.video
+            assertEquals(finalChips, cachedDetail?.infoRows?.single()?.chips)
+        } finally {
+            scope.cancel()
+        }
+    }
+}

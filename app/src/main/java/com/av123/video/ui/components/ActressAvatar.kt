@@ -15,14 +15,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.ui.icons.AppIcons
 
 /**
  * 站点默认头像是内联 SVG data URI（如 data:image/svg+xml,%3csvg…），
  * Coil 不解码 SVG，直接渲染会留白。这里把 data: 与空串都当作缺失。
  */
-internal fun hasRemoteAvatar(url: String): Boolean =
-    url.isNotBlank() && !url.startsWith("data:", ignoreCase = true)
+internal fun hasRemoteAvatar(url: String): Boolean = isUsableAvatarUrl(url)
 
 /**
  * 女演员头像：没有可用远程头像时显示通用人形兜底，不再是一块空白。

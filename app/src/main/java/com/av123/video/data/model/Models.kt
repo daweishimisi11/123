@@ -102,19 +102,25 @@ private fun trimOneDecimal(value: Double): String =
 /**
  * 详情信息行里的可点击胶囊（类型/演员/制作商/系列/类别/标签 等 a 链接）：
  * [text] 为胶囊显示文案，[path] 为站点相对路径（如 /cn/genres/11），点击后进入对应视频流，
- * [japaneseName] 为演员对应的日文原名（非演员胶囊为空串）。
+ * [japaneseName] 为演员对应的日文原名（非演员胶囊为空串），
+ * [avatarUrl] 为演员头像地址（非演员胶囊或无可用头像时为空串）。
  */
 @Serializable
 data class InfoChip(
     val text: String,
     val path: String,
-    val japaneseName: String = ""
+    val japaneseName: String = "",
+    val avatarUrl: String = ""
 ) {
     /** 若含有效日文名则格式化为 `英文名 (日文名)`，否则原样返回 [text] */
     fun displayText(): String =
         if (japaneseName.isBlank()) text
         else com.av123.video.data.source.formatActressBilingualName(text, japaneseName)
 }
+
+/** 过滤空白与站点默认的 SVG data URI 占位头像，仅保留可渲染的远程图片 URL */
+internal fun isUsableAvatarUrl(url: String): Boolean =
+    url.isNotBlank() && !url.startsWith("data:", ignoreCase = true)
 
 /** 详情页一行信息：[label] 为字段名（dt），[value] 为纯文本值，[chips] 为可点击胶囊（含跳转路径） */
 @Serializable

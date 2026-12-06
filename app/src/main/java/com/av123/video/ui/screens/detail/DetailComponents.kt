@@ -98,6 +98,7 @@ import com.av123.video.data.model.InfoChip
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoInfoRow
 import com.av123.video.data.model.VideoVersionLink
+import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.EpisodeCoverageInfo
@@ -304,6 +305,7 @@ internal fun EpisodeSelector(
 @Composable
 internal fun MetaChip(
     text: String,
+    avatarUrl: String = "",
     onClick: () -> Unit
 ) {
     val haptics = rememberAppHaptics()
@@ -326,6 +328,8 @@ internal fun MetaChip(
         animationSpec = Motion.MorphColorSpring,
         label = "chipContent"
     )
+    var avatarLoadFailed by remember(avatarUrl) { mutableStateOf(false) }
+    val showAvatar = !avatarLoadFailed && isUsableAvatarUrl(avatarUrl)
     Box(
         modifier = Modifier
             .graphicsLayer {
@@ -342,18 +346,50 @@ internal fun MetaChip(
                     onClick()
                 }
             )
-            .padding(horizontal = 13.dp, vertical = 5.dp),
+            .padding(
+                start = if (showAvatar) 5.dp else 13.dp,
+                end = 13.dp,
+                top = if (showAvatar) 4.dp else 5.dp,
+                bottom = if (showAvatar) 4.dp else 5.dp
+            ),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = AppTypeScale.Body,
-                fontWeight = FontWeight.Medium
-            ),
-            color = contentColor,
-            maxLines = 1
-        )
+        if (showAvatar) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AsyncImage(
+                    model = avatarUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onError = { avatarLoadFailed = true },
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                )
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = AppTypeScale.Body,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = contentColor,
+                    maxLines = 1
+                )
+            }
+        } else {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = AppTypeScale.Body,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = contentColor,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -407,7 +443,11 @@ internal fun DetailInfoRow(
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
             ) {
                 row.chips.forEach { chip ->
-                    MetaChip(text = chip.displayText(), onClick = { onChipClick(chip) })
+                    MetaChip(
+                        text = chip.displayText(),
+                        avatarUrl = chip.avatarUrl,
+                        onClick = { onChipClick(chip) }
+                    )
                 }
             }
         }
