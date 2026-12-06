@@ -9,8 +9,8 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
-        version = "v1.3.3",
-        date = "2026-12-06 21:06",
+        version = "v1.3.4",
+        date = "2026-12-06 21:48",
         highlights = listOf(
             "适配 LTX 修复版新标题前缀 `[LTX abc-123]`，统一归一化展示为 `ABC-123-L 剩余标题`（仅修复版追加 `-L`）",
             "LTX 详情页合并解析 `.crew-row` 共演女优至「女优」胶囊栏，支持日文原名匹配与点击跳转对应女优作品页",
