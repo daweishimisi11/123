@@ -9,6 +9,15 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.3.2",
+        date = "2026-12-06 20:55",
+        highlights = listOf(
+            "双击连续快进/快退提示改为实际跳转秒数累加（如 +10s、+20s、+30s），切换方向时立即重置提示",
+            "修复从「我的收藏」与各视频/栏目列表页进入视频详情页后返回位置丢失的问题，返回后直接停留在原收藏夹与原滚动位置",
+            "列表首次渲染前零网络复用本地已映射的 123av 高清封面，并为「我的关注」新增渐进式跨站封面替换"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.3.1",
         date = "2026-12-06 18:20",
         highlights = listOf(
