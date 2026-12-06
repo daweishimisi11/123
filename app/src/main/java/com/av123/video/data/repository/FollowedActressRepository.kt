@@ -198,16 +198,34 @@ class FollowedActressRepository(
     }
 
     /** 将已关注创作者的头像升级为 123 版本，并通知清理旧 LTX 头像缓存 */
-    suspend fun upgradeAvatarTo123(path: String, japaneseName: String, avatarUrl123: String) {
+    suspend fun upgradeAvatarTo123(
+        path: String,
+        japaneseName: String,
+        avatarUrl123: String,
+        name: String = ""
+    ) {
         val cleanNew = avatarUrl123.trim()
         val ltxBase = ltxBaseUrlProvider()
         if (!isPreferred123ActressAvatarUrl(cleanNew, ltxBase)) return
-        val existing = findExisting(path, japaneseName) ?: return
-        if (existing.avatarUrl == cleanNew) return
+        var existing = findExisting(path, japaneseName)
+        if (existing == null && name.isNotBlank()) {
+            val nameKey = normalizeActressMatchKey(name)
+            if (nameKey.isNotBlank()) {
+                existing = dao.getAll().firstOrNull { entity ->
+                    entity.japaneseName.isBlank() && normalizeActressMatchKey(entity.name) == nameKey
+                }
+            }
+        }
+        existing ?: return
+        val normalizedJa = japaneseName.trim().let { raw ->
+            if (raw.isNotBlank() && hasJapaneseScript(raw)) normalizeJapaneseKana(raw) else ""
+        }
+        val nextJa = existing.japaneseName.ifBlank { normalizedJa }
+        if (existing.avatarUrl == cleanNew && existing.japaneseName == nextJa) return
         if (existing.avatarUrl.isNotBlank() && isLtxActressAvatarUrl(existing.avatarUrl, ltxBase)) {
             onEvictLtxAvatar(existing.avatarUrl)
         }
-        dao.upsert(existing.copy(avatarUrl = cleanNew))
+        dao.upsert(existing.copy(avatarUrl = cleanNew, japaneseName = nextJa))
     }
 
     suspend fun createGroup(rawName: String): FollowGroupEditResult {

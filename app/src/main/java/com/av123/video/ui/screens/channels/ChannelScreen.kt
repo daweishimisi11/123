@@ -55,6 +55,7 @@ import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.formatActressSearchInput
+import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.data.source.parseActressSearchQuery
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
@@ -151,7 +152,17 @@ class ChannelViewModel(
                 repository.channelPagesBySite
                     .map { it[stateKey]?.actressProfile }
                     .filterNotNull()
-                    .distinctUntilChangedBy { Triple(it.siteId, it.name, it.japaneseName) }
+                    .distinctUntilChangedBy {
+                        listOf(
+                            it.siteId,
+                            it.name,
+                            it.japaneseName,
+                            isPreferred123ActressAvatarUrl(
+                                it.avatarUrl,
+                                crossSiteActressResolver.ltxBaseUrl()
+                            ).toString()
+                        )
+                    }
                     .collectLatest { profile ->
                         val profileSite = profile.siteId.ifBlank { siteId }
                         if (profileSite == DEFAULT_SITE_ID && profile.avatarUrl.isNotBlank()) {
@@ -163,7 +174,8 @@ class ChannelViewModel(
                             followedActressRepository?.upgradeAvatarTo123(
                                 path = cleanPath,
                                 japaneseName = profile.japaneseName,
-                                avatarUrl123 = profile.avatarUrl
+                                avatarUrl123 = profile.avatarUrl,
+                                name = profile.name
                             )
                         }
                         val match = crossSiteActressResolver.resolvePeerActress(
@@ -181,7 +193,8 @@ class ChannelViewModel(
                             followedActressRepository?.upgradeAvatarTo123(
                                 path = cleanPath,
                                 japaneseName = profile.japaneseName.ifBlank { match.japaneseName },
-                                avatarUrl123 = match.avatarUrl
+                                avatarUrl123 = match.avatarUrl,
+                                name = profile.name
                             )
                         }
                     }

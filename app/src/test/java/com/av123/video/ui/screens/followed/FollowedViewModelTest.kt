@@ -1,5 +1,9 @@
 package com.av123.video.ui.screens.followed
 
+import com.av123.video.data.crosssite.CrossSiteActressResolver
+import com.av123.video.data.crosssite.CrossSiteRateLimiter
+import com.av123.video.data.db.ActressMappingDao
+import com.av123.video.data.db.ActressMappingEntity
 import com.av123.video.data.db.FollowedActressDao
 import com.av123.video.data.db.FollowedActressEntity
 import com.av123.video.data.db.FollowedActressFeedDao
@@ -7,14 +11,17 @@ import com.av123.video.data.db.FollowedActressFeedEntity
 import com.av123.video.data.db.FollowedActressGroupDao
 import com.av123.video.data.db.FollowedActressGroupEntity
 import com.av123.video.data.db.FollowedActressGroupItemEntity
+import com.av123.video.data.model.ActressProfile
 import com.av123.video.data.model.CategoryPage
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.HomeFeed
+import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Video
 import com.av123.video.data.repository.FollowGroupEditResult
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.source.JsoupSiteConfig
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.SiteConfigBundle
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoDetail
@@ -202,6 +209,108 @@ class FollowedViewModelTest {
             assertEquals(1, fetchCountByPath[a2.path])
             assertEquals("a1-1", vm.feeds.value.getValue(a1.path).videos.single().id)
             assertFalse(vm.feeds.value.getValue(a1.path).error)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `followed actress with LTX avatar automatically upgrades to 123av from mapping and evicts LTX`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val evicted = mutableListOf<String>()
+            val mappingDao = object : ActressMappingDao {
+                val map = linkedMapOf(
+                    "三上悠亜" to ActressMappingEntity(
+                        normalizedJapaneseName = "三上悠亜",
+                        site123avPath = "/cn/actresses/yua-mikami",
+                        siteLtxPath = "/idol/yua-mikami",
+                        displayName = "Yua Mikami",
+                        avatarUrl = "https://cdn.123av.example/yua.jpg",
+                        isNegativeHit = false,
+                        expiresAt = Long.MAX_VALUE,
+                        updatedAt = 1L
+                    )
+                )
+                override suspend fun get(normalizedJapaneseName: String): ActressMappingEntity? =
+                    map[normalizedJapaneseName]
+                override suspend fun findBySitePath(path: String): ActressMappingEntity? =
+                    map.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
+                override suspend fun upsert(entity: ActressMappingEntity) {
+                    map[entity.normalizedJapaneseName] = entity
+                }
+                override suspend fun clear() { map.clear() }
+            }
+            val repo = FollowedActressRepository(
+                dao = InMemoryActressDao(),
+                groupDao = InMemoryGroupDao(),
+                feedDao = InMemoryFeedDao(),
+                ltxBaseUrlProvider = { "https://ltx.example" },
+                onEvictLtxAvatar = { evicted += it }
+            )
+            val followed = FollowedActress(
+                path = "/idol/yua-mikami",
+                name = "Yua Mikami",
+                avatarUrl = "https://ltx.example/avatars/yua-mikami.webp",
+                primarySiteId = LTXJAV_SITE_ID,
+                japaneseName = "三上悠亜",
+                sitePaths = mapOf(LTXJAV_SITE_ID to "/idol/yua-mikami")
+            )
+            repo.follow(followed)
+            repo.saveFeed(
+                actressPath = followed.path,
+                siteId = LTXJAV_SITE_ID,
+                videos = listOf(Video(id = "v1", title = "V1", category = "", siteId = LTXJAV_SITE_ID))
+            )
+
+            var networkCalls = 0
+            val dummySite = object : VideoSite {
+                override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = throw NotImplementedError()
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+                override suspend fun fetchByPath(
+                    path: String,
+                    label: String,
+                    page: Int,
+                    params: Map<String, String>
+                ): CategoryPage {
+                    networkCalls += 1
+                    return CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
+                }
+            }
+            val registry = SiteRegistry(
+                bundleProvider = {
+                    SiteConfigBundle(
+                        sites = listOf(
+                            JsoupSiteConfig(id = DEFAULT_SITE_ID, baseUrl = "https://123av.example"),
+                            JsoupSiteConfig(id = LTXJAV_SITE_ID, baseUrl = "https://ltx.example")
+                        )
+                    )
+                },
+                customSiteFactory = { dummySite }
+            )
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = mappingDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                onEvictLtxAvatar = { evicted += it }
+            )
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = registry,
+                preferredSiteId = LTXJAV_SITE_ID,
+                coverResolver = null,
+                injectedScope = scope,
+                crossSiteActressResolver = resolver
+            )
+            val upgraded = vm.actresses.first { list ->
+                list.singleOrNull()?.avatarUrl == "https://cdn.123av.example/yua.jpg"
+            }
+            assertEquals("https://cdn.123av.example/yua.jpg", upgraded.single().avatarUrl)
+            assertEquals(listOf("https://ltx.example/avatars/yua-mikami.webp"), evicted)
+            assertEquals(0, networkCalls)
         } finally {
             scope.cancel()
         }

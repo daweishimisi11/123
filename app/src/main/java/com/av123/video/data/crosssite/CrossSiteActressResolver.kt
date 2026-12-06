@@ -19,6 +19,7 @@ import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.data.source.normalizeActressMatchKey
 import com.av123.video.data.source.normalizeJapaneseKana
 import kotlinx.coroutines.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 
 @Immutable
 data class CrossSiteActressMatch(
@@ -43,6 +44,8 @@ class CrossSiteActressResolver(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val onEvictLtxAvatar: (String) -> Unit = {}
 ) {
+
+    private val missing123AvatarPaths = ConcurrentHashMap<String, Long>()
 
     internal fun ltxBaseUrl(): String =
         if (siteRegistry.hasSite(LTXJAV_SITE_ID)) siteRegistry.siteConfig(LTXJAV_SITE_ID).baseUrl else ""
@@ -82,6 +85,34 @@ class CrossSiteActressResolver(
         return ""
     }
 
+    suspend fun findCachedMapping(
+        sitePath: String,
+        japaneseName: String = ""
+    ): ActressMappingEntity? {
+        val cleanPath = sitePath.substringBefore('?').trim()
+        if (cleanPath.isNotBlank()) {
+            runCatchingCancellable { actressMappingDao.findBySitePath(cleanPath) }
+                .getOrNull()
+                ?.let { return it }
+        }
+        val cleanJa = japaneseName.trim()
+        if (cleanJa.isNotBlank() && hasJapaneseScript(cleanJa)) {
+            val normKey = normalizeActressMatchKey(cleanJa)
+            if (normKey.isNotBlank()) {
+                return runCatchingCancellable { actressMappingDao.get(normKey) }.getOrNull()
+            }
+        }
+        return null
+    }
+
+    suspend fun hasActiveNegativeMapping(
+        sitePath: String,
+        japaneseName: String = ""
+    ): Boolean {
+        val existing = findCachedMapping(sitePath, japaneseName) ?: return false
+        return existing.isNegativeHit && existing.expiresAt > clockMs()
+    }
+
     suspend fun upgradeKnownMappingAvatar(
         sitePath: String,
         japaneseName: String = "",
@@ -89,11 +120,24 @@ class CrossSiteActressResolver(
     ) {
         if (!is123Avatar(avatarUrl123)) return
         val cleanPath = sitePath.substringBefore('?').trim()
-        val existing = cleanPath.takeIf { it.isNotBlank() }?.let {
+        val slug = extractActressSlugFromPath(cleanPath)
+        var existing = cleanPath.takeIf { it.isNotBlank() }?.let {
             runCatchingCancellable { actressMappingDao.findBySitePath(it) }.getOrNull()
-        } ?: japaneseName.takeIf { it.isNotBlank() }?.let {
-            runCatchingCancellable { actressMappingDao.get(normalizeActressMatchKey(it)) }.getOrNull()
-        } ?: return
+        }
+        if (existing == null && !slug.isNullOrBlank() && !cleanPath.startsWith("/idol/", ignoreCase = true)) {
+            for (alt in listOf("/cn/actresses/$slug", "/ja/actresses/$slug", "/en/actresses/$slug", "/tw/actresses/$slug")) {
+                if (alt == cleanPath) continue
+                existing = runCatchingCancellable { actressMappingDao.findBySitePath(alt) }.getOrNull()
+                if (existing != null) break
+            }
+        }
+        if (existing == null && japaneseName.isNotBlank()) {
+            existing = runCatchingCancellable {
+                actressMappingDao.get(normalizeActressMatchKey(japaneseName))
+            }.getOrNull()
+        }
+        existing ?: return
+        missing123AvatarPaths.remove(existing.site123avPath)
 
         if (existing.avatarUrl != avatarUrl123) {
             evictLtxAvatarIfReplaced(existing.avatarUrl, avatarUrl123)
@@ -103,6 +147,37 @@ class CrossSiteActressResolver(
                 )
             }
         }
+    }
+
+    private suspend fun resolveMissing123AvatarFromKnownPeerPath(
+        path123av: String,
+        fallbackName: String
+    ): String {
+        val cleanPath = path123av.substringBefore('?').trim()
+        if (cleanPath.isBlank()) return ""
+        val now = clockMs()
+        val suppressedUntil = missing123AvatarPaths[cleanPath]
+        if (suppressedUntil != null && suppressedUntil > now) return ""
+        return runCatchingCancellable {
+            rateLimiter.dedup("actress-avatar:$DEFAULT_SITE_ID:$cleanPath") {
+                val slug = extractActressSlugFromPath(cleanPath)
+                val targetPath = if (!slug.isNullOrBlank()) "/ja/actresses/$slug" else cleanPath
+                val avSite = siteRegistry.siteFor(DEFAULT_SITE_ID)
+                val page = try {
+                    avSite.fetchByPath(path = targetPath, label = fallbackName, page = 1)
+                } catch (e: HttpStatusException) {
+                    if (e.code == 404 || e.code == 410) null else throw e
+                }
+                val avatar = page?.actressProfile?.avatarUrl.orEmpty()
+                if (is123Avatar(avatar)) {
+                    missing123AvatarPaths.remove(cleanPath)
+                    avatar
+                } else {
+                    missing123AvatarPaths[cleanPath] = clockMs() + NEGATIVE_CACHE_TTL_MS
+                    ""
+                }
+            }
+        }.getOrDefault("")
     }
 
     private fun pickPreferredAvatar(
@@ -147,12 +222,31 @@ class CrossSiteActressResolver(
                 if (byPath != null) {
                     val cachedPeerPath = if (peerSiteId == LTXJAV_SITE_ID) byPath.siteLtxPath else byPath.site123avPath
                     if (cachedPeerPath.isNotBlank()) {
+                        var resolvedAvatar = byPath.avatarUrl
+                        if (peerSiteId == DEFAULT_SITE_ID && !is123Avatar(resolvedAvatar)) {
+                            val fetched123 = resolveMissing123AvatarFromKnownPeerPath(
+                                path123av = cachedPeerPath,
+                                fallbackName = byPath.displayName.ifBlank { actressName }
+                            )
+                            if (is123Avatar(fetched123)) {
+                                evictLtxAvatarIfReplaced(resolvedAvatar, fetched123)
+                                evictLtxAvatarIfReplaced(sourceAvatarUrl, fetched123)
+                                runCatchingCancellable {
+                                    actressMappingDao.upsert(
+                                        byPath.copy(avatarUrl = fetched123, updatedAt = clockMs())
+                                    )
+                                }
+                                resolvedAvatar = fetched123
+                            }
+                        } else if (is123Avatar(resolvedAvatar)) {
+                            evictLtxAvatarIfReplaced(sourceAvatarUrl, resolvedAvatar)
+                        }
                         return CrossSiteActressMatch(
                             siteId = peerSiteId,
                             path = cachedPeerPath,
                             name = byPath.displayName.ifBlank { actressName },
                             japaneseName = byPath.normalizedJapaneseName,
-                            avatarUrl = byPath.avatarUrl
+                            avatarUrl = resolvedAvatar
                         )
                     }
                 }
@@ -170,17 +264,27 @@ class CrossSiteActressResolver(
         if (existing != null) {
             val cachedPeerPath = if (peerSiteId == LTXJAV_SITE_ID) existing.siteLtxPath else existing.site123avPath
             if (cachedPeerPath.isNotBlank()) {
-                val preferredAvatar = pickPreferredAvatar(
+                var preferredAvatar = pickPreferredAvatar(
                     existingAvatar = existing.avatarUrl,
                     sourceSiteId = cleanSourceSite,
                     sourceAvatarUrl = sourceAvatarUrl,
                     peerSiteId = peerSiteId,
                     matchedAvatarUrl = ""
                 )
-                if (preferredAvatar.isNotBlank() && preferredAvatar != existing.avatarUrl) {
-                    if (isLtxActressAvatarUrl(existing.avatarUrl, ltxBaseUrl()) && is123Avatar(preferredAvatar)) {
-                        onEvictLtxAvatar(existing.avatarUrl)
+                if (!is123Avatar(preferredAvatar) && peerSiteId == DEFAULT_SITE_ID) {
+                    val fetched123 = resolveMissing123AvatarFromKnownPeerPath(
+                        path123av = cachedPeerPath,
+                        fallbackName = existing.displayName.ifBlank { actressName }
+                    )
+                    if (is123Avatar(fetched123)) {
+                        preferredAvatar = fetched123
                     }
+                }
+                if (is123Avatar(preferredAvatar)) {
+                    evictLtxAvatarIfReplaced(sourceAvatarUrl, preferredAvatar)
+                }
+                if (preferredAvatar.isNotBlank() && preferredAvatar != existing.avatarUrl) {
+                    evictLtxAvatarIfReplaced(existing.avatarUrl, preferredAvatar)
                     actressMappingDao.upsert(
                         existing.copy(
                             avatarUrl = preferredAvatar,
@@ -236,13 +340,29 @@ class CrossSiteActressResolver(
 
         val cachedPeerPath = if (peerSiteId == LTXJAV_SITE_ID) pathLtx else path123av
         if (cachedPeerPath.isNotBlank()) {
-            val preferredAvatar = pickPreferredAvatar(
+            var preferredAvatar = pickPreferredAvatar(
                 existingAvatar = existing?.avatarUrl.orEmpty(),
                 sourceSiteId = sourceSiteId,
                 sourceAvatarUrl = sourceAvatarUrl,
                 peerSiteId = peerSiteId,
                 matchedAvatarUrl = ""
             )
+            if (!is123Avatar(preferredAvatar) && peerSiteId == DEFAULT_SITE_ID) {
+                val fetched123 = resolveMissing123AvatarFromKnownPeerPath(
+                    path123av = cachedPeerPath,
+                    fallbackName = existing?.displayName?.ifBlank { actressName } ?: actressName
+                )
+                if (is123Avatar(fetched123)) {
+                    preferredAvatar = fetched123
+                }
+            }
+            if (is123Avatar(preferredAvatar)) {
+                evictLtxAvatarIfReplaced(sourceAvatarUrl, preferredAvatar)
+                if (existing != null && preferredAvatar != existing.avatarUrl) {
+                    evictLtxAvatarIfReplaced(existing.avatarUrl, preferredAvatar)
+                    actressMappingDao.upsert(existing.copy(avatarUrl = preferredAvatar, updatedAt = clockMs()))
+                }
+            }
             return CrossSiteActressMatch(
                 siteId = peerSiteId,
                 path = cachedPeerPath,
@@ -467,6 +587,9 @@ class CrossSiteActressResolver(
                     (entry.japaneseName.isNotBlank() && normalizeActressMatchKey(entry.japaneseName) == normKey)
             }?.let { hit ->
                 val slug = extractActressSlugFromPath(hit.path)
+                if (!is123Avatar(hit.avatarUrl) && !slug.isNullOrBlank()) {
+                    verifyCandidateProfile(slug, hit.name, hit.avatarUrl)?.let { return it }
+                }
                 return CrossSiteActressMatch(
                     siteId = DEFAULT_SITE_ID,
                     path = targetPathFor(slug, hit.path),

@@ -3,6 +3,7 @@ package com.av123.video.ui.screens.followed
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
@@ -13,9 +14,12 @@ import com.av123.video.data.repository.FollowedActressGroup
 import com.av123.video.data.repository.FollowedActressGroupItem
 import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.runCatchingCancellable
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.SiteConfigBundle
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoDataSource
+import com.av123.video.data.source.hasJapaneseScript
+import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -57,7 +61,8 @@ class FollowedViewModel(
     private val siteRegistry: SiteRegistry,
     private val preferredSiteId: String = DEFAULT_SITE_ID,
     private val coverResolver: CrossSiteCoverResolver? = null,
-    injectedScope: CoroutineScope? = null
+    injectedScope: CoroutineScope? = null,
+    private val crossSiteActressResolver: CrossSiteActressResolver? = null
 ) : ViewModel() {
 
     private val vmScope: CoroutineScope = injectedScope ?: viewModelScope
@@ -118,6 +123,7 @@ class FollowedViewModel(
 
     /** 已经完成过首次补拉（或已存在本地缓存）的演员 path，避免进入页面重复请求 */
     private val initialSyncHandled = mutableSetOf<String>()
+    private val avatarUpgradeAttempted = mutableSetOf<String>()
     private val activeFetchJobs = mutableMapOf<String, Job>()
     private val fetchLock = Semaphore(MAX_CONCURRENCY)
     private val coverEnrichJobs = mutableMapOf<String, Job>()
@@ -132,6 +138,7 @@ class FollowedViewModel(
                 .collect { (list, cachedFeeds) ->
                     val currentPaths = list.mapTo(HashSet()) { it.path }
                     initialSyncHandled.retainAll(currentPaths)
+                    avatarUpgradeAttempted.removeAll { key -> key.substringBefore('|') !in currentPaths }
 
                     val cachedByPath = buildMap<String, FollowedActressFeed> {
                         cachedFeeds.groupBy { it.actressPath }.forEach { (path, entries) ->
@@ -171,6 +178,7 @@ class FollowedViewModel(
                                 loadActress(actress)
                             }
                         }
+                        scheduleAvatarUpgradeIfNeeded(actress)
                     }
                 }
         }
@@ -223,6 +231,7 @@ class FollowedViewModel(
         activeFetchJobs.remove(path)?.cancel()
         coverEnrichJobs.remove(path)?.cancel()
         initialSyncHandled.remove(path)
+        avatarUpgradeAttempted.removeAll { it.substringBefore('|') == path }
         _feeds.update { it - path }
         vmScope.launch {
             followedActressRepository.unfollow(path, japaneseName)
@@ -266,6 +275,72 @@ class FollowedViewModel(
             preferredSiteId to altPath
         } else {
             actress.primarySiteId.ifBlank { DEFAULT_SITE_ID } to actress.path
+        }
+    }
+
+    private fun scheduleAvatarUpgradeIfNeeded(actress: FollowedActress) {
+        val resolver = crossSiteActressResolver ?: return
+        val ltxBaseUrl = resolver.ltxBaseUrl()
+        if (isPreferred123ActressAvatarUrl(actress.avatarUrl, ltxBaseUrl)) return
+        val attemptKey = "${actress.path}|${actress.japaneseName}"
+        if (!avatarUpgradeAttempted.add(attemptKey)) return
+
+        vmScope.launch {
+            val local123 = resolver.findCached123Avatar(
+                sitePath = actress.path,
+                name = actress.name,
+                japaneseName = actress.japaneseName
+            )
+            if (isPreferred123ActressAvatarUrl(local123, ltxBaseUrl)) {
+                followedActressRepository.upgradeAvatarTo123(
+                    path = actress.path,
+                    japaneseName = actress.japaneseName,
+                    avatarUrl123 = local123,
+                    name = actress.name
+                )
+                return@launch
+            }
+
+            val ltxPath = actress.pathForSite(LTXJAV_SITE_ID) ?: actress.path
+            if (resolver.hasActiveNegativeMapping(ltxPath, actress.japaneseName)) return@launch
+            val existingMapping = resolver.findCachedMapping(ltxPath, actress.japaneseName)
+            var resolvedName = existingMapping?.displayName?.ifBlank { actress.name } ?: actress.name
+            var jaName = actress.japaneseName.ifBlank {
+                existingMapping?.normalizedJapaneseName.orEmpty()
+            }
+            if ((jaName.isBlank() || !hasJapaneseScript(jaName)) &&
+                existingMapping?.site123avPath.isNullOrBlank() &&
+                siteRegistry.hasSite(LTXJAV_SITE_ID)
+            ) {
+                val fetchedProfile = runCatchingCancellable {
+                    siteRegistry.siteFor(LTXJAV_SITE_ID).fetchByPath(ltxPath, actress.name, page = 1)
+                }.getOrNull()?.actressProfile
+                if (fetchedProfile != null) {
+                    resolvedName = fetchedProfile.name.ifBlank { resolvedName }
+                    jaName = fetchedProfile.japaneseName
+                }
+            }
+            if ((jaName.isBlank() || !hasJapaneseScript(jaName)) && existingMapping?.site123avPath.isNullOrBlank()) {
+                return@launch
+            }
+            val match = runCatchingCancellable {
+                resolver.resolvePeerActress(
+                    sourceSiteId = LTXJAV_SITE_ID,
+                    sourcePath = ltxPath,
+                    actressName = resolvedName,
+                    japaneseName = jaName,
+                    sourceAvatarUrl = actress.avatarUrl
+                )
+            }.getOrNull()
+            val avatar123 = match?.avatarUrl.orEmpty()
+            if (isPreferred123ActressAvatarUrl(avatar123, ltxBaseUrl)) {
+                followedActressRepository.upgradeAvatarTo123(
+                    path = actress.path,
+                    japaneseName = jaName.ifBlank { match?.japaneseName.orEmpty() },
+                    avatarUrl123 = avatar123,
+                    name = resolvedName
+                )
+            }
         }
     }
 

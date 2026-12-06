@@ -1,12 +1,16 @@
 package com.av123.video.data.repository
 
+import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.crosssite.CrossSiteRateLimiter
+import com.av123.video.data.db.ActressMappingDao
+import com.av123.video.data.db.ActressMappingEntity
 import com.av123.video.data.db.CoverMappingDao
 import com.av123.video.data.db.CoverMappingEntity
 import com.av123.video.data.db.PageCacheDao
 import com.av123.video.data.db.PageCacheEntity
 import com.av123.video.data.db.PageCacheStatRow
+import com.av123.video.data.model.ActressProfile
 import com.av123.video.data.model.CategoryPage
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.FilterSearchField
@@ -596,5 +600,144 @@ class CategoryRepositoryTest {
             "fresh-2",
             ltxRepo.channelPages.value.getValue("/videos?sort=latest").videos.single().id
         )
+    }
+
+    @Test
+    fun ltxIdolsPage_autoReplacesLtxAvatarsWith123AndEvictsCacheThenReusesLocallyWithoutNetwork() = runBlocking {
+        val rateScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val mappingStore = linkedMapOf<String, ActressMappingEntity>()
+            val mappingDao = object : ActressMappingDao {
+                override suspend fun get(normalizedJapaneseName: String): ActressMappingEntity? =
+                    mappingStore[normalizedJapaneseName]
+                override suspend fun findBySitePath(path: String): ActressMappingEntity? =
+                    mappingStore.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
+                override suspend fun upsert(entity: ActressMappingEntity) {
+                    mappingStore[entity.normalizedJapaneseName] = entity
+                }
+                override suspend fun clear() { mappingStore.clear() }
+            }
+            val evictedUrls = mutableListOf<String>()
+            var networkLookups = 0
+            val ltxSite = FakeSite(
+                channelPageProvider = { path, _, _ ->
+                    when (path) {
+                        "/idols" -> CategoryPage(
+                            videos = emptyList(),
+                            entries = listOf(
+                                IndexEntry(
+                                    name = "Yua Mikami",
+                                    path = "/idol/yua-mikami",
+                                    avatarUrl = "https://ltx.example/avatars/yua-mikami.webp",
+                                    siteId = LTXJAV_SITE_ID
+                                )
+                            ),
+                            isIndex = true,
+                            siteId = LTXJAV_SITE_ID
+                        )
+                        "/idol/yua-mikami" -> {
+                            networkLookups += 1
+                            CategoryPage(
+                                videos = emptyList(),
+                                actressProfile = ActressProfile(
+                                    name = "Yua Mikami",
+                                    japaneseName = "三上悠亜",
+                                    avatarUrl = "https://ltx.example/avatars/yua-mikami.webp",
+                                    siteId = LTXJAV_SITE_ID
+                                ),
+                                siteId = LTXJAV_SITE_ID
+                            )
+                        }
+                        else -> CategoryPage(videos = emptyList(), siteId = LTXJAV_SITE_ID)
+                    }
+                }
+            )
+            val avSite = FakeSite(
+                channelPageProvider = { path, _, params ->
+                    networkLookups += 1
+                    when {
+                        path == "/ja/actresses" && params["q"] == "三上悠亜" -> CategoryPage(
+                            videos = emptyList(),
+                            entries = listOf(
+                                IndexEntry(
+                                    name = "三上悠亜",
+                                    path = "/ja/actresses/yua-mikami",
+                                    avatarUrl = "https://cdn.123av.example/yua.jpg",
+                                    siteId = DEFAULT_SITE_ID
+                                )
+                            ),
+                            isIndex = true,
+                            siteId = DEFAULT_SITE_ID
+                        )
+                        else -> CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
+                    }
+                }
+            )
+            val registry = SiteRegistry(
+                bundleProvider = {
+                    SiteConfigBundle(
+                        sites = listOf(
+                            JsoupSiteConfig(
+                                id = DEFAULT_SITE_ID,
+                                displayName = "123",
+                                baseUrl = "https://123av.example",
+                                localePath = "/cn",
+                                videoPathSegment = "v",
+                                parserKind = "jsoup"
+                            ),
+                            JsoupSiteConfig(
+                                id = LTXJAV_SITE_ID,
+                                displayName = "LTX",
+                                baseUrl = "https://ltx.example",
+                                localePath = "",
+                                videoPathSegment = "video",
+                                parserKind = "ltxjav"
+                            )
+                        )
+                    )
+                },
+                customSiteFactory = { cfg -> if (cfg.id == LTXJAV_SITE_ID) ltxSite else avSite }
+            )
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = mappingDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = rateScope),
+                onEvictLtxAvatar = { evictedUrls += it }
+            )
+            val repo = CategoryRepository(
+                siteProvider = { registry.siteFor(it) },
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                errorReporter = ErrorReporter(),
+                pageCacheStore = store,
+                initialSiteId = LTXJAV_SITE_ID,
+                actressResolver = resolver,
+                onEvictLtxAvatar = { evictedUrls += it }
+            )
+
+            // 1. First load fetches /idol/<slug> + 123av -> replaces LTX avatar, updates cache & evicts LTX
+            repo.loadChannelPage("/idols", "全部女优", page = 1, siteId = LTXJAV_SITE_ID).join()
+            val firstEntry = repo.channelPages.value.getValue("/idols").entries.single()
+            assertEquals("https://cdn.123av.example/yua.jpg", firstEntry.avatarUrl)
+            assertEquals(
+                "https://cdn.123av.example/yua.jpg",
+                store.getList(PageCacheStore.channelKey("/idols", LTXJAV_SITE_ID))!!
+                    .first.page.entries.single().avatarUrl
+            )
+            assertTrue("https://ltx.example/avatars/yua-mikami.webp" in evictedUrls)
+            val lookupsAfterFirst = networkLookups
+            assertTrue(lookupsAfterFirst >= 2)
+
+            // 2. Subsequent reload applies cached 123av avatar before publishing with zero extra idol/123av requests
+            evictedUrls.clear()
+            repo.loadChannelPage("/idols", "全部女优", page = 1, siteId = LTXJAV_SITE_ID).join()
+            assertEquals(lookupsAfterFirst, networkLookups)
+            assertEquals(
+                "https://cdn.123av.example/yua.jpg",
+                repo.channelPages.value.getValue("/idols").entries.single().avatarUrl
+            )
+            assertTrue("https://ltx.example/avatars/yua-mikami.webp" in evictedUrls)
+        } finally {
+            rateScope.cancel()
+        }
     }
 }

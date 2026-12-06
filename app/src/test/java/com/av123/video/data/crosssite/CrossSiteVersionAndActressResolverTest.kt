@@ -577,4 +577,93 @@ class CrossSiteVersionAndActressResolverTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `cached mapping without 123av avatar upgrades from 123av once and then serves locally without network`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeActressMappingDao()
+            val evictedUrls = mutableListOf<String>()
+            var fetchCalls123 = 0
+
+            // Pre-existing mapping that only had an LTX avatar (or blank from older DB)
+            dao.upsert(
+                ActressMappingEntity(
+                    normalizedJapaneseName = "三上悠亜",
+                    site123avPath = "/cn/actresses/yua-mikami",
+                    siteLtxPath = "/idol/yua-mikami",
+                    displayName = "Yua Mikami",
+                    avatarUrl = "https://ltxjav.example/avatars/yua-mikami.webp",
+                    isNegativeHit = false,
+                    expiresAt = Long.MAX_VALUE,
+                    updatedAt = 1L
+                )
+            )
+
+            val registry = SiteRegistry(
+                bundleProvider = { testBundle() },
+                customSiteFactory = { cfg ->
+                    if (cfg.id == DEFAULT_SITE_ID) {
+                        FakeVideoSite(
+                            config = cfg,
+                            pathHandler = { path, _, _ ->
+                                fetchCalls123 += 1
+                                if (path == "/ja/actresses/yua-mikami") {
+                                    CategoryPage(
+                                        videos = emptyList(),
+                                        actressProfile = ActressProfile(
+                                            name = "三上悠亜",
+                                            japaneseName = "三上悠亜",
+                                            avatarUrl = "https://img.123av.example/actresses/yua-mikami.jpg",
+                                            siteId = DEFAULT_SITE_ID
+                                        ),
+                                        siteId = DEFAULT_SITE_ID
+                                    )
+                                } else {
+                                    CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
+                                }
+                            }
+                        )
+                    } else {
+                        FakeVideoSite(config = cfg)
+                    }
+                }
+            )
+
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                onEvictLtxAvatar = { evictedUrls += it }
+            )
+
+            // First call: sees existing LTX avatar + known 123 path -> fetches 123av profile, upgrades & evicts LTX
+            val first = resolver.resolvePeerActress(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/yua-mikami",
+                actressName = "Yua Mikami",
+                japaneseName = "三上悠亜",
+                sourceAvatarUrl = "https://ltxjav.example/avatars/yua-mikami.webp"
+            )
+            assertEquals("https://img.123av.example/actresses/yua-mikami.jpg", first?.avatarUrl)
+            assertEquals("https://img.123av.example/actresses/yua-mikami.jpg", dao.get("三上悠亜")?.avatarUrl)
+            assertEquals(1, fetchCalls123)
+            assertTrue("https://ltxjav.example/avatars/yua-mikami.webp" in evictedUrls)
+
+            // Second call: already stored 123av avatar -> zero network requests, still evicts incoming LTX avatar
+            evictedUrls.clear()
+            val second = resolver.resolvePeerActress(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/yua-mikami",
+                actressName = "Yua Mikami",
+                japaneseName = "三上悠亜",
+                sourceAvatarUrl = "https://ltxjav.example/avatars/yua-mikami.webp"
+            )
+            assertEquals("https://img.123av.example/actresses/yua-mikami.jpg", second?.avatarUrl)
+            assertEquals(1, fetchCalls123)
+            assertEquals(listOf("https://ltxjav.example/avatars/yua-mikami.webp"), evictedUrls)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

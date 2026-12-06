@@ -507,6 +507,7 @@ class DetailViewModel(
 
     private fun mergeAvatarFields(current: Video, enriched: Video): Video {
         if (current.id != enriched.id || current.siteId != enriched.siteId) return current
+        val ltxBaseUrl = videoRepository.ltxBaseUrl()
         val avatarsByPath = enriched.infoRows
             .asSequence()
             .flatMap { it.chips.asSequence() }
@@ -519,12 +520,13 @@ class DetailViewModel(
             else {
                 var rowChanged = false
                 val updatedChips = row.chips.map { chip ->
-                    val resolved = avatarsByPath[chip.path]
-                    val shouldReplace = resolved != null && resolved != chip.avatarUrl && (
+                    val resolved = avatarsByPath[chip.path] ?: return@map chip
+                    val shouldReplace = resolved != chip.avatarUrl && (
                         !isUsableAvatarUrl(chip.avatarUrl) ||
-                            (isLtxActressAvatarUrl(chip.avatarUrl) && isPreferred123ActressAvatarUrl(resolved))
+                            (isLtxActressAvatarUrl(chip.avatarUrl, ltxBaseUrl) &&
+                                isPreferred123ActressAvatarUrl(resolved, ltxBaseUrl))
                         )
-                    if (shouldReplace && resolved != null) {
+                    if (shouldReplace) {
                         rowChanged = true
                         chip.copy(avatarUrl = resolved)
                     } else {

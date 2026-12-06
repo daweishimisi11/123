@@ -108,10 +108,21 @@ class DetailRepository(
         pageCacheStore.getDetail(videoId, targetSite)?.let { (cachedDetail, cachedAt) ->
             pendingDetailPaths.remove(pendingKey(targetSite, videoId))
             val stale = System.currentTimeMillis() - cachedAt > DETAIL_STALE_MS
-            val video = if (cachedDetail.video.siteId.isBlank()) {
+            val baseVideo = if (cachedDetail.video.siteId.isBlank()) {
                 cachedDetail.video.copy(siteId = targetSite)
             } else {
                 cachedDetail.video
+            }
+            val video = applyLocalCachedActressAvatars(baseVideo)
+            if (video != baseVideo) {
+                runCatchingCancellable {
+                    pageCacheStore.putDetail(
+                        videoId = video.id,
+                        video = video,
+                        related = cachedDetail.related,
+                        siteId = targetSite
+                    )
+                }
             }
             return DetailResult.Success(
                 video = video,
@@ -269,6 +280,22 @@ class DetailRepository(
             .distinctBy { it.path }
             .toList()
 
+    private suspend fun applyLocalCachedActressAvatars(video: Video): Video {
+        val normalizedSite = normalizeSiteId(video.siteId)
+        val normalized = if (video.siteId.isBlank()) video.copy(siteId = normalizedSite) else video
+        if (normalizedSite != DEFAULT_SITE_ID && normalizedSite != LTXJAV_SITE_ID) return normalized
+        val ltxBaseUrl = resolveLtxBaseUrl()
+        val missingChips = collectMissingActressChips(normalized, ltxBaseUrl)
+        if (missingChips.isEmpty()) return normalized
+        val localResult = resolveActressAvatarsFromLocalCache(
+            chips = missingChips,
+            localePrefix = resolve123AvLocalePrefix(),
+            ltxBaseUrl = ltxBaseUrl
+        )
+        if (localResult.resolvedAvatars.isEmpty()) return normalized
+        return applyActressAvatars(normalized, localResult.resolvedAvatars, ltxBaseUrl)
+    }
+
     private suspend fun resolveActressAvatarsFromLocalCache(
         chips: List<InfoChip>,
         localePrefix: String,
@@ -334,7 +361,18 @@ class DetailRepository(
                 continue
             }
 
-            // 3. 页面缓存（123av 个人页 -> 日文个人页 -> 女演员索引页）
+            // 3. 页面缓存（LTX 已升级个人页 -> 123av 个人页 -> 日文个人页 -> 女演员索引页）
+            if (chip.path.startsWith("/idol/", ignoreCase = true) ||
+                chip.path.startsWith("/ja/idol/", ignoreCase = true)
+            ) {
+                val cachedLtxAvatar = runCatchingCancellable {
+                    pageCacheStore.getList(PageCacheStore.channelKey(chip.path, LTXJAV_SITE_ID))
+                }.getOrNull()?.first?.page?.actressProfile?.avatarUrl.orEmpty()
+                if (isPreferred123Avatar(cachedLtxAvatar, ltxBaseUrl)) {
+                    resolved[chip.path] = cachedLtxAvatar
+                    continue
+                }
+            }
             val cached123Path = if (chip.path.startsWith("/idol/", ignoreCase = true) && !slug.isNullOrBlank()) {
                 "$localePrefix/actresses/$slug".replace("//", "/")
             } else {
@@ -343,8 +381,17 @@ class DetailRepository(
             val cachedChannel = runCatchingCancellable {
                 pageCacheStore.getList(PageCacheStore.channelKey(cached123Path, DEFAULT_SITE_ID))
             }.getOrNull()
-            val profileAvatar = cachedChannel?.first?.page?.actressProfile?.avatarUrl.orEmpty()
-            if (isPreferred123Avatar(profileAvatar, ltxBaseUrl)) {
+            val cachedProfile = cachedChannel?.first?.page?.actressProfile
+            val profileAvatar = cachedProfile?.avatarUrl.orEmpty()
+            val profileJaMatches = if (chip.path.startsWith("/idol/", ignoreCase = true) && cachedProfile != null) {
+                val chipJa = chip.japaneseName.trim()
+                val profJa = cachedProfile.japaneseName.trim()
+                chipJa.isNotBlank() && profJa.isNotBlank() &&
+                    normalizeActressMatchKey(chipJa) == normalizeActressMatchKey(profJa)
+            } else {
+                true
+            }
+            if (profileJaMatches && isPreferred123Avatar(profileAvatar, ltxBaseUrl)) {
                 resolved[chip.path] = profileAvatar
                 continue
             }
@@ -358,10 +405,19 @@ class DetailRepository(
 
             val jaPath = toJapaneseLocalePath(cached123Path, localePrefix.ifBlank { "/cn" })
             if (!jaPath.isNullOrBlank() && jaPath != cached123Path) {
-                val jaProfileAvatar = runCatchingCancellable {
+                val jaProfile = runCatchingCancellable {
                     pageCacheStore.getList(PageCacheStore.channelKey(jaPath, DEFAULT_SITE_ID))
-                }.getOrNull()?.first?.page?.actressProfile?.avatarUrl.orEmpty()
-                if (isPreferred123Avatar(jaProfileAvatar, ltxBaseUrl)) {
+                }.getOrNull()?.first?.page?.actressProfile
+                val jaProfileAvatar = jaProfile?.avatarUrl.orEmpty()
+                val jaMatches = if (chip.path.startsWith("/idol/", ignoreCase = true) && jaProfile != null) {
+                    val chipJa = chip.japaneseName.trim()
+                    val profJa = jaProfile.japaneseName.trim()
+                    chipJa.isNotBlank() && profJa.isNotBlank() &&
+                        normalizeActressMatchKey(chipJa) == normalizeActressMatchKey(profJa)
+                } else {
+                    true
+                }
+                if (jaMatches && isPreferred123Avatar(jaProfileAvatar, ltxBaseUrl)) {
                     resolved[chip.path] = jaProfileAvatar
                     continue
                 }
@@ -448,14 +504,43 @@ class DetailRepository(
         val isLtxChip = sourceSiteId == LTXJAV_SITE_ID || chip.path.startsWith("/idol/", ignoreCase = true)
         if (isLtxChip) {
             val resolver = actressResolver ?: return ""
-            val jaName = chip.japaneseName.ifBlank {
+            if (resolver.hasActiveNegativeMapping(chip.path, chip.japaneseName)) return ""
+            val existingMapping = resolver.findCachedMapping(chip.path, chip.japaneseName)
+            var resolvedName = existingMapping?.displayName?.ifBlank { chip.text } ?: chip.text
+            var jaName = chip.japaneseName.ifBlank {
                 if (hasJapaneseScript(chip.text)) chip.text else ""
+            }.ifBlank {
+                existingMapping?.normalizedJapaneseName.orEmpty()
+            }.ifBlank {
+                runCatchingCancellable {
+                    pageCacheStore.getList(PageCacheStore.channelKey(chip.path, LTXJAV_SITE_ID))
+                }.getOrNull()?.first?.page?.actressProfile?.japaneseName.orEmpty()
+            }
+            if ((jaName.isBlank() || !hasJapaneseScript(jaName)) && existingMapping?.site123avPath.isNullOrBlank()) {
+                val fetchIdolAction: suspend () -> CategoryPage? = {
+                    siteProvider(LTXJAV_SITE_ID).fetchByPath(
+                        path = chip.path,
+                        label = chip.text,
+                        page = 1,
+                        params = emptyMap()
+                    )
+                }
+                val fetchedIdol = runCatchingCancellable {
+                    crossSiteRateLimiter?.dedup("actress-page:$LTXJAV_SITE_ID:${chip.path}") {
+                        fetchIdolAction()
+                    } ?: fetchIdolAction()
+                }.getOrNull()
+                val idolProfile = fetchedIdol?.actressProfile
+                if (idolProfile != null) {
+                    resolvedName = idolProfile.name.ifBlank { resolvedName }
+                    jaName = idolProfile.japaneseName
+                }
             }
             val match = runCatchingCancellable {
                 resolver.resolvePeerActress(
                     sourceSiteId = LTXJAV_SITE_ID,
                     sourcePath = chip.path,
-                    actressName = chip.text,
+                    actressName = resolvedName,
                     japaneseName = jaName,
                     sourceAvatarUrl = chip.avatarUrl
                 )
@@ -607,12 +692,12 @@ class DetailRepository(
             } else {
                 var rowChanged = false
                 val updatedChips = row.chips.map { chip ->
-                    val resolved = avatarsByPath[chip.path]
-                    val canReplace = resolved != null && resolved != chip.avatarUrl && (
+                    val resolved = avatarsByPath[chip.path] ?: return@map chip
+                    val canReplace = resolved != chip.avatarUrl && (
                         !isUsableAvatarUrl(chip.avatarUrl) ||
                             (isLtxActressAvatarUrl(chip.avatarUrl, ltxBaseUrl) && isPreferred123Avatar(resolved, ltxBaseUrl))
                         )
-                    if (canReplace && resolved != null) {
+                    if (canReplace) {
                         if (isLtxActressAvatarUrl(chip.avatarUrl, ltxBaseUrl) && isPreferred123Avatar(resolved, ltxBaseUrl)) {
                             onEvictLtxAvatar(chip.avatarUrl)
                         }
@@ -790,12 +875,13 @@ class DetailRepository(
             if (pendingPath.isNotEmpty()) {
                 pendingDetailPaths.remove(pendingKey, pendingPath)
             }
-            val rawRelated = dedupRelated(detail.relatedStatic, merged.id, RELATED_MAX_POOL)
+            val avatarUpgraded = applyLocalCachedActressAvatars(merged)
+            val rawRelated = dedupRelated(detail.relatedStatic, avatarUpgraded.id, RELATED_MAX_POOL)
             val related = coverResolver?.let { resolver ->
                 runCatchingCancellable { resolver.applyCachedCovers(rawRelated) }.getOrNull()
             } ?: rawRelated
-            pageCacheStore.putDetail(merged.id, merged, related, merged.siteId)
-            DetailResult.Success(merged, related)
+            pageCacheStore.putDetail(avatarUpgraded.id, avatarUpgraded, related, avatarUpgraded.siteId)
+            DetailResult.Success(avatarUpgraded, related)
         } else {
             val error = AppError(AppErrorKind.PARSE, detailMessage = "详情页面结构未匹配到视频信息")
             DiagnosticsMetrics.recordLoadFailure(error, siteId = siteId, videoId = videoId)

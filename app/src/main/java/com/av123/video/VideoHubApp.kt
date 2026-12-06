@@ -205,7 +205,7 @@ class AppContainer(context: Context) {
         siteRegistry = siteRegistry,
         actressMappingDao = database.actressMappingDao(),
         rateLimiter = crossSiteRateLimiter,
-        onEvictLtxAvatar = { url -> CoverCacheManager.evictCoilEntries(appContext, url) }
+        onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) }
     )
 
     val videoRepository: VideoRepository = VideoRepository(
@@ -220,7 +220,7 @@ class AppContainer(context: Context) {
         actressMappingDao = database.actressMappingDao(),
         actressResolver = crossSiteActressResolver,
         crossSiteRateLimiter = crossSiteRateLimiter,
-        onEvictLtxAvatar = { url -> CoverCacheManager.evictCoilEntries(appContext, url) }
+        onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) }
     )
     val backupRepository: BackupRepository by lazy { BackupRepository(database) }
     val cacheManager: CacheManager = CacheManager(appContext, pageCacheStore)
@@ -235,7 +235,7 @@ class AppContainer(context: Context) {
         ltxBaseUrlProvider = {
             if (siteRegistry.hasSite(LTXJAV_SITE_ID)) siteRegistry.siteConfig(LTXJAV_SITE_ID).baseUrl else ""
         },
-        onEvictLtxAvatar = { url -> CoverCacheManager.evictCoilEntries(appContext, url) }
+        onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) }
     )
     val searchHistoryRepository: SearchHistoryRepository =
         SearchHistoryRepository(database.searchKeywordDao())

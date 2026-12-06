@@ -439,4 +439,140 @@ class DetailCrossSiteEnrichmentTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `ltx video detail uses cached 123av avatar immediately without network and resolves blank jaName via idol page`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val cacheDao = InMemoryPageCacheDao()
+            val pageCacheStore = PageCacheStore(cacheDao)
+            val evictedUrls = mutableListOf<String>()
+            val mappingDao = InMemoryActressMappingDao(
+                listOf(
+                    ActressMappingEntity(
+                        normalizedJapaneseName = "cached",
+                        site123avPath = "/cn/actresses/cached-one",
+                        siteLtxPath = "/idol/cached-one",
+                        displayName = "Cached One",
+                        avatarUrl = "https://cdn.example/cached-123.jpg",
+                        isNegativeHit = false,
+                        expiresAt = Long.MAX_VALUE,
+                        updatedAt = 1L
+                    )
+                )
+            )
+            val fetchedPaths = mutableListOf<String>()
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                pathHandler = { path, _, _ ->
+                    fetchedPaths += path
+                    if (path == "/ja/actresses") {
+                        CategoryPage(
+                            videos = emptyList(),
+                            entries = listOf(
+                                IndexEntry(
+                                    name = "瀬戸環奈",
+                                    path = "/ja/actresses/kanna-seto",
+                                    avatarUrl = "https://cdn.example/kanna-123.jpg",
+                                    siteId = DEFAULT_SITE_ID
+                                )
+                            ),
+                            isIndex = true,
+                            siteId = DEFAULT_SITE_ID
+                        )
+                    } else {
+                        CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
+                    }
+                }
+            )
+            val ltxSite = FakeVideoSite(
+                siteId = LTXJAV_SITE_ID,
+                detailHandler = {
+                    VideoDetail(
+                        video = Video(
+                            id = "ltx-001",
+                            code = "LTX-001",
+                            title = "LTX-001",
+                            category = "",
+                            infoRows = listOf(
+                                VideoInfoRow(
+                                    label = "女优",
+                                    value = "Cached One, Kanna Seto",
+                                    chips = listOf(
+                                        InfoChip(
+                                            text = "Cached One",
+                                            path = "/idol/cached-one",
+                                            avatarUrl = "https://ltx.example/avatars/cached-one.webp"
+                                        ),
+                                        InfoChip(
+                                            text = "Kanna Seto",
+                                            path = "/idol/kanna-seto",
+                                            avatarUrl = "https://ltx.example/avatars/kanna-seto.webp"
+                                        )
+                                    )
+                                )
+                            ),
+                            siteId = LTXJAV_SITE_ID
+                        ),
+                        relatedStatic = emptyList()
+                    )
+                },
+                pathHandler = { path, _, _ ->
+                    fetchedPaths += path
+                    if (path == "/idol/kanna-seto") {
+                        CategoryPage(
+                            videos = emptyList(),
+                            actressProfile = ActressProfile(
+                                name = "Kanna Seto",
+                                japaneseName = "瀬戸環奈",
+                                avatarUrl = "https://ltx.example/avatars/kanna-seto.webp",
+                                siteId = LTXJAV_SITE_ID
+                            ),
+                            siteId = LTXJAV_SITE_ID
+                        )
+                    } else {
+                        CategoryPage(videos = emptyList(), siteId = LTXJAV_SITE_ID)
+                    }
+                }
+            )
+            val rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val actressResolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = mappingDao,
+                rateLimiter = rateLimiter,
+                onEvictLtxAvatar = { evictedUrls += it }
+            )
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                siteRegistry = registry,
+                followedActressDao = InMemoryFollowedActressDao(),
+                actressMappingDao = mappingDao,
+                actressResolver = actressResolver,
+                crossSiteRateLimiter = rateLimiter,
+                onEvictLtxAvatar = { evictedUrls += it }
+            )
+
+            // 1) Initial getVideo immediately swaps cached-one's LTX avatar to 123av before UI/enrichActressAvatars
+            val initial = repo.getVideo("ltx-001", LTXJAV_SITE_ID) as DetailResult.Success
+            val initialChips = initial.video.infoRows.single().chips
+            assertEquals("https://cdn.example/cached-123.jpg", initialChips[0].avatarUrl)
+            assertTrue(fetchedPaths.isEmpty())
+            assertTrue("https://ltx.example/avatars/cached-one.webp" in evictedUrls)
+
+            // 2) Background enrichment resolves kanna-seto (even with blank chip jaName) and skips cached-one
+            val enriched = repo.enrichActressAvatars(initial.video)
+            val finalChips = enriched.infoRows.single().chips
+            assertEquals("https://cdn.example/cached-123.jpg", finalChips[0].avatarUrl)
+            assertEquals("https://cdn.example/kanna-123.jpg", finalChips[1].avatarUrl)
+            assertTrue("/idol/cached-one" !in fetchedPaths)
+            assertTrue("/idol/kanna-seto" in fetchedPaths)
+            assertTrue("https://ltx.example/avatars/kanna-seto.webp" in evictedUrls)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

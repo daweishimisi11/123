@@ -31,7 +31,15 @@ object CoverCacheManager {
     private const val PARAM_SUPERSEDED_URL = "av123_cover_superseded_url"
     private const val PARAM_IS_STANDARD_123 = "av123_cover_is_std_123"
 
+    private const val MAX_EVICTED_LTX_AVATAR_TRACK = 512
+
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val evictedLtxAvatarUrls = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, Long>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
+                size > MAX_EVICTED_LTX_AVATAR_TRACK
+        }
+    )
 
     fun isStandard123Cover(video: Video): Boolean {
         val site = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
@@ -124,7 +132,7 @@ object CoverCacheManager {
         }.getOrDefault(false)
     }
 
-    /** 从 Coil 内存与磁盘缓存中删除已被替代的旧封面 URL */
+    /** 从 Coil 内存与磁盘缓存中删除已被替代的旧图片 URL（覆盖所有尺寸 extras key） */
     @OptIn(ExperimentalCoilApi::class)
     fun evictCoilEntries(context: Context, vararg urls: String) {
         val appContext = context.applicationContext
@@ -132,13 +140,35 @@ object CoverCacheManager {
         val targets = urls.asSequence()
             .map { it.trim() }
             .filter { it.isNotBlank() }
-            .distinct()
-            .toList()
+            .toSet()
         if (targets.isEmpty()) return
-        for (url in targets) {
-            runCatching { loader.memoryCache?.remove(MemoryCache.Key(url)) }
-            runCatching { loader.diskCache?.remove(url) }
+        loader.memoryCache?.let { mem ->
+            val matchingKeys = runCatching { mem.keys.filter { it.key in targets } }.getOrDefault(emptyList())
+            matchingKeys.forEach { key -> runCatching { mem.remove(key) } }
+            targets.forEach { url -> runCatching { mem.remove(MemoryCache.Key(url)) } }
         }
+        val removeDisk = {
+            targets.forEach { url -> runCatching { loader.diskCache?.remove(url) } }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            cleanupScope.launch { removeDisk() }
+        } else {
+            removeDisk()
+        }
+    }
+
+    /** 已被 123av 头像替换后的 LTX 头像统一清理与防回写登记 */
+    fun evictReplacedLtxAvatar(context: Context, url: String) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) return
+        evictedLtxAvatarUrls[cleanUrl] = System.currentTimeMillis()
+        evictCoilEntries(context, cleanUrl)
+    }
+
+    internal fun isRecentlyEvictedLtxAvatar(url: String): Boolean {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) return false
+        return evictedLtxAvatarUrls.containsKey(cleanUrl)
     }
 
     internal fun onCoverLoadSucceeded(
@@ -231,6 +261,9 @@ object CoverCacheManager {
 
             val result = chain.proceed(effectiveRequest)
             if (result is SuccessResult) {
+                if (isRecentlyEvictedLtxAvatar(rawUrl)) {
+                    evictCoilEntries(appContext, rawUrl)
+                }
                 onCoverLoadSucceeded(
                     appContext = appContext,
                     loadedUrl = logicalLoadedUrl,

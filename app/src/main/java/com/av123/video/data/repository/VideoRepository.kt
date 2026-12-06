@@ -11,6 +11,7 @@ import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.AppError
 import com.av123.video.data.net.ErrorReporter
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.SiteConfigBundle
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoSite
@@ -142,6 +143,9 @@ class VideoRepository(
 
     fun feedForSite(siteId: String): HomeFeed? =
         feedRepository.feedForSite(siteRegistry.normalizeSiteId(siteId))
+
+    fun ltxBaseUrl(): String =
+        if (siteRegistry.hasSite(LTXJAV_SITE_ID)) siteRegistry.siteConfig(LTXJAV_SITE_ID).baseUrl else ""
 
     fun refresh(force: Boolean = false, siteId: String = activeSiteId.value): Job? =
         feedRepository.refresh(force, siteId)
