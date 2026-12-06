@@ -608,23 +608,33 @@ object MediaCache {
                 ?.takeIf { !it.isNegativeHit && it.coverUrl123av.isNotBlank() }
                 ?.coverUrl123av
                 .orEmpty()
-            if (mapped123Url.isNotBlank() &&
-                OfflineCoverStore.ensureCached(
-                    context = appContext,
-                    coverUrl = mapped123Url,
-                    codeOrId = effectiveCode,
-                    isStandard123Cover = true,
-                    fallbackCoverUrl = primaryCoverUrl
-                )
-            ) {
-                return
+            if (mapped123Url.isNotBlank()) {
+                val target123Url = selectPreferredOffline123Url(appContext, mapped123Url)
+                if (OfflineCoverStore.ensureCached(
+                        context = appContext,
+                        coverUrl = target123Url,
+                        codeOrId = effectiveCode,
+                        isStandard123Cover = true,
+                        fallbackCoverUrl = primaryCoverUrl
+                    )
+                ) {
+                    if (primaryCoverUrl.isNotBlank() && primaryCoverUrl != target123Url) {
+                        CoverCacheManager.evictCoilEntries(appContext, primaryCoverUrl)
+                    }
+                    return
+                }
             }
         }
 
-        val primaryCached = if (primaryCoverUrl.isNotBlank()) {
+        val targetPrimaryUrl = if (isPrimary123 && primaryCoverUrl.isNotBlank()) {
+            selectPreferredOffline123Url(appContext, primaryCoverUrl)
+        } else {
+            primaryCoverUrl
+        }
+        val primaryCached = if (targetPrimaryUrl.isNotBlank()) {
             OfflineCoverStore.ensureCached(
                 context = appContext,
-                coverUrl = primaryCoverUrl,
+                coverUrl = targetPrimaryUrl,
                 codeOrId = effectiveCode,
                 isStandard123Cover = isPrimary123,
                 fallbackCoverUrl = fallbackCoverUrl
@@ -632,15 +642,39 @@ object MediaCache {
         } else {
             false
         }
-        if (!primaryCached && fallbackCoverUrl.isNotBlank() && fallbackCoverUrl != primaryCoverUrl) {
+        if (primaryCached && isPrimary123) {
+            if (fallbackCoverUrl.isNotBlank() && fallbackCoverUrl != targetPrimaryUrl) {
+                CoverCacheManager.evictCoilEntries(appContext, fallbackCoverUrl)
+            }
+            if (CoverUrlPolicy.extractCoverWidthPx(targetPrimaryUrl) == CoverUrlPolicy.MAX_COVER_WIDTH_PX) {
+                val cardUrl = CoverUrlPolicy.toCardResolutionUrl(targetPrimaryUrl)
+                if (cardUrl != targetPrimaryUrl) {
+                    CoverCacheManager.evictCoilEntries(appContext, cardUrl)
+                }
+            }
+        }
+        if (!primaryCached && fallbackCoverUrl.isNotBlank() && fallbackCoverUrl != targetPrimaryUrl) {
             OfflineCoverStore.ensureCached(
                 context = appContext,
                 coverUrl = fallbackCoverUrl,
                 codeOrId = effectiveCode,
                 isStandard123Cover = false,
-                fallbackCoverUrl = primaryCoverUrl
+                fallbackCoverUrl = targetPrimaryUrl
             )
         }
+    }
+
+    /**
+     * 选择离线存储应优先落盘的 123av 封面分辨率：
+     * 1. 若原地址已是 `s800` 或 Coil 磁盘已缓存 `s800`，优先存 `s800`；
+     * 2. 否则退回卡片统一分辨率，零流量复用卡片缓存，待后续进入详情页加载 `s800` 时再原地升级。
+     */
+    private fun selectPreferredOffline123Url(appContext: Context, rawUrl: String): String {
+        val highResUrl = CoverUrlPolicy.toHighResolutionUrl(rawUrl)
+        if (highResUrl == rawUrl || CoverCacheManager.hasDiskCacheEntry(appContext, highResUrl)) {
+            return highResUrl
+        }
+        return CoverUrlPolicy.toCardResolutionUrl(rawUrl)
     }
 
     /**

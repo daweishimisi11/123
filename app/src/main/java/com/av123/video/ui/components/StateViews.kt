@@ -42,6 +42,7 @@ import com.av123.video.R
 import com.av123.video.data.diagnostics.DiagnosticLogStore
 import com.av123.video.data.net.AppError
 import com.av123.video.data.net.AppErrorKind
+import com.av123.video.data.playback.CoverUrlPolicy
 import kotlinx.coroutines.delay
 
 /** 骨架屏样式：列表页与详情页各一套，加载完成后不发生整页重排 */
@@ -65,10 +66,10 @@ fun LoadingState(
     }
 }
 
-/** 列表骨架：16:9 头部 + 胶囊行 + 两列卡片，与首页/分类页的真实布局一致 */
+/** 列表骨架：3:2 轮播头部 + 胶囊行 + 两列卡片，与首页/分类页的真实布局一致 */
 @Composable
 private fun ListSkeleton() {
-    SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(16f / 9f), 20)
+    SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO), 20)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         repeat(4) { SkeletonBlock(Modifier.width(64.dp).height(28.dp), 14) }
     }
@@ -79,7 +80,7 @@ private fun ListSkeleton() {
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(16f / 9f), 16)
+                    SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO), 16)
                     SkeletonBlock(Modifier.fillMaxWidth(0.85f).height(14.dp), 4)
                     SkeletonBlock(Modifier.fillMaxWidth(0.5f).height(12.dp), 4)
                 }
@@ -88,10 +89,10 @@ private fun ListSkeleton() {
     }
 }
 
-/** 单列骨架：精选块 + 胶囊行 + 128×72 封面在左的行，与单列内容同高 */
+/** 单列骨架：精选块 + 胶囊行 + 128×85 封面在左的行，与单列内容同高 */
 @Composable
 private fun ListRowSkeleton() {
-    SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(16f / 9f), 20)
+    SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO), 20)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         repeat(4) { SkeletonBlock(Modifier.width(64.dp).height(28.dp), 14) }
     }
@@ -100,7 +101,7 @@ private fun ListRowSkeleton() {
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            SkeletonBlock(Modifier.width(128.dp).aspectRatio(16f / 9f), 8)
+            SkeletonBlock(Modifier.width(128.dp).aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO), 8)
             Column(
                 modifier = Modifier.weight(1f).padding(top = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)

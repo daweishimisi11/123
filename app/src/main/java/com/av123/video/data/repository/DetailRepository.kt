@@ -141,6 +141,35 @@ class DetailRepository(
         enriched
     }
 
+    /** 批量解析相关推荐条目的跨站 123av 高清封面（零网络命中缓存先行回调，再并发补全） */
+    suspend fun enrichRelatedCovers(
+        related: List<Video>,
+        onProgress: suspend (List<Video>) -> Unit = {}
+    ): List<Video> {
+        if (related.isEmpty()) return related
+        val resolver = coverResolver ?: return related
+        return runCatchingCancellable {
+            resolver.resolveCoverBatchProgressive(
+                videos = related,
+                allowSearchFallback = true,
+                onProgress = onProgress
+            )
+        }.getOrElse { related }
+    }
+
+    /** 回写更新后的详情与相关推荐池至磁盘缓存 */
+    suspend fun saveDetailRelatedCache(video: Video, related: List<Video>) {
+        if (video.id.isBlank()) return
+        runCatchingCancellable {
+            pageCacheStore.putDetail(
+                videoId = video.id,
+                video = video,
+                related = related,
+                siteId = video.siteId
+            )
+        }
+    }
+
     suspend fun parseRelated(
         html: String,
         baseUrlHint: String,

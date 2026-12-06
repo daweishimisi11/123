@@ -17,6 +17,7 @@ import java.security.MessageDigest
 internal data class OfflineCoverIndex(
     val codeToUrl: MutableMap<String, String> = linkedMapOf(),
     val codeIsStandard123: MutableMap<String, Boolean> = linkedMapOf(),
+    val codeCoverWidth: MutableMap<String, Int> = linkedMapOf(),
     val urlToCode: MutableMap<String, String> = linkedMapOf()
 )
 
@@ -49,6 +50,39 @@ object OfflineCoverStore {
             dir = File(context.applicationContext.filesDir, DIR_NAME),
             codeOrId = codeOrId
         )
+
+    /** 仅当本地离线仓库已持久化高分辨率（s800）123av 标准封面时返回该文件 */
+    fun existingHighRes123CoverFile(
+        context: Context,
+        coverUrl: String,
+        codeOrId: String = ""
+    ): File? = existingHighRes123CoverFileInDir(
+        dir = File(context.applicationContext.filesDir, DIR_NAME),
+        coverUrl = coverUrl,
+        codeOrId = codeOrId
+    )
+
+    /** 若该影片已存在离线封面且新地址更优（123av 替换 LTX，或更高分辨率替换低分辨率），则原地升级 */
+    @OptIn(ExperimentalCoilApi::class)
+    fun upgradeIfAlreadyCached(
+        context: Context,
+        coverUrl: String,
+        codeOrId: String = "",
+        isStandard123Cover: Boolean = true,
+        fallbackCoverUrl: String = ""
+    ): Boolean {
+        if (coverUrl.isBlank()) return false
+        val appContext = context.applicationContext
+        val dir = File(appContext.filesDir, DIR_NAME)
+        return upgradeIfAlreadyCachedInDir(
+            dir = dir,
+            coverUrl = coverUrl,
+            codeOrId = codeOrId,
+            isStandard123Cover = isStandard123Cover,
+            fallbackCoverUrl = fallbackCoverUrl,
+            byteFetcher = { targetUrl -> fetchFromCoilOrHttp(appContext, targetUrl) }
+        )
+    }
 
     internal fun mapUrlToCode(context: Context, coverUrl: String, codeOrId: String) {
         if (coverUrl.isBlank()) return
@@ -111,7 +145,8 @@ object OfflineCoverStore {
         if (coverUrl.isBlank()) return null
 
         val mappedCode = synchronized(indexLock) {
-            loadIndexLocked(dir).urlToCode[coverUrl]
+            val index = loadIndexLocked(dir)
+            index.urlToCode[coverUrl] ?: findMappedCodeByCanonicalUrlLocked(index, coverUrl)
         }
         if (!mappedCode.isNullOrBlank()) {
             canonicalCoverFile(dir, mappedCode).takeIf { it.isFile && it.length() > 0L }?.let { return it }
@@ -136,6 +171,61 @@ object OfflineCoverStore {
         }
     }
 
+    internal fun existingHighRes123CoverFileInDir(
+        dir: File,
+        coverUrl: String,
+        codeOrId: String = ""
+    ): File? {
+        val normCode = VideoCodeNormalizer.normalizeCode(codeOrId).ifBlank {
+            synchronized(indexLock) {
+                val index = loadIndexLocked(dir)
+                index.urlToCode[coverUrl] ?: findMappedCodeByCanonicalUrlLocked(index, coverUrl)
+            }.orEmpty()
+        }.ifBlank {
+            inferCodeFromCoverUrlPath(coverUrl)
+        }
+        if (normCode.isBlank()) return null
+        val canonical = canonicalCoverFile(dir, normCode)
+        if (!canonical.isFile || canonical.length() <= 0L) return null
+        val isHighRes123 = synchronized(indexLock) {
+            val index = loadIndexLocked(dir)
+            val is123 = index.codeIsStandard123[normCode] == true
+            val width = resolveRecordedWidthLocked(index, normCode)
+            is123 && width >= CoverUrlPolicy.MAX_COVER_WIDTH_PX
+        }
+        return if (isHighRes123) canonical else null
+    }
+
+    internal fun upgradeIfAlreadyCachedInDir(
+        dir: File,
+        coverUrl: String,
+        codeOrId: String = "",
+        isStandard123Cover: Boolean = true,
+        fallbackCoverUrl: String = "",
+        byteFetcher: (String) -> ByteArray?
+    ): Boolean {
+        if (coverUrl.isBlank()) return false
+        val normCode = VideoCodeNormalizer.normalizeCode(codeOrId).ifBlank {
+            synchronized(indexLock) {
+                val index = loadIndexLocked(dir)
+                index.urlToCode[coverUrl] ?: findMappedCodeByCanonicalUrlLocked(index, coverUrl)
+            }.orEmpty()
+        }.ifBlank {
+            inferCodeFromCoverUrlPath(coverUrl)
+        }
+        if (normCode.isBlank()) return false
+        val canonical = canonicalCoverFile(dir, normCode)
+        if (!canonical.isFile || canonical.length() <= 0L) return false
+        return ensureCachedInDir(
+            dir = dir,
+            coverUrl = coverUrl,
+            codeOrId = normCode,
+            isStandard123Cover = isStandard123Cover,
+            fallbackCoverUrl = fallbackCoverUrl,
+            byteFetcher = byteFetcher
+        )
+    }
+
     internal fun ensureCachedInDir(
         dir: File,
         coverUrl: String,
@@ -145,6 +235,7 @@ object OfflineCoverStore {
         byteFetcher: (String) -> ByteArray?
     ): Boolean {
         if (coverUrl.isBlank()) return false
+        val incomingWidth = CoverUrlPolicy.extractCoverWidthPx(coverUrl) ?: 0
         val normCode = VideoCodeNormalizer.normalizeCode(codeOrId)
         if (normCode.isBlank()) {
             val target = coverFileForUrl(dir, coverUrl)
@@ -166,7 +257,14 @@ object OfflineCoverStore {
 
             if (canonical.isFile && canonical.length() > 0L) {
                 val existingIs123 = index.codeIsStandard123[normCode] == true
-                if (!existingIs123 && isStandard123Cover) {
+                val existingWidth = resolveRecordedWidthLocked(index, normCode)
+                val shouldUpgrade = when {
+                    !existingIs123 && isStandard123Cover -> true
+                    existingIs123 && !isStandard123Cover -> false
+                    isStandard123Cover == existingIs123 && incomingWidth > existingWidth -> true
+                    else -> false
+                }
+                if (shouldUpgrade) {
                     shouldFetchBytes = true
                 } else {
                     deleteLegacyFileIfDifferent(dir, coverUrl, canonical)
@@ -189,6 +287,7 @@ object OfflineCoverStore {
                         runCatching { legacy.delete() }
                         index.codeToUrl[normCode] = coverUrl
                         index.codeIsStandard123[normCode] = isStandard123Cover
+                        index.codeCoverWidth[normCode] = incomingWidth
                         if (isStandard123Cover && fallbackCoverUrl.isNotBlank()) {
                             deleteLegacyFileIfDifferent(dir, fallbackCoverUrl, canonical)
                         }
@@ -216,6 +315,7 @@ object OfflineCoverStore {
             val index = loadIndexLocked(dir)
             index.codeToUrl[normCode] = coverUrl
             index.codeIsStandard123[normCode] = isStandard123Cover
+            index.codeCoverWidth[normCode] = incomingWidth
             index.urlToCode[coverUrl] = normCode
             if (fallbackCoverUrl.isNotBlank()) {
                 index.urlToCode[fallbackCoverUrl] = normCode
@@ -247,6 +347,7 @@ object OfflineCoverStore {
                     runCatching { coverFileForUrl(dir, mappedUrl).delete() }
                 }
                 index.codeIsStandard123.remove(resolvedCode)
+                index.codeCoverWidth.remove(resolvedCode)
                 index.urlToCode.entries.removeAll { it.value == resolvedCode }
             } else if (coverUrl.isNotBlank()) {
                 index.urlToCode.remove(coverUrl)
@@ -294,6 +395,19 @@ object OfflineCoverStore {
         val candidate = segments[segments.lastIndex - 1]
         if (!candidate.contains('-')) return ""
         return VideoCodeNormalizer.normalizeCode(candidate)
+    }
+
+    private fun resolveRecordedWidthLocked(index: OfflineCoverIndex, normCode: String): Int =
+        index.codeCoverWidth[normCode]
+            ?: index.codeToUrl[normCode]?.let { CoverUrlPolicy.extractCoverWidthPx(it) }
+            ?: 0
+
+    private fun findMappedCodeByCanonicalUrlLocked(index: OfflineCoverIndex, coverUrl: String): String? {
+        val targetCanonical = CoverUrlPolicy.canonicalCoverKey(coverUrl)
+        if (targetCanonical.isBlank()) return null
+        return index.urlToCode.entries.firstOrNull { (url, _) ->
+            CoverUrlPolicy.canonicalCoverKey(url) == targetCanonical
+        }?.value
     }
 
     private fun loadIndexLocked(dir: File): OfflineCoverIndex {

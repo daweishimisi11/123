@@ -172,7 +172,10 @@ class OfflineDownloadManager(
                 MediaCache.ensureOfflineCoversCached(
                     context = appContext,
                     primaryCoverUrl = video.coverUrl,
-                    fallbackCoverUrl = video.fallbackCoverUrl
+                    fallbackCoverUrl = video.fallbackCoverUrl,
+                    normalizedCode = video.code.ifBlank { video.id },
+                    siteId = video.siteId,
+                    isCoverResolvedFromPeer = video.isCoverResolvedFromPeer
                 )
                 val resolved = MediaCache.resolveAndSnapshotManifest(
                     context = appContext,

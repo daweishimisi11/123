@@ -1,0 +1,121 @@
+package com.av123.video.data.playback
+
+import android.content.Context
+import kotlin.math.roundToInt
+
+/**
+ * 123av 封面动态分辨率策略与标准纵横比常量：
+ * - 123av `/img2/s{width}/...` 路径支持任意整数宽度缩放，最大 800；
+ * - 列表与卡片在启动时按竖屏双列网格单卡像素宽计算一次，确保双列网格 1:1 点对点清晰且全列表共用同一 URL；
+ * - 详情页与高清晰度预热统一重写为 `s800`。
+ */
+object CoverUrlPolicy {
+
+    /** 标准影片封面纵横比（约 800×538 / 400×269 ≈ 1.487，统一取 3:2） */
+    const val STANDARD_COVER_ASPECT_RATIO = 3f / 2f
+
+    /** 123av CDN 支持的最大封面宽度（px） */
+    const val MAX_COVER_WIDTH_PX = 800
+
+    /** 非应用上下文（如纯 JVM 单测）默认双列卡片像素宽 */
+    const val DEFAULT_CARD_COVER_WIDTH_PX = 480
+
+    /** 双列卡片像素宽下限保护，避免极低分辨率设备过于模糊 */
+    const val MIN_CARD_COVER_WIDTH_PX = 200
+
+    private val RESIZABLE_COVER_PATH_REGEX = Regex("""(/img2/s)(\d+)(/)""", RegexOption.IGNORE_CASE)
+
+    @Volatile
+    var cardWidthPx: Int = DEFAULT_CARD_COVER_WIDTH_PX
+        private set
+
+    @Volatile
+    private var initialized = false
+
+    /**
+     * 按应用当前设备的竖屏尺寸一次性计算双列网格单卡的物理像素宽度。
+     * 仅以竖屏宽 `min(widthPixels, heightPixels)` 计算，避免横竖屏切换导致分辨率来回变化而重复缓存。
+     */
+    fun initFromContext(context: Context) {
+        if (initialized) return
+        synchronized(this) {
+            if (initialized) return
+            val dm = context.applicationContext.resources.displayMetrics
+            cardWidthPx = computeCardCoverWidthPx(
+                widthPx = dm.widthPixels,
+                heightPx = dm.heightPixels,
+                density = dm.density
+            )
+            initialized = true
+        }
+    }
+
+    internal fun setCardWidthPxForTesting(widthPx: Int) {
+        cardWidthPx = widthPx.coerceIn(MIN_CARD_COVER_WIDTH_PX, MAX_COVER_WIDTH_PX)
+    }
+
+    /**
+     * 计算双列网格单卡物理像素宽：
+     * `(竖屏总像素宽 - 外边距 32dp - 列间距 10dp) / 2`，精确整数步长，上限 800。
+     */
+    fun computeCardCoverWidthPx(
+        widthPx: Int,
+        heightPx: Int,
+        density: Float,
+        outerHorizontalPaddingDp: Float = 32f,
+        columnSpacingDp: Float = 10f
+    ): Int {
+        val portraitWidthPx = minOf(widthPx, heightPx).coerceAtLeast(1)
+        val gridChromePx = (outerHorizontalPaddingDp + columnSpacingDp) * density.coerceAtLeast(1f)
+        val raw = ((portraitWidthPx - gridChromePx) / 2f).roundToInt()
+        return raw.coerceIn(MIN_CARD_COVER_WIDTH_PX, MAX_COVER_WIDTH_PX)
+    }
+
+    /** 判断 URL 是否为支持 `/img2/s{width}/` 动态调整尺寸的 123av 封面地址 */
+    fun isResizableCoverUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (!isHttpUrl(trimmed)) return false
+        return RESIZABLE_COVER_PATH_REGEX.containsMatchIn(trimmed)
+    }
+
+    /** 提取 `/img2/s{width}/` 中的整数宽度；非动态尺寸 URL 返回 null */
+    fun extractCoverWidthPx(url: String): Int? {
+        val trimmed = url.trim()
+        if (!isHttpUrl(trimmed)) return null
+        return RESIZABLE_COVER_PATH_REGEX.find(trimmed)?.groupValues?.getOrNull(2)?.toIntOrNull()
+    }
+
+    /** 将动态尺寸封面 URL 重写为指定宽度；非动态尺寸 URL 原样返回 */
+    fun rewriteCoverWidth(url: String, targetWidthPx: Int): String {
+        val trimmed = url.trim()
+        if (!isHttpUrl(trimmed)) return trimmed
+        val clamped = targetWidthPx.coerceIn(MIN_CARD_COVER_WIDTH_PX, MAX_COVER_WIDTH_PX)
+        val match = RESIZABLE_COVER_PATH_REGEX.find(trimmed) ?: return trimmed
+        return trimmed.replaceRange(match.range, "/img2/s$clamped/")
+    }
+
+    /** 转换为卡片/列表统一分辨率封面 URL */
+    fun toCardResolutionUrl(url: String, targetWidthPx: Int = cardWidthPx): String =
+        rewriteCoverWidth(url, targetWidthPx)
+
+    /** 转换为详情页最高清 `s800` 封面 URL */
+    fun toHighResolutionUrl(url: String): String =
+        rewriteCoverWidth(url, MAX_COVER_WIDTH_PX)
+
+    /** 剥离 `/img2/s{width}/` 具体数字后的规范标识，用于判断两个 URL 是否指向同一张封面 */
+    fun canonicalCoverKey(url: String): String {
+        val trimmed = url.trim()
+        if (trimmed.isBlank()) return ""
+        val match = RESIZABLE_COVER_PATH_REGEX.find(trimmed) ?: return trimmed
+        return trimmed.replaceRange(match.range, "/img2/s*/")
+    }
+
+    fun sameResizableCoverOrEqual(urlA: String, urlB: String): Boolean {
+        if (urlA.isBlank() || urlB.isBlank()) return false
+        if (urlA == urlB) return true
+        return canonicalCoverKey(urlA) == canonicalCoverKey(urlB)
+    }
+
+    private fun isHttpUrl(url: String): Boolean =
+        url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+}

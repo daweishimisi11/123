@@ -98,6 +98,8 @@ import com.av123.video.data.model.InfoChip
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoInfoRow
 import com.av123.video.data.model.VideoVersionLink
+import com.av123.video.data.playback.CoverCacheManager
+import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.EpisodeCoverageInfo
 import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaStorageKeys
@@ -106,6 +108,7 @@ import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
 import com.av123.video.data.repository.formatCacheSize
 import com.av123.video.ui.components.VideoGridCard
+import com.av123.video.ui.components.ZoomableCoverDialog
 import com.av123.video.ui.components.player.AbLoopState
 import com.av123.video.ui.components.player.FullscreenSystemUiSync
 import com.av123.video.ui.components.player.PlayerUiCallbacks
@@ -196,7 +199,7 @@ internal fun RelatedCardSkeleton(modifier: Modifier = Modifier) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+                .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
                 .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                 .shimmerPlaceholder()
         )
@@ -696,34 +699,78 @@ internal fun PlayerArea(
         // 解析三态：解析中（转圈）/ 解析失败（重试）/ 已就绪（播放三角）
         val isResolving = playbackUrl.isBlank() && !resolveFailed
         val haptics = rememberAppHaptics()
+        val context = LocalContext.current
+        var showZoomableCover by remember { mutableStateOf(false) }
+        var useFallbackCover by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
+        val activeCoverUrl = when {
+            useFallbackCover && video.fallbackCoverUrl.isNotBlank() -> video.fallbackCoverUrl
+            video.coverUrl.isNotBlank() -> video.coverUrl
+            else -> video.fallbackCoverUrl
+        }
+        val isStd123 = CoverCacheManager.isStandard123Cover(video) && !useFallbackCover
+        val codeOrId = video.code.ifBlank { video.id }
+        val cardUrl = remember(activeCoverUrl) { CoverUrlPolicy.toCardResolutionUrl(activeCoverUrl) }
+        val highResUrl = remember(activeCoverUrl) { CoverUrlPolicy.toHighResolutionUrl(activeCoverUrl) }
+        val needsUpgrade = activeCoverUrl.isNotBlank() && highResUrl != cardUrl
+        var highResReady by remember(highResUrl) { mutableStateOf(!needsUpgrade) }
+
         Box(
             modifier = modifier
-                // 全屏换集时会短暂回到这一层：铺黑底而不是整屏封面，避免画面闪一下
-                .then(
-                    if (isFullscreen) Modifier.background(Color.Black)
-                    else Modifier.shimmerPlaceholder()
-                )
-                // 解析中点击记录待播意图；失败态点击任意处重试，就绪态点击播放
-                .clickable {
-                    // 起播与解析失败重试都属于有后果的操作
-                    haptics.confirm()
-                    if (resolveFailed) onRetry() else onPlayClick()
-                },
+                .background(Color.Black)
+                // 解析中点击记录待播意图；失败态点击任意处重试，就绪态点击播放；长按非全屏封面查看大图
+                .combinedClickable(
+                    onClick = {
+                        // 起播与解析失败重试都属于有后果的操作
+                        haptics.confirm()
+                        if (resolveFailed) onRetry() else onPlayClick()
+                    },
+                    onLongClick = if (!isFullscreen && activeCoverUrl.isNotBlank()) {
+                        {
+                            haptics.confirm()
+                            showZoomableCover = true
+                        }
+                    } else {
+                        null
+                    }
+                ),
             contentAlignment = Alignment.Center
         ) {
-            // 与首页列表流一致的封面图；加载中/无封面时显示波纹空白占位。
             // 全屏换集只铺黑底，不铺封面——整屏封面会和上一集画面割裂
-            var useFallbackCover by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
-            val activeCoverUrl = when {
-                useFallbackCover && video.fallbackCoverUrl.isNotBlank() -> video.fallbackCoverUrl
-                video.coverUrl.isNotBlank() -> video.coverUrl
-                else -> video.fallbackCoverUrl
-            }
+            // 非全屏时直接以 Fit 居中显示原封面：先渲染卡片分辨率缓存图，s800 就绪后无缝替换
             if (!isFullscreen && activeCoverUrl.isNotBlank()) {
+                if (needsUpgrade && !highResReady) {
+                    val cardModel = remember(cardUrl, codeOrId, isStd123, useFallbackCover) {
+                        CoverCacheManager.buildCardImageRequest(
+                            context = context,
+                            rawCoverUrl = cardUrl,
+                            fallbackCoverUrl = if (useFallbackCover) "" else video.fallbackCoverUrl,
+                            codeOrId = codeOrId,
+                            isStandard123 = isStd123
+                        )
+                    }
+                    AsyncImage(
+                        model = cardModel,
+                        contentDescription = video.title,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
+                val highResModel = remember(activeCoverUrl, highResUrl, cardUrl, codeOrId, isStd123, useFallbackCover) {
+                    CoverCacheManager.buildHighResImageRequest(
+                        context = context,
+                        rawCoverUrl = activeCoverUrl,
+                        fallbackCoverUrl = if (useFallbackCover) "" else video.fallbackCoverUrl,
+                        codeOrId = codeOrId,
+                        isStandard123 = isStd123,
+                        placeholderCardUrl = if (needsUpgrade) cardUrl else "",
+                        crossfadeMs = 0
+                    )
+                }
                 AsyncImage(
-                    model = activeCoverUrl,
+                    model = highResModel,
                     contentDescription = video.title,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
+                    onSuccess = { highResReady = true },
                     onError = {
                         if (!useFallbackCover &&
                             video.fallbackCoverUrl.isNotBlank() &&
@@ -733,6 +780,16 @@ internal fun PlayerArea(
                         }
                     },
                     modifier = Modifier.matchParentSize()
+                )
+            }
+            if (showZoomableCover && activeCoverUrl.isNotBlank()) {
+                ZoomableCoverDialog(
+                    coverUrl = activeCoverUrl,
+                    fallbackCoverUrl = video.fallbackCoverUrl,
+                    codeOrId = codeOrId,
+                    isStandard123 = isStd123,
+                    caption = playerTitle,
+                    onDismiss = { showZoomableCover = false }
                 )
             }
             // 底部暗色渐变遮罩，保证播放按钮与提示文字可读

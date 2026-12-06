@@ -397,7 +397,7 @@ private fun FeedCardSkeleton() {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+                .aspectRatio(com.av123.video.data.playback.CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
                 .shimmerPlaceholder()
         )
         Box(

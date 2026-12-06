@@ -11,6 +11,8 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.AppError
 import com.av123.video.data.net.PlaybackValidator
+import com.av123.video.data.playback.CoverCacheManager
+import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaCacheVideoMeta
 import com.av123.video.data.playback.WatchThresholdTracker
@@ -120,6 +122,7 @@ class DetailViewModel(
     val directResolvePending: StateFlow<Boolean> = _directResolvePending.asStateFlow()
     private var directResolveJob: Job? = null
     private var crossSiteEnrichJob: Job? = null
+    private var relatedEnrichJob: Job? = null
 
     /**
      * 缓存播放地址的起播兜底：用缓存地址起播后若迟迟进不了 READY，
@@ -175,6 +178,7 @@ class DetailViewModel(
     init {
         _video.value = videoRepository.getCachedVideo(videoId, normalizedSiteId)
             ?: context?.let { MediaCache.getOfflineVideoSnapshot(it, storageVideoKey) }
+        _video.value?.let { preloadHighResCover(it) }
         context?.let { ctx ->
             MediaCache.getSavedEpisodeProgress(ctx, storageVideoKey).forEach { (epIdx, prog) ->
                 if (prog.durationMs > 0L) {
@@ -390,18 +394,7 @@ class DetailViewModel(
             pendingDiskMetaUpdate = false
             commitDiskCacheNow()
         }
-        val appCtx = context
-        val coverUrl = result.video.coverUrl
-        if (appCtx != null && coverUrl.isNotBlank()) {
-            // 详情页封面图可能是高分辨率独立地址（自动起播时不会长时间挂载封面 AsyncImage），
-            // 提前预热到 Coil 磁盘缓存以便断网回看时封面立即可见
-            runCatching {
-                val request = coil.request.ImageRequest.Builder(appCtx)
-                    .data(coverUrl)
-                    .build()
-                coil.Coil.imageLoader(appCtx).enqueue(request)
-            }
-        }
+        preloadHighResCover(result.video)
         if (result.relatedStatic.isNotEmpty()) {
             replaceRelated(result.relatedStatic, preserveExpanded = allRelated.isNotEmpty())
             _relatedLoading.value = false
@@ -412,10 +405,29 @@ class DetailViewModel(
         scheduleCrossSiteEnrichment(result.video, allRelated)
     }
 
+    private fun preloadHighResCover(video: Video) {
+        val appCtx = context ?: return
+        val coverUrl = video.coverUrl
+        if (coverUrl.isBlank()) return
+        // 详情页封面始终以 s800 预热进 Coil 缓存，完成后自动清理卡片图/LTX 旧缓存并升级离线封面
+        runCatching {
+            val request = CoverCacheManager.buildHighResImageRequest(
+                context = appCtx,
+                rawCoverUrl = coverUrl,
+                fallbackCoverUrl = video.fallbackCoverUrl,
+                codeOrId = video.code.ifBlank { video.id },
+                isStandard123 = CoverCacheManager.isStandard123Cover(video),
+                placeholderCardUrl = CoverUrlPolicy.toCardResolutionUrl(coverUrl),
+                crossfadeMs = 0
+            )
+            coil.Coil.imageLoader(appCtx).enqueue(request)
+        }
+    }
+
     private fun scheduleCrossSiteEnrichment(video: Video, related: List<Video>) {
         crossSiteEnrichJob?.cancel()
         crossSiteEnrichJob = viewModelScope.launch {
-            val enriched = videoRepository.enrichCrossSite(video, related)
+            val enriched = videoRepository.enrichCrossSite(video, allRelated.ifEmpty { related })
             val current = _video.value
             if (current != null &&
                 current.id == enriched.id &&
@@ -423,6 +435,7 @@ class DetailViewModel(
                 enriched != current
             ) {
                 _video.value = enriched
+                preloadHighResCover(enriched)
                 context?.let { ctx ->
                     withContext(Dispatchers.IO) {
                         val pinned = MediaCache.isVideoPinned(ctx, storageVideoKey)
@@ -432,14 +445,54 @@ class DetailViewModel(
                         }
                         if (pinned && enriched.coverUrl.isNotBlank()) {
                             MediaCache.ensureOfflineCoversCached(
-                                ctx,
-                                enriched.coverUrl,
-                                enriched.fallbackCoverUrl
+                                context = ctx,
+                                primaryCoverUrl = enriched.coverUrl,
+                                fallbackCoverUrl = enriched.fallbackCoverUrl,
+                                normalizedCode = enriched.code.ifBlank { enriched.id },
+                                siteId = enriched.siteId,
+                                isCoverResolvedFromPeer = enriched.isCoverResolvedFromPeer
                             )
                         }
                     }
                 }
             }
+        }
+        scheduleRelatedCoverEnrichment(related)
+    }
+
+    private fun scheduleRelatedCoverEnrichment(related: List<Video>) {
+        if (related.isEmpty()) return
+        relatedEnrichJob?.cancel()
+        relatedEnrichJob = viewModelScope.launch {
+            val resolved = videoRepository.enrichRelatedCovers(related) { partial ->
+                mergeResolvedRelatedCovers(partial)
+            }
+            if (resolved != related) {
+                mergeResolvedRelatedCovers(resolved)
+                val latestVideo = _video.value
+                if (latestVideo != null) {
+                    videoRepository.saveDetailRelatedCache(latestVideo, allRelated)
+                }
+            }
+        }
+    }
+
+    private fun mergeResolvedRelatedCovers(updated: List<Video>) {
+        if (updated.isEmpty() || allRelated.isEmpty()) return
+        val byKey = updated.associateBy { "${it.siteId}:${it.id}" }
+        var changed = false
+        val merged = allRelated.map { item ->
+            val replacement = byKey["${item.siteId}:${item.id}"]
+            if (replacement != null && replacement != item) {
+                changed = true
+                replacement
+            } else {
+                item
+            }
+        }
+        if (changed) {
+            allRelated = merged
+            publishRelated()
         }
     }
 
@@ -678,10 +731,12 @@ class DetailViewModel(
         viewModelScope.launch {
             val list = videoRepository.parseRelated(html, baseUrl, videoId, normalizedSiteId)
             if (list.isNotEmpty()) {
+                val merged = (allRelated + list).distinctBy { "${it.siteId}:${it.id}" }
                 replaceRelated(
-                    (allRelated + list).distinctBy { "${it.siteId}:${it.id}" },
+                    merged,
                     preserveExpanded = allRelated.isNotEmpty()
                 )
+                scheduleRelatedCoverEnrichment(merged)
             }
         }
     }

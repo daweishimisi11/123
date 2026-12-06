@@ -220,6 +220,14 @@ class VideoRepository(
     suspend fun enrichCrossSite(video: Video, related: List<Video> = emptyList()): Video =
         detailRepository.enrichCrossSite(video, related)
 
+    suspend fun enrichRelatedCovers(
+        related: List<Video>,
+        onProgress: suspend (List<Video>) -> Unit = {}
+    ): List<Video> = detailRepository.enrichRelatedCovers(related, onProgress)
+
+    suspend fun saveDetailRelatedCache(video: Video, related: List<Video>) =
+        detailRepository.saveDetailRelatedCache(video, related)
+
     suspend fun parseRelated(
         html: String,
         baseUrlHint: String,

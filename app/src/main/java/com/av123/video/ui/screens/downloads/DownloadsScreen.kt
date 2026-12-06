@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -69,6 +70,8 @@ import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
 import com.av123.video.data.playback.CachedVideoMedia
+import com.av123.video.data.playback.CoverCacheManager
+import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.playback.OfflineDownloadMode
 import com.av123.video.data.playback.OfflineDownloadStatus
@@ -802,17 +805,25 @@ private fun ActiveDownloadTaskCard(
                     .clickable(onClick = onOpenVideo),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val context = LocalContext.current
                 Box(
                     modifier = Modifier
                         .width(92.dp)
-                        .height(60.dp)
+                        .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
                         .clip(AppShapes.Small)
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center
                 ) {
                     if (task.coverUrl.isNotBlank()) {
+                        val model = remember(task.coverUrl, task.code, task.videoId) {
+                            CoverCacheManager.buildCardImageRequest(
+                                context = context,
+                                rawCoverUrl = task.coverUrl,
+                                codeOrId = task.code.ifBlank { task.videoId }
+                            )
+                        }
                         AsyncImage(
-                            model = task.coverUrl,
+                            model = model,
                             contentDescription = cleanTitle.ifBlank { compactCode },
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()

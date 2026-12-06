@@ -56,11 +56,14 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.av123.video.data.model.Video
+import com.av123.video.data.playback.CoverCacheManager
+import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.rememberAppHaptics
@@ -99,6 +102,55 @@ fun Modifier.shimmerPlaceholder(): Modifier {
     }
 }
 
+@Composable
+private fun VideoCoverImage(
+    video: Video,
+    modifier: Modifier = Modifier,
+    onLoaded: () -> Unit
+) {
+    val context = LocalContext.current
+    var useFallbackCover by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
+    val activeCoverUrl = when {
+        useFallbackCover && video.fallbackCoverUrl.isNotBlank() -> video.fallbackCoverUrl
+        video.coverUrl.isNotBlank() -> video.coverUrl
+        else -> video.fallbackCoverUrl
+    }
+    if (activeCoverUrl.isNotBlank()) {
+        val model = remember(
+            activeCoverUrl,
+            video.fallbackCoverUrl,
+            video.code,
+            video.id,
+            video.siteId,
+            video.isCoverResolvedFromPeer,
+            useFallbackCover
+        ) {
+            CoverCacheManager.buildCardImageRequest(
+                context = context,
+                rawCoverUrl = activeCoverUrl,
+                fallbackCoverUrl = if (useFallbackCover) "" else video.fallbackCoverUrl,
+                codeOrId = video.code.ifBlank { video.id },
+                isStandard123 = CoverCacheManager.isStandard123Cover(video) && !useFallbackCover
+            )
+        }
+        AsyncImage(
+            model = model,
+            contentDescription = video.title,
+            contentScale = ContentScale.Crop,
+            onSuccess = { onLoaded() },
+            onError = {
+                if (!useFallbackCover &&
+                    video.fallbackCoverUrl.isNotBlank() &&
+                    video.fallbackCoverUrl != activeCoverUrl
+                ) {
+                    useFallbackCover = true
+                }
+            },
+            modifier = modifier
+        )
+    }
+}
+
 /**
  * 视频封面：有 coverUrl 用 Coil 加载网络图片，加载中/无封面时显示波纹空白占位。
  */
@@ -106,15 +158,9 @@ fun Modifier.shimmerPlaceholder(): Modifier {
 fun VideoCover(
     video: Video,
     modifier: Modifier = Modifier,
-    ratio: Float = 16f / 9f
+    ratio: Float = CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO
 ) {
-    var useFallbackCover by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
-    val activeCoverUrl = when {
-        useFallbackCover && video.fallbackCoverUrl.isNotBlank() -> video.fallbackCoverUrl
-        video.coverUrl.isNotBlank() -> video.coverUrl
-        else -> video.fallbackCoverUrl
-    }
-    var imageLoaded by remember(activeCoverUrl) { mutableStateOf(false) }
+    var imageLoaded by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
     Box(
         modifier = modifier
             .aspectRatio(ratio)
@@ -126,23 +172,11 @@ fun VideoCover(
             )
             .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
     ) {
-        if (activeCoverUrl.isNotBlank()) {
-            AsyncImage(
-                model = activeCoverUrl,
-                contentDescription = video.title,
-                contentScale = ContentScale.Crop,
-                onSuccess = { imageLoaded = true },
-                onError = {
-                    if (!useFallbackCover &&
-                        video.fallbackCoverUrl.isNotBlank() &&
-                        video.fallbackCoverUrl != activeCoverUrl
-                    ) {
-                        useFallbackCover = true
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
+        VideoCoverImage(
+            video = video,
+            modifier = Modifier.fillMaxSize(),
+            onLoaded = { imageLoaded = true }
+        )
         if (video.durationText.isNotBlank()) {
             DurationBadge(
                 text = video.durationText,
@@ -268,37 +302,19 @@ fun VideoListRow(
             modifier = Modifier.padding(8.dp),
             verticalAlignment = Alignment.Top
         ) {
-            var useFallbackCover by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
-            val activeCoverUrl = when {
-                useFallbackCover && video.fallbackCoverUrl.isNotBlank() -> video.fallbackCoverUrl
-                video.coverUrl.isNotBlank() -> video.coverUrl
-                else -> video.fallbackCoverUrl
-            }
-            var imageLoaded by remember(activeCoverUrl) { mutableStateOf(false) }
+            var imageLoaded by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .width(128.dp)
-                    .aspectRatio(16f / 9f)
+                    .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
                     .clip(RoundedCornerShape(8.dp))
                     .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
             ) {
-                if (activeCoverUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = activeCoverUrl,
-                        contentDescription = video.title,
-                        contentScale = ContentScale.Crop,
-                        onSuccess = { imageLoaded = true },
-                        onError = {
-                            if (!useFallbackCover &&
-                                video.fallbackCoverUrl.isNotBlank() &&
-                                video.fallbackCoverUrl != activeCoverUrl
-                            ) {
-                                useFallbackCover = true
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                VideoCoverImage(
+                    video = video,
+                    modifier = Modifier.fillMaxSize(),
+                    onLoaded = { imageLoaded = true }
+                )
                 if (video.durationText.isNotBlank()) {
                     DurationBadge(
                         text = video.durationText,
@@ -313,7 +329,7 @@ fun VideoListRow(
                 Text(
                     text = video.title,
                     style = MaterialTheme.typography.titleSmall,
-                    // 3 行：72dp 封面旁边可容纳 3×18sp 标题 + 元信息行，
+                    // 3 行：85dp 封面旁边可容纳 3×18sp 标题 + 元信息行，
                     // 行高由文字撑到约 92dp，封面仍顶部对齐
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
@@ -431,36 +447,18 @@ fun FeaturedCard(
         pressedElevation = 12.dp
     ) {
         Box {
-            var useFallbackCover by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
-            val activeCoverUrl = when {
-                useFallbackCover && video.fallbackCoverUrl.isNotBlank() -> video.fallbackCoverUrl
-                video.coverUrl.isNotBlank() -> video.coverUrl
-                else -> video.fallbackCoverUrl
-            }
-            var imageLoaded by remember(activeCoverUrl) { mutableStateOf(false) }
+            var imageLoaded by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
+                    .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
                     .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
             ) {
-                if (activeCoverUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = activeCoverUrl,
-                        contentDescription = video.title,
-                        contentScale = ContentScale.Crop,
-                        onSuccess = { imageLoaded = true },
-                        onError = {
-                            if (!useFallbackCover &&
-                                video.fallbackCoverUrl.isNotBlank() &&
-                                video.fallbackCoverUrl != activeCoverUrl
-                            ) {
-                                useFallbackCover = true
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                VideoCoverImage(
+                    video = video,
+                    modifier = Modifier.fillMaxSize(),
+                    onLoaded = { imageLoaded = true }
+                )
             }
             // 底部信息渐变遮罩
             Box(

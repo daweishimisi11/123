@@ -74,8 +74,9 @@ import android.view.ViewOutlineProvider
 import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import com.av123.video.R
-import com.av123.video.ui.theme.Motion
 import com.av123.video.data.model.Video
+import com.av123.video.data.playback.CoverCacheManager
+import com.av123.video.ui.theme.Motion
 
 /** 弹窗是独立窗口：系统栏底色交给自己的遮罩，别让窗口再染一层 */
 @Suppress("DEPRECATION")
@@ -321,8 +322,24 @@ fun VideoPreviewDialog(
                                 describePlaybackError(context, playerError, video.previewUrl)
                             }
                             if (video.coverUrl.isNotBlank()) {
+                                val fallbackModel = remember(
+                                    video.coverUrl,
+                                    video.fallbackCoverUrl,
+                                    video.code,
+                                    video.id,
+                                    video.siteId,
+                                    video.isCoverResolvedFromPeer
+                                ) {
+                                    CoverCacheManager.buildCardImageRequest(
+                                        context = context,
+                                        rawCoverUrl = video.coverUrl,
+                                        fallbackCoverUrl = video.fallbackCoverUrl,
+                                        codeOrId = video.code.ifBlank { video.id },
+                                        isStandard123 = CoverCacheManager.isStandard123Cover(video)
+                                    )
+                                }
                                 AsyncImage(
-                                    model = video.coverUrl,
+                                    model = fallbackModel,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()

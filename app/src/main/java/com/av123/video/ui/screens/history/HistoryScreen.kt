@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,6 +64,8 @@ import com.av123.video.LocalAppContainer
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
 import com.av123.video.data.model.WatchRecord
+import com.av123.video.data.playback.CoverCacheManager
+import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.SwipeRevealRow
@@ -600,17 +604,34 @@ private fun HistoryItem(
             modifier = Modifier.padding(9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val context = LocalContext.current
             var imageLoaded by remember(record.video.coverUrl) { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .width(124.dp)
-                    .height(70.dp)
+                    .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
                     .clip(AppShapes.Compact)
                     .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
             ) {
                 if (record.video.coverUrl.isNotBlank()) {
+                    val model = remember(
+                        record.video.coverUrl,
+                        record.video.fallbackCoverUrl,
+                        record.video.code,
+                        record.video.id,
+                        record.video.siteId,
+                        record.video.isCoverResolvedFromPeer
+                    ) {
+                        CoverCacheManager.buildCardImageRequest(
+                            context = context,
+                            rawCoverUrl = record.video.coverUrl,
+                            fallbackCoverUrl = record.video.fallbackCoverUrl,
+                            codeOrId = record.video.code.ifBlank { record.video.id },
+                            isStandard123 = CoverCacheManager.isStandard123Cover(record.video)
+                        )
+                    }
                     AsyncImage(
-                        model = record.video.coverUrl,
+                        model = model,
                         contentDescription = record.video.title,
                         contentScale = ContentScale.Crop,
                         onSuccess = { imageLoaded = true },

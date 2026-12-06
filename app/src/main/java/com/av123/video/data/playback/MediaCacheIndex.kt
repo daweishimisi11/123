@@ -378,9 +378,13 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 runCatching { AppJson.decodeFromString(Video.serializer(), raw) }.getOrNull()
             }
             val matches = (primaryUrl.isNotBlank() &&
-                (entry.coverUrl == primaryUrl || decoded?.coverUrl == primaryUrl || decoded?.fallbackCoverUrl == primaryUrl)) ||
+                (CoverUrlPolicy.sameResizableCoverOrEqual(entry.coverUrl, primaryUrl) ||
+                    CoverUrlPolicy.sameResizableCoverOrEqual(decoded?.coverUrl.orEmpty(), primaryUrl) ||
+                    CoverUrlPolicy.sameResizableCoverOrEqual(decoded?.fallbackCoverUrl.orEmpty(), primaryUrl))) ||
                 (fallbackUrl.isNotBlank() &&
-                    (entry.coverUrl == fallbackUrl || decoded?.coverUrl == fallbackUrl || decoded?.fallbackCoverUrl == fallbackUrl))
+                    (CoverUrlPolicy.sameResizableCoverOrEqual(entry.coverUrl, fallbackUrl) ||
+                        CoverUrlPolicy.sameResizableCoverOrEqual(decoded?.coverUrl.orEmpty(), fallbackUrl) ||
+                        CoverUrlPolicy.sameResizableCoverOrEqual(decoded?.fallbackCoverUrl.orEmpty(), fallbackUrl)))
             if (matches) {
                 val (parsedSite, rawId) = MediaStorageKeys.parseStorageKey(storageId)
                 val siteId = decoded?.siteId?.ifBlank { parsedSite } ?: parsedSite

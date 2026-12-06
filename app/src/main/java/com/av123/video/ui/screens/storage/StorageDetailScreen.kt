@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -70,6 +71,8 @@ import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
 import com.av123.video.data.playback.CachedVideoMedia
+import com.av123.video.data.playback.CoverCacheManager
+import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.repository.CacheBreakdown
@@ -78,6 +81,7 @@ import com.av123.video.data.repository.formatCacheSize
 import com.av123.video.data.repository.selectCompletedClearableVideos
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.SnackbarTone
+import com.av123.video.ui.components.ZoomableCoverDialog
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
@@ -498,51 +502,12 @@ fun StorageDetailScreen(
             .filter { it.isNotBlank() }
             .distinct()
             .joinToString(" · ")
-        Dialog(
-            onDismissRequest = { previewCoverVideo = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.88f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { previewCoverVideo = null }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    AsyncImage(
-                        model = coverTarget.coverUrl,
-                        contentDescription = caption.ifBlank { coverTarget.title },
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 520.dp)
-                            .clip(AppShapes.Medium)
-                    )
-                    if (caption.isNotBlank()) {
-                        Text(
-                            text = caption,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.9f),
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-                    }
-                }
-            }
-        }
+        ZoomableCoverDialog(
+            coverUrl = coverTarget.coverUrl,
+            codeOrId = coverTarget.code.ifBlank { coverTarget.videoId },
+            caption = caption,
+            onDismiss = { previewCoverVideo = null }
+        )
     }
 }
 
@@ -830,10 +795,11 @@ internal fun CachedVideoMediaRow(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val context = LocalContext.current
             Box(
                 modifier = Modifier
                     .width(92.dp)
-                    .height(60.dp)
+                    .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
                     .clip(AppShapes.Small)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .combinedClickable(
@@ -844,8 +810,15 @@ internal fun CachedVideoMediaRow(
                 contentAlignment = Alignment.Center
             ) {
                 if (item.coverUrl.isNotBlank()) {
+                    val model = remember(item.coverUrl, item.code, item.videoId) {
+                        CoverCacheManager.buildCardImageRequest(
+                            context = context,
+                            rawCoverUrl = item.coverUrl,
+                            codeOrId = item.code.ifBlank { item.videoId }
+                        )
+                    }
                     AsyncImage(
-                        model = item.coverUrl,
+                        model = model,
                         contentDescription = cleanTitle.ifBlank { compactCode },
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
