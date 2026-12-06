@@ -65,6 +65,7 @@ import com.av123.video.ui.lock.authenticateAppLock
 import com.av123.video.ui.lock.canAuthenticateAppLock
 import com.av123.video.ui.lock.resolveAppLockToggleAction
 import com.av123.video.ui.util.LauncherIconManager
+import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.appVersionName
 import com.av123.video.ui.util.findActivity
 import com.av123.video.ui.util.formatWatchDurationMs
@@ -223,9 +224,10 @@ fun ProfileScreen(
     ) { padding ->
         val listState = rememberLazyListState()
         // 重复点击底部 Tab：回到顶部
-        LaunchedEffect(scrollToTopTick) {
-            if (scrollToTopTick > 0) listState.scrollToItem(0)
-        }
+        ScrollToTopOnTickEffect(
+            scrollToTopTick = scrollToTopTick,
+            onScrollToTop = { listState.scrollToItem(0) }
+        )
         LazyColumn(
             state = listState,
             modifier = Modifier

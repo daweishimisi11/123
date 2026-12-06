@@ -46,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -186,19 +187,27 @@ internal fun SeekTimeBubble(
 
 /**
  * 双击左/右半屏快退快进的反馈浮层：与长按 2× 提示同款深色胶囊，
- * 横向排列 10 秒跳转图标与 -10s/+10s，出现时带一次弹性放大动画；
+ * 横向排列 10 秒跳转图标与累加后的秒数（如 -10s/+10s/+20s/+30s），
+ * 出现与换向时带弹性放大动画，同向连击时轻脉冲提醒；
  * 由调用方对齐到画面顶部中央，与长按 2× 提示同位置。
  *
  * @param direction -1=快退（左），1=快进（右）
+ * @param seconds 当前窗口内同向累加的实际跳转秒数
+ * @param seq 连续双击递增序号，用于同向连击时触发轻脉冲动画
  */
 @Composable
 internal fun DoubleSeekFeedback(
     direction: Int,
+    seconds: Int = 10,
+    seq: Long = 1L,
     modifier: Modifier = Modifier
 ) {
     val scale = remember { Animatable(0.6f) }
-    LaunchedEffect(direction) {
-        scale.snapTo(0.6f)
+    var lastDirection by remember { mutableIntStateOf(0) }
+    LaunchedEffect(direction, seq) {
+        val startScale = if (lastDirection != direction) 0.6f else 0.88f
+        lastDirection = direction
+        scale.snapTo(startScale)
         scale.animateTo(
             targetValue = 1f,
             animationSpec = Motion.PopSpring
@@ -224,7 +233,7 @@ internal fun DoubleSeekFeedback(
             modifier = Modifier.size(16.dp)
         )
         Text(
-            text = if (isRewind) "-10s" else "+10s",
+            text = if (isRewind) "-${seconds}s" else "+${seconds}s",
             color = Color.White,
             fontSize = AppTypeScale.Label,
             fontWeight = FontWeight.Bold

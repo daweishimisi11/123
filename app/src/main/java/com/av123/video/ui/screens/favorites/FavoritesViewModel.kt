@@ -32,7 +32,9 @@ data class FavoritesUiState(
     /** 每个收藏夹最近一次加入的时间，总览卡片用它显示「3 天前」 */
     val groupLastAdded: Map<Long, Long> = emptyMap(),
     /** 原始成员关系（含 addedAt），撤销删除时用来还原收藏夹归属 */
-    val groupItems: List<FavoriteGroupItem> = emptyList()
+    val groupItems: List<FavoriteGroupItem> = emptyList(),
+    /** 首次数据库快照是否已到达，避免恢复子页时把初始空列表误判为收藏夹已删除 */
+    val loaded: Boolean = false
 ) {
     /** 收藏夹最近添加时间；空收藏夹回退到创建时间 */
     fun lastAddedAt(groupId: Long): Long? = groupLastAdded[groupId]
@@ -100,7 +102,8 @@ class FavoritesViewModel(
             groups = groups,
             memberships = memberships,
             groupLastAdded = groupLastAdded,
-            groupItems = items
+            groupItems = items,
+            loaded = true
         )
     }.stateIn(
         scope = viewModelScope,

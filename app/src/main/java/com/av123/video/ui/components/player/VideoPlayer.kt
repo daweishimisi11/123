@@ -305,7 +305,7 @@ fun VideoPlayer(
     }
     var seekPreviewTargetMs by remember(player) { mutableStateOf<Long?>(null) }
     var seekPreviewStartMs by remember(player) { mutableLongStateOf(0L) }
-    var doubleSeekFeedback by remember(player) { mutableStateOf<Pair<Int, Long>?>(null) }
+    var doubleSeekFeedback by remember(player) { mutableStateOf<DoubleSeekFeedbackState?>(null) }
     var isLocked by remember(player) { mutableStateOf(false) }
     var isLockControlVisible by remember(player) { mutableStateOf(false) }
     var lockControlInteractionTick by remember { mutableIntStateOf(0) }
@@ -798,8 +798,12 @@ fun VideoPlayer(
                 lockControlInteractionTick++
             },
             onTogglePlayOrReplay = ::togglePlayOrReplay,
-            onDoubleSeekFeedback = { direction ->
-                doubleSeekFeedback = direction to System.currentTimeMillis()
+            onDoubleSeekFeedback = { direction, actualDeltaMs ->
+                doubleSeekFeedback = accumulateDoubleSeekFeedback(
+                    current = doubleSeekFeedback,
+                    direction = direction,
+                    actualDeltaMs = actualDeltaMs
+                )
             },
             onLongPressSpeedChange = { isLongPressSpeed = it },
             onSeekPreviewStart = { seekPreviewStartMs = it },
@@ -847,7 +851,9 @@ fun VideoPlayer(
                 doubleSeekFeedback = null
             }
             DoubleSeekFeedback(
-                direction = feedback.first,
+                direction = feedback.direction,
+                seconds = feedback.displaySeconds,
+                seq = feedback.seq,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = if (isFullscreen) 56.dp else 12.dp)

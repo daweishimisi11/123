@@ -48,6 +48,7 @@ import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.LoadingState
 import com.av123.video.ui.components.SiteSwitcherPill
 import com.av123.video.ui.components.appErrorText
+import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -153,9 +154,10 @@ fun ChannelsScreen(
             else -> {
                 val listState = rememberLazyListState()
                 // 重复点击底部 Tab：回到顶部
-                LaunchedEffect(scrollToTopTick) {
-                    if (scrollToTopTick > 0) listState.scrollToItem(0)
-                }
+                ScrollToTopOnTickEffect(
+                    scrollToTopTick = scrollToTopTick,
+                    onScrollToTop = { listState.scrollToItem(0) }
+                )
                 LazyColumn(
                     state = listState,
                     modifier = modifier,

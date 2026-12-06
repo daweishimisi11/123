@@ -104,6 +104,8 @@ import com.av123.video.ui.components.VideoLayoutToggle
 import com.av123.video.ui.components.VideoListRow
 import com.av123.video.ui.components.VideoPreviewDialog
 import com.av123.video.ui.theme.Motion
+import com.av123.video.ui.util.ScrollToTopOnChangeEffect
+import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.rememberAppHaptics
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -323,14 +325,16 @@ private fun HomeContent(
         val pageState = category.categoryKey?.let { ui.categoryPages[it] }
         val pagedVideos = pageState?.videos?.takeIf { it.isNotEmpty() }
         val gridState = rememberLazyGridState()
-        // 翻页后回到列表顶部
-        LaunchedEffect(pageState?.page) {
-            if (pageState?.page != null) gridState.scrollToItem(0)
-        }
-        // 重复点击底部 Tab：回到顶部（tick 为 0 的初始值不触发）
-        LaunchedEffect(scrollToTopTick) {
-            if (scrollToTopTick > 0) gridState.scrollToItem(0)
-        }
+        // 翻页后回到列表顶部；从详情页返回时不重置滚动位置
+        ScrollToTopOnChangeEffect(
+            stateKey = "${ui.activeSiteId}|${pageState?.page}",
+            onScrollToTop = { if (pageState?.page != null) gridState.scrollToItem(0) }
+        )
+        // 重复点击底部 Tab：回到顶部（仅 tick 真正递增时触发）
+        ScrollToTopOnTickEffect(
+            scrollToTopTick = scrollToTopTick,
+            onScrollToTop = { gridState.scrollToItem(0) }
+        )
         // 区块"查看全部"文案（LazyGridScope 内不可直接调 stringResource，提前取出）
         val viewAllText = stringResource(R.string.home_section_view_all)
         val hotTitle = stringResource(R.string.home_section_hot)

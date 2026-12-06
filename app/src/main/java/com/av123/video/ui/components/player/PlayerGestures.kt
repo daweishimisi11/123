@@ -57,7 +57,7 @@ internal fun PlayerGestureLayer(
     onShowController: () -> Unit,
     onLockTap: () -> Unit,
     onTogglePlayOrReplay: () -> Unit,
-    onDoubleSeekFeedback: (direction: Int) -> Unit,
+    onDoubleSeekFeedback: (direction: Int, actualDeltaMs: Long) -> Unit,
     onLongPressSpeedChange: (Boolean) -> Unit,
     onSeekPreviewStart: (Long) -> Unit,
     onSeekPreviewTarget: (Long?) -> Unit,
@@ -125,17 +125,19 @@ internal fun PlayerGestureLayer(
                                 x < leftBoundary -> if (durationMs > 0L) {
                                     val target = (currentPosMs - DOUBLE_TAP_SEEK_STEP_MS)
                                         .coerceAtLeast(0L)
+                                    val actualDeltaMs = target - currentPosMs
                                     player.seekTo(target)
                                     progressState.positionMs = target
-                                    doubleSeekFeedbackCallback(-1)
+                                    doubleSeekFeedbackCallback(-1, actualDeltaMs)
                                 }
                                 // 右半屏：快进 10 秒（总时长未就绪时不触发暂停）
                                 x > rightBoundary -> if (durationMs > 0L) {
                                     val target = (currentPosMs + DOUBLE_TAP_SEEK_STEP_MS)
                                         .coerceAtMost(durationMs)
+                                    val actualDeltaMs = target - currentPosMs
                                     player.seekTo(target)
                                     progressState.positionMs = target
-                                    doubleSeekFeedbackCallback(1)
+                                    doubleSeekFeedbackCallback(1, actualDeltaMs)
                                 }
                                 // 中央：播放/暂停（末集播完为重播），显示控制层给即时反馈
                                 else -> {

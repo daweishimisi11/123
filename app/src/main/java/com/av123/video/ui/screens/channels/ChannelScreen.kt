@@ -502,7 +502,8 @@ fun ChannelScreen(
                             onSwitchPeerSite = { match ->
                                 onSwitchActressSite(match.siteId, match.name.ifBlank { title }, match.path)
                             },
-                            listLayout = listLayout
+                            listLayout = listLayout,
+                            filterSelections = filterSelections
                         )
                     }
                 }
@@ -545,7 +546,8 @@ fun ChannelScreen(
                     onSwitchPeerSite = { match ->
                         onSwitchActressSite(match.siteId, match.name.ifBlank { title }, match.path)
                     },
-                    listLayout = listLayout
+                    listLayout = listLayout,
+                    filterSelections = filterSelections
                 )
             }
         }

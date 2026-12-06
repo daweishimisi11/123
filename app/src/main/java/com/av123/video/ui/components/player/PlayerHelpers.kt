@@ -773,3 +773,53 @@ internal fun shouldTriggerAbLoopSeek(
     val b = state.pointBMs ?: return null
     return if (positionMs >= b) a else null
 }
+
+/**
+ * 双击左/右半屏快退/快进累加提示状态：
+ * - [direction] -1=快退（左），1=快进（右）
+ * - [totalDeltaMs] 当前窗口内同向实际跳转总毫秒数（非负）
+ * - [seq] 递增序号，确保连续双击时也能重置隐藏倒计时与触发轻脉冲动画
+ */
+internal data class DoubleSeekFeedbackState(
+    val direction: Int,
+    val totalDeltaMs: Long,
+    val seq: Long = 1L
+) {
+    /** 四舍五入为展示秒数；只要有实际位移（> 0ms）至少展示 1s */
+    val displaySeconds: Int
+        get() = if (totalDeltaMs <= 0L) 0 else ((totalDeltaMs + 500L) / 1000L).toInt().coerceAtLeast(1)
+}
+
+/**
+ * 合并连续双击快退/快进的实际跳转量：
+ * - 方向相同且提示仍激活时，累加实际跳转毫秒数并递增序号；
+ * - 切换方向时立即重置为新方向的实际跳转量（实际位移为 0 时关闭提示）。
+ */
+internal fun accumulateDoubleSeekFeedback(
+    current: DoubleSeekFeedbackState?,
+    direction: Int,
+    actualDeltaMs: Long
+): DoubleSeekFeedbackState? {
+    val absDelta = kotlin.math.abs(actualDeltaMs)
+    if (current != null && current.direction == direction) {
+        val nextTotal = current.totalDeltaMs + absDelta
+        return if (nextTotal > 0L) {
+            DoubleSeekFeedbackState(
+                direction = direction,
+                totalDeltaMs = nextTotal,
+                seq = current.seq + 1L
+            )
+        } else {
+            null
+        }
+    }
+    return if (absDelta > 0L) {
+        DoubleSeekFeedbackState(
+            direction = direction,
+            totalDeltaMs = absDelta,
+            seq = (current?.seq ?: 0L) + 1L
+        )
+    } else {
+        null
+    }
+}

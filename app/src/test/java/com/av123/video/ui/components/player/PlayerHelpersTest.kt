@@ -460,4 +460,29 @@ class PlayerHelpersTest {
             )
         )
     }
+
+    @Test
+    fun `accumulateDoubleSeekFeedback accumulates same direction, clamps actual seconds, and resets on direction switch`() {
+        val first = accumulateDoubleSeekFeedback(current = null, direction = 1, actualDeltaMs = 10_000L)
+        assertEquals(1, first?.direction)
+        assertEquals(10, first?.displaySeconds)
+
+        val second = accumulateDoubleSeekFeedback(current = first, direction = 1, actualDeltaMs = 10_000L)
+        assertEquals(20, second?.displaySeconds)
+
+        val third = accumulateDoubleSeekFeedback(current = second, direction = 1, actualDeltaMs = 10_000L)
+        assertEquals(30, third?.displaySeconds)
+
+        // 接近片尾仅实际前进 4.4s 时，按实际跳转秒数累加为 34s
+        val clampedTail = accumulateDoubleSeekFeedback(current = third, direction = 1, actualDeltaMs = 4_400L)
+        assertEquals(34, clampedTail?.displaySeconds)
+
+        // 中途切换为快退，立即重置为 -10s
+        val reversed = accumulateDoubleSeekFeedback(current = clampedTail, direction = -1, actualDeltaMs = -10_000L)
+        assertEquals(-1, reversed?.direction)
+        assertEquals(10, reversed?.displaySeconds)
+
+        // 起点/终点 0 位移首次触发时不显示 +0s/-0s
+        assertNull(accumulateDoubleSeekFeedback(current = null, direction = -1, actualDeltaMs = 0L))
+    }
 }

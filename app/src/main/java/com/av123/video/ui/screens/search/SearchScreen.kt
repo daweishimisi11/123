@@ -82,6 +82,7 @@ import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.components.VideoGridCard
 import com.av123.video.ui.components.VideoLayoutToggle
 import com.av123.video.ui.components.VideoListRow
+import com.av123.video.ui.util.ScrollToTopOnChangeEffect
 import com.av123.video.ui.util.rememberAppHaptics
 
 /**
@@ -490,7 +491,10 @@ private fun SearchResults(
     onPageSelected: (Int) -> Unit
 ) {
     val gridState = rememberLazyGridState()
-    LaunchedEffect(ui.page, ui.siteId) { gridState.scrollToItem(0) }
+    ScrollToTopOnChangeEffect(
+        stateKey = "${ui.siteId}|${ui.keyword}|${ui.page}",
+        onScrollToTop = { gridState.scrollToItem(0) }
+    )
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(if (listLayout) 1 else 2),

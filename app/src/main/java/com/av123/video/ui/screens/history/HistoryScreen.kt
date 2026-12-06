@@ -72,6 +72,7 @@ import com.av123.video.ui.components.SwipeRevealRow
 import com.av123.video.ui.components.shimmerPlaceholder
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.Motion
+import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.formatDuration
@@ -134,11 +135,9 @@ fun HistoryScreen(
     BackHandler(enabled = selectionMode) { exitSelection() }
 
     // 重复点击底部 Tab：回到顶部（同时退出多选态）
-    LaunchedEffect(scrollToTopTick) {
-        if (scrollToTopTick > 0) {
-            exitSelection()
-            listState.scrollToItem(0)
-        }
+    ScrollToTopOnTickEffect(scrollToTopTick = scrollToTopTick) {
+        exitSelection()
+        listState.scrollToItem(0)
     }
 
     Scaffold(

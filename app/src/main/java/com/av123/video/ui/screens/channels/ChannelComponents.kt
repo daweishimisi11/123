@@ -79,6 +79,8 @@ import com.av123.video.ui.components.ActressAvatar
 import com.av123.video.ui.components.PaginationBar
 import com.av123.video.ui.components.rememberTogglePopScale
 import com.av123.video.ui.screens.detail.rememberDetailTextMetrics
+import com.av123.video.ui.util.ScrollToTopOnChangeEffect
+import com.av123.video.ui.util.canonicalFilterKey
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 
@@ -142,8 +144,11 @@ internal fun EntriesGrid(
     val makers = first?.logo?.isNotBlank() == true
     val singleColumn = ranked || actresses || makers
     val gridState = rememberLazyGridState()
-    // 翻页或切换筛选条件后回到顶部（筛选切回第 1 页时 page 值不变，故同时盯 selections）
-    LaunchedEffect(currentPage, filterSelections) { gridState.scrollToItem(0) }
+    // 翻页或切换筛选条件后回到顶部；从详情页/子页返回时不重置滚动位置
+    ScrollToTopOnChangeEffect(
+        stateKey = "$currentPage|${canonicalFilterKey(filterSelections)}",
+        onScrollToTop = { gridState.scrollToItem(0) }
+    )
 
     Column(modifier = modifier.fillMaxSize()) {
         // 女演员页：身高/罩杯/年龄 + 排序下拉（复用视频流页筛选栏）；

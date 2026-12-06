@@ -27,6 +27,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
@@ -61,6 +63,30 @@ internal sealed interface FavoritesDestination {
     data class Content(val filter: FavoritesFilter) : FavoritesDestination
 }
 
+/** 序列化收藏页当前子位置，确保从视频详情页返回时保留在原收藏夹/全部视频视图 */
+private val FavoritesDestinationSaver = Saver<FavoritesDestination, String>(
+    save = { dest ->
+        when (dest) {
+            FavoritesDestination.Overview -> "overview"
+            is FavoritesDestination.Content -> when (val filter = dest.filter) {
+                FavoritesFilter.All -> "all"
+                FavoritesFilter.Ungrouped -> "ungrouped"
+                is FavoritesFilter.Group -> "group:${filter.groupId}"
+            }
+        }
+    },
+    restore = { raw ->
+        when {
+            raw == "all" -> FavoritesDestination.Content(FavoritesFilter.All)
+            raw == "ungrouped" -> FavoritesDestination.Content(FavoritesFilter.Ungrouped)
+            raw.startsWith("group:") -> raw.removePrefix("group:").toLongOrNull()
+                ?.let { FavoritesDestination.Content(FavoritesFilter.Group(it)) }
+                ?: FavoritesDestination.Overview
+            else -> FavoritesDestination.Overview
+        }
+    }
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FavoritesScreen(
@@ -80,13 +106,15 @@ fun FavoritesScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var destination by remember { mutableStateOf<FavoritesDestination>(FavoritesDestination.Overview) }
+    var destination by rememberSaveable(stateSaver = FavoritesDestinationSaver) {
+        mutableStateOf<FavoritesDestination>(FavoritesDestination.Overview)
+    }
     var showClearDialog by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(emptySet<String>()) }
-    var sort by remember { mutableStateOf(FavoritesSort.RECENT) }
-    var searchActive by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf(FavoritesSort.RECENT) }
+    var searchActive by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
 
     // 新建/重命名弹窗；null 不展示
     var groupEditor by remember { mutableStateOf<GroupEditorState?>(null) }
@@ -100,29 +128,30 @@ fun FavoritesScreen(
     val contentFilter = (destination as? FavoritesDestination.Content)?.filter
     val selectedGroup = contentFilter as? FavoritesFilter.Group
 
-    // 当前查看的收藏夹被删除：返回总览
-    LaunchedEffect(state.groups, destination) {
-        if (selectedGroup != null && state.groups.none { it.id == selectedGroup.groupId }) {
-            destination = FavoritesDestination.Overview
-        }
-    }
-    // 位置变化时退出多选
-    LaunchedEffect(destination) {
-        if (selectionMode) selectionMode = false
-        selectedIds = emptySet()
-        // 搜索属于当前范围：换范围就收起并清空
-        searchActive = false
-        searchQuery = ""
-    }
-
     fun exitSelection() {
         selectionMode = false
         selectedIds = emptySet()
     }
 
+    fun switchDestination(next: FavoritesDestination) {
+        if (destination == next) return
+        exitSelection()
+        // 搜索属于当前范围：真正切换子页时才收起并清空，从详情页返回时保留
+        searchActive = false
+        searchQuery = ""
+        destination = next
+    }
+
+    // 当前查看的收藏夹被删除：返回总览（仅在数据库首帧快照已到达后检查）
+    LaunchedEffect(state.loaded, state.groups, destination) {
+        if (state.loaded && selectedGroup != null && state.groups.none { it.id == selectedGroup.groupId }) {
+            switchDestination(FavoritesDestination.Overview)
+        }
+    }
+
     // 返回键优先级：多选 → 退出多选；内容页 → 回总览；总览不拦截（离开本页）
     BackHandler(enabled = selectionMode || destination !is FavoritesDestination.Overview) {
-        if (selectionMode) exitSelection() else destination = FavoritesDestination.Overview
+        if (selectionMode) exitSelection() else switchDestination(FavoritesDestination.Overview)
     }
 
     val scopedRecords = remember(state, contentFilter) {
@@ -205,7 +234,7 @@ fun FavoritesScreen(
                         totalCount = state.records.size,
                         onBack = {
                             if (dest is FavoritesDestination.Overview) onBack()
-                            else destination = FavoritesDestination.Overview
+                            else switchDestination(FavoritesDestination.Overview)
                         },
                         onClear = { showClearDialog = true },
                         onGroupMenu = { group ->
@@ -252,7 +281,7 @@ fun FavoritesScreen(
                     FavoritesOverview(
                         state = state,
                         onOpenFilter = { filter ->
-                            destination = FavoritesDestination.Content(filter)
+                            switchDestination(FavoritesDestination.Content(filter))
                         },
                         onNewGroup = {
                             groupEditor = GroupEditorState(renaming = null, initialName = "")

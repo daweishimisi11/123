@@ -64,6 +64,8 @@ import com.av123.video.ui.components.rememberTogglePopScale
 import com.av123.video.ui.components.VideoGridCard
 import com.av123.video.ui.components.VideoListRow
 import com.av123.video.ui.screens.detail.rememberDetailTextMetrics
+import com.av123.video.ui.util.ScrollToTopOnChangeEffect
+import com.av123.video.ui.util.canonicalFilterKey
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
 
@@ -334,11 +336,15 @@ internal fun VideosGrid(
     actressPath: String? = null,
     peerActress: CrossSiteActressMatch? = null,
     onSwitchPeerSite: ((CrossSiteActressMatch) -> Unit)? = null,
-    listLayout: Boolean = false
+    listLayout: Boolean = false,
+    filterSelections: Map<String, String> = emptyMap()
 ) {
     val gridState = rememberLazyGridState()
-    // 翻页后回到列表顶部
-    LaunchedEffect(state.page) { gridState.scrollToItem(0) }
+    // 翻页或切换筛选条件后回到列表顶部；从详情页返回时保持原滚动位置
+    ScrollToTopOnChangeEffect(
+        stateKey = "${state.page}|${canonicalFilterKey(filterSelections)}",
+        onScrollToTop = { gridState.scrollToItem(0) }
+    )
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(if (listLayout) 1 else 2),
