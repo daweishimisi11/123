@@ -200,7 +200,7 @@ private fun CompactShell() {
                         }
                     )
                     detailDestination(
-                        onBack = { navController.popBackStack() },
+                        onBack = { entry -> navController.popBackStackIfCurrent(entry) },
                         onChannelClick = { siteId, title, path ->
                             navController.navigate(Routes.channel(title, path, siteId))
                         },
@@ -208,13 +208,11 @@ private fun CompactShell() {
                             navController.navigate(Routes.detail(videoId = videoId, siteId = siteId))
                         },
                         onSwitchVersionNavigate = { targetSiteId, targetVideoId ->
-                            navController.popBackStack()
                             navController.navigate(
                                 Routes.detail(videoId = targetVideoId, siteId = targetSiteId)
                             )
                         },
                         onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
-                        paneCloseButton = false,
                         onFullscreenStateChange = { detailFullscreen = it }
                     )
                 }
@@ -252,6 +250,29 @@ private fun ExpandedShell() {
     val detailRoute = detailEntry?.destination?.route
     val detailOpen = detailRoute != null && detailRoute != Routes.PANE_EMPTY
 
+    var paneNavOrder by remember { mutableStateOf<List<PaneBackEntry>>(emptyList()) }
+    LaunchedEffect(listEntry?.id, listRoute) {
+        val secondaryListId = listEntry?.id?.takeIf {
+            listRoute != null && listRoute !in TopLevelDestination.topLevelRoutes
+        }
+        paneNavOrder = syncExpandedPaneEntry(
+            currentOrder = paneNavOrder,
+            pane = ExpandedPane.LIST,
+            activeEntryId = secondaryListId
+        )
+    }
+    LaunchedEffect(detailEntry?.id, detailRoute) {
+        val activeDetailId = detailEntry?.id?.takeIf {
+            detailRoute != null && detailRoute != Routes.PANE_EMPTY
+        }
+        paneNavOrder = syncExpandedPaneEntry(
+            currentOrder = paneNavOrder,
+            pane = ExpandedPane.DETAIL,
+            activeEntryId = activeDetailId
+        )
+    }
+    val topPane = paneNavOrder.lastOrNull()?.pane
+
     val scrollToTopTicks = remember { mutableStateMapOf<String, Int>() }
     // 右栏详情播放器全屏态（由 DetailScreen 上抛）：收起左栏铺满
     var detailFullscreen by rememberSaveable { mutableStateOf(false) }
@@ -260,9 +281,9 @@ private fun ExpandedShell() {
     LaunchedEffect(detailOpen) {
         if (!detailOpen) detailFullscreen = false
     }
-    // 右栏存在详情时返回键优先 pop 右栏；空态时不拦截，交系统/Tab 默认行为
-    BackHandler(enabled = detailOpen) {
-        detailNav.popBackStack()
+    // 左栏二级页是最后入栈时优先弹出左栏（且排在左栏页面内 BackHandler 之后，不截断页内返回）
+    BackHandler(enabled = topPane == ExpandedPane.LIST) {
+        listNav.popBackStack()
     }
 
     val listPaneWidth by animateDpAsState(
@@ -346,6 +367,10 @@ private fun ExpandedShell() {
                 .fillMaxHeight()
                 .background(MaterialTheme.colorScheme.surface)
         ) {
+            // 右栏详情是最后入栈时优先弹出右栏：置于左栏之后以覆盖左栏内部状态拦截，同时置于详情 NavHost 之前以保留全屏等内部返回优先
+            BackHandler(enabled = topPane == ExpandedPane.DETAIL) {
+                detailNav.popBackStack()
+            }
             NavHost(
                 navController = detailNav,
                 startDestination = Routes.PANE_EMPTY,
@@ -358,7 +383,7 @@ private fun ExpandedShell() {
                     DetailPaneEmpty()
                 }
                 detailDestination(
-                    onBack = { detailNav.popBackStack() },
+                    onBack = { entry -> detailNav.popBackStackIfCurrent(entry) },
                     // 详情页胶囊：栏目流始终在左栏打开
                     onChannelClick = { siteId, title, path ->
                         listNav.navigate(Routes.channel(title, path, siteId))
@@ -368,13 +393,18 @@ private fun ExpandedShell() {
                         detailNav.navigate(Routes.detail(videoId = videoId, siteId = siteId))
                     },
                     onSwitchVersionNavigate = { targetSiteId, targetVideoId ->
-                        detailNav.popBackStack()
                         detailNav.navigate(
                             Routes.detail(videoId = targetVideoId, siteId = targetSiteId)
                         )
                     },
                     onOpenDownloads = { listNav.navigate(Routes.DOWNLOADS) },
-                    paneCloseButton = true,
+                    resolvePaneCloseButton = { entry ->
+                        remember(entry.id) {
+                            shouldShowPaneCloseButton(
+                                detailNav.previousBackStackEntry?.destination?.route
+                            )
+                        }
+                    },
                     onFullscreenStateChange = { detailFullscreen = it }
                 )
             }

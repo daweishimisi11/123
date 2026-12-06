@@ -91,7 +91,8 @@ private val HistoryCardShape = AppShapes.Large
 @Composable
 fun HistoryScreen(
     onVideoClick: (siteId: String, videoId: String) -> Unit,
-    scrollToTopTick: Int = 0
+    scrollToTopTick: Int = 0,
+    onBack: (() -> Unit)? = null
 ) {
     val container = LocalAppContainer.current
     val viewModel: HistoryViewModel = viewModel {
@@ -169,11 +170,34 @@ fun HistoryScreen(
                         title = {
                             Text(
                                 text = stringResource(R.string.history_title),
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = MaterialTheme.colorScheme.primary
+                                style = if (onBack == null) {
+                                    MaterialTheme.typography.titleLarge.copy(
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                } else {
+                                    MaterialTheme.typography.titleLarge
+                                },
+                                color = if (onBack == null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
                             )
+                        },
+                        navigationIcon = {
+                            if (onBack != null) {
+                                IconButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        onBack()
+                                    }
+                                ) {
+                                    Icon(
+                                        AppIcons.ArrowBack,
+                                        contentDescription = stringResource(R.string.common_back)
+                                    )
+                                }
+                            }
                         },
                         actions = {
                             if (records.isNotEmpty()) {

@@ -110,7 +110,7 @@ fun DetailScreen(
     onChannelClick: (siteId: String, title: String, path: String) -> Unit,
     /** 点击相关推荐卡片：紧凑态由导航层 push 新详情，展开态（平板/折叠屏）交右栏 */
     onVideoClick: (siteId: String, videoId: String) -> Unit = { _, _ -> },
-    /** 原地版本切换回调：导航层弹出当前详情并替换为目标站点/版本 */
+    /** 版本切换跳转回调：压入目标站点/版本详情页（保留当前页在返回栈中） */
     onSwitchVersionNavigate: (siteId: String, videoId: String) -> Unit = onVideoClick,
     /** 展开态（双栏）：右栏详情用关闭语义（X）而非返回箭头 */
     paneCloseButton: Boolean = false,

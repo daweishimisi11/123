@@ -6,9 +6,9 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.IntOffset
 import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -41,6 +41,7 @@ object Routes {
     const val SEARCH = "search"
     const val FAVORITES = "favorites"
     const val FOLLOWED = "followed"
+    const val PROFILE_HISTORY = "profile_history"
     const val DOWNLOADS = "downloads"
     const val STATS = "stats"
     const val DIAGNOSTICS = "diagnostics"
@@ -123,14 +124,7 @@ internal fun NavGraphBuilder.listDestinations(
         ProfileScreen(
             onOpenFavorites = { navController.navigate(Routes.FAVORITES) },
             onOpenFollowed = { navController.navigate(Routes.FOLLOWED) },
-            onOpenHistory = {
-                // 与底部 Tab 一致：复用已有历史栈，不叠新页面
-                navController.navigate(Routes.HISTORY) {
-                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                    launchSingleTop = true
-                    restoreState = true
-                }
-            },
+            onOpenHistory = { navController.navigate(Routes.PROFILE_HISTORY) },
             onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
             onOpenStats = { navController.navigate(Routes.STATS) },
             onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
@@ -139,13 +133,23 @@ internal fun NavGraphBuilder.listDestinations(
         )
     }
     composable(
+        route = Routes.PROFILE_HISTORY,
+        enterTransition = { horizontalEnter() },
+        popExitTransition = { horizontalPopExit() }
+    ) { entry ->
+        HistoryScreen(
+            onVideoClick = onVideoClick,
+            onBack = { navController.popBackStackIfCurrent(entry) }
+        )
+    }
+    composable(
         route = Routes.FAVORITES,
         // 我的收藏：与搜索/详情一致横向滑入/滑出，支持预测性返回跟手
         enterTransition = { horizontalEnter() },
         popExitTransition = { horizontalPopExit() }
-    ) {
+    ) { entry ->
         FavoritesScreen(
-            onBack = { navController.popBackStack() },
+            onBack = { navController.popBackStackIfCurrent(entry) },
             onVideoClick = onVideoClick
         )
     }
@@ -154,9 +158,9 @@ internal fun NavGraphBuilder.listDestinations(
         // 我的关注：与收藏页一致横向滑入/滑出，支持预测性返回跟手
         enterTransition = { horizontalEnter() },
         popExitTransition = { horizontalPopExit() }
-    ) {
+    ) { entry ->
         FollowedScreen(
-            onBack = { navController.popBackStack() },
+            onBack = { navController.popBackStackIfCurrent(entry) },
             onVideoClick = onVideoClick,
             onOpenChannel = { siteId, title, channelPath ->
                 navController.navigate(Routes.channel(title, channelPath, siteId))
@@ -167,9 +171,9 @@ internal fun NavGraphBuilder.listDestinations(
         route = Routes.DOWNLOADS,
         enterTransition = { horizontalEnter() },
         popExitTransition = { horizontalPopExit() }
-    ) {
+    ) { entry ->
         DownloadsScreen(
-            onBack = { navController.popBackStack() },
+            onBack = { navController.popBackStackIfCurrent(entry) },
             onVideoClick = onPlayVideoClick,
             onOpenStorage = { navController.navigate(Routes.STORAGE) }
         )
@@ -179,9 +183,9 @@ internal fun NavGraphBuilder.listDestinations(
         // 观看统计：与收藏/关注一致横向滑入/滑出，支持预测性返回跟手
         enterTransition = { horizontalEnter() },
         popExitTransition = { horizontalPopExit() }
-    ) {
+    ) { entry ->
         StatsScreen(
-            onBack = { navController.popBackStack() }
+            onBack = { navController.popBackStackIfCurrent(entry) }
         )
     }
     composable(
@@ -189,17 +193,17 @@ internal fun NavGraphBuilder.listDestinations(
         // 网络诊断：与统计/收藏一致横向滑入/滑出，支持预测性返回跟手
         enterTransition = { horizontalEnter() },
         popExitTransition = { horizontalPopExit() }
-    ) {
-        DiagnosticsScreen(onBack = { navController.popBackStack() })
+    ) { entry ->
+        DiagnosticsScreen(onBack = { navController.popBackStackIfCurrent(entry) })
     }
     composable(
         route = Routes.STORAGE,
         // 存储空间：与统计/诊断一致横向滑入/滑出
         enterTransition = { horizontalEnter() },
         popExitTransition = { horizontalPopExit() }
-    ) {
+    ) { entry ->
         StorageScreen(
-            onBack = { navController.popBackStack() },
+            onBack = { navController.popBackStackIfCurrent(entry) },
             onOpenKind = { kind -> navController.navigate(Routes.storageKind(kind)) }
         )
     }
@@ -220,7 +224,7 @@ internal fun NavGraphBuilder.listDestinations(
             ?: CacheKind.MEDIA
         StorageDetailScreen(
             kind = kind,
-            onBack = { navController.popBackStack() },
+            onBack = { navController.popBackStackIfCurrent(entry) },
             onVideoClick = onPlayVideoClick
         )
     }
@@ -252,13 +256,12 @@ internal fun NavGraphBuilder.listDestinations(
             path = entry.arguments?.getString("path").orEmpty(),
             siteId = entry.arguments?.getString("siteId").orEmpty().ifBlank { DEFAULT_SITE_ID },
             autoRefresh = entry.arguments?.getBoolean("autoRefresh") ?: false,
-            onBack = { navController.popBackStack() },
+            onBack = { navController.popBackStackIfCurrent(entry) },
             onVideoClick = onVideoClick,
             onEntryClick = { entrySiteId, entryTitle, entryPath ->
                 navController.navigate(Routes.channel(entryTitle, entryPath, entrySiteId))
             },
             onSwitchActressSite = { targetSiteId, targetTitle, targetPath ->
-                navController.popBackStack()
                 navController.navigate(Routes.channel(targetTitle, targetPath, targetSiteId))
             }
         )
@@ -268,9 +271,9 @@ internal fun NavGraphBuilder.listDestinations(
         // 搜索页：与详情页一致横向滑入/滑出，支持预测性返回跟手
         enterTransition = { horizontalEnter() },
         popExitTransition = { horizontalPopExit() }
-    ) {
+    ) { entry ->
         SearchScreen(
-            onBack = { navController.popBackStack() },
+            onBack = { navController.popBackStackIfCurrent(entry) },
             onVideoClick = onVideoClick
         )
     }
@@ -278,16 +281,16 @@ internal fun NavGraphBuilder.listDestinations(
 
 /**
  * 详情目的地（紧凑态整屏 / 展开态右栏共用同一组合）：
- * @param paneCloseButton 展开态右栏顶栏用关闭（X）语义
+ * @param resolvePaneCloseButton 按返回栈条目判断是否用关闭（X）语义（仅右栏首层详情为 true）
  * @param onFullscreenStateChange 全屏态上抛（展开态外壳据此收起左栏）；紧凑态传 null
  */
 internal fun NavGraphBuilder.detailDestination(
-    onBack: () -> Unit,
+    onBack: (NavBackStackEntry) -> Unit,
     onChannelClick: (siteId: String, title: String, path: String) -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
     onSwitchVersionNavigate: (siteId: String, videoId: String) -> Unit = onVideoClick,
     onOpenDownloads: () -> Unit = {},
-    paneCloseButton: Boolean,
+    resolvePaneCloseButton: @Composable (NavBackStackEntry) -> Boolean = { false },
     onFullscreenStateChange: ((Boolean) -> Unit)?
 ) {
     composable(
@@ -312,14 +315,21 @@ internal fun NavGraphBuilder.detailDestination(
         DetailScreen(
             videoId = videoId,
             siteId = siteId,
-            onBack = onBack,
+            onBack = { onBack(entry) },
             onChannelClick = onChannelClick,
             onVideoClick = onVideoClick,
             onSwitchVersionNavigate = onSwitchVersionNavigate,
-            paneCloseButton = paneCloseButton,
+            paneCloseButton = resolvePaneCloseButton(entry),
             onFullscreenStateChange = onFullscreenStateChange,
             autoPlay = autoPlay,
             onOpenDownloads = onOpenDownloads
         )
+    }
+}
+
+/** 仅当 [expectedEntry] 仍是当前栈顶时才弹出，避免快速连点顶栏返回箭头连续弹出两层页面 */
+internal fun NavHostController.popBackStackIfCurrent(expectedEntry: NavBackStackEntry) {
+    if (currentBackStackEntry?.id == expectedEntry.id) {
+        popBackStack()
     }
 }
