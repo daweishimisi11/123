@@ -9,8 +9,8 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
-        version = "v1.4.0",
-        date = "2026-12-06 23:55",
+        version = "v1.4.1",
+        date = "2026-12-07 00:22",
         highlights = listOf(
             "修复 LTX 女优主页切换至 123av 经常不显示切换按钮的问题（补充英文名回退搜索、候选个人页日文原名校验及假名/异体字归一化匹配）",
             "全站统一优先存储并展示 123av 女优头像，命中 123av 头像后自动清理旧 LTX 头像的数据库与 Coil 缓存；放大视频详情页女优胶囊头像尺寸至 32dp",

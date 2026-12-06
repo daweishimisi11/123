@@ -562,7 +562,7 @@ class CategoryRepositoryTest {
                             siteId = LTXJAV_SITE_ID
                         )
                     ),
-                    pagination = Pagination(current = page, total = 1),
+                    pagination = Pagination(currentPage = page, totalPages = 1),
                     siteId = LTXJAV_SITE_ID
                 )
             }

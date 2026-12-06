@@ -552,6 +552,8 @@ class CrossSiteVersionAndActressResolverTest {
                     siteLtxPath = "/idol/yua-mikami",
                     displayName = "三上悠亜",
                     avatarUrl = "https://ltxjav.example/avatars/yua-mikami.webp",
+                    isNegativeHit = false,
+                    expiresAt = 0L,
                     updatedAt = 1L
                 )
             )
@@ -560,7 +562,13 @@ class CrossSiteVersionAndActressResolverTest {
                 japaneseName = "三上悠亜",
                 avatarUrl123 = "https://img.123av.example/actresses/yua-mikami.jpg"
             )
-            assertEquals(listOf("https://ltxjav.example/avatars/yua-mikami.webp"), evictedUrls)
+            assertEquals(
+                listOf(
+                    "https://ltxjav.example/avatars/kanna-seto.webp",
+                    "https://ltxjav.example/avatars/yua-mikami.webp"
+                ),
+                evictedUrls
+            )
             assertEquals(
                 "https://img.123av.example/actresses/yua-mikami.jpg",
                 dao.get("三上悠亜")?.avatarUrl

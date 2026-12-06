@@ -25,9 +25,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -183,8 +182,8 @@ class FollowedViewModelTest {
                 coverResolver = null,
                 injectedScope = scope
             )
-            scope.launch { vm.actresses.collect() }
-            scope.launch { vm.memberships.collect() }
+            val currentActresses = vm.actresses.first { it.size == 2 }
+            val currentMemberships = vm.memberships.first { it.isNotEmpty() }
 
             // a1 had cached feed -> 0 fetches; a2 had no cache -> fetched once automatically
             assertEquals(null, fetchCountByPath[a1.path])
@@ -195,8 +194,8 @@ class FollowedViewModelTest {
             // Scoped group refresh updates only a1 (in group1), leaving a2 untouched
             val g1Members = vm.filterActresses(
                 FollowedFilter.Group(group1.id),
-                list = vm.actresses.value,
-                memberMap = vm.memberships.value
+                list = currentActresses,
+                memberMap = currentMemberships
             )
             vm.refresh(g1Members)
             assertEquals(1, fetchCountByPath[a1.path])

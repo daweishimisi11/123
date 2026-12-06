@@ -198,7 +198,7 @@ class FollowedViewModel(
             coverEnrichJobs.remove(actress.path)?.cancel()
             loadActress(actress)
         }
-        pullRefreshJob = viewModelScope.launch {
+        pullRefreshJob = vmScope.launch {
             jobs.forEach { it.join() }
             val elapsed = System.currentTimeMillis() - startMs
             if (elapsed < MIN_REFRESH_INDICATOR_MS) {
@@ -277,7 +277,7 @@ class FollowedViewModel(
                 .copy(loading = true, error = false))
         }
         val (targetSiteId, targetPath) = preferredSiteAndPath(actress)
-        val job = viewModelScope.launch {
+        val job = vmScope.launch {
             val result = fetchLock.withPermit {
                 runCatchingCancellable {
                     siteRegistry.siteFor(targetSiteId).fetchByPath(targetPath, actress.name, page = 1)
@@ -340,7 +340,7 @@ class FollowedViewModel(
     ) {
         coverEnrichJobs.remove(actressPath)?.cancel()
         val originalIds = videos.map { it.id }
-        coverEnrichJobs[actressPath] = viewModelScope.launch {
+        coverEnrichJobs[actressPath] = vmScope.launch {
             val resolved = runCatchingCancellable {
                 resolver.resolveCoverBatchProgressive(
                     videos = videos,

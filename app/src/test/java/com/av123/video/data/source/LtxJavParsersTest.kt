@@ -438,19 +438,19 @@ class LtxJavParsersTest {
         val html = """
             <html><body>
               <div id="topIdolsRow">
-                <a href="/idol/yua-mikami">
+                <a class="idol-card" href="/idol/yua-mikami">
                   <img src="/avatars/yua-mikami.webp" alt="Yua Mikami">
-                  <span>Yua Mikami</span>
+                  <div class="p-2.5"><span class="font-bold">Yua Mikami</span></div>
                 </a>
-                <a href="/idol/placeholder">
+                <a class="idol-card" href="/idol/placeholder">
                   <img src="data:image/svg+xml,%3Csvg/%3E" alt="Placeholder">
-                  <span>Placeholder</span>
+                  <div class="p-2.5"><span class="font-bold">Placeholder</span></div>
                 </a>
               </div>
             </body></html>
         """.trimIndent()
         val feed = LtxJavParsers.parseHomeFeed(html, baseUrl)
-        val topIdols = feed.navGroups.firstOrNull()?.channels.orEmpty()
+        val topIdols = feed.navGroups.firstOrNull { it.title == "Top Idols" }?.channels.orEmpty()
         assertEquals(2, topIdols.size)
         assertEquals("https://ltxjav.com/avatars/yua-mikami.webp", topIdols[0].avatarUrl)
         assertEquals("", topIdols[1].avatarUrl)
