@@ -100,6 +100,9 @@ object MediaCache {
     /** 当前正在播放的 videoId 引用计数，供按视频单独清理时避让播放中的影片 */
     private val activeVideoCounts = ConcurrentHashMap<String, Int>()
 
+    /** 播放中解除锁定时暂存待从 `offline-media` 移除的 key，等播放器释放后再实际删盘 */
+    private val pendingOfflineUnpinKeys = ConcurrentHashMap<String, MutableSet<String>>()
+
     /** 已达到「真实观看时长阈值」或已存在磁盘/锁定缓存的视频集合（本会话内允许写入 `exo-media`） */
     private val unlockedDiskVideos = ConcurrentHashMap.newKeySet<String>()
 
@@ -186,6 +189,20 @@ object MediaCache {
                 if (count <= 1) null else count - 1
             }
         }
+        val releasedUnpinKeys = if (videoId.isNotBlank() && (activeVideoCounts[videoId] ?: 0) == 0) {
+            pendingOfflineUnpinKeys.remove(videoId)?.toList().orEmpty()
+        } else {
+            emptyList()
+        }
+        val ctxForUnpin = appContextRef
+        if (releasedUnpinKeys.isNotEmpty() && ctxForUnpin != null) {
+            ioScope.launch {
+                val offline = getOffline(ctxForUnpin)
+                for (key in releasedUnpinKeys) {
+                    runCatching { offline.removeResource(key) }
+                }
+            }
+        }
         activePlayers.updateAndGet { current -> maxOf(0, current - 1) }
         if (activePlayers.get() == 0) {
             val shouldTrim = synchronized(this) {
@@ -201,6 +218,25 @@ object MediaCache {
             if (store != null) {
                 ioScope.launch { store.flushIfDirty() }
             }
+        }
+    }
+
+    private fun pendingUnpinsFor(videoId: String): Set<String> =
+        if (videoId.isBlank()) emptySet()
+        else pendingOfflineUnpinKeys[videoId]?.let { synchronized(it) { it.toSet() } }.orEmpty()
+
+    private fun queuePendingOfflineUnpin(videoId: String, keys: Collection<String>) {
+        if (videoId.isBlank() || keys.isEmpty()) return
+        val bucket = pendingOfflineUnpinKeys.getOrPut(videoId) { hashSetOf() }
+        synchronized(bucket) { bucket.addAll(keys) }
+    }
+
+    private fun cancelPendingOfflineUnpin(videoId: String, keys: Collection<String>) {
+        if (videoId.isBlank() || keys.isEmpty()) return
+        val bucket = pendingOfflineUnpinKeys[videoId] ?: return
+        synchronized(bucket) {
+            bucket.removeAll(keys.toSet())
+            if (bucket.isEmpty()) pendingOfflineUnpinKeys.remove(videoId, bucket)
         }
     }
 
@@ -296,6 +332,12 @@ object MediaCache {
         backfillMissingManifestsFromCache(auto, offline, store)
         val autoStats = collectLiveStats(auto)
         val offlineStats = collectLiveStats(offline)
+        val allPendingUnpins = pendingOfflineUnpinKeys.values.flatMapTo(HashSet()) { bucket ->
+            synchronized(bucket) { bucket.toList() }
+        }
+        if (allPendingUnpins.isNotEmpty()) {
+            offlineStats.keys.removeAll(allPendingUnpins)
+        }
         return store.summarize(autoStats, offlineStats)
     }
 
@@ -333,8 +375,9 @@ object MediaCache {
             manifest = store.getManifest(videoId, episodeIndex)
         }
         if (manifest == null) return EpisodeCoverageInfo()
+        val pendingUnpins = pendingUnpinsFor(videoId)
         val autoKeys = auto.keys
-        val offlineKeys = offline.keys
+        val offlineKeys = offline.keys - pendingUnpins
         val cachedCount = manifest.segmentKeys.count { it in autoKeys || it in offlineKeys }
         var cachedBytes = 0L
         for (key in manifest.segmentKeys) {
@@ -372,7 +415,8 @@ object MediaCache {
         val appContext = context.applicationContext
         val store = getIndexStore(appContext)
         if (store.isPinned(videoId, episodeIndex)) return true
-        val offlineKeys = getOffline(appContext).keys
+        val pendingUnpins = pendingUnpinsFor(videoId)
+        val offlineKeys = getOffline(appContext).keys - pendingUnpins
         return store.keysForEpisode(videoId, episodeIndex, offlineKeys).isNotEmpty()
     }
 
@@ -562,6 +606,7 @@ object MediaCache {
         } else {
             store.keysForVideo(videoId, offline.keys)
         }
+        cancelPendingOfflineUnpin(videoId, offlineKeys)
         if (autoKeys.isEmpty() && offlineKeys.isEmpty()) return@withContext false
 
         video?.let {
@@ -725,14 +770,14 @@ object MediaCache {
 
     /**
      * 解除指定影片（或指定选集）的锁定：将分片从 `offline-media` 迁回 `exo-media`，
-     * 若当前正在播放中则推迟/拒绝以免文件锁冲突。
+     * 若当前正在播放中则立即完成逻辑解绑并登记后置清理，等播放器释放后再删 `offline-media` 文件。
      */
     suspend fun unpinVideo(
         context: Context,
         videoId: String,
         episodeIndex: Int? = null
     ): Boolean = withContext(Dispatchers.IO) {
-        if (videoId.isBlank() || isVideoPlaybackActive(videoId)) return@withContext false
+        if (videoId.isBlank()) return@withContext false
         val appContext = context.applicationContext
         val auto = get(appContext)
         val offline = getOffline(appContext)
@@ -751,8 +796,12 @@ object MediaCache {
                 targetCache = auto,
                 keys = offlineKeys
             )
-            for (key in offlineKeys) {
-                runCatching { offline.removeResource(key) }
+            if (isVideoPlaybackActive(videoId)) {
+                queuePendingOfflineUnpin(videoId, offlineKeys)
+            } else {
+                for (key in offlineKeys) {
+                    runCatching { offline.removeResource(key) }
+                }
             }
         }
         if (episodeIndex != null) {

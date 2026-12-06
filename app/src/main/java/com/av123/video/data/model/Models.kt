@@ -172,7 +172,8 @@ data class HomeFeed(
 @Serializable
 data class NavChannel(
     val name: String,
-    val path: String
+    val path: String,
+    val avatarUrl: String = ""
 )
 
 /**

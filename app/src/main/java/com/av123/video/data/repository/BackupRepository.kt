@@ -5,6 +5,8 @@ import com.av123.video.data.db.FavoriteEntity
 import com.av123.video.data.db.FavoriteGroupEntity
 import com.av123.video.data.db.FavoriteGroupItemEntity
 import com.av123.video.data.db.FollowedActressEntity
+import com.av123.video.data.db.FollowedActressGroupEntity
+import com.av123.video.data.db.FollowedActressGroupItemEntity
 import com.av123.video.data.db.HistoryEntity
 import com.av123.video.data.db.SearchKeywordEntity
 import com.av123.video.data.db.VideoHubDatabase
@@ -26,6 +28,8 @@ internal data class BackupData(
     val favoriteGroups: List<FavoriteGroupEntity> = emptyList(),
     val favoriteGroupItems: List<FavoriteGroupItemEntity> = emptyList(),
     val followedActresses: List<FollowedActressEntity> = emptyList(),
+    val followedActressGroups: List<FollowedActressGroupEntity> = emptyList(),
+    val followedActressGroupItems: List<FollowedActressGroupItemEntity> = emptyList(),
     val searchKeywords: List<SearchKeywordEntity> = emptyList(),
     val watchDaily: List<WatchDailyEntity> = emptyList()
 )
@@ -37,7 +41,9 @@ data class BackupCounts(
     val favoriteGroupItems: Int,
     val followedActresses: Int,
     val searchKeywords: Int,
-    val watchDays: Int
+    val watchDays: Int,
+    val followedActressGroups: Int = 0,
+    val followedActressGroupItems: Int = 0
 )
 
 sealed interface BackupImportResult {
@@ -73,6 +79,8 @@ class BackupRepository(private val database: VideoHubDatabase) {
                 favoriteGroups = database.favoriteGroupDao().getAll(),
                 favoriteGroupItems = database.favoriteGroupDao().getAllItems(),
                 followedActresses = database.followedActressDao().getAll(),
+                followedActressGroups = database.followedActressGroupDao().getAll(),
+                followedActressGroupItems = database.followedActressGroupDao().getAllItems(),
                 searchKeywords = database.searchKeywordDao().getAll(),
                 watchDaily = database.watchDailyDao().all()
             )
@@ -95,6 +103,8 @@ class BackupRepository(private val database: VideoHubDatabase) {
             data.favoriteGroups.size +
             data.favoriteGroupItems.size +
             data.followedActresses.size +
+            data.followedActressGroups.size +
+            data.followedActressGroupItems.size +
             data.searchKeywords.size +
             data.watchDaily.size
         if (totalItems > MAX_BACKUP_ITEMS) {
@@ -139,7 +149,25 @@ class BackupRepository(private val database: VideoHubDatabase) {
                 groupDao.upsertItems(items)
 
                 database.historyDao().upsertAll(normalizedHistory)
-                database.followedActressDao().upsertAll(normalizedActresses)
+                val followedActressDao = database.followedActressDao()
+                followedActressDao.upsertAll(normalizedActresses)
+                val validActressPaths = followedActressDao.getAll().mapTo(HashSet()) { it.path }
+
+                val followGroupDao = database.followedActressGroupDao()
+                val followGroupIdMap = mutableMapOf<Long, Long>()
+                data.followedActressGroups.forEach { group ->
+                    val newId = followGroupDao.findByName(group.name)?.groupId
+                        ?: followGroupDao.insert(group.copy(groupId = 0)).takeIf { it > 0 }
+                        ?: followGroupDao.findByName(group.name)?.groupId
+                    if (newId != null) followGroupIdMap[group.groupId] = newId
+                }
+                val followGroupItems = data.followedActressGroupItems.mapNotNull { item ->
+                    val groupId = followGroupIdMap[item.groupId] ?: return@mapNotNull null
+                    if (item.actressPath !in validActressPaths) return@mapNotNull null
+                    item.copy(groupId = groupId)
+                }
+                followGroupDao.upsertItems(followGroupItems)
+
                 database.searchKeywordDao().upsertAll(data.searchKeywords)
                 database.watchDailyDao().upsertAll(data.watchDaily)
 
@@ -150,7 +178,9 @@ class BackupRepository(private val database: VideoHubDatabase) {
                     favoriteGroupItems = items.size,
                     followedActresses = normalizedActresses.size,
                     searchKeywords = data.searchKeywords.size,
-                    watchDays = data.watchDaily.size
+                    watchDays = data.watchDaily.size,
+                    followedActressGroups = data.followedActressGroups.size,
+                    followedActressGroupItems = followGroupItems.size
                 )
             }
         }.fold(

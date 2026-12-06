@@ -83,12 +83,6 @@ internal fun SettingsSheet(
             onCheckedChange = uiCallbacks.onShowBufferHealthChange
         )
         SettingsSheetDivider()
-        SettingsSheetSwitchRow(
-            label = stringResource(R.string.player_settings_pin_cache),
-            checked = uiConfig.isCachePinned,
-            onCheckedChange = { uiCallbacks.onTogglePinCache() }
-        )
-        SettingsSheetDivider()
         SettingsSheetRow(
             label = stringResource(R.string.player_menu_stats),
             onClick = onShowStats

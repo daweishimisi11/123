@@ -79,6 +79,7 @@ import com.av123.video.ui.components.ActressAvatar
 import com.av123.video.ui.components.PaginationBar
 import com.av123.video.ui.components.rememberTogglePopScale
 import com.av123.video.ui.screens.detail.rememberDetailTextMetrics
+import com.av123.video.ui.screens.followed.FollowGroupPickerSheet
 import com.av123.video.ui.util.ScrollToTopOnChangeEffect
 import com.av123.video.ui.util.canonicalFilterKey
 import kotlinx.coroutines.launch
@@ -491,6 +492,8 @@ internal fun ActressCard(entry: IndexEntry, onClick: () -> Unit) {
     val isFollowed by container.followedActressRepository
         .isFollowed(followPath, entry.japaneseName)
         .collectAsStateWithLifecycle(initialValue = false)
+    var showGroupPicker by remember { mutableStateOf(false) }
+    var pickerInitialGroups by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val followLabel = stringResource(
         if (isFollowed) R.string.actress_followed
         else R.string.actress_follow
@@ -577,21 +580,9 @@ internal fun ActressCard(entry: IndexEntry, onClick: () -> Unit) {
                     ) {
                         haptics.tick()
                         followScope.launch {
-                            if (isFollowed) {
-                                container.followedActressRepository.unfollow(followPath, entry.japaneseName)
-                            } else {
-                                container.followedActressRepository.follow(
-                                    FollowedActress(
-                                        path = followPath,
-                                        name = entry.name,
-                                        avatarUrl = entry.avatarUrl,
-                                        meta = entry.meta,
-                                        primarySiteId = entry.siteId,
-                                        japaneseName = entry.japaneseName,
-                                        sitePaths = mapOf(entry.siteId to followPath)
-                                    )
-                                )
-                            }
+                            pickerInitialGroups = container.followedActressRepository
+                                .groupIdsForActress(followPath, entry.japaneseName)
+                            showGroupPicker = true
                         }
                     }
                 ) {
@@ -629,6 +620,39 @@ internal fun ActressCard(entry: IndexEntry, onClick: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (showGroupPicker) {
+        val groups by container.followedActressRepository.groups
+            .collectAsStateWithLifecycle(initialValue = emptyList())
+        FollowGroupPickerSheet(
+            groups = groups,
+            initialGroupIds = pickerInitialGroups,
+            isFollowed = isFollowed,
+            createGroup = { name -> container.followedActressRepository.createGroup(name) },
+            onConfirm = { targetGroupIds ->
+                followScope.launch {
+                    container.followedActressRepository.followWithGroups(
+                        actress = FollowedActress(
+                            path = followPath,
+                            name = entry.name,
+                            avatarUrl = entry.avatarUrl,
+                            meta = entry.meta,
+                            primarySiteId = entry.siteId,
+                            japaneseName = entry.japaneseName,
+                            sitePaths = mapOf(entry.siteId to followPath)
+                        ),
+                        targetGroupIds = targetGroupIds
+                    )
+                }
+            },
+            onUnfollow = {
+                followScope.launch {
+                    container.followedActressRepository.unfollow(followPath, entry.japaneseName)
+                }
+            },
+            onDismiss = { showGroupPicker = false }
+        )
     }
 }
 

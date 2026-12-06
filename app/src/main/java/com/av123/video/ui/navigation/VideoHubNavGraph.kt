@@ -46,16 +46,21 @@ object Routes {
     const val DIAGNOSTICS = "diagnostics"
     const val STORAGE = "storage"
     const val STORAGE_KIND = "storage/{kind}"
-    const val CHANNEL = "channel?siteId={siteId}&title={title}&path={path}"
+    const val CHANNEL = "channel?siteId={siteId}&title={title}&path={path}&autoRefresh={autoRefresh}"
     const val DETAIL = "detail/{siteId}/{videoId}?autoPlay={autoPlay}"
 
     /** 展开态右栏空态占位路由（无视频选中时显示品牌空态） */
     const val PANE_EMPTY = "pane_empty"
 
     /** 栏目列表页路由：path 含斜杠与查询串（如 /cn/all?sort=today），必须编码 */
-    fun channel(title: String, path: String, siteId: String = DEFAULT_SITE_ID): String {
+    fun channel(
+        title: String,
+        path: String,
+        siteId: String = DEFAULT_SITE_ID,
+        autoRefresh: Boolean = false
+    ): String {
         val cleanSite = siteId.ifBlank { DEFAULT_SITE_ID }
-        return "channel?siteId=${Uri.encode(cleanSite)}&title=${Uri.encode(title)}&path=${Uri.encode(path)}"
+        return "channel?siteId=${Uri.encode(cleanSite)}&title=${Uri.encode(title)}&path=${Uri.encode(path)}&autoRefresh=$autoRefresh"
     }
 
     fun detail(videoId: String, autoPlay: Boolean = false, siteId: String = DEFAULT_SITE_ID): String {
@@ -95,7 +100,7 @@ internal fun NavGraphBuilder.listDestinations(
             onVideoClick = onVideoClick,
             onSearchClick = { navController.navigate(Routes.SEARCH) },
             onSectionMore = { siteId, title, path ->
-                navController.navigate(Routes.channel(title, path, siteId))
+                navController.navigate(Routes.channel(title, path, siteId, autoRefresh = true))
             },
             scrollToTopTick = scrollToTopTicks[Routes.HOME] ?: 0
         )
@@ -233,6 +238,10 @@ internal fun NavGraphBuilder.listDestinations(
             navArgument("path") {
                 type = NavType.StringType
                 defaultValue = ""
+            },
+            navArgument("autoRefresh") {
+                type = NavType.BoolType
+                defaultValue = false
             }
         ),
         enterTransition = { horizontalEnter() },
@@ -242,6 +251,7 @@ internal fun NavGraphBuilder.listDestinations(
             title = entry.arguments?.getString("title").orEmpty(),
             path = entry.arguments?.getString("path").orEmpty(),
             siteId = entry.arguments?.getString("siteId").orEmpty().ifBlank { DEFAULT_SITE_ID },
+            autoRefresh = entry.arguments?.getBoolean("autoRefresh") ?: false,
             onBack = { navController.popBackStack() },
             onVideoClick = onVideoClick,
             onEntryClick = { entrySiteId, entryTitle, entryPath ->

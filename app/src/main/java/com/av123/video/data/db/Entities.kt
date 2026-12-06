@@ -113,6 +113,76 @@ data class FollowedActressEntity(
 )
 
 /**
+ * 关注创作者分组：名称唯一。一个已关注创作者可属于 0..n 个分组，
+ * 不属于任何分组的关注即「未分组」。
+ */
+@Serializable
+@Entity(
+    tableName = "followed_actress_groups",
+    indices = [Index(value = ["name"], unique = true)]
+)
+data class FollowedActressGroupEntity(
+    @PrimaryKey(autoGenerate = true) val groupId: Long = 0,
+    val name: String,
+    val createdAt: Long
+)
+
+/**
+ * 关注分组-已关注创作者多对多成员关系。
+ * 删除分组或取消关注时通过外键级联清理成员关系。
+ */
+@Serializable
+@Entity(
+    tableName = "followed_actress_group_items",
+    primaryKeys = ["groupId", "actressPath"],
+    foreignKeys = [
+        ForeignKey(
+            entity = FollowedActressGroupEntity::class,
+            parentColumns = ["groupId"],
+            childColumns = ["groupId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = FollowedActressEntity::class,
+            parentColumns = ["path"],
+            childColumns = ["actressPath"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("groupId"), Index("actressPath")]
+)
+data class FollowedActressGroupItemEntity(
+    val groupId: Long,
+    val actressPath: String,
+    val addedAt: Long
+)
+
+/**
+ * 关注创作者最近作品缓存：按 (actressPath, siteId) 持久化最近一次拉取的影片列表，
+ * 进入「我的关注」直接复用缓存，不再每次打开都重拉全量创作者页。
+ */
+@Serializable
+@Entity(
+    tableName = "followed_actress_feeds",
+    primaryKeys = ["actressPath", "siteId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = FollowedActressEntity::class,
+            parentColumns = ["path"],
+            childColumns = ["actressPath"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("actressPath")]
+)
+data class FollowedActressFeedEntity(
+    val actressPath: String,
+    val siteId: String,
+    val videosJson: String,
+    val updatedAt: Long
+)
+
+/**
  * 每日观看时长聚合（设备时区，day 主键格式 yyyy-MM-dd）：
  * 播放墙钟秒数增量累计（暂停/缓冲/seek 不计时），供观看统计页使用。
  */

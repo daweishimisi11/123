@@ -2,11 +2,20 @@ package com.av123.video.data.repository
 
 import com.av123.video.data.db.FollowedActressDao
 import com.av123.video.data.db.FollowedActressEntity
+import com.av123.video.data.db.FollowedActressFeedDao
+import com.av123.video.data.db.FollowedActressFeedEntity
+import com.av123.video.data.db.FollowedActressGroupDao
+import com.av123.video.data.db.FollowedActressGroupEntity
+import com.av123.video.data.db.FollowedActressGroupItemEntity
+import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.model.Video
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -41,6 +50,65 @@ class FollowedActressRepositoryTest {
         }
     }
 
+    private class FakeFollowedActressGroupDao : FollowedActressGroupDao {
+        private var nextId = 1L
+        private val groupsState = MutableStateFlow<List<FollowedActressGroupEntity>>(emptyList())
+        private val itemsState = MutableStateFlow<List<FollowedActressGroupItemEntity>>(emptyList())
+
+        override fun observeGroups(): Flow<List<FollowedActressGroupEntity>> = groupsState
+        override fun observeItems(): Flow<List<FollowedActressGroupItemEntity>> = itemsState
+        override suspend fun getAll(): List<FollowedActressGroupEntity> = groupsState.value.sortedBy { it.createdAt }
+        override suspend fun getAllItems(): List<FollowedActressGroupItemEntity> = itemsState.value
+        override suspend fun count(): Int = groupsState.value.size
+        override suspend fun findByName(name: String): FollowedActressGroupEntity? =
+            groupsState.value.firstOrNull { it.name == name }
+        override suspend fun get(groupId: Long): FollowedActressGroupEntity? =
+            groupsState.value.firstOrNull { it.groupId == groupId }
+        override suspend fun insert(entity: FollowedActressGroupEntity): Long {
+            if (findByName(entity.name) != null) return -1L
+            val id = if (entity.groupId > 0) entity.groupId else nextId++
+            val saved = entity.copy(groupId = id)
+            groupsState.value = listOf(saved) + groupsState.value
+            return id
+        }
+        override suspend fun rename(groupId: Long, name: String) {
+            groupsState.value = groupsState.value.map { if (it.groupId == groupId) it.copy(name = name) else it }
+        }
+        override suspend fun delete(groupId: Long) {
+            groupsState.value = groupsState.value.filterNot { it.groupId == groupId }
+            itemsState.value = itemsState.value.filterNot { it.groupId == groupId }
+        }
+        override suspend fun upsertItems(items: List<FollowedActressGroupItemEntity>) {
+            val keys = items.map { it.groupId to it.actressPath }.toSet()
+            itemsState.value = itemsState.value.filterNot { (it.groupId to it.actressPath) in keys } + items
+        }
+        override suspend fun removeItemsChunk(groupId: Long, actressPaths: Collection<String>) {
+            val removeSet = actressPaths.toSet()
+            itemsState.value = itemsState.value.filterNot { it.groupId == groupId && it.actressPath in removeSet }
+        }
+        override suspend fun deleteItemsForActress(actressPath: String) {
+            itemsState.value = itemsState.value.filterNot { it.actressPath == actressPath }
+        }
+        override suspend fun clearItems() { itemsState.value = emptyList() }
+        override suspend fun clearGroups() { groupsState.value = emptyList() }
+    }
+
+    private class FakeFollowedActressFeedDao : FollowedActressFeedDao {
+        private val state = MutableStateFlow<List<FollowedActressFeedEntity>>(emptyList())
+        override fun observeAll(): Flow<List<FollowedActressFeedEntity>> = state
+        override suspend fun getByActress(actressPath: String): List<FollowedActressFeedEntity> =
+            state.value.filter { it.actressPath == actressPath }
+        override suspend fun upsert(entity: FollowedActressFeedEntity) {
+            state.value = state.value.filterNot {
+                it.actressPath == entity.actressPath && it.siteId == entity.siteId
+            } + entity
+        }
+        override suspend fun deleteByActress(actressPath: String) {
+            state.value = state.value.filterNot { it.actressPath == actressPath }
+        }
+        override suspend fun clear() { state.value = emptyList() }
+    }
+
     @Test
     fun `unfollow removes actress and restore re-follows cleanly`() = runBlocking {
         val repo = FollowedActressRepository(FakeFollowedActressDao())
@@ -55,5 +123,62 @@ class FollowedActressRepositoryTest {
 
         repo.follow(actress)
         assertTrue(repo.isFollowed(actress.path).first())
+    }
+
+    @Test
+    fun `follow and groups preserve 123av avatar, evict LTX avatar, and assign memberships`() = runBlocking {
+        val evicted = mutableListOf<String>()
+        val repo = FollowedActressRepository(
+            dao = FakeFollowedActressDao(),
+            groupDao = FakeFollowedActressGroupDao(),
+            feedDao = FakeFollowedActressFeedDao(),
+            ltxBaseUrlProvider = { "https://ltxjav.example" },
+            onEvictLtxAvatar = { evicted += it }
+        )
+
+        val g1 = (repo.createGroup("常看") as FollowGroupEditResult.Success).group
+        assertTrue(repo.createGroup("常看") is FollowGroupEditResult.DuplicateName)
+
+        // Follow first from LTX with LTX avatar
+        val ltxActress = FollowedActress(
+            path = "/idol/kanna-seto",
+            name = "Kanna Seto",
+            avatarUrl = "https://ltxjav.example/avatars/kanna-seto.webp",
+            primarySiteId = LTXJAV_SITE_ID,
+            japaneseName = "瀬戸環奈"
+        )
+        repo.followWithGroups(ltxActress, setOf(g1.id))
+        assertEquals(setOf(g1.id), repo.groupIdsForActress("/idol/kanna-seto", "瀬戸環奈"))
+
+        // Upgrade via 123av avatar -> replaces LTX avatar and evicts old URL
+        repo.upgradeAvatarTo123(
+            path = "/cn/actresses/kanna-seto",
+            japaneseName = "瀬戸環奈",
+            avatarUrl123 = "https://img.123av.example/actresses/kanna-seto.jpg"
+        )
+        assertEquals(listOf("https://ltxjav.example/avatars/kanna-seto.webp"), evicted)
+        assertEquals(
+            "https://img.123av.example/actresses/kanna-seto.jpg",
+            repo.actresses.first().single().avatarUrl
+        )
+
+        // Following again from LTX with LTX avatar will NOT overwrite 123av avatar
+        repo.follow(ltxActress.copy(avatarUrl = "https://ltxjav.example/avatars/kanna-seto.webp"))
+        assertEquals(
+            "https://img.123av.example/actresses/kanna-seto.jpg",
+            repo.actresses.first().single().avatarUrl
+        )
+
+        // Persist and read feed cache
+        val sampleVideo = Video(id = "v1", title = "V1", category = "", detailPath = "/cn/v/v1", siteId = DEFAULT_SITE_ID)
+        repo.saveFeed("/idol/kanna-seto", DEFAULT_SITE_ID, listOf(sampleVideo))
+        val cachedFeeds = repo.feeds.first()
+        assertEquals(1, cachedFeeds.size)
+        assertEquals("v1", cachedFeeds.single().videos.single().id)
+
+        // Delete group keeps actress followed
+        repo.deleteGroup(g1.id)
+        assertTrue(repo.isFollowed("/idol/kanna-seto", "瀬戸環奈").first())
+        assertTrue(repo.groupIdsForActress("/idol/kanna-seto", "瀬戸環奈").isEmpty())
     }
 }

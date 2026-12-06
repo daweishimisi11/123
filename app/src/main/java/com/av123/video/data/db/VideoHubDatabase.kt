@@ -19,13 +19,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FavoriteGroupEntity::class,
         FavoriteGroupItemEntity::class,
         FollowedActressEntity::class,
+        FollowedActressGroupEntity::class,
+        FollowedActressGroupItemEntity::class,
+        FollowedActressFeedEntity::class,
         SearchKeywordEntity::class,
         PageCacheEntity::class,
         WatchDailyEntity::class,
         CoverMappingEntity::class,
         ActressMappingEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class VideoHubDatabase : RoomDatabase() {
@@ -35,6 +38,8 @@ abstract class VideoHubDatabase : RoomDatabase() {
     abstract fun favoriteDao(): FavoriteDao
     abstract fun favoriteGroupDao(): FavoriteGroupDao
     abstract fun followedActressDao(): FollowedActressDao
+    abstract fun followedActressGroupDao(): FollowedActressGroupDao
+    abstract fun followedActressFeedDao(): FollowedActressFeedDao
     abstract fun searchKeywordDao(): SearchKeywordDao
     abstract fun pageCacheDao(): PageCacheDao
     abstract fun coverMappingDao(): CoverMappingDao
@@ -297,6 +302,67 @@ abstract class VideoHubDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v4 -> v5：关注分组表（followed_actress_groups / followed_actress_group_items）与
+         * 关注作品本地缓存表（followed_actress_feeds）。
+         */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `followed_actress_groups` (
+                        `groupId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_followed_actress_groups_name` " +
+                        "ON `followed_actress_groups` (`name`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `followed_actress_group_items` (
+                        `groupId` INTEGER NOT NULL,
+                        `actressPath` TEXT NOT NULL,
+                        `addedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`groupId`, `actressPath`),
+                        FOREIGN KEY(`groupId`) REFERENCES `followed_actress_groups`(`groupId`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`actressPath`) REFERENCES `followed_actresses`(`path`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_followed_actress_group_items_groupId` " +
+                        "ON `followed_actress_group_items` (`groupId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_followed_actress_group_items_actressPath` " +
+                        "ON `followed_actress_group_items` (`actressPath`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `followed_actress_feeds` (
+                        `actressPath` TEXT NOT NULL,
+                        `siteId` TEXT NOT NULL,
+                        `videosJson` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`actressPath`, `siteId`),
+                        FOREIGN KEY(`actressPath`) REFERENCES `followed_actresses`(`path`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_followed_actress_feeds_actressPath` " +
+                        "ON `followed_actress_feeds` (`actressPath`)"
+                )
+            }
+        }
+
         private const val DATABASE_NAME = "videohub.db"
 
         /**
@@ -309,7 +375,7 @@ abstract class VideoHubDatabase : RoomDatabase() {
                 VideoHubDatabase::class.java,
                 databaseName
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
 
         fun get(context: Context): VideoHubDatabase =

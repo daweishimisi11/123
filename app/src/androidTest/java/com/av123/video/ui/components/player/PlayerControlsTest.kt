@@ -53,20 +53,17 @@ class PlayerControlsTest {
     fun settingsSheet_retainsCoreItemsAndInvokesCallbacks() {
         var autoPlayNextToggledTo: Boolean? = null
         var flipToExitToggledTo: Boolean? = null
-        var pinCacheClicked = false
         var statsClicked = false
         composeRule.setContent {
             SettingsSheet(
                 uiConfig = PlayerUiConfig(
                     autoPlayNext = true,
                     flipToExitEnabled = false,
-                    showBufferHealth = false,
-                    isCachePinned = false
+                    showBufferHealth = false
                 ),
                 uiCallbacks = PlayerUiCallbacks(
                     onAutoPlayNextChange = { autoPlayNextToggledTo = it },
-                    onFlipToExitChange = { flipToExitToggledTo = it },
-                    onTogglePinCache = { pinCacheClicked = true }
+                    onFlipToExitChange = { flipToExitToggledTo = it }
                 ),
                 onShowStats = { statsClicked = true },
                 onDismiss = {}
@@ -77,8 +74,7 @@ class PlayerControlsTest {
         assertEquals(false, autoPlayNextToggledTo)
         composeRule.onNodeWithText("翻转退出").assertIsDisplayed().performClick()
         assertEquals(true, flipToExitToggledTo)
-        composeRule.onNodeWithText("锁定已看缓存").assertIsDisplayed().performClick()
-        assertEquals(true, pinCacheClicked)
+        composeRule.onNodeWithText("锁定已看缓存").assertDoesNotExist()
         composeRule.onNodeWithText("播放详情").assertIsDisplayed().performClick()
         assertEquals(true, statsClicked)
     }

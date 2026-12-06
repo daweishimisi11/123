@@ -448,4 +448,125 @@ class CrossSiteVersionAndActressResolverTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `actress resolver matches LTX to 123av via english fallback and replaces LTX avatar`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeActressMappingDao()
+            val evictedUrls = mutableListOf<String>()
+            val registry = SiteRegistry(
+                bundleProvider = { testBundle() },
+                customSiteFactory = { cfg ->
+                    if (cfg.id == DEFAULT_SITE_ID) {
+                        FakeVideoSite(
+                            config = cfg,
+                            pathHandler = { path, _, _ ->
+                                when {
+                                    path == "/ja/actresses" && false -> CategoryPage(emptyList(), siteId = DEFAULT_SITE_ID)
+                                    path.startsWith("/ja/actresses/") || path.startsWith("/cn/actresses/") ->
+                                        CategoryPage(
+                                            videos = emptyList(),
+                                            actressProfile = ActressProfile(
+                                                name = "瀬戸環奈",
+                                                japaneseName = "瀬戸環奈",
+                                                avatarUrl = "https://img.123av.example/actresses/kanna-seto.jpg",
+                                                siteId = DEFAULT_SITE_ID
+                                            ),
+                                            siteId = DEFAULT_SITE_ID
+                                        )
+                                    else -> CategoryPage(emptyList(), siteId = DEFAULT_SITE_ID)
+                                }
+                            }
+                        ).let { base ->
+                            object : VideoSite by base {
+                                override suspend fun fetchByPath(
+                                    path: String,
+                                    label: String,
+                                    page: Int,
+                                    params: Map<String, String>
+                                ): CategoryPage {
+                                    val q = params["q"].orEmpty()
+                                    return when {
+                                        path == "/cn/actresses" && q == "Kanna Seto" ->
+                                            CategoryPage(
+                                                videos = emptyList(),
+                                                entries = listOf(
+                                                    IndexEntry(
+                                                        name = "濑户环奈",
+                                                        path = "/cn/actresses/kanna-seto",
+                                                        avatarUrl = "https://img.123av.example/actresses/kanna-seto.jpg",
+                                                        siteId = DEFAULT_SITE_ID
+                                                    )
+                                                ),
+                                                isIndex = true,
+                                                siteId = DEFAULT_SITE_ID
+                                            )
+                                        path == "/ja/actresses/kanna-seto" ->
+                                            CategoryPage(
+                                                videos = emptyList(),
+                                                actressProfile = ActressProfile(
+                                                    name = "瀬戸環奈",
+                                                    japaneseName = "瀬戸環奈",
+                                                    avatarUrl = "https://img.123av.example/actresses/kanna-seto.jpg",
+                                                    siteId = DEFAULT_SITE_ID
+                                                ),
+                                                siteId = DEFAULT_SITE_ID
+                                            )
+                                        else -> CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        FakeVideoSite(config = cfg)
+                    }
+                }
+            )
+
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                onEvictLtxAvatar = { evictedUrls += it }
+            )
+
+            val matched = resolver.resolvePeerActress(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/kanna-seto",
+                actressName = "Kanna Seto",
+                japaneseName = "瀬戸環奈",
+                sourceAvatarUrl = "https://ltxjav.example/avatars/kanna-seto.webp"
+            )
+            assertNotNull(matched)
+            assertEquals(DEFAULT_SITE_ID, matched!!.siteId)
+            assertEquals("/cn/actresses/kanna-seto", matched.path)
+            assertEquals("https://img.123av.example/actresses/kanna-seto.jpg", matched.avatarUrl)
+            assertEquals("https://img.123av.example/actresses/kanna-seto.jpg", dao.store.values.single().avatarUrl)
+
+            // Also verify evicting old LTX avatar when mapping is later upgraded to 123av
+            dao.upsert(
+                ActressMappingEntity(
+                    normalizedJapaneseName = "三上悠亜",
+                    site123avPath = "/cn/actresses/yua-mikami",
+                    siteLtxPath = "/idol/yua-mikami",
+                    displayName = "三上悠亜",
+                    avatarUrl = "https://ltxjav.example/avatars/yua-mikami.webp",
+                    updatedAt = 1L
+                )
+            )
+            resolver.upgradeKnownMappingAvatar(
+                sitePath = "/cn/actresses/yua-mikami",
+                japaneseName = "三上悠亜",
+                avatarUrl123 = "https://img.123av.example/actresses/yua-mikami.jpg"
+            )
+            assertEquals(listOf("https://ltxjav.example/avatars/yua-mikami.webp"), evictedUrls)
+            assertEquals(
+                "https://img.123av.example/actresses/yua-mikami.jpg",
+                dao.get("三上悠亜")?.avatarUrl
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
 }

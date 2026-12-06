@@ -347,8 +347,8 @@ internal fun MetaChip(
                 }
             )
             .padding(
-                start = if (showAvatar) 5.dp else 13.dp,
-                end = 13.dp,
+                start = if (showAvatar) 4.dp else 13.dp,
+                end = if (showAvatar) 12.dp else 13.dp,
                 top = if (showAvatar) 4.dp else 5.dp,
                 bottom = if (showAvatar) 4.dp else 5.dp
             ),
@@ -357,7 +357,7 @@ internal fun MetaChip(
         if (showAvatar) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 AsyncImage(
                     model = avatarUrl,
@@ -365,7 +365,7 @@ internal fun MetaChip(
                     contentScale = ContentScale.Crop,
                     onError = { avatarLoadFailed = true },
                     modifier = Modifier
-                        .size(20.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 )

@@ -11,13 +11,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -27,20 +32,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.NavChannelGroup
+import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.net.AppError
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.ui.components.EmptyState
@@ -191,6 +204,8 @@ private fun ChannelGroupSection(
 ) {
     // title 为 null 是顶部直链组（快捷入口），用强调色块区别于普通下拉组
     val quick = group.title == null
+    val hasAvatars = group.channels.any { isUsableAvatarUrl(it.avatarUrl) } ||
+        group.title.equals("Top Idols", ignoreCase = true)
     Column {
         Text(
             text = group.title ?: stringResource(R.string.channels_quick),
@@ -203,11 +218,13 @@ private fun ChannelGroupSection(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            maxItemsInEachRow = 4
+            maxItemsInEachRow = if (hasAvatars) Int.MAX_VALUE else 4
         ) {
             group.channels.forEach { channel ->
                 ChannelChip(
                     text = channel.name,
+                    avatarUrl = channel.avatarUrl,
+                    showAvatarSlot = isUsableAvatarUrl(channel.avatarUrl),
                     emphasized = quick,
                     onClick = { onChannelClick(channel.name, channel.path) }
                 )
@@ -219,27 +236,51 @@ private fun ChannelGroupSection(
 @Composable
 private fun ChannelChip(
     text: String,
+    avatarUrl: String = "",
+    showAvatarSlot: Boolean = false,
     emphasized: Boolean,
     onClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Column(
+    var avatarFailed by remember(avatarUrl) { mutableStateOf(false) }
+    val renderAvatar = showAvatarSlot && !avatarFailed && isUsableAvatarUrl(avatarUrl)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .clip(AppShapes.Medium)
+            .clip(if (renderAvatar) CircleShape else AppShapes.Medium)
             .background(
                 if (emphasized) colorScheme.primaryContainer
                 else colorScheme.surfaceContainerHigh
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp)
+            .padding(
+                start = if (renderAvatar) 5.dp else 14.dp,
+                end = 14.dp,
+                top = if (renderAvatar) 5.dp else 9.dp,
+                bottom = if (renderAvatar) 5.dp else 9.dp
+            )
     ) {
+        if (renderAvatar) {
+            AsyncImage(
+                model = avatarUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                onError = { avatarFailed = true },
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(colorScheme.surfaceContainerHighest)
+            )
+            Spacer(Modifier.width(8.dp))
+        }
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
             color = if (emphasized) colorScheme.onPrimaryContainer
             else colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.Medium,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

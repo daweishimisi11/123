@@ -1,23 +1,36 @@
 package com.av123.video.data.repository
 
+import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.db.AppJson
+import com.av123.video.data.db.FollowedActressDao
 import com.av123.video.data.db.PageCacheEntity
 import com.av123.video.data.diagnostics.DiagnosticsMetrics
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.HomeFeed
+import com.av123.video.data.model.NavChannel
+import com.av123.video.data.model.NavChannelGroup
 import com.av123.video.data.model.Video
+import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.net.AppError
 import com.av123.video.data.net.ErrorReporter
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.VideoSite
+import com.av123.video.data.source.isLtxActressAvatarUrl
+import com.av123.video.data.source.isPreferred123ActressAvatarUrl
+import com.av123.video.data.source.normalizeActressMatchKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.ConcurrentHashMap
 
 /** 首页聚合数据职责：多站点 feed 状态、下拉刷新、跨站封面增强与整屏错误；VideoRepository 只做兼容转发。 */
@@ -27,7 +40,10 @@ class FeedRepository(
     private val errorReporter: ErrorReporter,
     private val pageCacheStore: PageCacheStore,
     private val coverResolver: CrossSiteCoverResolver? = null,
-    initialSiteId: String = DEFAULT_SITE_ID
+    initialSiteId: String = DEFAULT_SITE_ID,
+    private val actressResolver: CrossSiteActressResolver? = null,
+    private val followedActressDao: FollowedActressDao? = null,
+    private val onEvictLtxAvatar: (String) -> Unit = {}
 ) {
     constructor(
         dataSource: VideoSite,
@@ -59,6 +75,7 @@ class FeedRepository(
     private val cachedAtBySite = ConcurrentHashMap<String, Long>()
     private val refreshJobs = ConcurrentHashMap<String, Job>()
     private val coverJobs = ConcurrentHashMap<String, Job>()
+    private val idolAvatarJobs = ConcurrentHashMap<String, Job>()
     private val refreshingSites = ConcurrentHashMap<String, Boolean>()
     private val errorsBySite = ConcurrentHashMap<String, AppError?>()
 
@@ -77,10 +94,11 @@ class FeedRepository(
         val current = _activeSiteId.value
         feedsBySite[current]?.let { currentFeed ->
             _feed.value = currentFeed
-            if (currentFeed.siteId == LTXJAV_SITE_ID &&
-                currentFeed.extraSections.any { sec -> sec.videos.any { !it.isCoverResolvedFromPeer } }
-            ) {
-                scheduleCoverEnrichmentIfNeeded(currentFeed)
+            if (currentFeed.siteId == LTXJAV_SITE_ID) {
+                if (currentFeed.extraSections.any { sec -> sec.videos.any { !it.isCoverResolvedFromPeer } }) {
+                    scheduleCoverEnrichmentIfNeeded(currentFeed)
+                }
+                scheduleTopIdolAvatarEnrichmentIfNeeded(currentFeed)
             }
         }
         return cachedAtBySite[current] ?: 0L
@@ -100,11 +118,15 @@ class FeedRepository(
             return refresh(force = false, siteId = targetSite)
         }
         _isRefreshing.value = refreshingSites[targetSite] == true
-        if (cached.siteId == LTXJAV_SITE_ID &&
-            cached.extraSections.any { sec -> sec.videos.any { !it.isCoverResolvedFromPeer } } &&
-            coverJobs[targetSite]?.isActive != true
-        ) {
-            scheduleCoverEnrichmentIfNeeded(cached)
+        if (cached.siteId == LTXJAV_SITE_ID) {
+            if (cached.extraSections.any { sec -> sec.videos.any { !it.isCoverResolvedFromPeer } } &&
+                coverJobs[targetSite]?.isActive != true
+            ) {
+                scheduleCoverEnrichmentIfNeeded(cached)
+            }
+            if (idolAvatarJobs[targetSite]?.isActive != true) {
+                scheduleTopIdolAvatarEnrichmentIfNeeded(cached)
+            }
         }
         val cachedAt = cachedAtBySite[targetSite] ?: 0L
         if (cachedAt > 0L && System.currentTimeMillis() - cachedAt > FEED_STALE_MS) {
@@ -147,7 +169,7 @@ class FeedRepository(
             .onSuccess { rawFeed ->
                 val baseFeed = if (rawFeed.siteId.isBlank()) rawFeed.copy(siteId = targetSite) else rawFeed
                 val resolver = coverResolver
-                val feed = if (resolver != null &&
+                val feedWithCovers = if (resolver != null &&
                     baseFeed.siteId == LTXJAV_SITE_ID &&
                     baseFeed.extraSections.isNotEmpty()
                 ) {
@@ -161,6 +183,11 @@ class FeedRepository(
                 } else {
                     baseFeed
                 }
+                val feed = if (feedWithCovers.siteId == LTXJAV_SITE_ID) {
+                    applyCached123TopIdolAvatars(feedWithCovers)
+                } else {
+                    feedWithCovers
+                }
                 feedsBySite[targetSite] = feed
                 cachedAtBySite[targetSite] = System.currentTimeMillis()
                 if (_activeSiteId.value == targetSite) {
@@ -168,6 +195,7 @@ class FeedRepository(
                 }
                 pageCacheStore.putFeed(feed)
                 scheduleCoverEnrichmentIfNeeded(feed)
+                scheduleTopIdolAvatarEnrichmentIfNeeded(feed)
             }
             .onFailure { e ->
                 val error = AppError.from(e)
@@ -232,6 +260,178 @@ class FeedRepository(
         }
     }
 
+    private suspend fun applyCached123TopIdolAvatars(feed: HomeFeed): HomeFeed {
+        val resolver = actressResolver
+        val ltxBaseUrl = resolver?.ltxBaseUrl().orEmpty()
+        val hasCandidate = feed.navGroups.any { group ->
+            group.channels.any { ch ->
+                ch.path.startsWith("/idol/", ignoreCase = true) &&
+                    !isPreferred123ActressAvatarUrl(ch.avatarUrl, ltxBaseUrl)
+            }
+        }
+        if (!hasCandidate) return feed
+
+        val followedList = runCatchingCancellable {
+            followedActressDao?.getAll().orEmpty().map { it.toModel() }
+        }.getOrDefault(emptyList())
+
+        var changed = false
+        val updatedGroups = feed.navGroups.map { group ->
+            if (!group.channels.any { it.path.startsWith("/idol/", ignoreCase = true) }) {
+                group
+            } else {
+                var groupChanged = false
+                val updatedChannels = group.channels.map { channel ->
+                    if (!channel.path.startsWith("/idol/", ignoreCase = true) ||
+                        isPreferred123ActressAvatarUrl(channel.avatarUrl, ltxBaseUrl)
+                    ) {
+                        channel
+                    } else {
+                        val nameKey = normalizeActressMatchKey(channel.name)
+                        val mapped123 = resolver?.findCached123Avatar(
+                            sitePath = channel.path,
+                            name = channel.name
+                        ).orEmpty().ifBlank {
+                            followedList.firstOrNull { followed ->
+                                isPreferred123ActressAvatarUrl(followed.avatarUrl, ltxBaseUrl) && (
+                                    followed.matches(channel.path) ||
+                                        (nameKey.isNotBlank() && normalizeActressMatchKey(followed.name) == nameKey)
+                                    )
+                            }?.avatarUrl.orEmpty()
+                        }
+                        if (isPreferred123ActressAvatarUrl(mapped123, ltxBaseUrl) && mapped123 != channel.avatarUrl) {
+                            if (isLtxActressAvatarUrl(channel.avatarUrl, ltxBaseUrl)) {
+                                onEvictLtxAvatar(channel.avatarUrl)
+                            }
+                            groupChanged = true
+                            channel.copy(avatarUrl = mapped123)
+                        } else {
+                            channel
+                        }
+                    }
+                }
+                if (groupChanged) {
+                    changed = true
+                    group.copy(channels = updatedChannels)
+                } else {
+                    group
+                }
+            }
+        }
+        return if (changed) feed.copy(navGroups = updatedGroups) else feed
+    }
+
+    private fun scheduleTopIdolAvatarEnrichmentIfNeeded(feed: HomeFeed) {
+        val resolver = actressResolver ?: return
+        if (feed.siteId != LTXJAV_SITE_ID) return
+        val ltxBaseUrl = resolver.ltxBaseUrl()
+        val pendingIdols = feed.navGroups
+            .asSequence()
+            .flatMap { it.channels.asSequence() }
+            .filter { ch ->
+                ch.path.startsWith("/idol/", ignoreCase = true) &&
+                    isUsableAvatarUrl(ch.avatarUrl) &&
+                    !isPreferred123ActressAvatarUrl(ch.avatarUrl, ltxBaseUrl)
+            }
+            .toList()
+        if (pendingIdols.isEmpty()) return
+
+        idolAvatarJobs[feed.siteId]?.cancel()
+        idolAvatarJobs[feed.siteId] = scope.launch {
+            val cachedUpdated = applyCached123TopIdolAvatars(feed)
+            if (cachedUpdated != feed) {
+                applyTopIdolFeedUpdate(cachedUpdated)
+            }
+            val stillPending = cachedUpdated.navGroups
+                .asSequence()
+                .flatMap { it.channels.asSequence() }
+                .filter { ch ->
+                    ch.path.startsWith("/idol/", ignoreCase = true) &&
+                        isUsableAvatarUrl(ch.avatarUrl) &&
+                        !isPreferred123ActressAvatarUrl(ch.avatarUrl, ltxBaseUrl)
+                }
+                .toList()
+            if (stillPending.isEmpty()) return@launch
+
+            val ltxSite = siteProvider(LTXJAV_SITE_ID)
+            val semaphore = Semaphore(TOP_IDOL_AVATAR_CONCURRENCY)
+            val resolvedMap = coroutineScope {
+                stillPending.map { ch ->
+                    async {
+                        semaphore.withPermit {
+                            val cachedPage = runCatchingCancellable {
+                                pageCacheStore.getList(PageCacheStore.channelKey(ch.path, LTXJAV_SITE_ID))
+                            }.getOrNull()?.first?.page
+                            val profile = cachedPage?.actressProfile ?: runCatchingCancellable {
+                                ltxSite.fetchByPath(ch.path, ch.name, page = 1)
+                            }.getOrNull()?.actressProfile
+                            val jaName = profile?.japaneseName.orEmpty()
+                            if (jaName.isBlank()) return@withPermit null
+                            val match = runCatchingCancellable {
+                                resolver.resolvePeerActress(
+                                    sourceSiteId = LTXJAV_SITE_ID,
+                                    sourcePath = ch.path,
+                                    actressName = profile?.name?.ifBlank { ch.name } ?: ch.name,
+                                    japaneseName = jaName,
+                                    sourceAvatarUrl = ch.avatarUrl
+                                )
+                            }.getOrNull()
+                            val avatar123 = match?.avatarUrl.orEmpty()
+                            if (isPreferred123ActressAvatarUrl(avatar123, ltxBaseUrl)) {
+                                ch.path to avatar123
+                            } else {
+                                null
+                            }
+                        }
+                    }
+                }.awaitAll().filterNotNull().toMap()
+            }
+            if (resolvedMap.isEmpty()) return@launch
+
+            val latestFeed = feedsBySite[feed.siteId] ?: cachedUpdated
+            var anyUpdated = false
+            val finalGroups = latestFeed.navGroups.map { group ->
+                var gChanged = false
+                val nextChannels = group.channels.map { ch ->
+                    val nextAvatar = resolvedMap[ch.path]
+                    if (nextAvatar != null && nextAvatar != ch.avatarUrl) {
+                        if (isLtxActressAvatarUrl(ch.avatarUrl, ltxBaseUrl)) {
+                            onEvictLtxAvatar(ch.avatarUrl)
+                        }
+                        gChanged = true
+                        ch.copy(avatarUrl = nextAvatar)
+                    } else {
+                        ch
+                    }
+                }
+                if (gChanged) {
+                    anyUpdated = true
+                    group.copy(channels = nextChannels)
+                } else {
+                    group
+                }
+            }
+            if (anyUpdated) {
+                val updatedFeed = latestFeed.copy(navGroups = finalGroups)
+                applyTopIdolFeedUpdate(updatedFeed)
+            }
+        }
+    }
+
+    private suspend fun applyTopIdolFeedUpdate(updatedFeed: HomeFeed) {
+        val current = feedsBySite[updatedFeed.siteId]
+        val mergedFeed = if (current != null && current.extraSections != updatedFeed.extraSections) {
+            current.copy(navGroups = updatedFeed.navGroups)
+        } else {
+            updatedFeed
+        }
+        feedsBySite[mergedFeed.siteId] = mergedFeed
+        if (_activeSiteId.value == mergedFeed.siteId) {
+            _feed.value = mergedFeed
+        }
+        runCatchingCancellable { pageCacheStore.putFeed(mergedFeed) }
+    }
+
     /** 首页 feed 中的条目，供详情页先用列表数据即时渲染 */
     fun cachedVideo(videoId: String, siteId: String? = null): Video? {
         if (!siteId.isNullOrBlank()) {
@@ -246,5 +446,6 @@ class FeedRepository(
     companion object {
         /** 首页磁盘缓存有效期（30 分钟）：超过后冷启动在展示缓存的同时后台静默刷新 */
         const val FEED_STALE_MS = 30L * 60_000L
+        private const val TOP_IDOL_AVATAR_CONCURRENCY = 2
     }
 }

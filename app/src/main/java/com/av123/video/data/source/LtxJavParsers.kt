@@ -115,7 +115,10 @@ internal object LtxJavParsers {
                 ?: el.selectFirst("img")?.attr("alt")?.trim().orEmpty()
             val path = normalizeRelativePath(el.attr("href"))
             if (name.isBlank() || path.isBlank()) null
-            else NavChannel(name = name, path = path)
+            else {
+                val avatarUrl = extractLtxActressAvatarUrl(el, baseUrl)
+                NavChannel(name = name, path = path, avatarUrl = avatarUrl)
+            }
         }
 
         val navGroups = buildList {
@@ -346,10 +349,10 @@ internal object LtxJavParsers {
             }
         } else {
             englishName = rawH1.ifBlank { slug }
-            japaneseName = extractLtxAliasJapaneseName(rawAlias)
-        }
-        if (japaneseName.isBlank() && !jaHtml.isNullOrBlank()) {
-            japaneseName = extractJapaneseNameFromIdolHtml(jaHtml)
+            val jaFromJaPage = jaHtml?.takeIf { it.isNotBlank() }
+                ?.let(::extractJapaneseNameFromIdolHtml)
+                .orEmpty()
+            japaneseName = jaFromJaPage.ifBlank { extractLtxAliasJapaneseName(rawAlias) }
         }
 
         val avatarImg = doc.selectFirst("img[src*=\"/avatars/\"], img[data-src*=\"/avatars/\"]")

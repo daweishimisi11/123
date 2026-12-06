@@ -26,6 +26,8 @@ import com.av123.video.data.repository.HistoryRepository
 import com.av123.video.data.repository.PlaybackSource
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.repository.watchDayKey
+import com.av123.video.data.source.isLtxActressAvatarUrl
+import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.ui.util.AppLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -518,7 +520,11 @@ class DetailViewModel(
                 var rowChanged = false
                 val updatedChips = row.chips.map { chip ->
                     val resolved = avatarsByPath[chip.path]
-                    if (resolved != null && !isUsableAvatarUrl(chip.avatarUrl)) {
+                    val shouldReplace = resolved != null && resolved != chip.avatarUrl && (
+                        !isUsableAvatarUrl(chip.avatarUrl) ||
+                            (isLtxActressAvatarUrl(chip.avatarUrl) && isPreferred123ActressAvatarUrl(resolved))
+                        )
+                    if (shouldReplace && resolved != null) {
                         rowChanged = true
                         chip.copy(avatarUrl = resolved)
                     } else {

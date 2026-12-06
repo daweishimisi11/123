@@ -8,6 +8,43 @@ private val ACTRESS_DETAIL_PATH = Regex("""^(?:/[a-zA-Z]{2,5})?/(?:actresses|ido
 private val LEADING_LOCALE_SEGMENT = Regex("""^/[a-zA-Z]{2,5}(?=/|$)""")
 private val ALIAS_PREFIX_REGEX = Regex("""^(?:also\s+known\s+as|別名|别名|aka)\s*[:：]\s*""", RegexOption.IGNORE_CASE)
 private val ALIAS_SPLIT_REGEX = Regex("""[,，、/|]+""")
+private val PAREN_SEGMENT_REGEX = Regex("""[（(]([^()（）]+)[）)]""")
+private val MATCH_PUNCTUATION_REGEX = Regex("""[\s・･·‧\-－—_.,，。'"`()（）\[\]【】]""")
+
+private val KANJI_VARIANT_MAP = mapOf(
+    '澤' to '沢',
+    '亞' to '亜',
+    '櫻' to '桜',
+    '濱' to '浜',
+    '遙' to '遥',
+    '眞' to '真',
+    '惠' to '恵',
+    '廣' to '広',
+    '壽' to '寿',
+    '實' to '実',
+    '齋' to '斎',
+    '齊' to '斉',
+    '邊' to '辺',
+    '邉' to '辺',
+    '榮' to '栄',
+    '國' to '国',
+    '嶋' to '島',
+    '髙' to '高',
+    '﨑' to '崎',
+    '萬' to '万',
+    '龍' to '竜',
+    '靜' to '静',
+    '繪' to '絵',
+    '藝' to '芸',
+    '圓' to '円',
+    '體' to '体',
+    '學' to '学',
+    '寶' to '宝',
+    '彌' to '弥',
+    '條' to '条',
+    '劍' to '剣',
+    '鐵' to '鉄'
+)
 
 /**
  * 演员搜索词解析结果：
@@ -170,7 +207,7 @@ internal fun toJapaneseLocaleUrl(
 }
 
 /**
- * 从 LtxJav `#aliasOf`（如 `"Also known as: 三上悠亜"` 或 `"別名: Yua Mikami"`）
+ * 从 LtxJav `#aliasOf`（如 `"Also known as: 三上悠亜"` 或 `"別名: Yua Mikami (三上悠亜)"`）
  * 提取规范化后的日文原名；未包含日文字符时返回空串。
  */
 internal fun extractLtxAliasJapaneseName(rawAliasText: String): String {
@@ -178,12 +215,22 @@ internal fun extractLtxAliasJapaneseName(rawAliasText: String): String {
         .replace(ALIAS_PREFIX_REGEX, "")
         .trim()
     if (cleaned.isBlank()) return ""
-    val candidate = cleaned.split(ALIAS_SPLIT_REGEX)
-        .asSequence()
-        .map { normalizeJapaneseKana(it) }
-        .firstOrNull { it.isNotBlank() && hasJapaneseScript(it) }
-        ?: return ""
-    return candidate
+    val segments = cleaned.split(ALIAS_SPLIT_REGEX)
+    for (segment in segments) {
+        val parenJa = PAREN_SEGMENT_REGEX.findAll(segment)
+            .map { normalizeJapaneseKana(it.groupValues[1]) }
+            .firstOrNull { it.isNotBlank() && hasJapaneseScript(it) }
+        val outside = normalizeJapaneseKana(PAREN_SEGMENT_REGEX.replace(segment, " "))
+        when {
+            outside.isNotBlank() && hasJapaneseScript(outside) -> {
+                // 若外部仅含日文或不含拉丁字母，直接取外部；若外部夹杂英文且括号内有日文则优先括号内日文名
+                val hasLatin = outside.any { it in 'a'..'z' || it in 'A'..'Z' }
+                return if (hasLatin && !parenJa.isNullOrBlank()) parenJa else outside
+            }
+            !parenJa.isNullOrBlank() -> return parenJa
+        }
+    }
+    return ""
 }
 
 /** 将全角片假名（ァ-ヶ）折叠为平假名（ぁ-ゖ），用于跨站女优名匹配 */
@@ -209,11 +256,37 @@ internal fun foldHiraganaToKatakana(text: String): String = buildString(text.len
 }
 
 /**
- * 生成跨站女优精确匹配的归一化 Key（平假名统一折叠 + 去除空格 + 小写英文保留）。
+ * 生成跨站女优精确匹配的归一化 Key（平假名统一折叠 + 常见旧字体/异体字统一 + 去除空格与中点符号 + 小写英文保留）。
  */
 internal fun normalizeActressMatchKey(name: String): String {
     val normalized = foldKatakanaToHiragana(normalizeJapaneseKana(name.replace('\u3000', ' ')))
-        .replace(" ", "")
-        .trim()
-    return normalized.lowercase()
+        .replace(MATCH_PUNCTUATION_REGEX, "")
+    val foldedKanji = buildString(normalized.length) {
+        normalized.forEach { ch ->
+            append(KANJI_VARIANT_MAP[ch] ?: ch)
+        }
+    }
+    return foldedKanji.trim().lowercase()
 }
+
+/**
+ * 判断演员头像 URL 是否属于 LTX 站点头像（如 `https://ltxjav.com/avatars/xxx.webp` 或 `/avatars/xxx.webp`）。
+ */
+internal fun isLtxActressAvatarUrl(url: String, ltxBaseUrl: String = ""): Boolean {
+    val trimmed = url.trim()
+    if (!com.av123.video.data.model.isUsableAvatarUrl(trimmed)) return false
+    val lower = trimmed.lowercase()
+    val ltxHost = ltxBaseUrl.takeIf { it.isNotBlank() }?.let(SiteUrls::host)?.lowercase().orEmpty()
+    val urlHost = SiteUrls.host(trimmed)?.lowercase().orEmpty()
+    if (ltxHost.isNotBlank() && urlHost == ltxHost) return true
+    if (urlHost.contains("ltxjav")) return true
+    return !trimmed.startsWith("http://", ignoreCase = true) &&
+        !trimmed.startsWith("https://", ignoreCase = true) &&
+        lower.startsWith("/avatars/")
+}
+
+/**
+ * 判断演员头像 URL 是否为可用且非 LTX 的 123av 优先头像。
+ */
+internal fun isPreferred123ActressAvatarUrl(url: String, ltxBaseUrl: String = ""): Boolean =
+    com.av123.video.data.model.isUsableAvatarUrl(url) && !isLtxActressAvatarUrl(url, ltxBaseUrl)

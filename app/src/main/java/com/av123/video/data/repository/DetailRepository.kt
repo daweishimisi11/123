@@ -24,6 +24,8 @@ import com.av123.video.data.source.VideoCodeNormalizer
 import com.av123.video.data.source.VideoSite
 import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.hasJapaneseScript
+import com.av123.video.data.source.isLtxActressAvatarUrl
+import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.data.source.normalizeActressMatchKey
 import com.av123.video.data.source.toJapaneseLocalePath
 import kotlinx.coroutines.CancellationException
@@ -63,7 +65,8 @@ class DetailRepository(
     private val followedActressDao: FollowedActressDao? = null,
     private val actressMappingDao: ActressMappingDao? = null,
     private val actressResolver: CrossSiteActressResolver? = null,
-    private val crossSiteRateLimiter: CrossSiteRateLimiter? = null
+    private val crossSiteRateLimiter: CrossSiteRateLimiter? = null,
+    private val onEvictLtxAvatar: (String) -> Unit = {}
 ) {
     constructor(
         dataSource: VideoSite,
@@ -183,9 +186,9 @@ class DetailRepository(
     }
 
     /**
-     * 123av 详情页演员小头像后台异步补全：
-     * 1) 零网络优先匹配本地缓存（已关注演员表、`actress_mappings`、页面缓存），命中即刻回调刷新 UI；
-     * 2) 未命中项在并发上限内异步请求对应演员页或跨站匹配补全头像，回写缓存并再次回调更新 UI。
+     * 123av 与 LTX 详情页演员小头像后台异步补全与 123av 优选替换：
+     * 1) 零网络优先匹配本地缓存中的 123av 头像（已关注演员表、`actress_mappings`、123av 页面缓存），命中即刻回调刷新 UI 并清理旧 LTX 缓存；
+     * 2) 未命中项在并发上限内异步请求 123av 演员页或跨站匹配补全 123av 头像，回写缓存并再次回调更新 UI。
      */
     suspend fun enrichActressAvatars(
         video: Video,
@@ -194,17 +197,18 @@ class DetailRepository(
     ): Video {
         val normalizedSite = normalizeSiteId(video.siteId)
         val normalized = if (video.siteId.isBlank()) video.copy(siteId = normalizedSite) else video
-        if (normalizedSite != DEFAULT_SITE_ID) return normalized
+        if (normalizedSite != DEFAULT_SITE_ID && normalizedSite != LTXJAV_SITE_ID) return normalized
 
-        val missingChips = collectMissingActressChips(normalized)
+        val ltxBaseUrl = resolveLtxBaseUrl()
+        val missingChips = collectMissingActressChips(normalized, ltxBaseUrl)
         if (missingChips.isEmpty()) return normalized
 
         val localePrefix = resolve123AvLocalePrefix()
-        val localResult = resolveActressAvatarsFromLocalCache(missingChips, localePrefix)
+        val localResult = resolveActressAvatarsFromLocalCache(missingChips, localePrefix, ltxBaseUrl)
 
         var currentVideo = normalized
         if (localResult.resolvedAvatars.isNotEmpty()) {
-            val localUpdated = applyActressAvatars(currentVideo, localResult.resolvedAvatars)
+            val localUpdated = applyActressAvatars(currentVideo, localResult.resolvedAvatars, ltxBaseUrl)
             if (localUpdated != currentVideo) {
                 currentVideo = localUpdated
                 persistAvatarEnrichment(currentVideo, related)
@@ -221,8 +225,10 @@ class DetailRepository(
                 async {
                     semaphore.withPermit {
                         val avatar = resolveMissingActressAvatarFromNetwork(
+                            sourceSiteId = normalizedSite,
                             chip = chip,
-                            skip123PageFetch = chip.path in localResult.freshEmptyProfilePaths
+                            skip123PageFetch = chip.path in localResult.freshEmptyProfilePaths,
+                            ltxBaseUrl = ltxBaseUrl
                         )
                         if (isUsableAvatarUrl(avatar)) chip.path to avatar else null
                     }
@@ -231,7 +237,7 @@ class DetailRepository(
         }
 
         if (networkResolved.isNotEmpty()) {
-            val networkUpdated = applyActressAvatars(currentVideo, networkResolved)
+            val networkUpdated = applyActressAvatars(currentVideo, networkResolved, ltxBaseUrl)
             if (networkUpdated != currentVideo) {
                 currentVideo = networkUpdated
                 persistAvatarEnrichment(currentVideo, related)
@@ -246,20 +252,27 @@ class DetailRepository(
         val freshEmptyProfilePaths: Set<String>
     )
 
-    private fun collectMissingActressChips(video: Video): List<InfoChip> =
+    private fun resolveLtxBaseUrl(): String =
+        if (siteRegistry?.hasSite(LTXJAV_SITE_ID) == true) siteRegistry.siteConfig(LTXJAV_SITE_ID).baseUrl else ""
+
+    private fun isPreferred123Avatar(url: String, ltxBaseUrl: String): Boolean =
+        isPreferred123ActressAvatarUrl(url, ltxBaseUrl)
+
+    private fun collectMissingActressChips(video: Video, ltxBaseUrl: String): List<InfoChip> =
         video.infoRows.asSequence()
             .flatMap { it.chips.asSequence() }
             .filter { chip ->
                 chip.path.isNotBlank() &&
                     extractActressSlugFromPath(chip.path) != null &&
-                    !isUsableAvatarUrl(chip.avatarUrl)
+                    !isPreferred123Avatar(chip.avatarUrl, ltxBaseUrl)
             }
             .distinctBy { it.path }
             .toList()
 
     private suspend fun resolveActressAvatarsFromLocalCache(
         chips: List<InfoChip>,
-        localePrefix: String
+        localePrefix: String,
+        ltxBaseUrl: String
     ): LocalAvatarLookupResult {
         val resolved = linkedMapOf<String, String>()
         val freshEmptyProfiles = hashSetOf<String>()
@@ -270,6 +283,7 @@ class DetailRepository(
         var indexEntriesLoaded = false
         var indexAvatarByPath: Map<String, String> = emptyMap()
         var indexAvatarBySlug: Map<String, String> = emptyMap()
+        var indexAvatarByName: Map<String, String> = emptyMap()
         suspend fun ensureIndexAvatarsLoaded() {
             if (indexEntriesLoaded) return
             indexEntriesLoaded = true
@@ -279,65 +293,75 @@ class DetailRepository(
                 .distinct()
             val byPath = hashMapOf<String, String>()
             val bySlug = hashMapOf<String, String>()
+            val byName = hashMapOf<String, String>()
             for (indexPath in indexPaths) {
                 val cached = runCatchingCancellable {
                     pageCacheStore.getList(PageCacheStore.channelKey(indexPath, DEFAULT_SITE_ID))
                 }.getOrNull()?.first?.page ?: continue
                 cached.entries.forEach { entry ->
-                    if (isUsableAvatarUrl(entry.avatarUrl)) {
+                    if (isPreferred123Avatar(entry.avatarUrl, ltxBaseUrl)) {
                         byPath.putIfAbsent(entry.path, entry.avatarUrl)
                         extractActressSlugFromPath(entry.path)
                             ?.lowercase(Locale.ROOT)
                             ?.let { slug -> bySlug.putIfAbsent(slug, entry.avatarUrl) }
+                        val key = normalizeActressMatchKey(entry.name)
+                        if (key.isNotBlank()) byName.putIfAbsent(key, entry.avatarUrl)
                     }
                 }
             }
             indexAvatarByPath = byPath
             indexAvatarBySlug = bySlug
+            indexAvatarByName = byName
         }
 
         val now = System.currentTimeMillis()
         for (chip in chips) {
             val slug = extractActressSlugFromPath(chip.path)?.lowercase(Locale.ROOT)
 
-            // 1. 已关注演员表
+            // 1. 已关注演员表（仅当已存为 123av 头像时复用）
             val followedMatch = followedList.firstOrNull { followed ->
-                matchesFollowedActress(followed, chip, slug) && isUsableAvatarUrl(followed.avatarUrl)
+                matchesFollowedActress(followed, chip, slug) && isPreferred123Avatar(followed.avatarUrl, ltxBaseUrl)
             }
             if (followedMatch != null) {
                 resolved[chip.path] = followedMatch.avatarUrl
                 continue
             }
 
-            // 2. actress_mappings 表
-            val mappingAvatar = findAvatarInActressMappings(chip, slug)
-            if (isUsableAvatarUrl(mappingAvatar)) {
+            // 2. actress_mappings 表（仅当已存为 123av 头像时复用）
+            val mappingAvatar = findAvatarInActressMappings(chip, slug, ltxBaseUrl)
+            if (isPreferred123Avatar(mappingAvatar, ltxBaseUrl)) {
                 resolved[chip.path] = mappingAvatar
                 continue
             }
 
-            // 3. 页面缓存（个人页 -> 日文个人页 -> 女演员索引页）
+            // 3. 页面缓存（123av 个人页 -> 日文个人页 -> 女演员索引页）
+            val cached123Path = if (chip.path.startsWith("/idol/", ignoreCase = true) && !slug.isNullOrBlank()) {
+                "$localePrefix/actresses/$slug".replace("//", "/")
+            } else {
+                chip.path
+            }
             val cachedChannel = runCatchingCancellable {
-                pageCacheStore.getList(PageCacheStore.channelKey(chip.path, DEFAULT_SITE_ID))
+                pageCacheStore.getList(PageCacheStore.channelKey(cached123Path, DEFAULT_SITE_ID))
             }.getOrNull()
             val profileAvatar = cachedChannel?.first?.page?.actressProfile?.avatarUrl.orEmpty()
-            if (isUsableAvatarUrl(profileAvatar)) {
+            if (isPreferred123Avatar(profileAvatar, ltxBaseUrl)) {
                 resolved[chip.path] = profileAvatar
                 continue
             }
-            if (cachedChannel != null &&
+            if (!chip.path.startsWith("/idol/", ignoreCase = true) &&
+                cachedChannel != null &&
                 cachedChannel.first.page.actressProfile != null &&
                 now - cachedChannel.second <= CategoryRepository.LIST_STALE_MS
             ) {
                 freshEmptyProfiles += chip.path
             }
 
-            val jaPath = toJapaneseLocalePath(chip.path, localePrefix.ifBlank { "/cn" })
-            if (!jaPath.isNullOrBlank() && jaPath != chip.path) {
+            val jaPath = toJapaneseLocalePath(cached123Path, localePrefix.ifBlank { "/cn" })
+            if (!jaPath.isNullOrBlank() && jaPath != cached123Path) {
                 val jaProfileAvatar = runCatchingCancellable {
                     pageCacheStore.getList(PageCacheStore.channelKey(jaPath, DEFAULT_SITE_ID))
                 }.getOrNull()?.first?.page?.actressProfile?.avatarUrl.orEmpty()
-                if (isUsableAvatarUrl(jaProfileAvatar)) {
+                if (isPreferred123Avatar(jaProfileAvatar, ltxBaseUrl)) {
                     resolved[chip.path] = jaProfileAvatar
                     continue
                 }
@@ -345,9 +369,11 @@ class DetailRepository(
 
             ensureIndexAvatarsLoaded()
             val indexAvatar = indexAvatarByPath[chip.path]
-                ?: slug?.let(indexAvatarBySlug::get)
+                ?: (if (!chip.path.startsWith("/idol/", ignoreCase = true)) slug?.let(indexAvatarBySlug::get) else null)
+                ?: chip.japaneseName.takeIf { it.isNotBlank() }?.let { indexAvatarByName[normalizeActressMatchKey(it)] }
+                ?: chip.text.takeIf { it.isNotBlank() }?.let { indexAvatarByName[normalizeActressMatchKey(it)] }
                 ?: ""
-            if (isUsableAvatarUrl(indexAvatar)) {
+            if (isPreferred123Avatar(indexAvatar, ltxBaseUrl)) {
                 resolved[chip.path] = indexAvatar
             }
         }
@@ -360,7 +386,7 @@ class DetailRepository(
         slug: String?
     ): Boolean {
         if (followed.matches(chip.path, chip.japaneseName)) return true
-        if (!slug.isNullOrBlank()) {
+        if (!slug.isNullOrBlank() && !chip.path.startsWith("/idol/", ignoreCase = true)) {
             if (extractActressSlugFromPath(followed.path)?.equals(slug, ignoreCase = true) == true) {
                 return true
             }
@@ -376,44 +402,72 @@ class DetailRepository(
         return chipKey.isNotBlank() && chipKey == followedKey
     }
 
-    private suspend fun findAvatarInActressMappings(chip: InfoChip, slug: String?): String {
+    private suspend fun findAvatarInActressMappings(
+        chip: InfoChip,
+        slug: String?,
+        ltxBaseUrl: String
+    ): String {
         val dao = actressMappingDao ?: return ""
         val byExactPath = runCatchingCancellable { dao.findBySitePath(chip.path) }.getOrNull()
-        if (byExactPath != null && isUsableAvatarUrl(byExactPath.avatarUrl)) {
+        if (byExactPath != null && isPreferred123Avatar(byExactPath.avatarUrl, ltxBaseUrl)) {
             return byExactPath.avatarUrl
         }
         if (chip.japaneseName.isNotBlank()) {
             val byJa = runCatchingCancellable {
                 dao.get(normalizeActressMatchKey(chip.japaneseName))
             }.getOrNull()
-            if (byJa != null && isUsableAvatarUrl(byJa.avatarUrl)) return byJa.avatarUrl
+            if (byJa != null && isPreferred123Avatar(byJa.avatarUrl, ltxBaseUrl)) return byJa.avatarUrl
         }
         if (chip.text.isNotBlank() && hasJapaneseScript(chip.text)) {
             val byTextJa = runCatchingCancellable {
                 dao.get(normalizeActressMatchKey(chip.text))
             }.getOrNull()
-            if (byTextJa != null && isUsableAvatarUrl(byTextJa.avatarUrl)) return byTextJa.avatarUrl
+            if (byTextJa != null && isPreferred123Avatar(byTextJa.avatarUrl, ltxBaseUrl)) return byTextJa.avatarUrl
         }
-        if (!slug.isNullOrBlank()) {
+        if (!slug.isNullOrBlank() && !chip.path.startsWith("/idol/", ignoreCase = true)) {
             val altPaths = listOf(
                 "/cn/actresses/$slug",
                 "/ja/actresses/$slug",
                 "/en/actresses/$slug",
-                "/tw/actresses/$slug",
-                "/idol/$slug"
+                "/tw/actresses/$slug"
             ).filter { it != chip.path }
             for (altPath in altPaths) {
                 val hit = runCatchingCancellable { dao.findBySitePath(altPath) }.getOrNull()
-                if (hit != null && isUsableAvatarUrl(hit.avatarUrl)) return hit.avatarUrl
+                if (hit != null && isPreferred123Avatar(hit.avatarUrl, ltxBaseUrl)) return hit.avatarUrl
             }
         }
         return ""
     }
 
     private suspend fun resolveMissingActressAvatarFromNetwork(
+        sourceSiteId: String,
         chip: InfoChip,
-        skip123PageFetch: Boolean
+        skip123PageFetch: Boolean,
+        ltxBaseUrl: String
     ): String {
+        val isLtxChip = sourceSiteId == LTXJAV_SITE_ID || chip.path.startsWith("/idol/", ignoreCase = true)
+        if (isLtxChip) {
+            val resolver = actressResolver ?: return ""
+            val jaName = chip.japaneseName.ifBlank {
+                if (hasJapaneseScript(chip.text)) chip.text else ""
+            }
+            val match = runCatchingCancellable {
+                resolver.resolvePeerActress(
+                    sourceSiteId = LTXJAV_SITE_ID,
+                    sourcePath = chip.path,
+                    actressName = chip.text,
+                    japaneseName = jaName,
+                    sourceAvatarUrl = chip.avatarUrl
+                )
+            }.getOrNull()
+            val peerAvatar = match?.avatarUrl.orEmpty()
+            if (isPreferred123Avatar(peerAvatar, ltxBaseUrl)) {
+                updateFollowedActressAvatarIfNeeded(chip, peerAvatar, ltxBaseUrl)
+                return peerAvatar
+            }
+            return ""
+        }
+
         var fetchedPage: CategoryPage? = null
         if (!skip123PageFetch) {
             fetchedPage = runCatchingCancellable {
@@ -441,7 +495,12 @@ class DetailRepository(
 
             val profileAvatar = fetchedPage?.actressProfile?.avatarUrl.orEmpty()
             if (isUsableAvatarUrl(profileAvatar)) {
-                writeBackResolvedActressAvatar(chip, profileAvatar, fetchedPage?.actressProfile?.japaneseName.orEmpty())
+                writeBackResolvedActressAvatar(
+                    chip = chip,
+                    avatarUrl = profileAvatar,
+                    resolvedJaName = fetchedPage?.actressProfile?.japaneseName.orEmpty(),
+                    ltxBaseUrl = ltxBaseUrl
+                )
                 return profileAvatar
             }
         }
@@ -463,7 +522,7 @@ class DetailRepository(
         }.getOrNull()
         val peerAvatar = match?.avatarUrl.orEmpty()
         if (isUsableAvatarUrl(peerAvatar)) {
-            updateFollowedActressAvatarIfMissing(chip, peerAvatar)
+            updateFollowedActressAvatarIfNeeded(chip, peerAvatar, ltxBaseUrl)
             return peerAvatar
         }
         return ""
@@ -472,23 +531,33 @@ class DetailRepository(
     private suspend fun writeBackResolvedActressAvatar(
         chip: InfoChip,
         avatarUrl: String,
-        resolvedJaName: String
+        resolvedJaName: String,
+        ltxBaseUrl: String
     ) {
-        updateFollowedActressAvatarIfMissing(chip, avatarUrl)
+        updateFollowedActressAvatarIfNeeded(chip, avatarUrl, ltxBaseUrl)
         val dao = actressMappingDao ?: return
         val existing = runCatchingCancellable {
             dao.findBySitePath(chip.path)
                 ?: resolvedJaName.takeIf { it.isNotBlank() }?.let { dao.get(normalizeActressMatchKey(it)) }
                 ?: chip.japaneseName.takeIf { it.isNotBlank() }?.let { dao.get(normalizeActressMatchKey(it)) }
         }.getOrNull() ?: return
-        if (!isUsableAvatarUrl(existing.avatarUrl)) {
+        val shouldReplace = !isUsableAvatarUrl(existing.avatarUrl) ||
+            (isLtxActressAvatarUrl(existing.avatarUrl, ltxBaseUrl) && isPreferred123Avatar(avatarUrl, ltxBaseUrl))
+        if (shouldReplace && existing.avatarUrl != avatarUrl) {
+            if (isLtxActressAvatarUrl(existing.avatarUrl, ltxBaseUrl) && isPreferred123Avatar(avatarUrl, ltxBaseUrl)) {
+                onEvictLtxAvatar(existing.avatarUrl)
+            }
             runCatchingCancellable {
                 dao.upsert(existing.copy(avatarUrl = avatarUrl, updatedAt = System.currentTimeMillis()))
             }
         }
     }
 
-    private suspend fun updateFollowedActressAvatarIfMissing(chip: InfoChip, avatarUrl: String) {
+    private suspend fun updateFollowedActressAvatarIfNeeded(
+        chip: InfoChip,
+        avatarUrl: String,
+        ltxBaseUrl: String
+    ) {
         val dao = followedActressDao ?: return
         val slug = extractActressSlugFromPath(chip.path)?.lowercase(Locale.ROOT)
         val matched = runCatchingCancellable {
@@ -496,7 +565,12 @@ class DetailRepository(
                 matchesFollowedActress(entity.toModel(), chip, slug)
             }
         }.getOrNull() ?: return
-        if (!isUsableAvatarUrl(matched.avatarUrl)) {
+        val shouldReplace = !isUsableAvatarUrl(matched.avatarUrl) ||
+            (isLtxActressAvatarUrl(matched.avatarUrl, ltxBaseUrl) && isPreferred123Avatar(avatarUrl, ltxBaseUrl))
+        if (shouldReplace && matched.avatarUrl != avatarUrl) {
+            if (isLtxActressAvatarUrl(matched.avatarUrl, ltxBaseUrl) && isPreferred123Avatar(avatarUrl, ltxBaseUrl)) {
+                onEvictLtxAvatar(matched.avatarUrl)
+            }
             runCatchingCancellable {
                 dao.upsert(matched.copy(avatarUrl = avatarUrl))
             }
@@ -520,7 +594,11 @@ class DetailRepository(
         }
     }
 
-    private fun applyActressAvatars(video: Video, avatarsByPath: Map<String, String>): Video {
+    private fun applyActressAvatars(
+        video: Video,
+        avatarsByPath: Map<String, String>,
+        ltxBaseUrl: String
+    ): Video {
         if (avatarsByPath.isEmpty() || video.infoRows.isEmpty()) return video
         var changed = false
         val updatedRows = video.infoRows.map { row ->
@@ -530,7 +608,14 @@ class DetailRepository(
                 var rowChanged = false
                 val updatedChips = row.chips.map { chip ->
                     val resolved = avatarsByPath[chip.path]
-                    if (resolved != null && !isUsableAvatarUrl(chip.avatarUrl)) {
+                    val canReplace = resolved != null && resolved != chip.avatarUrl && (
+                        !isUsableAvatarUrl(chip.avatarUrl) ||
+                            (isLtxActressAvatarUrl(chip.avatarUrl, ltxBaseUrl) && isPreferred123Avatar(resolved, ltxBaseUrl))
+                        )
+                    if (canReplace && resolved != null) {
+                        if (isLtxActressAvatarUrl(chip.avatarUrl, ltxBaseUrl) && isPreferred123Avatar(resolved, ltxBaseUrl)) {
+                            onEvictLtxAvatar(chip.avatarUrl)
+                        }
                         rowChanged = true
                         chip.copy(avatarUrl = resolved)
                     } else {
@@ -549,12 +634,13 @@ class DetailRepository(
     }
 
     private fun mergeChipAvatars(target: Video, avatarSource: Video): Video {
+        val ltxBaseUrl = resolveLtxBaseUrl()
         val avatarsByPath = avatarSource.infoRows
             .asSequence()
             .flatMap { it.chips.asSequence() }
             .filter { isUsableAvatarUrl(it.avatarUrl) }
             .associate { it.path to it.avatarUrl }
-        return applyActressAvatars(target, avatarsByPath)
+        return applyActressAvatars(target, avatarsByPath, ltxBaseUrl)
     }
 
     private fun resolve123AvLocalePrefix(): String {

@@ -9,6 +9,18 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.4.0",
+        date = "2026-12-06 23:55",
+        highlights = listOf(
+            "修复 LTX 女优主页切换至 123av 经常不显示切换按钮的问题（补充英文名回退搜索、候选个人页日文原名校验及假名/异体字归一化匹配）",
+            "全站统一优先存储并展示 123av 女优头像，命中 123av 头像后自动清理旧 LTX 头像的数据库与 Coil 缓存；放大视频详情页女优胶囊头像尺寸至 32dp",
+            "LTX 分栏页 Top Idols 栏女优芯片新增头像展示",
+            "移除全屏播放器设置中重复的「锁定已看缓存」选项，并修复详情页播放中无法解除已锁定缓存（支持延后到退出播放后释放）的问题",
+            "「我的关注」支持分组管理（总览 -> 分组详情，支持新建/重命名/删除分组与分组刷新），进入后优先展示本地缓存作品，不再每次全量重拉网络（仅从未缓存的新关注首次自动获取一次）",
+            "LTX 首页点击「查看全部」进入栏目页时自动后台刷新第 1 页最新列表"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.3.5",
         date = "2026-12-06 22:10",
         highlights = listOf(

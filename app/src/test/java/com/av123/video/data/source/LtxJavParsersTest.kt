@@ -432,4 +432,34 @@ class LtxJavParsersTest {
         assertEquals("三上悠亜", actressRow.chips[2].japaneseName)
         assertEquals("", actressRow.chips[2].avatarUrl)
     }
+
+    @Test
+    fun parseHomeFeed_topIdolsExtractsAvatarsAndFiltersPlaceholders() {
+        val html = """
+            <html><body>
+              <div id="topIdolsRow">
+                <a href="/idol/yua-mikami">
+                  <img src="/avatars/yua-mikami.webp" alt="Yua Mikami">
+                  <span>Yua Mikami</span>
+                </a>
+                <a href="/idol/placeholder">
+                  <img src="data:image/svg+xml,%3Csvg/%3E" alt="Placeholder">
+                  <span>Placeholder</span>
+                </a>
+              </div>
+            </body></html>
+        """.trimIndent()
+        val feed = LtxJavParsers.parseHomeFeed(html, baseUrl)
+        val topIdols = feed.navGroups.firstOrNull()?.channels.orEmpty()
+        assertEquals(2, topIdols.size)
+        assertEquals("https://ltxjav.com/avatars/yua-mikami.webp", topIdols[0].avatarUrl)
+        assertEquals("", topIdols[1].avatarUrl)
+    }
+
+    @Test
+    fun extractLtxAliasJapaneseName_handlesMixedParentheticalAlias() {
+        assertEquals("三上悠亜", extractLtxAliasJapaneseName("Yua Mikami (三上悠亜)"))
+        assertEquals("瀬戸環奈", extractLtxAliasJapaneseName("瀬戸環奈"))
+        assertEquals("", extractLtxAliasJapaneseName("Yua Mikami"))
+    }
 }

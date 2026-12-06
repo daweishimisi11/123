@@ -1,5 +1,7 @@
 package com.av123.video.data.repository
 
+import com.av123.video.data.db.FollowedActressGroupEntity
+import com.av123.video.data.db.FollowedActressGroupItemEntity
 import com.av123.video.data.db.HistoryEntity
 import com.av123.video.data.db.SearchKeywordEntity
 import org.junit.Assert.assertEquals
@@ -21,7 +23,11 @@ class BackupCodecTest {
                     episodeIndex = 2
                 )
             ),
-            searchKeywords = listOf(SearchKeywordEntity("测试", 42))
+            searchKeywords = listOf(SearchKeywordEntity("测试", 42)),
+            followedActressGroups = listOf(FollowedActressGroupEntity(groupId = 3L, name = "精选", createdAt = 200L)),
+            followedActressGroupItems = listOf(
+                FollowedActressGroupItemEntity(groupId = 3L, actressPath = "/cn/actresses/a1", addedAt = 201L)
+            )
         )
 
         val decoded = decodeBackup(encodeBackup(data))
@@ -30,6 +36,8 @@ class BackupCodecTest {
         assertEquals(1_700_000_000_000L, decoded.exportedAt)
         assertEquals(data.history, decoded.history)
         assertEquals(data.searchKeywords, decoded.searchKeywords)
+        assertEquals(data.followedActressGroups, decoded.followedActressGroups)
+        assertEquals(data.followedActressGroupItems, decoded.followedActressGroupItems)
     }
 
     @Test

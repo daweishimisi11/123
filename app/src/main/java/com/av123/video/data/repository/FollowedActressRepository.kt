@@ -3,14 +3,52 @@ package com.av123.video.data.repository
 import com.av123.video.data.db.AppJson
 import com.av123.video.data.db.FollowedActressDao
 import com.av123.video.data.db.FollowedActressEntity
+import com.av123.video.data.db.FollowedActressFeedDao
+import com.av123.video.data.db.FollowedActressFeedEntity
+import com.av123.video.data.db.FollowedActressGroupDao
+import com.av123.video.data.db.FollowedActressGroupEntity
+import com.av123.video.data.db.FollowedActressGroupItemEntity
 import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.model.Video
 import com.av123.video.data.source.hasJapaneseScript
+import com.av123.video.data.source.isLtxActressAvatarUrl
+import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.data.source.normalizeActressMatchKey
 import com.av123.video.data.source.normalizeJapaneseKana
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+
+data class FollowedActressGroup(
+    val id: Long,
+    val name: String,
+    val createdAt: Long
+)
+
+data class FollowedActressGroupItem(
+    val groupId: Long,
+    val actressPath: String,
+    val addedAt: Long
+)
+
+data class FollowedActressFeed(
+    val actressPath: String,
+    val siteId: String,
+    val videos: List<Video>,
+    val updatedAt: Long
+)
+
+const val MAX_FOLLOW_GROUPS = 20
+const val MAX_FOLLOW_GROUP_NAME_LENGTH = 12
+
+sealed interface FollowGroupEditResult {
+    data class Success(val group: FollowedActressGroup) : FollowGroupEditResult
+    data object DuplicateName : FollowGroupEditResult
+    data object LimitReached : FollowGroupEditResult
+}
 
 /**
  * 本地关注的女演员（跨站统一实体）：
@@ -47,26 +85,72 @@ data class FollowedActress(
 }
 
 private val SitePathsSerializer = MapSerializer(String.serializer(), String.serializer())
+private val VideosSerializer = ListSerializer(Video.serializer())
 
-/** 关注女演员仓库：双站统一关注列表、跨站关注态查询、关注/取关 */
-class FollowedActressRepository(private val dao: FollowedActressDao) {
+/** 关注女演员仓库：双站统一关注列表、跨站关注态查询、关注/取关、分组管理与作品缓存 */
+class FollowedActressRepository(
+    private val dao: FollowedActressDao,
+    private val groupDao: FollowedActressGroupDao? = null,
+    private val feedDao: FollowedActressFeedDao? = null,
+    private val ltxBaseUrlProvider: () -> String = { "" },
+    private val onEvictLtxAvatar: (String) -> Unit = {}
+) {
 
     val actresses: Flow<List<FollowedActress>> =
         dao.observeAll().map { entities -> entities.map { it.toModel() } }
+
+    val groups: Flow<List<FollowedActressGroup>> =
+        groupDao?.observeGroups()?.map { entities ->
+            entities.map { FollowedActressGroup(it.groupId, it.name, it.createdAt) }
+        } ?: flowOf(emptyList())
+
+    val groupItems: Flow<List<FollowedActressGroupItem>> =
+        groupDao?.observeItems()?.map { entities ->
+            entities.map {
+                FollowedActressGroupItem(
+                    groupId = it.groupId,
+                    actressPath = it.actressPath,
+                    addedAt = it.addedAt
+                )
+            }
+        } ?: flowOf(emptyList())
+
+    val feeds: Flow<List<FollowedActressFeed>> =
+        feedDao?.observeAll()?.map { entities ->
+            entities.map { entity ->
+                val decoded = runCatching {
+                    AppJson.decodeFromString(VideosSerializer, entity.videosJson)
+                }.getOrDefault(emptyList())
+                FollowedActressFeed(
+                    actressPath = entity.actressPath,
+                    siteId = entity.siteId.ifBlank { DEFAULT_SITE_ID },
+                    videos = decoded,
+                    updatedAt = entity.updatedAt
+                )
+            }
+        } ?: flowOf(emptyList())
 
     /** 指定演员是否已关注（同时匹配当前路径与日文原名），供两站女优页实时同步 */
     fun isFollowed(path: String, japaneseName: String = ""): Flow<Boolean> =
         actresses.map { list -> list.any { it.matches(path, japaneseName) } }
 
-    /** 关注（若同日文原名女优已在另一站关注，合并 sitePaths 保留统一实体） */
+    /** 关注（若同日文原名女优已在另一站关注，合并 sitePaths 保留统一实体；头像优先保留/升级 123 版本） */
     suspend fun follow(actress: FollowedActress) {
+        upsertFollowInternal(actress)
+    }
+
+    /** 关注并同步设定所属分组（仅用于未分组或同时选定 0..n 个分组） */
+    suspend fun followWithGroups(actress: FollowedActress, targetGroupIds: Set<Long>) {
+        val canonicalPath = upsertFollowInternal(actress)
+        replaceActressGroups(canonicalPath, targetGroupIds, actress.japaneseName)
+    }
+
+    private suspend fun upsertFollowInternal(actress: FollowedActress): String {
         val normalizedJa = actress.japaneseName.trim().let { raw ->
             if (raw.isNotBlank() && hasJapaneseScript(raw)) normalizeJapaneseKana(raw) else raw
         }
         val sourceSite = actress.primarySiteId.trim().ifBlank { DEFAULT_SITE_ID }
-        val existing = dao.get(actress.path)
-            ?: normalizedJa.takeIf { it.isNotBlank() }?.let { dao.getByJapaneseName(it) }
-            ?: dao.getAll().firstOrNull { it.toModel().matches(actress.path, normalizedJa) }
+        val existing = findExisting(actress.path, normalizedJa)
 
         val mergedPaths = linkedMapOf<String, String>()
         existing?.let { mergedPaths.putAll(decodeSitePaths(it.sitePathsJson)) }
@@ -76,11 +160,15 @@ class FollowedActressRepository(private val dao: FollowedActressDao) {
         }
 
         val targetPkPath = existing?.path?.takeIf { it.isNotBlank() } ?: actress.path
+        val preferredAvatar = selectPreferredAvatar(
+            existingUrl = existing?.avatarUrl.orEmpty(),
+            incomingUrl = actress.avatarUrl.trim()
+        )
         dao.upsert(
             FollowedActressEntity(
                 path = targetPkPath,
                 name = actress.name.ifBlank { existing?.name.orEmpty() },
-                avatarUrl = actress.avatarUrl.ifBlank { existing?.avatarUrl.orEmpty() },
+                avatarUrl = preferredAvatar,
                 meta = actress.meta.ifBlank { existing?.meta.orEmpty() },
                 followedAt = existing?.followedAt ?: System.currentTimeMillis(),
                 primarySiteId = existing?.primarySiteId?.ifBlank { sourceSite } ?: sourceSite,
@@ -88,24 +176,163 @@ class FollowedActressRepository(private val dao: FollowedActressDao) {
                 sitePathsJson = encodeSitePaths(mergedPaths)
             )
         )
+        return targetPkPath
     }
 
     suspend fun unfollow(path: String, japaneseName: String = "") {
-        val existing = dao.get(path)
-            ?: dao.getAll().firstOrNull { it.toModel().matches(path, japaneseName) }
-        dao.delete(existing?.path ?: path)
+        val existing = findExisting(path, japaneseName)
+        val targetPath = existing?.path ?: path
+        dao.delete(targetPath)
+        groupDao?.deleteItemsForActress(targetPath)
+        feedDao?.deleteByActress(targetPath)
     }
 
     /** 跨站匹配成功后补充另一站的路径映射 */
     suspend fun linkSitePath(path: String, japaneseName: String, targetSiteId: String, targetPath: String) {
         if (targetPath.isBlank()) return
-        val existing = dao.get(path)
-            ?: dao.getAll().firstOrNull { it.toModel().matches(path, japaneseName) }
-            ?: return
+        val existing = findExisting(path, japaneseName) ?: return
         val paths = decodeSitePaths(existing.sitePathsJson).toMutableMap()
         if (paths[targetSiteId] == targetPath) return
         paths[targetSiteId] = targetPath
         dao.upsert(existing.copy(sitePathsJson = encodeSitePaths(paths)))
+    }
+
+    /** 将已关注创作者的头像升级为 123 版本，并通知清理旧 LTX 头像缓存 */
+    suspend fun upgradeAvatarTo123(path: String, japaneseName: String, avatarUrl123: String) {
+        val cleanNew = avatarUrl123.trim()
+        val ltxBase = ltxBaseUrlProvider()
+        if (!isPreferred123ActressAvatarUrl(cleanNew, ltxBase)) return
+        val existing = findExisting(path, japaneseName) ?: return
+        if (existing.avatarUrl == cleanNew) return
+        if (existing.avatarUrl.isNotBlank() && isLtxActressAvatarUrl(existing.avatarUrl, ltxBase)) {
+            onEvictLtxAvatar(existing.avatarUrl)
+        }
+        dao.upsert(existing.copy(avatarUrl = cleanNew))
+    }
+
+    suspend fun createGroup(rawName: String): FollowGroupEditResult {
+        val gDao = groupDao ?: return FollowGroupEditResult.DuplicateName
+        val name = rawName.trim()
+        if (name.isBlank()) return FollowGroupEditResult.DuplicateName
+        if (gDao.count() >= MAX_FOLLOW_GROUPS) return FollowGroupEditResult.LimitReached
+        if (gDao.findByName(name) != null) return FollowGroupEditResult.DuplicateName
+        val id = gDao.insert(FollowedActressGroupEntity(name = name, createdAt = System.currentTimeMillis()))
+        val entity = if (id >= 0) gDao.get(id) else gDao.findByName(name)
+        return if (entity != null) {
+            FollowGroupEditResult.Success(FollowedActressGroup(entity.groupId, entity.name, entity.createdAt))
+        } else {
+            FollowGroupEditResult.DuplicateName
+        }
+    }
+
+    suspend fun renameGroup(groupId: Long, rawName: String): FollowGroupEditResult {
+        val gDao = groupDao ?: return FollowGroupEditResult.DuplicateName
+        val name = rawName.trim()
+        if (name.isBlank()) return FollowGroupEditResult.DuplicateName
+        val existing = gDao.findByName(name)
+        if (existing != null && existing.groupId != groupId) {
+            return FollowGroupEditResult.DuplicateName
+        }
+        gDao.rename(groupId, name)
+        val entity = gDao.get(groupId)
+        return if (entity != null) {
+            FollowGroupEditResult.Success(FollowedActressGroup(entity.groupId, entity.name, entity.createdAt))
+        } else {
+            FollowGroupEditResult.DuplicateName
+        }
+    }
+
+    suspend fun deleteGroup(groupId: Long) {
+        groupDao?.delete(groupId)
+    }
+
+    suspend fun groupIdsForActress(path: String, japaneseName: String = ""): Set<Long> {
+        val gDao = groupDao ?: return emptySet()
+        val canonicalPath = findExisting(path, japaneseName)?.path ?: path
+        return gDao.getAllItems()
+            .asSequence()
+            .filter { it.actressPath == canonicalPath }
+            .map { it.groupId }
+            .toSet()
+    }
+
+    suspend fun replaceActressGroups(
+        actressPath: String,
+        targetGroupIds: Set<Long>,
+        japaneseName: String = ""
+    ) {
+        val gDao = groupDao ?: return
+        val canonicalPath = findExisting(actressPath, japaneseName)?.path ?: actressPath
+        if (canonicalPath.isBlank()) return
+        val currentIds = gDao.getAllItems()
+            .asSequence()
+            .filter { it.actressPath == canonicalPath }
+            .map { it.groupId }
+            .toSet()
+        val toRemove = currentIds - targetGroupIds
+        val toAdd = targetGroupIds - currentIds
+        toRemove.forEach { groupId ->
+            gDao.removeItems(groupId, listOf(canonicalPath))
+        }
+        if (toAdd.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            gDao.upsertItems(
+                toAdd.map { groupId ->
+                    FollowedActressGroupItemEntity(
+                        groupId = groupId,
+                        actressPath = canonicalPath,
+                        addedAt = now
+                    )
+                }
+            )
+        }
+    }
+
+    suspend fun saveFeed(actressPath: String, siteId: String, videos: List<Video>) {
+        val fDao = feedDao ?: return
+        if (actressPath.isBlank()) return
+        val normalizedSite = siteId.trim().ifBlank { DEFAULT_SITE_ID }
+        fDao.upsert(
+            FollowedActressFeedEntity(
+                actressPath = actressPath,
+                siteId = normalizedSite,
+                videosJson = AppJson.encodeToString(VideosSerializer, videos),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    private suspend fun findExisting(path: String, japaneseName: String): FollowedActressEntity? {
+        val normalizedJa = japaneseName.trim().let { raw ->
+            if (raw.isNotBlank() && hasJapaneseScript(raw)) normalizeJapaneseKana(raw) else raw
+        }
+        return dao.get(path)
+            ?: normalizedJa.takeIf { it.isNotBlank() }?.let { dao.getByJapaneseName(it) }
+            ?: dao.getAll().firstOrNull { it.toModel().matches(path, normalizedJa) }
+    }
+
+    private fun selectPreferredAvatar(existingUrl: String, incomingUrl: String): String {
+        val ltxBase = ltxBaseUrlProvider()
+        val incomingIs123 = isPreferred123ActressAvatarUrl(incomingUrl, ltxBase)
+        val existingIs123 = isPreferred123ActressAvatarUrl(existingUrl, ltxBase)
+        return when {
+            incomingUrl.isBlank() -> existingUrl
+            incomingIs123 -> {
+                if (existingUrl.isNotBlank() && existingUrl != incomingUrl &&
+                    isLtxActressAvatarUrl(existingUrl, ltxBase)
+                ) {
+                    onEvictLtxAvatar(existingUrl)
+                }
+                incomingUrl
+            }
+            existingIs123 -> {
+                if (incomingUrl != existingUrl && isLtxActressAvatarUrl(incomingUrl, ltxBase)) {
+                    onEvictLtxAvatar(incomingUrl)
+                }
+                existingUrl
+            }
+            else -> incomingUrl
+        }
     }
 }
 

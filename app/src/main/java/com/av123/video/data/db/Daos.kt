@@ -313,6 +313,82 @@ interface FollowedActressDao {
 }
 
 @Dao
+interface FollowedActressGroupDao {
+
+    @Query("SELECT * FROM followed_actress_groups ORDER BY createdAt DESC")
+    fun observeGroups(): Flow<List<FollowedActressGroupEntity>>
+
+    @Query("SELECT * FROM followed_actress_group_items")
+    fun observeItems(): Flow<List<FollowedActressGroupItemEntity>>
+
+    @Query("SELECT * FROM followed_actress_groups ORDER BY createdAt ASC")
+    suspend fun getAll(): List<FollowedActressGroupEntity>
+
+    @Query("SELECT * FROM followed_actress_group_items")
+    suspend fun getAllItems(): List<FollowedActressGroupItemEntity>
+
+    @Query("SELECT COUNT(*) FROM followed_actress_groups")
+    suspend fun count(): Int
+
+    @Query("SELECT * FROM followed_actress_groups WHERE name = :name LIMIT 1")
+    suspend fun findByName(name: String): FollowedActressGroupEntity?
+
+    @Query("SELECT * FROM followed_actress_groups WHERE groupId = :groupId LIMIT 1")
+    suspend fun get(groupId: Long): FollowedActressGroupEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(entity: FollowedActressGroupEntity): Long
+
+    @Query("UPDATE followed_actress_groups SET name = :name WHERE groupId = :groupId")
+    suspend fun rename(groupId: Long, name: String)
+
+    @Query("DELETE FROM followed_actress_groups WHERE groupId = :groupId")
+    suspend fun delete(groupId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertItems(items: List<FollowedActressGroupItemEntity>)
+
+    @Query(
+        "DELETE FROM followed_actress_group_items " +
+            "WHERE groupId = :groupId AND actressPath IN (:actressPaths)"
+    )
+    suspend fun removeItemsChunk(groupId: Long, actressPaths: Collection<String>)
+
+    @Transaction
+    suspend fun removeItems(groupId: Long, actressPaths: Collection<String>) {
+        actressPaths.chunked(SQLITE_IN_CHUNK_SIZE).forEach { removeItemsChunk(groupId, it) }
+    }
+
+    @Query("DELETE FROM followed_actress_group_items WHERE actressPath = :actressPath")
+    suspend fun deleteItemsForActress(actressPath: String)
+
+    @Query("DELETE FROM followed_actress_group_items")
+    suspend fun clearItems()
+
+    @Query("DELETE FROM followed_actress_groups")
+    suspend fun clearGroups()
+}
+
+@Dao
+interface FollowedActressFeedDao {
+
+    @Query("SELECT * FROM followed_actress_feeds")
+    fun observeAll(): Flow<List<FollowedActressFeedEntity>>
+
+    @Query("SELECT * FROM followed_actress_feeds WHERE actressPath = :actressPath")
+    suspend fun getByActress(actressPath: String): List<FollowedActressFeedEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: FollowedActressFeedEntity)
+
+    @Query("DELETE FROM followed_actress_feeds WHERE actressPath = :actressPath")
+    suspend fun deleteByActress(actressPath: String)
+
+    @Query("DELETE FROM followed_actress_feeds")
+    suspend fun clear()
+}
+
+@Dao
 interface CoverMappingDao {
 
     @Query("SELECT * FROM cover_mappings WHERE normalizedCode = :normalizedCode LIMIT 1")

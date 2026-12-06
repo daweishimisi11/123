@@ -38,9 +38,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.av123.video.ui.screens.followed.FollowGroupPickerSheet
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -95,6 +97,8 @@ internal fun ActressHero(
     val isFollowed = followedState?.value == true
     val siteId = profile.siteId.ifBlank { DEFAULT_SITE_ID }
     val peerSiteLabel = peerActress?.let { container.siteRegistry.shortBadge(it.siteId) }
+    var showGroupPicker by remember { mutableStateOf(false) }
+    var pickerInitialGroups by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     ActressHeroCard(
         profile = profile,
@@ -103,24 +107,9 @@ internal fun ActressHero(
         onToggleFollow = {
             val target = followPath ?: return@ActressHeroCard
             followScope.launch {
-                if (isFollowed) {
-                    container.followedActressRepository.unfollow(target, profile.japaneseName)
-                } else {
-                    container.followedActressRepository.follow(
-                        FollowedActress(
-                            path = target,
-                            name = profile.name,
-                            avatarUrl = profile.avatarUrl,
-                            meta = profile.meta,
-                            primarySiteId = siteId,
-                            japaneseName = profile.japaneseName,
-                            sitePaths = buildMap {
-                                put(siteId, target)
-                                peerActress?.let { put(it.siteId, it.path) }
-                            }
-                        )
-                    )
-                }
+                pickerInitialGroups = container.followedActressRepository
+                    .groupIdsForActress(target, profile.japaneseName)
+                showGroupPicker = true
             }
         },
         peerSiteLabel = peerSiteLabel,
@@ -128,6 +117,42 @@ internal fun ActressHero(
             { onSwitchPeerSite?.invoke(match) }
         }
     )
+
+    if (showGroupPicker && !followPath.isNullOrBlank()) {
+        val groups by container.followedActressRepository.groups
+            .collectAsStateWithLifecycle(initialValue = emptyList())
+        FollowGroupPickerSheet(
+            groups = groups,
+            initialGroupIds = pickerInitialGroups,
+            isFollowed = isFollowed,
+            createGroup = { name -> container.followedActressRepository.createGroup(name) },
+            onConfirm = { targetGroupIds ->
+                followScope.launch {
+                    container.followedActressRepository.followWithGroups(
+                        actress = FollowedActress(
+                            path = followPath,
+                            name = profile.name,
+                            avatarUrl = profile.avatarUrl,
+                            meta = profile.meta,
+                            primarySiteId = siteId,
+                            japaneseName = profile.japaneseName,
+                            sitePaths = buildMap {
+                                put(siteId, followPath)
+                                peerActress?.let { put(it.siteId, it.path) }
+                            }
+                        ),
+                        targetGroupIds = targetGroupIds
+                    )
+                }
+            },
+            onUnfollow = {
+                followScope.launch {
+                    container.followedActressRepository.unfollow(followPath, profile.japaneseName)
+                }
+            },
+            onDismiss = { showGroupPicker = false }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

@@ -40,7 +40,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(4, sqlite.version)
+        assertEquals(5, sqlite.version)
 
         // v1 的历史/收藏/搜索词/列表缓存必须原样保留，并默认补齐 siteId = '123av'
         sqlite.query(
@@ -81,6 +81,9 @@ class VideoHubDatabaseMigrationTest {
             "favorite_groups",
             "favorite_group_items",
             "followed_actresses",
+            "followed_actress_groups",
+            "followed_actress_group_items",
+            "followed_actress_feeds",
             "watch_daily",
             "cover_mappings",
             "actress_mappings"
@@ -106,9 +109,12 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(4, sqlite.version)
+        assertEquals(5, sqlite.version)
         assertTrue(sqlite.hasTable("cover_mappings"))
         assertTrue(sqlite.hasTable("actress_mappings"))
+        assertTrue(sqlite.hasTable("followed_actress_groups"))
+        assertTrue(sqlite.hasTable("followed_actress_group_items"))
+        assertTrue(sqlite.hasTable("followed_actress_feeds"))
 
         sqlite.query(
             "SELECT siteId, addedAt FROM favorite_group_items WHERE videoId = ?",
@@ -135,6 +141,27 @@ class VideoHubDatabaseMigrationTest {
         sqlite.query("SELECT COUNT(*) FROM favorites WHERE videoId = 'v1'").use { cursor ->
             assertTrue(cursor.moveToFirst())
             assertEquals(2, cursor.getInt(0))
+        }
+    }
+
+    @Test
+    fun migrateFromV4_createsFollowedActressGroupAndFeedTablesWithCascade() {
+        createV3Database()
+        val firstOpen = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val sqlite = firstOpen.openHelper.writableDatabase
+
+        assertEquals(5, sqlite.version)
+        sqlite.execSQL("INSERT INTO followed_actress_groups(groupId, name, createdAt) VALUES(1, '常看', 100)")
+        sqlite.execSQL("INSERT INTO followed_actress_group_items(groupId, actressPath, addedAt) VALUES(1, '/cn/actresses/a1', 101)")
+        sqlite.execSQL("INSERT INTO followed_actress_feeds(actressPath, siteId, videosJson, updatedAt) VALUES('/cn/actresses/a1', '123av', '[]', 102)")
+
+        sqlite.query("SELECT COUNT(*) FROM followed_actress_group_items WHERE actressPath = '/cn/actresses/a1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(1, c.getInt(0))
+        }
+        sqlite.query("SELECT COUNT(*) FROM followed_actress_feeds WHERE actressPath = '/cn/actresses/a1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(1, c.getInt(0))
         }
     }
 

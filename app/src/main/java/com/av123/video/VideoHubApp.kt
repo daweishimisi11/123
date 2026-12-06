@@ -39,6 +39,7 @@ import com.av123.video.data.repository.SearchHistoryRepository
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.data.source.JsoupVideoDataSource
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.SiteConfigLoader
 import com.av123.video.data.source.SiteConfigStore
 import com.av123.video.data.source.SiteRegistry
@@ -203,7 +204,8 @@ class AppContainer(context: Context) {
     val crossSiteActressResolver: CrossSiteActressResolver = CrossSiteActressResolver(
         siteRegistry = siteRegistry,
         actressMappingDao = database.actressMappingDao(),
-        rateLimiter = crossSiteRateLimiter
+        rateLimiter = crossSiteRateLimiter,
+        onEvictLtxAvatar = { url -> CoverCacheManager.evictCoilEntries(appContext, url) }
     )
 
     val videoRepository: VideoRepository = VideoRepository(
@@ -217,7 +219,8 @@ class AppContainer(context: Context) {
         followedActressDao = database.followedActressDao(),
         actressMappingDao = database.actressMappingDao(),
         actressResolver = crossSiteActressResolver,
-        crossSiteRateLimiter = crossSiteRateLimiter
+        crossSiteRateLimiter = crossSiteRateLimiter,
+        onEvictLtxAvatar = { url -> CoverCacheManager.evictCoilEntries(appContext, url) }
     )
     val backupRepository: BackupRepository by lazy { BackupRepository(database) }
     val cacheManager: CacheManager = CacheManager(appContext, pageCacheStore)
@@ -225,8 +228,15 @@ class AppContainer(context: Context) {
         HistoryRepository(database.historyDao(), database.watchDailyDao(), appScope)
     val favoriteRepository: FavoriteRepository =
         FavoriteRepository(database.favoriteDao(), database.favoriteGroupDao())
-    val followedActressRepository: FollowedActressRepository =
-        FollowedActressRepository(database.followedActressDao())
+    val followedActressRepository: FollowedActressRepository = FollowedActressRepository(
+        dao = database.followedActressDao(),
+        groupDao = database.followedActressGroupDao(),
+        feedDao = database.followedActressFeedDao(),
+        ltxBaseUrlProvider = {
+            if (siteRegistry.hasSite(LTXJAV_SITE_ID)) siteRegistry.siteConfig(LTXJAV_SITE_ID).baseUrl else ""
+        },
+        onEvictLtxAvatar = { url -> CoverCacheManager.evictCoilEntries(appContext, url) }
+    )
     val searchHistoryRepository: SearchHistoryRepository =
         SearchHistoryRepository(database.searchKeywordDao())
     val dataSourceProbe: DataSourceProbe by lazy {

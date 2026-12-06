@@ -50,7 +50,9 @@ import com.av123.video.data.model.Video
 import com.av123.video.data.prefs.VideoLayout
 import com.av123.video.data.repository.CategoryPageState
 import com.av123.video.data.repository.CategoryRepository
+import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.repository.VideoRepository
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.formatActressSearchInput
 import com.av123.video.data.source.parseActressSearchQuery
@@ -69,6 +71,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -89,7 +94,9 @@ class ChannelViewModel(
     private val siteId: String,
     private val path: String,
     private val label: String,
-    private val crossSiteActressResolver: CrossSiteActressResolver? = null
+    private val crossSiteActressResolver: CrossSiteActressResolver? = null,
+    private val followedActressRepository: FollowedActressRepository? = null,
+    autoRefresh: Boolean = false
 ) : ViewModel() {
 
     private val stateKey = CategoryRepository.channelStateKey(siteId, path)
@@ -121,7 +128,11 @@ class ChannelViewModel(
     val refreshFinishTick: StateFlow<Long> = _refreshFinishTick.asStateFlow()
 
     init {
-        repository.ensureChannelLoaded(path, label, siteId)
+        if (autoRefresh) {
+            repository.refreshChannelOnEntry(path, label, siteId)
+        } else {
+            repository.ensureChannelLoaded(path, label, siteId)
+        }
         viewModelScope.launch {
             repository.channelPagesBySite
                 .map { it[stateKey]?.filters }
@@ -136,17 +147,44 @@ class ChannelViewModel(
         }
         if (crossSiteActressResolver != null) {
             viewModelScope.launch {
-                val profile = repository.channelPagesBySite
+                val cleanPath = path.substringBefore('?')
+                repository.channelPagesBySite
                     .map { it[stateKey]?.actressProfile }
-                    .first { it != null }
-                if (profile != null && profile.japaneseName.isNotBlank()) {
-                    _peerActress.value = crossSiteActressResolver.resolvePeerActress(
-                        sourceSiteId = profile.siteId.ifBlank { siteId },
-                        sourcePath = path.substringBefore('?'),
-                        actressName = profile.name,
-                        japaneseName = profile.japaneseName
-                    )
-                }
+                    .filterNotNull()
+                    .distinctUntilChangedBy { Triple(it.siteId, it.name, it.japaneseName) }
+                    .collectLatest { profile ->
+                        val profileSite = profile.siteId.ifBlank { siteId }
+                        if (profileSite == DEFAULT_SITE_ID && profile.avatarUrl.isNotBlank()) {
+                            crossSiteActressResolver.upgradeKnownMappingAvatar(
+                                sitePath = cleanPath,
+                                japaneseName = profile.japaneseName,
+                                avatarUrl123 = profile.avatarUrl
+                            )
+                            followedActressRepository?.upgradeAvatarTo123(
+                                path = cleanPath,
+                                japaneseName = profile.japaneseName,
+                                avatarUrl123 = profile.avatarUrl
+                            )
+                        }
+                        val match = crossSiteActressResolver.resolvePeerActress(
+                            sourceSiteId = profileSite,
+                            sourcePath = cleanPath,
+                            actressName = profile.name,
+                            japaneseName = profile.japaneseName,
+                            sourceAvatarUrl = profile.avatarUrl
+                        )
+                        _peerActress.value = match
+                        if (match != null && match.avatarUrl.isNotBlank()) {
+                            if (profileSite == LTXJAV_SITE_ID) {
+                                repository.upgradeChannelActressAvatar(profileSite, path, match.avatarUrl)
+                            }
+                            followedActressRepository?.upgradeAvatarTo123(
+                                path = cleanPath,
+                                japaneseName = profile.japaneseName.ifBlank { match.japaneseName },
+                                avatarUrl123 = match.avatarUrl
+                            )
+                        }
+                    }
             }
         }
     }
@@ -244,6 +282,7 @@ fun ChannelScreen(
     title: String,
     path: String,
     siteId: String = DEFAULT_SITE_ID,
+    autoRefresh: Boolean = false,
     onBack: () -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
     onEntryClick: (siteId: String, title: String, path: String) -> Unit,
@@ -257,7 +296,9 @@ fun ChannelScreen(
             siteId = resolvedSiteId,
             path = path,
             label = title,
-            crossSiteActressResolver = container.crossSiteActressResolver
+            crossSiteActressResolver = container.crossSiteActressResolver,
+            followedActressRepository = container.followedActressRepository,
+            autoRefresh = autoRefresh
         )
     }
     val state by viewModel.state.collectAsStateWithLifecycle()

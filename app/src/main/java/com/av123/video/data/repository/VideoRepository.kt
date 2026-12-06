@@ -33,7 +33,8 @@ class VideoRepository(
     followedActressDao: FollowedActressDao? = null,
     actressMappingDao: ActressMappingDao? = null,
     actressResolver: CrossSiteActressResolver? = null,
-    crossSiteRateLimiter: CrossSiteRateLimiter? = null
+    crossSiteRateLimiter: CrossSiteRateLimiter? = null,
+    onEvictLtxAvatar: (String) -> Unit = {}
 ) {
     /** 单站点构造兼容重载（既有单元测试与早期调用方使用） */
     constructor(
@@ -60,7 +61,10 @@ class VideoRepository(
         errorReporter = errorReporter,
         pageCacheStore = pageCacheStore,
         coverResolver = coverResolver,
-        initialSiteId = resolvedInitialSite
+        initialSiteId = resolvedInitialSite,
+        actressResolver = actressResolver,
+        followedActressDao = followedActressDao,
+        onEvictLtxAvatar = onEvictLtxAvatar
     )
 
     private val categoryRepository = CategoryRepository(
@@ -69,7 +73,10 @@ class VideoRepository(
         errorReporter = errorReporter,
         pageCacheStore = pageCacheStore,
         coverResolver = coverResolver,
-        initialSiteId = resolvedInitialSite
+        initialSiteId = resolvedInitialSite,
+        actressResolver = actressResolver,
+        followedActressDao = followedActressDao,
+        onEvictLtxAvatar = onEvictLtxAvatar
     )
 
     private val searchRepository = SearchRepository(
@@ -91,7 +98,8 @@ class VideoRepository(
         followedActressDao = followedActressDao,
         actressMappingDao = actressMappingDao,
         actressResolver = actressResolver,
-        crossSiteRateLimiter = crossSiteRateLimiter
+        crossSiteRateLimiter = crossSiteRateLimiter,
+        onEvictLtxAvatar = onEvictLtxAvatar
     )
 
     private val playbackCache = PlaybackCache()
@@ -150,8 +158,21 @@ class VideoRepository(
     fun ensureChannelLoaded(
         path: String,
         label: String,
+        siteId: String = activeSiteId.value,
+        forceRefresh: Boolean = false
+    ) = categoryRepository.ensureChannelLoaded(path, label, siteId, forceRefresh)
+
+    fun refreshChannelOnEntry(
+        path: String,
+        label: String,
         siteId: String = activeSiteId.value
-    ) = categoryRepository.ensureChannelLoaded(path, label, siteId)
+    ): Job = categoryRepository.refreshChannelOnEntry(path, label, siteId)
+
+    suspend fun upgradeChannelActressAvatar(
+        siteId: String,
+        path: String,
+        avatarUrl123: String
+    ) = categoryRepository.upgradeChannelActressAvatar(siteId, path, avatarUrl123)
 
     fun loadChannelPage(
         path: String,

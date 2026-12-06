@@ -546,4 +546,55 @@ class CategoryRepositoryTest {
             rateScope.cancel()
         }
     }
+
+    @Test
+    fun refreshChannelOnEntry_forcesReloadEvenWhenCacheExists_andEmptyStateTriggersEnsureLoad() = runBlocking {
+        var fetchCalls = 0
+        val ltxSite = FakeSite(
+            channelPageProvider = { _, page, _ ->
+                fetchCalls += 1
+                CategoryPage(
+                    videos = listOf(
+                        Video(
+                            id = "fresh-$fetchCalls",
+                            title = "Fresh $fetchCalls",
+                            category = "最新",
+                            siteId = LTXJAV_SITE_ID
+                        )
+                    ),
+                    pagination = Pagination(current = page, total = 1),
+                    siteId = LTXJAV_SITE_ID
+                )
+            }
+        )
+        val ltxRepo = CategoryRepository(
+            siteProvider = { ltxSite },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            errorReporter = ErrorReporter(),
+            pageCacheStore = store,
+            initialSiteId = LTXJAV_SITE_ID
+        )
+
+        // Pre-populate empty disk cache state -> ensureChannelLoaded should still fetch once
+        store.putList(
+            PageCacheStore.channelKey("/videos?sort=latest", LTXJAV_SITE_ID),
+            label = "最新",
+            page = CategoryPage(videos = emptyList(), siteId = LTXJAV_SITE_ID)
+        )
+        ltxRepo.hydrate(store.getForHydration())
+        ltxRepo.ensureChannelLoaded("/videos?sort=latest", "最新")
+        assertEquals(1, fetchCalls)
+        assertEquals(
+            "fresh-1",
+            ltxRepo.channelPages.value.getValue("/videos?sort=latest").videos.single().id
+        )
+
+        // Entering Home "查看全部" calls refreshChannelOnEntry -> fetches fresh page 1 again
+        ltxRepo.refreshChannelOnEntry("/videos?sort=latest", "最新", LTXJAV_SITE_ID).join()
+        assertEquals(2, fetchCalls)
+        assertEquals(
+            "fresh-2",
+            ltxRepo.channelPages.value.getValue("/videos?sort=latest").videos.single().id
+        )
+    }
 }

@@ -1,0 +1,210 @@
+package com.av123.video.ui.screens.followed
+
+import com.av123.video.data.db.FollowedActressDao
+import com.av123.video.data.db.FollowedActressEntity
+import com.av123.video.data.db.FollowedActressFeedDao
+import com.av123.video.data.db.FollowedActressFeedEntity
+import com.av123.video.data.db.FollowedActressGroupDao
+import com.av123.video.data.db.FollowedActressGroupEntity
+import com.av123.video.data.db.FollowedActressGroupItemEntity
+import com.av123.video.data.model.CategoryPage
+import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.model.HomeFeed
+import com.av123.video.data.model.Video
+import com.av123.video.data.repository.FollowGroupEditResult
+import com.av123.video.data.repository.FollowedActress
+import com.av123.video.data.repository.FollowedActressRepository
+import com.av123.video.data.source.JsoupSiteConfig
+import com.av123.video.data.source.SiteConfigBundle
+import com.av123.video.data.source.SiteRegistry
+import com.av123.video.data.source.VideoDetail
+import com.av123.video.data.source.VideoSite
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+
+class FollowedViewModelTest {
+
+    private class InMemoryActressDao : FollowedActressDao {
+        private val state = MutableStateFlow<List<FollowedActressEntity>>(emptyList())
+        override fun observeAll(): Flow<List<FollowedActressEntity>> = state
+        override fun observeByPath(path: String): Flow<FollowedActressEntity?> =
+            state.map { list -> list.firstOrNull { it.path == path } }
+        override fun observeByJapaneseName(japaneseName: String): Flow<FollowedActressEntity?> =
+            state.map { list -> list.firstOrNull { it.japaneseName == japaneseName && it.japaneseName.isNotBlank() } }
+        override suspend fun get(path: String): FollowedActressEntity? =
+            state.value.firstOrNull { it.path == path }
+        override suspend fun getByJapaneseName(japaneseName: String): FollowedActressEntity? =
+            state.value.firstOrNull { it.japaneseName == japaneseName && it.japaneseName.isNotBlank() }
+        override suspend fun getAll(): List<FollowedActressEntity> = state.value
+        override suspend fun upsert(entity: FollowedActressEntity) {
+            state.value = listOf(entity) + state.value.filterNot { it.path == entity.path }
+        }
+        override suspend fun upsertAll(entities: List<FollowedActressEntity>) {
+            val paths = entities.map { it.path }.toSet()
+            state.value = entities + state.value.filterNot { it.path in paths }
+        }
+        override suspend fun delete(path: String) {
+            state.value = state.value.filterNot { it.path == path }
+        }
+        override suspend fun clear() { state.value = emptyList() }
+    }
+
+    private class InMemoryGroupDao : FollowedActressGroupDao {
+        private var nextId = 1L
+        private val groupsState = MutableStateFlow<List<FollowedActressGroupEntity>>(emptyList())
+        private val itemsState = MutableStateFlow<List<FollowedActressGroupItemEntity>>(emptyList())
+        override fun observeGroups(): Flow<List<FollowedActressGroupEntity>> = groupsState
+        override fun observeItems(): Flow<List<FollowedActressGroupItemEntity>> = itemsState
+        override suspend fun getAll(): List<FollowedActressGroupEntity> = groupsState.value
+        override suspend fun getAllItems(): List<FollowedActressGroupItemEntity> = itemsState.value
+        override suspend fun count(): Int = groupsState.value.size
+        override suspend fun findByName(name: String): FollowedActressGroupEntity? =
+            groupsState.value.firstOrNull { it.name == name }
+        override suspend fun get(groupId: Long): FollowedActressGroupEntity? =
+            groupsState.value.firstOrNull { it.groupId == groupId }
+        override suspend fun insert(entity: FollowedActressGroupEntity): Long {
+            val id = nextId++
+            groupsState.value = listOf(entity.copy(groupId = id)) + groupsState.value
+            return id
+        }
+        override suspend fun rename(groupId: Long, name: String) {
+            groupsState.value = groupsState.value.map { if (it.groupId == groupId) it.copy(name = name) else it }
+        }
+        override suspend fun delete(groupId: Long) {
+            groupsState.value = groupsState.value.filterNot { it.groupId == groupId }
+            itemsState.value = itemsState.value.filterNot { it.groupId == groupId }
+        }
+        override suspend fun upsertItems(items: List<FollowedActressGroupItemEntity>) {
+            val keys = items.map { it.groupId to it.actressPath }.toSet()
+            itemsState.value = itemsState.value.filterNot { (it.groupId to it.actressPath) in keys } + items
+        }
+        override suspend fun removeItemsChunk(groupId: Long, actressPaths: Collection<String>) {
+            val set = actressPaths.toSet()
+            itemsState.value = itemsState.value.filterNot { it.groupId == groupId && it.actressPath in set }
+        }
+        override suspend fun deleteItemsForActress(actressPath: String) {
+            itemsState.value = itemsState.value.filterNot { it.actressPath == actressPath }
+        }
+        override suspend fun clearItems() { itemsState.value = emptyList() }
+        override suspend fun clearGroups() { groupsState.value = emptyList() }
+    }
+
+    private class InMemoryFeedDao : FollowedActressFeedDao {
+        private val state = MutableStateFlow<List<FollowedActressFeedEntity>>(emptyList())
+        override fun observeAll(): Flow<List<FollowedActressFeedEntity>> = state
+        override suspend fun getByActress(actressPath: String): List<FollowedActressFeedEntity> =
+            state.value.filter { it.actressPath == actressPath }
+        override suspend fun upsert(entity: FollowedActressFeedEntity) {
+            state.value = state.value.filterNot {
+                it.actressPath == entity.actressPath && it.siteId == entity.siteId
+            } + entity
+        }
+        override suspend fun deleteByActress(actressPath: String) {
+            state.value = state.value.filterNot { it.actressPath == actressPath }
+        }
+        override suspend fun clear() { state.value = emptyList() }
+    }
+
+    @Test
+    fun `init uses cached feeds without fetching, auto-fetches only uncached, and manual refresh scopes to group`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val repo = FollowedActressRepository(
+                dao = InMemoryActressDao(),
+                groupDao = InMemoryGroupDao(),
+                feedDao = InMemoryFeedDao()
+            )
+            val group1 = (repo.createGroup("分组一") as FollowGroupEditResult.Success).group
+            val a1 = FollowedActress(path = "/cn/actresses/a1", name = "演员A1")
+            val a2 = FollowedActress(path = "/cn/actresses/a2", name = "演员A2")
+            repo.followWithGroups(a1, setOf(group1.id))
+            repo.follow(a2)
+            // Seed cache only for a1; a2 has never been fetched
+            repo.saveFeed(
+                actressPath = a1.path,
+                siteId = DEFAULT_SITE_ID,
+                videos = listOf(Video(id = "cached-v1", title = "Cached V1", category = ""))
+            )
+
+            val fetchCountByPath = linkedMapOf<String, Int>()
+            val site = object : VideoSite {
+                override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = throw NotImplementedError()
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+                override suspend fun fetchByPath(
+                    path: String,
+                    label: String,
+                    page: Int,
+                    params: Map<String, String>
+                ): CategoryPage {
+                    fetchCountByPath[path] = (fetchCountByPath[path] ?: 0) + 1
+                    val seq = fetchCountByPath.getValue(path)
+                    return CategoryPage(
+                        videos = listOf(Video(id = "${path.substringAfterLast('/')}-$seq", title = "Video", category = "")),
+                        siteId = DEFAULT_SITE_ID
+                    )
+                }
+            }
+            val registry = SiteRegistry(
+                bundleProvider = {
+                    SiteConfigBundle(
+                        sites = listOf(
+                            JsoupSiteConfig(
+                                id = DEFAULT_SITE_ID,
+                                displayName = "123",
+                                baseUrl = "https://123av.example",
+                                localePath = "cn",
+                                videoPathSegment = "v",
+                                parserKind = "123av"
+                            )
+                        )
+                    )
+                },
+                customSiteFactory = { site }
+            )
+
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = registry,
+                preferredSiteId = DEFAULT_SITE_ID,
+                coverResolver = null,
+                injectedScope = scope
+            )
+            scope.launch { vm.actresses.collect() }
+            scope.launch { vm.memberships.collect() }
+
+            // a1 had cached feed -> 0 fetches; a2 had no cache -> fetched once automatically
+            assertEquals(null, fetchCountByPath[a1.path])
+            assertEquals(1, fetchCountByPath[a2.path])
+            assertEquals("cached-v1", vm.feeds.value.getValue(a1.path).videos.single().id)
+            assertEquals("a2-1", vm.feeds.value.getValue(a2.path).videos.single().id)
+
+            // Scoped group refresh updates only a1 (in group1), leaving a2 untouched
+            val g1Members = vm.filterActresses(
+                FollowedFilter.Group(group1.id),
+                list = vm.actresses.value,
+                memberMap = vm.memberships.value
+            )
+            vm.refresh(g1Members)
+            assertEquals(1, fetchCountByPath[a1.path])
+            assertEquals(1, fetchCountByPath[a2.path])
+            assertEquals("a1-1", vm.feeds.value.getValue(a1.path).videos.single().id)
+            assertFalse(vm.feeds.value.getValue(a1.path).error)
+        } finally {
+            scope.cancel()
+        }
+    }
+}

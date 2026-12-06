@@ -167,6 +167,28 @@
     <string name="followed_unfollow_confirm">确定取消关注“%1$s”吗？</string>
     <string name="followed_undo">撤销</string>
     <string name="actress_followed">已关注</string>
+    <string name="followed_all_actresses">全部关注</string>
+    <string name="followed_ungrouped_label">未分组</string>
+    <string name="followed_section_groups">我的分组</string>
+    <string name="followed_new_group">新建分组</string>
+    <string name="followed_rename_group">重命名分组</string>
+    <string name="followed_delete_group">删除分组</string>
+    <string name="followed_delete_group_confirm">删除分组“%1$s”？其中的创作者不会被取消关注。</string>
+    <string name="followed_group_name_hint">分组名称</string>
+    <string name="followed_group_duplicate">已存在同名分组</string>
+    <string name="followed_group_limit_reached">最多只能创建 %1$d 个分组</string>
+    <string name="followed_group_limit_card">已达上限 %1$d 个</string>
+    <string name="followed_group_count">%1$d 位</string>
+    <string name="followed_picker_title">关注分组</string>
+    <string name="followed_picker_only">仅关注（未分组）</string>
+    <string name="followed_picker_pick_group">或选择加入分组</string>
+    <string name="followed_picker_no_groups_short">还没有分组</string>
+    <string name="followed_picker_done">完成</string>
+    <string name="followed_group_actions">分组操作</string>
+    <string name="followed_empty_group_title">这个分组还是空的</string>
+    <string name="followed_empty_group_subtitle">在创作者页面点击关注按钮可将其加入分组</string>
+    <string name="followed_empty_ungrouped_subtitle">当前所有已关注的创作者都已分配到分组中</string>
+    <string name="followed_manage_group_action">调整分组 / 取关</string>
 
     <!-- 我的 -->
     <string name="profile_title">我的</string>
