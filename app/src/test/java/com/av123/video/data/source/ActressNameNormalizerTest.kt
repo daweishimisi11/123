@@ -57,4 +57,17 @@ class ActressNameNormalizerTest {
             )
         )
     }
+
+    @Test
+    fun buildEnglishSearchFallbackQueries_expandsLoanwordVariantsBidirectionally() {
+        val fromAlice = buildEnglishSearchFallbackQueries("Miyuki Alice")
+        assertTrue("Alice Miyuki" in fromAlice)
+        assertTrue("Miyuki Arisu" in fromAlice)
+        assertTrue("Arisu Miyuki" in fromAlice)
+
+        val fromArisu = buildEnglishSearchFallbackQueries("Arisu Miyuki")
+        assertTrue("Miyuki Arisu" in fromArisu)
+        assertTrue("Alice Miyuki" in fromArisu)
+        assertTrue("Miyuki Alice" in fromArisu)
+    }
 }

@@ -613,8 +613,8 @@ class CrossSiteActressResolver(
                 )
             }
 
-            // 列表中未直接命中（如 /search/list JSON 未带日文别名）时，下探前 2 个候选详情页核验
-            for (candidate in candidates.take(2)) {
+            // 列表中未直接命中（如 /search/list JSON 未带日文别名）时，下探前 3 个候选详情页核验
+            for (candidate in candidates.take(3)) {
                 verifyLtxCandidateDetail(
                     candidatePath = candidate.path,
                     fallbackName = candidate.name,
@@ -785,9 +785,9 @@ class CrossSiteActressResolver(
             null
         }
 
-        for ((idx, query) in englishQueries.withIndex()) {
+        for (query in englishQueries) {
             var entries = fetchActressSearch(primarySearchPath, query)
-            if (entries.isEmpty() && idx == 0 && secondarySearchPath != null) {
+            if (entries.isEmpty() && secondarySearchPath != null) {
                 entries = fetchActressSearch(secondarySearchPath, query)
             }
             if (entries.isEmpty()) continue
@@ -807,12 +807,12 @@ class CrossSiteActressResolver(
                 verifyCandidateProfile(slug, hit.name, hit.avatarUrl, entries.size == 1)?.let { return it }
             }
 
-            // 列表返回条目未直接匹配（如 /cn/ 返回中文名，或括号别名/罗马音仍需打开 /ja 核验）时，下探前 2 个详情页
+            // 列表返回条目未直接匹配（如 /cn/ 返回中文名，或括号别名/罗马音仍需打开 /ja 核验）时，下探前 3 个详情页
             val englishKey = normalizeEnglishActressKey(actressName)
             val orderedCandidates = entries.sortedByDescending { entry ->
                 if (englishKey.isNotBlank() && englishKey in extractEnglishActressKeys(entry.name)) 1 else 0
             }
-            for (entry in orderedCandidates.take(2)) {
+            for (entry in orderedCandidates.take(3)) {
                 val slug = extractActressSlugFromPath(entry.path) ?: continue
                 verifyCandidateProfile(slug, entry.name, entry.avatarUrl, entries.size == 1)?.let { return it }
             }

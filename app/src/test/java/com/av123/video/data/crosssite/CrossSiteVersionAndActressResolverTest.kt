@@ -1023,4 +1023,106 @@ class CrossSiteVersionAndActressResolverTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `actress resolver resolves arisu and alice bidirectionally via loanword fallback queries`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val bundle = testBundle()
+            val registry = SiteRegistry(
+                bundleProvider = { bundle },
+                customSiteFactory = { cfg ->
+                    if (cfg.id == DEFAULT_SITE_ID) {
+                        FakeVideoSite(
+                            config = cfg,
+                            pathHandler = { path, _, page ->
+                                val q = path.substringAfter("q=", "").replace("+", " ")
+                                if (path.startsWith("/cn/actresses") &&
+                                    (q.equals("Miyuki Alice", ignoreCase = true) || q.equals("Alice Miyuki", ignoreCase = true))
+                                ) {
+                                    CategoryPage(
+                                        videos = emptyList(),
+                                        pagination = Pagination(page, 1),
+                                        entries = listOf(
+                                            IndexEntry(
+                                                name = "Miyuki Alice",
+                                                path = "/cn/actresses/miyuki-alice",
+                                                avatarUrl = "https://img.123av.example/miyuki-alice.jpg",
+                                                siteId = DEFAULT_SITE_ID
+                                            )
+                                        ),
+                                        isIndex = true,
+                                        siteId = DEFAULT_SITE_ID
+                                    )
+                                } else {
+                                    CategoryPage(videos = emptyList(), isIndex = true, siteId = DEFAULT_SITE_ID)
+                                }
+                            }
+                        )
+                    } else {
+                        FakeVideoSite(
+                            config = cfg,
+                            searchHandler = { query, page ->
+                                if (query.equals("Arisu Miyuki", ignoreCase = true) ||
+                                    query.equals("Miyuki Arisu", ignoreCase = true)
+                                ) {
+                                    CategoryPage(
+                                        videos = emptyList(),
+                                        pagination = Pagination(page, 1),
+                                        entries = listOf(
+                                            IndexEntry(
+                                                name = "Arisu Miyuki",
+                                                path = "/idol/arisu-miyuki",
+                                                avatarUrl = "https://ltxjav.example/avatars/arisu-miyuki.webp",
+                                                siteId = LTXJAV_SITE_ID
+                                            )
+                                        ),
+                                        isIndex = true,
+                                        siteId = LTXJAV_SITE_ID
+                                    )
+                                } else {
+                                    CategoryPage(videos = emptyList(), siteId = LTXJAV_SITE_ID)
+                                }
+                            }
+                        )
+                    }
+                }
+            )
+
+            // 1. 123av 演员详情页 (Miyuki Alice) -> 匹配 LTX (Arisu Miyuki)
+            val dao1 = FakeActressMappingDao()
+            val resolver1 = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = dao1,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            )
+            val ltxMatch = resolver1.resolvePeerActress(
+                sourceSiteId = DEFAULT_SITE_ID,
+                sourcePath = "/cn/actresses/miyuki-alice",
+                actressName = "Miyuki Alice",
+                japaneseName = "",
+                sourceAvatarUrl = "https://img.123av.example/miyuki-alice.jpg"
+            )
+            assertEquals("/idol/arisu-miyuki", ltxMatch?.path)
+
+            // 2. LTX 演员详情页 (Arisu Miyuki，即使带 123 未收录的日文名) -> 匹配 123av (Miyuki Alice)
+            val dao2 = FakeActressMappingDao()
+            val resolver2 = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = dao2,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            )
+            val avMatch = resolver2.resolvePeerActress(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/arisu-miyuki",
+                actressName = "Arisu Miyuki",
+                japaneseName = "有栖みゆき",
+                sourceAvatarUrl = "https://ltxjav.example/avatars/arisu-miyuki.webp"
+            )
+            assertEquals("/cn/actresses/miyuki-alice", avMatch?.path)
+            assertEquals("https://img.123av.example/miyuki-alice.jpg", avMatch?.avatarUrl)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

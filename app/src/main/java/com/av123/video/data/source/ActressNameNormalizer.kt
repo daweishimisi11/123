@@ -306,6 +306,27 @@ internal fun extractJapaneseActressKeys(rawName: String): Set<String> =
         .filter { it.isNotBlank() }
         .toCollection(LinkedHashSet())
 
+private val ENGLISH_LOANWORD_EQUIVALENTS = mapOf(
+    "arisu" to "alice",
+    "erica" to "erika",
+    "mariya" to "maria",
+    "kurea" to "crea"
+)
+
+private val ENGLISH_LOANWORD_SEARCH_PAIRS: Map<String, List<String>> = buildMap {
+    val groups = listOf(
+        listOf("Arisu", "Alice"),
+        listOf("Erica", "Erika"),
+        listOf("Mariya", "Maria"),
+        listOf("Kurea", "Crea")
+    )
+    groups.forEach { group ->
+        group.forEach { word ->
+            put(word.lowercase(), group.filterNot { it.equals(word, ignoreCase = true) })
+        }
+    }
+}
+
 /** 将单个拉丁/罗马音词元做常见训令式与长音折叠（ohtsuki/ou/oo->o, uu->u, si->shi 等），并折叠常见外来语/惯用音译等价词 */
 internal fun normalizeEnglishRomajiToken(token: String): String {
     val lower = token.trim().lowercase()
@@ -329,13 +350,7 @@ internal fun normalizeEnglishRomajiToken(token: String): String {
         .replace("ou", "o")
         .replace("oo", "o")
         .replace("uu", "u")
-    return when (folded) {
-        "arisu" -> "alice"
-        "erica" -> "erika"
-        "mariya" -> "maria"
-        "kurea" -> "crea"
-        else -> folded
-    }
+    return ENGLISH_LOANWORD_EQUIVALENTS[folded] ?: folded
 }
 
 private fun normalizeEnglishTokensForVariant(variant: String): List<String> {
@@ -362,7 +377,7 @@ internal fun extractEnglishActressKeys(rawName: String): Set<String> =
         .map { it.joinToString(" ") }
         .toCollection(LinkedHashSet())
 
-/** 生成英文名跨站检索兜底词（双词倒序 + 稳定长词元），仅在原序未命中时按需使用 */
+/** 生成英文名跨站检索兜底词（双词倒序 + 常见外来语等价全名变体 + 稳定长词元），仅在原序未命中时按需使用 */
 internal fun buildEnglishSearchFallbackQueries(rawName: String): List<String> {
     val primary = extractActressNameVariants(rawName).firstOrNull { !hasJapaneseScript(it) }.orEmpty().trim()
     if (primary.isBlank()) return emptyList()
@@ -370,6 +385,16 @@ internal fun buildEnglishSearchFallbackQueries(rawName: String): List<String> {
     val result = linkedSetOf<String>()
     if (words.size == 2) {
         result += "${words[1]} ${words[0]}"
+    }
+    words.forEachIndexed { idx, word ->
+        val equivalents = ENGLISH_LOANWORD_SEARCH_PAIRS[word.lowercase()].orEmpty()
+        equivalents.forEach { eq ->
+            val replaced = words.toMutableList().apply { set(idx, eq) }
+            result += replaced.joinToString(" ")
+            if (replaced.size == 2) {
+                result += "${replaced[1]} ${replaced[0]}"
+            }
+        }
     }
     // 若存在至少 4 字符且不含常见长音拼写歧义的词元，可用作单次精准子串召回（如 Hibiki Otsuki -> Hibiki）
     words.filter { it.length >= 4 }
@@ -382,7 +407,10 @@ internal fun buildEnglishSearchFallbackQueries(rawName: String): List<String> {
             (if (hasAmbiguity) 0 else 100) + word.length
         }
         .firstOrNull()
-        ?.let { result += it }
+        ?.let { bestWord ->
+            result += bestWord
+            ENGLISH_LOANWORD_SEARCH_PAIRS[bestWord.lowercase()]?.forEach { result += it }
+        }
     return result.filterNot { it.equals(primary, ignoreCase = true) }
 }
 

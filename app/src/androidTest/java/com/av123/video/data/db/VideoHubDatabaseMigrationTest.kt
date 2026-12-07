@@ -40,7 +40,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(7, sqlite.version)
+        assertEquals(8, sqlite.version)
 
         // v1 的历史/收藏/搜索词/列表缓存必须原样保留，并默认补齐 siteId = '123av'
         sqlite.query(
@@ -109,7 +109,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(7, sqlite.version)
+        assertEquals(8, sqlite.version)
         assertTrue(sqlite.hasTable("cover_mappings"))
         assertTrue(sqlite.hasTable("actress_mappings"))
         assertTrue(sqlite.hasTable("actress_overrides"))
@@ -151,7 +151,7 @@ class VideoHubDatabaseMigrationTest {
         val firstOpen = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = firstOpen.openHelper.writableDatabase
 
-        assertEquals(7, sqlite.version)
+        assertEquals(8, sqlite.version)
         sqlite.execSQL("INSERT INTO followed_actress_groups(groupId, name, createdAt) VALUES(1, '常看', 100)")
         sqlite.execSQL("INSERT INTO followed_actress_group_items(groupId, actressPath, addedAt) VALUES(1, '/cn/actresses/a1', 101)")
         sqlite.execSQL("INSERT INTO followed_actress_feeds(actressPath, siteId, videosJson, updatedAt) VALUES('/cn/actresses/a1', '123av', '[]', 102)")
@@ -255,7 +255,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(7, sqlite.version)
+        assertEquals(8, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT matchKey, normalizedJapaneseName, normalizedEnglishKey, site123avPath FROM actress_mappings").use { c ->
@@ -365,7 +365,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(7, sqlite.version)
+        assertEquals(8, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT isManualBinding FROM actress_mappings WHERE matchKey = 'en:aika'").use { c ->
@@ -387,6 +387,107 @@ class VideoHubDatabaseMigrationTest {
             """.trimIndent()
         )
         sqlite.query("SELECT customAvatarUrl FROM actress_overrides WHERE site123avPath = '/cn/actresses/a1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("https://cdn.example/custom.jpg", c.getString(0))
+        }
+    }
+
+    @Test
+    fun migrateFromV7_purgesAutoNegativeActressMappingsPreservingManual() {
+        val v7Raw = context.openOrCreateDatabase(TEST_DB, Context.MODE_PRIVATE, null)
+        try {
+            v7Raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `actress_mappings` (
+                    `matchKey` TEXT NOT NULL,
+                    `normalizedJapaneseName` TEXT NOT NULL,
+                    `normalizedEnglishKey` TEXT NOT NULL,
+                    `site123avPath` TEXT NOT NULL,
+                    `siteLtxPath` TEXT NOT NULL,
+                    `displayName` TEXT NOT NULL,
+                    `avatarUrl` TEXT NOT NULL,
+                    `isNegativeHit` INTEGER NOT NULL,
+                    `isManualBinding` INTEGER NOT NULL DEFAULT 0,
+                    `expiresAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`matchKey`)
+                )
+                """.trimIndent()
+            )
+            v7Raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `actress_overrides` (
+                    `overrideKey` TEXT NOT NULL,
+                    `site123avPath` TEXT NOT NULL,
+                    `siteLtxPath` TEXT NOT NULL,
+                    `normalizedJapaneseName` TEXT NOT NULL,
+                    `normalizedEnglishKey` TEXT NOT NULL,
+                    `customAvatarUrl` TEXT NOT NULL,
+                    `tpdbPerformerId` TEXT NOT NULL,
+                    `tpdbName` TEXT NOT NULL,
+                    `tpdbJapaneseName` TEXT NOT NULL,
+                    `tpdbAvatarUrl` TEXT NOT NULL,
+                    `forceUseTpdbAvatar` INTEGER NOT NULL,
+                    `tpdbAge` TEXT NOT NULL,
+                    `tpdbHeight` TEXT NOT NULL,
+                    `tpdbMeasurements` TEXT NOT NULL,
+                    `tpdbCup` TEXT NOT NULL,
+                    `tpdbDebut` TEXT NOT NULL,
+                    `tpdbAliasesJson` TEXT NOT NULL,
+                    `tpdbBio` TEXT NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`overrideKey`)
+                )
+                """.trimIndent()
+            )
+            // 自动负缓存（应被 MIGRATION_7_8 清理）
+            v7Raw.execSQL(
+                "INSERT INTO `actress_mappings` VALUES('en:alice miyuki', '', 'alice miyuki', '/cn/actresses/miyuki-arisu', '', 'Arisu Miyuki', '', 1, 0, 9999999999, 100)"
+            )
+            // 正常已匹配缓存（应保留）
+            v7Raw.execSQL(
+                "INSERT INTO `actress_mappings` VALUES('en:aika', '', 'aika', '/cn/actresses/aika', '/idol/aika', 'Aika', 'https://cdn.example/aika.jpg', 0, 0, 9999999999, 200)"
+            )
+            // 手动绑定记录（即使 isNegativeHit = 1 也应保留）
+            v7Raw.execSQL(
+                "INSERT INTO `actress_mappings` VALUES('manual:test', '', 'test', '/cn/actresses/test', '', 'Test', '', 1, 1, 9999999999, 300)"
+            )
+            v7Raw.execSQL(
+                """
+                INSERT INTO `actress_overrides`(
+                    overrideKey, site123avPath, siteLtxPath, normalizedJapaneseName, normalizedEnglishKey,
+                    customAvatarUrl, tpdbPerformerId, tpdbName, tpdbJapaneseName, tpdbAvatarUrl,
+                    forceUseTpdbAvatar, tpdbAge, tpdbHeight, tpdbMeasurements, tpdbCup, tpdbDebut,
+                    tpdbAliasesJson, tpdbBio, updatedAt
+                ) VALUES(
+                    'path:/cn/actresses/aika', '/cn/actresses/aika', '/idol/aika', '', 'aika',
+                    'https://cdn.example/custom.jpg', '', '', '', '',
+                    0, '', '', '', '', '', '', '', 400
+                )
+                """.trimIndent()
+            )
+            v7Raw.version = 7
+        } finally {
+            v7Raw.close()
+        }
+
+        val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val sqlite = db.openHelper.writableDatabase
+        assertEquals(8, sqlite.version)
+
+        sqlite.query("SELECT COUNT(*) FROM actress_mappings WHERE matchKey = 'en:alice miyuki'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(0, c.getInt(0))
+        }
+        sqlite.query("SELECT COUNT(*) FROM actress_mappings WHERE matchKey = 'en:aika'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(1, c.getInt(0))
+        }
+        sqlite.query("SELECT COUNT(*) FROM actress_mappings WHERE matchKey = 'manual:test'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(1, c.getInt(0))
+        }
+        sqlite.query("SELECT customAvatarUrl FROM actress_overrides WHERE overrideKey = 'path:/cn/actresses/aika'").use { c ->
             assertTrue(c.moveToFirst())
             assertEquals("https://cdn.example/custom.jpg", c.getString(0))
         }

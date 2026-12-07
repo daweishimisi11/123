@@ -29,7 +29,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActressMappingEntity::class,
         ActressOverrideEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class VideoHubDatabase : RoomDatabase() {
@@ -493,6 +493,18 @@ abstract class VideoHubDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v7 -> v8：清理此前未引入外来语检索变体时写入的自动负缓存，
+         * 使 `arisu <-> alice` 等跨站演员页在升级后立即恢复探测（保留手动绑定）。
+         */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "DELETE FROM `actress_mappings` WHERE `isNegativeHit` = 1 AND `isManualBinding` = 0"
+                )
+            }
+        }
+
         private const val DATABASE_NAME = "videohub.db"
 
         /**
@@ -511,7 +523,8 @@ abstract class VideoHubDatabase : RoomDatabase() {
                     MIGRATION_3_4,
                     MIGRATION_4_5,
                     MIGRATION_5_6,
-                    MIGRATION_6_7
+                    MIGRATION_6_7,
+                    MIGRATION_7_8
                 )
                 .build()
 

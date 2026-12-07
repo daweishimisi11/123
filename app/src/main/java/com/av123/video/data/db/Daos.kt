@@ -415,17 +415,23 @@ interface ActressMappingDao {
 
     @Query(
         "SELECT * FROM actress_mappings " +
-            "WHERE normalizedJapaneseName = :normalizedJapaneseName AND normalizedJapaneseName != '' LIMIT 1"
+            "WHERE normalizedJapaneseName = :normalizedJapaneseName AND normalizedJapaneseName != '' " +
+            "ORDER BY isManualBinding DESC, isNegativeHit ASC, updatedAt DESC LIMIT 1"
     )
     suspend fun get(normalizedJapaneseName: String): ActressMappingEntity?
 
     @Query(
         "SELECT * FROM actress_mappings " +
-            "WHERE normalizedEnglishKey = :normalizedEnglishKey AND normalizedEnglishKey != '' LIMIT 1"
+            "WHERE normalizedEnglishKey = :normalizedEnglishKey AND normalizedEnglishKey != '' " +
+            "ORDER BY isManualBinding DESC, isNegativeHit ASC, updatedAt DESC LIMIT 1"
     )
     suspend fun findByEnglishKey(normalizedEnglishKey: String): ActressMappingEntity?
 
-    @Query("SELECT * FROM actress_mappings WHERE site123avPath = :path OR siteLtxPath = :path LIMIT 1")
+    @Query(
+        "SELECT * FROM actress_mappings " +
+            "WHERE site123avPath = :path OR siteLtxPath = :path " +
+            "ORDER BY isManualBinding DESC, isNegativeHit ASC, updatedAt DESC LIMIT 1"
+    )
     suspend fun findBySitePath(path: String): ActressMappingEntity?
 
     @Query("SELECT * FROM actress_mappings WHERE site123avPath = :path OR siteLtxPath = :path")
