@@ -608,12 +608,23 @@ class CategoryRepositoryTest {
         try {
             val mappingStore = linkedMapOf<String, ActressMappingEntity>()
             val mappingDao = object : ActressMappingDao {
+                override suspend fun getByMatchKey(matchKey: String): ActressMappingEntity? =
+                    mappingStore[matchKey]
                 override suspend fun get(normalizedJapaneseName: String): ActressMappingEntity? =
-                    mappingStore[normalizedJapaneseName]
+                    mappingStore.values.firstOrNull {
+                        it.normalizedJapaneseName == normalizedJapaneseName && it.normalizedJapaneseName.isNotBlank()
+                    }
+                override suspend fun findByEnglishKey(normalizedEnglishKey: String): ActressMappingEntity? =
+                    mappingStore.values.firstOrNull {
+                        it.normalizedEnglishKey == normalizedEnglishKey && it.normalizedEnglishKey.isNotBlank()
+                    }
                 override suspend fun findBySitePath(path: String): ActressMappingEntity? =
                     mappingStore.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
                 override suspend fun upsert(entity: ActressMappingEntity) {
-                    mappingStore[entity.normalizedJapaneseName] = entity
+                    mappingStore[entity.matchKey] = entity
+                }
+                override suspend fun deleteByMatchKey(matchKey: String) {
+                    mappingStore.remove(matchKey)
                 }
                 override suspend fun clear() { mappingStore.clear() }
             }
@@ -739,5 +750,41 @@ class CategoryRepositoryTest {
         } finally {
             rateScope.cancel()
         }
+    }
+
+    @Test
+    fun upgradeChannelActressJapaneseName_updates123ProfileAndPage1Cache() = runBlocking {
+        val avSite = FakeSite(
+            channelPageProvider = { path, _, _ ->
+                CategoryPage(
+                    videos = emptyList(),
+                    actressProfile = ActressProfile(
+                        name = "Manami Ohtsuki",
+                        japaneseName = "",
+                        avatarUrl = "https://cdn.123av.example/manami.jpg",
+                        siteId = DEFAULT_SITE_ID
+                    ),
+                    siteId = DEFAULT_SITE_ID
+                )
+            }
+        )
+        val repo = CategoryRepository(
+            siteProvider = { avSite },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            errorReporter = ErrorReporter(),
+            pageCacheStore = store,
+            initialSiteId = DEFAULT_SITE_ID
+        )
+
+        repo.loadChannelPage("/cn/actresses/manami-ohtsuki", "Manami Ohtsuki", page = 1, siteId = DEFAULT_SITE_ID).join()
+        assertEquals("", repo.channelPages.value.getValue("/cn/actresses/manami-ohtsuki").actressProfile?.japaneseName)
+
+        repo.upgradeChannelActressJapaneseName(DEFAULT_SITE_ID, "/cn/actresses/manami-ohtsuki", "大槻愛美")
+        assertEquals("大槻愛美", repo.channelPages.value.getValue("/cn/actresses/manami-ohtsuki").actressProfile?.japaneseName)
+        assertEquals(
+            "大槻愛美",
+            store.getList(PageCacheStore.channelKey("/cn/actresses/manami-ohtsuki", DEFAULT_SITE_ID))!!
+                .first.page.actressProfile?.japaneseName
+        )
     }
 }

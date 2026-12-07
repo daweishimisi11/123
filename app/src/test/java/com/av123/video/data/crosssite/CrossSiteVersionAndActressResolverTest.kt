@@ -34,13 +34,27 @@ class CrossSiteVersionAndActressResolverTest {
     private class FakeActressMappingDao : ActressMappingDao {
         val store = linkedMapOf<String, ActressMappingEntity>()
 
-        override suspend fun get(normalizedJapaneseName: String): ActressMappingEntity? = store[normalizedJapaneseName]
+        override suspend fun getByMatchKey(matchKey: String): ActressMappingEntity? = store[matchKey]
+
+        override suspend fun get(normalizedJapaneseName: String): ActressMappingEntity? =
+            store.values.firstOrNull {
+                it.normalizedJapaneseName == normalizedJapaneseName && it.normalizedJapaneseName.isNotBlank()
+            }
+
+        override suspend fun findByEnglishKey(normalizedEnglishKey: String): ActressMappingEntity? =
+            store.values.firstOrNull {
+                it.normalizedEnglishKey == normalizedEnglishKey && it.normalizedEnglishKey.isNotBlank()
+            }
 
         override suspend fun findBySitePath(path: String): ActressMappingEntity? =
             store.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
 
         override suspend fun upsert(entity: ActressMappingEntity) {
-            store[entity.normalizedJapaneseName] = entity
+            store[entity.matchKey] = entity
+        }
+
+        override suspend fun deleteByMatchKey(matchKey: String) {
+            store.remove(matchKey)
         }
 
         override suspend fun clear() {
@@ -547,7 +561,9 @@ class CrossSiteVersionAndActressResolverTest {
             // Also verify evicting old LTX avatar when mapping is later upgraded to 123av
             dao.upsert(
                 ActressMappingEntity(
+                    matchKey = "ja:三上悠亜",
                     normalizedJapaneseName = "三上悠亜",
+                    normalizedEnglishKey = "mikami yua",
                     site123avPath = "/cn/actresses/yua-mikami",
                     siteLtxPath = "/idol/yua-mikami",
                     displayName = "三上悠亜",
@@ -589,7 +605,9 @@ class CrossSiteVersionAndActressResolverTest {
             // Pre-existing mapping that only had an LTX avatar (or blank from older DB)
             dao.upsert(
                 ActressMappingEntity(
+                    matchKey = "ja:三上悠亜",
                     normalizedJapaneseName = "三上悠亜",
+                    normalizedEnglishKey = "mikami yua",
                     site123avPath = "/cn/actresses/yua-mikami",
                     siteLtxPath = "/idol/yua-mikami",
                     displayName = "Yua Mikami",
@@ -662,6 +680,214 @@ class CrossSiteVersionAndActressResolverTest {
             assertEquals("https://img.123av.example/actresses/yua-mikami.jpg", second?.avatarUrl)
             assertEquals(1, fetchCalls123)
             assertEquals(listOf("https://ltxjav.example/avatars/yua-mikami.webp"), evictedUrls)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `actress resolver matches English-only 123av ja page via romaji, word-order, single-word slug, and splits multi-aliases`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeActressMappingDao()
+            var detailCalls123 = 0
+            val registry = SiteRegistry(
+                bundleProvider = { testBundle() },
+                customSiteFactory = { cfg ->
+                    if (cfg.id == DEFAULT_SITE_ID) {
+                        object : VideoSite by FakeVideoSite(config = cfg) {
+                            override suspend fun fetchByPath(
+                                path: String,
+                                label: String,
+                                page: Int,
+                                params: Map<String, String>
+                            ): CategoryPage {
+                                val q = params["q"].orEmpty()
+                                return when {
+                                    // 123av /cn/actresses?q= 倒序或长音变体直接带英文名与 123av 头像
+                                    path == "/cn/actresses" && q == "Nanatsumori Riri" -> CategoryPage(
+                                        videos = emptyList(),
+                                        entries = listOf(
+                                            IndexEntry(
+                                                name = "Nanatsumori Riri",
+                                                path = "/cn/actresses/nanatsumori-riri",
+                                                avatarUrl = "https://img.123av.example/actresses/nanatsumori-riri.jpg",
+                                                siteId = DEFAULT_SITE_ID
+                                            )
+                                        ),
+                                        isIndex = true,
+                                        siteId = DEFAULT_SITE_ID
+                                    )
+                                    path == "/cn/actresses" && q == "Hibiki" -> CategoryPage(
+                                        videos = emptyList(),
+                                        entries = listOf(
+                                            IndexEntry(
+                                                name = "Hibiki Ohtsuki",
+                                                path = "/cn/actresses/hibiki-ohtsuki",
+                                                avatarUrl = "https://img.123av.example/actresses/hibiki-ohtsuki.jpg",
+                                                siteId = DEFAULT_SITE_ID
+                                            )
+                                        ),
+                                        isIndex = true,
+                                        siteId = DEFAULT_SITE_ID
+                                    )
+                                    path == "/ja/actresses" && q == "森沢かな" -> CategoryPage(
+                                        videos = emptyList(),
+                                        entries = listOf(
+                                            IndexEntry(
+                                                name = "森沢ｶﾅ(飯岡ｶﾅｺ)",
+                                                path = "/ja/actresses/kana-morisawa-kanako-iioka",
+                                                avatarUrl = "https://img.123av.example/actresses/kana-morisawa.jpg",
+                                                siteId = DEFAULT_SITE_ID
+                                            )
+                                        ),
+                                        isIndex = true,
+                                        siteId = DEFAULT_SITE_ID
+                                    )
+                                    path == "/cn/actresses" && q == "Aoi" -> CategoryPage(
+                                        videos = emptyList(),
+                                        entries = listOf(
+                                            IndexEntry(name = "Aoi", path = "/cn/actresses/aoi-1", avatarUrl = "https://img.123av.example/1.jpg", siteId = DEFAULT_SITE_ID),
+                                            IndexEntry(name = "Aoi", path = "/cn/actresses/aoi-2", avatarUrl = "https://img.123av.example/2.jpg", siteId = DEFAULT_SITE_ID)
+                                        ),
+                                        isIndex = true,
+                                        siteId = DEFAULT_SITE_ID
+                                    )
+                                    path.startsWith("/ja/actresses/") -> {
+                                        detailCalls123 += 1
+                                        when (path) {
+                                            "/ja/actresses/aoi-1", "/ja/actresses/aoi-2" -> CategoryPage(
+                                                videos = emptyList(),
+                                                actressProfile = ActressProfile(
+                                                    name = "Aoi",
+                                                    avatarUrl = "https://img.123av.example/aoi.jpg",
+                                                    siteId = DEFAULT_SITE_ID
+                                                ),
+                                                siteId = DEFAULT_SITE_ID
+                                            )
+                                            else -> CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
+                                        }
+                                    }
+                                    else -> CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
+                                }
+                            }
+                        }
+                    } else {
+                        object : VideoSite by FakeVideoSite(config = cfg) {
+                            override suspend fun search(keyword: String, page: Int): CategoryPage =
+                                when (keyword) {
+                                    "Manami Ohtsuki" -> CategoryPage(
+                                        videos = emptyList(),
+                                        entries = listOf(
+                                            IndexEntry(
+                                                name = "Manami Otsuki",
+                                                path = "/idol/manami-otsuki",
+                                                avatarUrl = "https://ltxjav.example/avatars/manami-otsuki.webp",
+                                                siteId = LTXJAV_SITE_ID
+                                            )
+                                        ),
+                                        isIndex = true,
+                                        siteId = LTXJAV_SITE_ID
+                                    )
+                                    else -> CategoryPage(videos = emptyList(), siteId = LTXJAV_SITE_ID)
+                                }
+
+                            override suspend fun fetchByPath(
+                                path: String,
+                                label: String,
+                                page: Int,
+                                params: Map<String, String>
+                            ): CategoryPage = when (path) {
+                                "/idol/aika" -> CategoryPage(
+                                    videos = emptyList(),
+                                    actressProfile = ActressProfile(
+                                        name = "Aika",
+                                        avatarUrl = "https://ltxjav.example/avatars/aika.webp",
+                                        siteId = LTXJAV_SITE_ID
+                                    ),
+                                    siteId = LTXJAV_SITE_ID
+                                )
+                                "/idol/manami-otsuki" -> CategoryPage(
+                                    videos = emptyList(),
+                                    actressProfile = ActressProfile(
+                                        name = "Manami Otsuki",
+                                        japaneseName = "大槻愛美",
+                                        avatarUrl = "https://ltxjav.example/avatars/manami-otsuki.webp",
+                                        siteId = LTXJAV_SITE_ID
+                                    ),
+                                    siteId = LTXJAV_SITE_ID
+                                )
+                                else -> CategoryPage(videos = emptyList(), siteId = LTXJAV_SITE_ID)
+                            }
+                        }
+                    }
+                }
+            )
+
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            )
+
+            // 1. 词序颠倒 + 无日文名：搜索列表直出 123av 头像，0 次额外 /ja 详情页请求
+            val riri = resolver.resolvePeerActress(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/riri-nanatsumori",
+                actressName = "Riri Nanatsumori",
+                japaneseName = "",
+                sourceAvatarUrl = "https://ltxjav.example/avatars/riri-nanatsumori.webp"
+            )
+            assertEquals("/cn/actresses/nanatsumori-riri", riri?.path)
+            assertEquals("https://img.123av.example/actresses/nanatsumori-riri.jpg", riri?.avatarUrl)
+            assertEquals(0, detailCalls123)
+
+            // 2. 长音折叠 (Otsuki <-> Ohtsuki) 通过稳定词元兜底命中
+            val hibiki = resolver.resolvePeerActress(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/hibiki-otsuki",
+                actressName = "Hibiki Otsuki",
+                japaneseName = ""
+            )
+            assertEquals("/cn/actresses/hibiki-ohtsuki", hibiki?.path)
+            assertEquals("https://img.123av.example/actresses/hibiki-ohtsuki.jpg", hibiki?.avatarUrl)
+
+            // 3. 123av 括号多别名拆分：森沢ｶﾅ(飯岡ｶﾅｺ) 命中 森沢かな
+            val kana = resolver.resolvePeerActress(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/kana-morisawa",
+                actressName = "Kana Morisawa",
+                japaneseName = "森沢かな"
+            )
+            assertEquals("/cn/actresses/kana-morisawa-kanako-iioka", kana?.path)
+
+            // 4. 123av -> LTX 无日文名时通过罗马音匹配，并带回 LTX 详情里的日文原名
+            val manami = resolver.resolvePeerActress(
+                sourceSiteId = DEFAULT_SITE_ID,
+                sourcePath = "/cn/actresses/manami-ohtsuki",
+                actressName = "Manami Ohtsuki",
+                japaneseName = ""
+            )
+            assertEquals("/idol/manami-otsuki", manami?.path)
+            assertEquals("大槻愛美", manami?.japaneseName)
+
+            // 5. 单词艺名同 slug 兜底：Aika 从 123av /ja/actresses/aika 直连 /idol/aika
+            val aika = resolver.resolvePeerActress(
+                sourceSiteId = DEFAULT_SITE_ID,
+                sourcePath = "/cn/actresses/aika",
+                actressName = "Aika",
+                japaneseName = ""
+            )
+            assertEquals("/idol/aika", aika?.path)
+
+            // 6. 单词艺名多候选且不同 slug（Aoi）：拒绝误合并
+            val ambiguousAoi = resolver.resolvePeerActress(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/aoi-3",
+                actressName = "Aoi",
+                japaneseName = ""
+            )
+            assertNull(ambiguousAoi)
         } finally {
             scope.cancel()
         }

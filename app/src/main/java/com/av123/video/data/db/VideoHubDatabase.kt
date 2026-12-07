@@ -28,7 +28,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CoverMappingEntity::class,
         ActressMappingEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class VideoHubDatabase : RoomDatabase() {
@@ -363,6 +363,79 @@ abstract class VideoHubDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v5 -> v6：重建 `actress_mappings` 表为通用主键 `matchKey`，拆出独立的日文/英文归一化列与路径索引，
+         * 迁移原有正向映射并清理旧负缓存，使此前无日文名被误记负缓存的演员升级后立即恢复探测。
+         */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `actress_mappings_v6` (
+                        `matchKey` TEXT NOT NULL,
+                        `normalizedJapaneseName` TEXT NOT NULL,
+                        `normalizedEnglishKey` TEXT NOT NULL,
+                        `site123avPath` TEXT NOT NULL,
+                        `siteLtxPath` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `avatarUrl` TEXT NOT NULL,
+                        `isNegativeHit` INTEGER NOT NULL,
+                        `expiresAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`matchKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO `actress_mappings_v6` (
+                        `matchKey`,
+                        `normalizedJapaneseName`,
+                        `normalizedEnglishKey`,
+                        `site123avPath`,
+                        `siteLtxPath`,
+                        `displayName`,
+                        `avatarUrl`,
+                        `isNegativeHit`,
+                        `expiresAt`,
+                        `updatedAt`
+                    )
+                    SELECT
+                        'ja:' || `normalizedJapaneseName`,
+                        `normalizedJapaneseName`,
+                        '',
+                        `site123avPath`,
+                        `siteLtxPath`,
+                        `displayName`,
+                        `avatarUrl`,
+                        `isNegativeHit`,
+                        `expiresAt`,
+                        `updatedAt`
+                    FROM `actress_mappings`
+                    WHERE `isNegativeHit` = 0 AND `normalizedJapaneseName` != ''
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `actress_mappings`")
+                db.execSQL("ALTER TABLE `actress_mappings_v6` RENAME TO `actress_mappings`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_actress_mappings_normalizedJapaneseName` " +
+                        "ON `actress_mappings` (`normalizedJapaneseName`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_actress_mappings_normalizedEnglishKey` " +
+                        "ON `actress_mappings` (`normalizedEnglishKey`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_actress_mappings_site123avPath` " +
+                        "ON `actress_mappings` (`site123avPath`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_actress_mappings_siteLtxPath` " +
+                        "ON `actress_mappings` (`siteLtxPath`)"
+                )
+            }
+        }
+
         private const val DATABASE_NAME = "videohub.db"
 
         /**
@@ -375,7 +448,7 @@ abstract class VideoHubDatabase : RoomDatabase() {
                 VideoHubDatabase::class.java,
                 databaseName
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
 
         fun get(context: Context): VideoHubDatabase =

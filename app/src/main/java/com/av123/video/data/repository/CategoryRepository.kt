@@ -21,10 +21,10 @@ import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.VideoSite
 import com.av123.video.data.source.extractActressSlugFromPath
+import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.isLtxActressAvatarUrl
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.data.source.matchesExactActressName
-import com.av123.video.data.source.normalizeActressMatchKey
 import com.av123.video.data.source.normalizeJapaneseKana
 import com.av123.video.data.source.parseActressSearchQuery
 import kotlinx.coroutines.CancellationException
@@ -479,6 +479,60 @@ class CategoryRepository(
         }
     }
 
+    /** 当 123av 演员页本身缺失日文名但跨站从 LTX 拿到日文原名时，补全当前页资料与第 1 页缓存 */
+    suspend fun upgradeChannelActressJapaneseName(
+        siteId: String,
+        path: String,
+        japaneseName: String
+    ) {
+        val cleanJa = japaneseName.trim().takeIf {
+            it.isNotBlank() && hasJapaneseScript(it)
+        }?.let(::normalizeJapaneseKana) ?: return
+        val targetSite = normalizeSiteId(siteId)
+        var changed = false
+        var updatedSnapshot: CategoryPageState? = null
+        updateChannelState(targetSite, path) { prev ->
+            val profile = prev?.actressProfile ?: return@updateChannelState prev
+            if (profile.japaneseName.isNotBlank() && hasJapaneseScript(profile.japaneseName)) {
+                return@updateChannelState prev
+            }
+            changed = true
+            prev.copy(actressProfile = profile.copy(japaneseName = cleanJa)).also {
+                updatedSnapshot = it
+            }
+        }
+        val snapshot = updatedSnapshot
+        if (changed && snapshot != null) {
+            if (snapshot.page == 1) {
+                runCatchingCancellable {
+                    pageCacheStore.putList(
+                        PageCacheStore.channelKey(path, targetSite),
+                        label = null,
+                        page = snapshot.toCategoryPageSnapshot(targetSite)
+                    )
+                }
+            } else {
+                val cachedPage1 = runCatchingCancellable {
+                    pageCacheStore.getList(PageCacheStore.channelKey(path, targetSite))
+                }.getOrNull()?.first
+                val p1Profile = cachedPage1?.page?.actressProfile
+                if (cachedPage1 != null && p1Profile != null &&
+                    (p1Profile.japaneseName.isBlank() || !hasJapaneseScript(p1Profile.japaneseName))
+                ) {
+                    runCatchingCancellable {
+                        pageCacheStore.putList(
+                            PageCacheStore.channelKey(path, targetSite),
+                            label = cachedPage1.label,
+                            page = cachedPage1.page.copy(
+                                actressProfile = p1Profile.copy(japaneseName = cleanJa)
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun loadChannelPage(
         path: String,
         label: String,
@@ -872,7 +926,7 @@ class CategoryRepository(
 
             if (pendingProfile != null) {
                 val cleanPath = path.substringBefore('?').trim()
-                if (!resolver.hasActiveNegativeMapping(cleanPath, pendingProfile.japaneseName)) {
+                if (!resolver.hasActiveNegativeMapping(cleanPath, pendingProfile.japaneseName, pendingProfile.name)) {
                     val match = runCatchingCancellable {
                         resolver.resolvePeerActress(
                             sourceSiteId = LTXJAV_SITE_ID,
@@ -890,7 +944,9 @@ class CategoryRepository(
                             name = pendingProfile.name,
                             jaName = pendingProfile.japaneseName.ifBlank { match?.japaneseName.orEmpty() },
                             avatarUrl123 = avatar123,
-                            ltxBaseUrl = ltxBaseUrl
+                            ltxBaseUrl = ltxBaseUrl,
+                            peerSiteId = match?.siteId.orEmpty(),
+                            peerPath = match?.path.orEmpty()
                         )
                         updatedPage = updatedPage.copy(
                             actressProfile = pendingProfile.copy(avatarUrl = avatar123)
@@ -908,10 +964,14 @@ class CategoryRepository(
                         async {
                             semaphore.withPermit {
                                 val cleanEntryPath = entry.path.substringBefore('?').trim()
-                                if (resolver.hasActiveNegativeMapping(cleanEntryPath, entry.japaneseName)) {
+                                if (resolver.hasActiveNegativeMapping(cleanEntryPath, entry.japaneseName, entry.name)) {
                                     return@withPermit
                                 }
-                                val existingMapping = resolver.findCachedMapping(cleanEntryPath, entry.japaneseName)
+                                val existingMapping = resolver.findCachedMapping(
+                                    sitePath = cleanEntryPath,
+                                    japaneseName = entry.japaneseName,
+                                    name = entry.name
+                                )
                                 var resolvedName = existingMapping?.displayName?.ifBlank { entry.name } ?: entry.name
                                 var jaName = entry.japaneseName.ifBlank {
                                     existingMapping?.normalizedJapaneseName.orEmpty()
@@ -928,9 +988,6 @@ class CategoryRepository(
                                         resolvedName = fetchedProfile.name.ifBlank { resolvedName }
                                         jaName = fetchedProfile.japaneseName
                                     }
-                                }
-                                if (jaName.isBlank() && existingMapping?.site123avPath.isNullOrBlank()) {
-                                    return@withPermit
                                 }
                                 val match = runCatchingCancellable {
                                     resolver.resolvePeerActress(
@@ -953,7 +1010,9 @@ class CategoryRepository(
                                     name = resolvedName,
                                     jaName = jaName.ifBlank { match?.japaneseName.orEmpty() },
                                     avatarUrl123 = avatar123,
-                                    ltxBaseUrl = ltxBaseUrl
+                                    ltxBaseUrl = ltxBaseUrl,
+                                    peerSiteId = match?.siteId.orEmpty(),
+                                    peerPath = match?.path.orEmpty()
                                 )
                                 upgradedByPath[entry.path] = avatar123
                                 anyPersistedChange = true
@@ -1101,30 +1160,40 @@ class CategoryRepository(
         name: String,
         jaName: String,
         avatarUrl123: String,
-        ltxBaseUrl: String
+        ltxBaseUrl: String,
+        peerSiteId: String = "",
+        peerPath: String = ""
     ) {
         if (!isPreferred123ActressAvatarUrl(avatarUrl123, ltxBaseUrl)) return
         val dao = followedActressDao ?: return
         val followedList = runCatchingCancellable { dao.getAll() }.getOrDefault(emptyList())
         val cleanPath = targetPath.substringBefore('?').trim()
-        val nameKey = normalizeActressMatchKey(name)
         val matched = followedList.firstOrNull { entity ->
-            val model = entity.toModel()
-            model.matches(cleanPath, jaName) ||
-                (nameKey.isNotBlank() && normalizeActressMatchKey(entity.name) == nameKey)
+            entity.toModel().matches(cleanPath, jaName, name)
         } ?: return
         val nextJa = matched.japaneseName.ifBlank {
-            jaName.trim().takeIf { it.isNotBlank() }?.let(::normalizeJapaneseKana).orEmpty()
+            jaName.trim().takeIf { it.isNotBlank() && hasJapaneseScript(it) }?.let(::normalizeJapaneseKana).orEmpty()
         }
+        val mergedPaths = decodeSitePaths(matched.sitePathsJson).toMutableMap()
+        if (peerSiteId.isNotBlank() && peerPath.isNotBlank()) {
+            mergedPaths[peerSiteId] = peerPath
+        }
+        val nextPathsJson = encodeSitePaths(mergedPaths)
         val shouldUpgradeAvatar = matched.avatarUrl != avatarUrl123 &&
             !isPreferred123ActressAvatarUrl(matched.avatarUrl, ltxBaseUrl)
-        if (shouldUpgradeAvatar || matched.japaneseName != nextJa) {
+        if (shouldUpgradeAvatar || matched.japaneseName != nextJa || matched.sitePathsJson != nextPathsJson) {
             if (shouldUpgradeAvatar && isLtxActressAvatarUrl(matched.avatarUrl, ltxBaseUrl)) {
                 onEvictLtxAvatar(matched.avatarUrl)
             }
             val nextAvatar = if (shouldUpgradeAvatar) avatarUrl123 else matched.avatarUrl
             runCatchingCancellable {
-                dao.upsert(matched.copy(avatarUrl = nextAvatar, japaneseName = nextJa))
+                dao.upsert(
+                    matched.copy(
+                        avatarUrl = nextAvatar,
+                        japaneseName = nextJa,
+                        sitePathsJson = nextPathsJson
+                    )
+                )
             }
         }
     }
@@ -1142,14 +1211,14 @@ class CategoryRepository(
         if (siteId == DEFAULT_SITE_ID) {
             page.actressProfile?.let { profile ->
                 if (isPreferred123ActressAvatarUrl(profile.avatarUrl, ltxBaseUrl)) {
-                    actressResolver?.upgradeKnownMappingAvatar(path, profile.japaneseName, profile.avatarUrl)
+                    actressResolver?.upgradeKnownMappingAvatar(path, profile.japaneseName, profile.avatarUrl, profile.name)
                     upgradeFollowedAvatarIf123(path, profile.name, profile.japaneseName, profile.avatarUrl, ltxBaseUrl)
                 }
             }
             if (page.isIndex && page.entries.isNotEmpty()) {
                 page.entries.forEach { entry ->
                     if (isPreferred123ActressAvatarUrl(entry.avatarUrl, ltxBaseUrl)) {
-                        actressResolver?.upgradeKnownMappingAvatar(entry.path, entry.japaneseName, entry.avatarUrl)
+                        actressResolver?.upgradeKnownMappingAvatar(entry.path, entry.japaneseName, entry.avatarUrl, entry.name)
                         upgradeFollowedAvatarIf123(entry.path, entry.name, entry.japaneseName, entry.avatarUrl, ltxBaseUrl)
                     }
                 }
@@ -1161,12 +1230,9 @@ class CategoryRepository(
 
         fun findFollowed123Avatar(targetPath: String, name: String, jaName: String): String {
             val cleanPath = targetPath.substringBefore('?').trim()
-            val nameKey = normalizeActressMatchKey(name)
             val hit = followedList.firstOrNull { entity ->
-                isPreferred123ActressAvatarUrl(entity.avatarUrl, ltxBaseUrl) && (
-                    entity.toModel().matches(cleanPath, jaName) ||
-                        (nameKey.isNotBlank() && normalizeActressMatchKey(entity.name) == nameKey)
-                    )
+                isPreferred123ActressAvatarUrl(entity.avatarUrl, ltxBaseUrl) &&
+                    entity.toModel().matches(cleanPath, jaName, name)
             }
             return hit?.avatarUrl.orEmpty()
         }

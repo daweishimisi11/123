@@ -307,8 +307,8 @@ class FollowedViewModel(
             }
 
             val ltxPath = actress.pathForSite(LTXJAV_SITE_ID) ?: actress.path
-            if (resolver.hasActiveNegativeMapping(ltxPath, actress.japaneseName)) return@launch
-            val existingMapping = resolver.findCachedMapping(ltxPath, actress.japaneseName)
+            if (resolver.hasActiveNegativeMapping(ltxPath, actress.japaneseName, actress.name)) return@launch
+            val existingMapping = resolver.findCachedMapping(ltxPath, actress.japaneseName, actress.name)
             var resolvedName = existingMapping?.displayName?.ifBlank { actress.name } ?: actress.name
             var jaName = actress.japaneseName.ifBlank {
                 existingMapping?.normalizedJapaneseName.orEmpty()
@@ -325,9 +325,6 @@ class FollowedViewModel(
                     jaName = fetchedProfile.japaneseName
                 }
             }
-            if ((jaName.isBlank() || !hasJapaneseScript(jaName)) && existingMapping?.site123avPath.isNullOrBlank()) {
-                return@launch
-            }
             val match = runCatchingCancellable {
                 resolver.resolvePeerActress(
                     sourceSiteId = LTXJAV_SITE_ID,
@@ -337,6 +334,16 @@ class FollowedViewModel(
                     sourceAvatarUrl = actress.avatarUrl
                 )
             }.getOrNull()
+            if (match != null) {
+                followedActressRepository.linkSitePath(
+                    path = actress.path,
+                    japaneseName = actress.japaneseName,
+                    targetSiteId = match.siteId,
+                    targetPath = match.path,
+                    targetJapaneseName = match.japaneseName,
+                    name = resolvedName
+                )
+            }
             val avatar123 = match?.avatarUrl.orEmpty()
             if (isPreferred123ActressAvatarUrl(avatar123, ltxBaseUrl)) {
                 followedActressRepository.upgradeAvatarTo123(

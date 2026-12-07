@@ -91,7 +91,7 @@ internal fun ActressHero(
     val followScope = rememberCoroutineScope()
     val followPath = actressPath?.substringBefore('?')
     val followedState = followPath?.let {
-        container.followedActressRepository.isFollowed(it, profile.japaneseName)
+        container.followedActressRepository.isFollowed(it, profile.japaneseName, profile.name)
             .collectAsStateWithLifecycle(initialValue = false)
     }
     val isFollowed = followedState?.value == true
@@ -108,7 +108,7 @@ internal fun ActressHero(
             val target = followPath ?: return@ActressHeroCard
             followScope.launch {
                 pickerInitialGroups = container.followedActressRepository
-                    .groupIdsForActress(target, profile.japaneseName)
+                    .groupIdsForActress(target, profile.japaneseName, profile.name)
                 showGroupPicker = true
             }
         },
@@ -147,7 +147,7 @@ internal fun ActressHero(
             },
             onUnfollow = {
                 followScope.launch {
-                    container.followedActressRepository.unfollow(followPath, profile.japaneseName)
+                    container.followedActressRepository.unfollow(followPath, profile.japaneseName, profile.name)
                 }
             },
             onDismiss = { showGroupPicker = false }

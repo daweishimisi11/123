@@ -410,14 +410,29 @@ interface CoverMappingDao {
 @Dao
 interface ActressMappingDao {
 
-    @Query("SELECT * FROM actress_mappings WHERE normalizedJapaneseName = :normalizedJapaneseName LIMIT 1")
+    @Query("SELECT * FROM actress_mappings WHERE matchKey = :matchKey LIMIT 1")
+    suspend fun getByMatchKey(matchKey: String): ActressMappingEntity?
+
+    @Query(
+        "SELECT * FROM actress_mappings " +
+            "WHERE normalizedJapaneseName = :normalizedJapaneseName AND normalizedJapaneseName != '' LIMIT 1"
+    )
     suspend fun get(normalizedJapaneseName: String): ActressMappingEntity?
+
+    @Query(
+        "SELECT * FROM actress_mappings " +
+            "WHERE normalizedEnglishKey = :normalizedEnglishKey AND normalizedEnglishKey != '' LIMIT 1"
+    )
+    suspend fun findByEnglishKey(normalizedEnglishKey: String): ActressMappingEntity?
 
     @Query("SELECT * FROM actress_mappings WHERE site123avPath = :path OR siteLtxPath = :path LIMIT 1")
     suspend fun findBySitePath(path: String): ActressMappingEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: ActressMappingEntity)
+
+    @Query("DELETE FROM actress_mappings WHERE matchKey = :matchKey")
+    suspend fun deleteByMatchKey(matchKey: String)
 
     @Query("DELETE FROM actress_mappings")
     suspend fun clear()

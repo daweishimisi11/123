@@ -181,4 +181,40 @@ class FollowedActressRepositoryTest {
         assertTrue(repo.isFollowed("/idol/kanna-seto", "瀬戸環奈").first())
         assertTrue(repo.groupIdsForActress("/idol/kanna-seto", "瀬戸環奈").isEmpty())
     }
+
+    @Test
+    fun `english-only followed actress syncs across sites, links paths, backfills jaName, and rejects ja conflicts`() = runBlocking {
+        val repo = FollowedActressRepository(FakeFollowedActressDao())
+
+        // 1. Follow on 123av without Japanese name (inverted word order)
+        repo.follow(
+            FollowedActress(
+                path = "/cn/actresses/nanatsumori-riri",
+                name = "Nanatsumori Riri",
+                primarySiteId = DEFAULT_SITE_ID,
+                japaneseName = ""
+            )
+        )
+        assertTrue(repo.isFollowed("/idol/riri-nanatsumori", "", "Riri Nanatsumori").first())
+
+        // 2. linkSitePath binds LTX path and backfills Japanese name
+        repo.linkSitePath(
+            path = "/cn/actresses/nanatsumori-riri",
+            japaneseName = "",
+            targetSiteId = LTXJAV_SITE_ID,
+            targetPath = "/idol/riri-nanatsumori",
+            targetJapaneseName = "七ツ森りり",
+            name = "Nanatsumori Riri"
+        )
+        val synced = repo.actresses.first().single()
+        assertEquals("七ツ森りり", synced.japaneseName)
+        assertEquals("/idol/riri-nanatsumori", synced.pathForSite(LTXJAV_SITE_ID))
+
+        // 3. Conflicting Japanese name must NOT match even with similar English
+        assertFalse(repo.isFollowed("/idol/riri-other", "別名りり", "Riri Nanatsumori").first())
+
+        // 4. Unfollow from peer site removes unified record
+        repo.unfollow("/idol/riri-nanatsumori", "", "Riri Nanatsumori")
+        assertTrue(repo.actresses.first().isEmpty())
+    }
 }

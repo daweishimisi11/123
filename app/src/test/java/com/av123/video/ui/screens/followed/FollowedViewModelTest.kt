@@ -221,8 +221,10 @@ class FollowedViewModelTest {
             val evicted = mutableListOf<String>()
             val mappingDao = object : ActressMappingDao {
                 val map = linkedMapOf(
-                    "三上悠亜" to ActressMappingEntity(
+                    "ja:三上悠亜" to ActressMappingEntity(
+                        matchKey = "ja:三上悠亜",
                         normalizedJapaneseName = "三上悠亜",
+                        normalizedEnglishKey = "mikami yua",
                         site123avPath = "/cn/actresses/yua-mikami",
                         siteLtxPath = "/idol/yua-mikami",
                         displayName = "Yua Mikami",
@@ -232,12 +234,22 @@ class FollowedViewModelTest {
                         updatedAt = 1L
                     )
                 )
+                override suspend fun getByMatchKey(matchKey: String): ActressMappingEntity? = map[matchKey]
                 override suspend fun get(normalizedJapaneseName: String): ActressMappingEntity? =
-                    map[normalizedJapaneseName]
+                    map.values.firstOrNull {
+                        it.normalizedJapaneseName == normalizedJapaneseName && it.normalizedJapaneseName.isNotBlank()
+                    }
+                override suspend fun findByEnglishKey(normalizedEnglishKey: String): ActressMappingEntity? =
+                    map.values.firstOrNull {
+                        it.normalizedEnglishKey == normalizedEnglishKey && it.normalizedEnglishKey.isNotBlank()
+                    }
                 override suspend fun findBySitePath(path: String): ActressMappingEntity? =
                     map.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
                 override suspend fun upsert(entity: ActressMappingEntity) {
-                    map[entity.normalizedJapaneseName] = entity
+                    map[entity.matchKey] = entity
+                }
+                override suspend fun deleteByMatchKey(matchKey: String) {
+                    map.remove(matchKey)
                 }
                 override suspend fun clear() { map.clear() }
             }

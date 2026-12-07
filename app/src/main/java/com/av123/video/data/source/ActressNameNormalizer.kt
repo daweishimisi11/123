@@ -7,9 +7,11 @@ private val COLLAPSE_WHITESPACE = Regex("""\s+""")
 private val ACTRESS_DETAIL_PATH = Regex("""^(?:/[a-zA-Z]{2,5})?/(?:actresses|idol)/([^/]+)$""")
 private val LEADING_LOCALE_SEGMENT = Regex("""^/[a-zA-Z]{2,5}(?=/|$)""")
 private val ALIAS_PREFIX_REGEX = Regex("""^(?:also\s+known\s+as|別名|别名|aka)\s*[:：]\s*""", RegexOption.IGNORE_CASE)
-private val ALIAS_SPLIT_REGEX = Regex("""[,，、/|]+""")
+private val ALIAS_SPLIT_REGEX = Regex("""[,，、､/|]+""")
 private val PAREN_SEGMENT_REGEX = Regex("""[（(]([^()（）]+)[）)]""")
 private val MATCH_PUNCTUATION_REGEX = Regex("""[\s・･·‧\-－—_.,，。'"`()（）\[\]【】]""")
+private val LATIN_WORD_REGEX = Regex("""[a-zA-Z]+""")
+private val ROMAJI_OH_BEFORE_NON_VOWEL = Regex("""oh(?![aeiou])""")
 
 private val KANJI_VARIANT_MAP = mapOf(
     '澤' to '沢',
@@ -267,6 +269,159 @@ internal fun normalizeActressMatchKey(name: String): String {
         }
     }
     return foldedKanji.trim().lowercase()
+}
+
+/**
+ * 拆分括号/逗号/斜杠分隔的多别名（如 `"森沢ｶﾅ(飯岡ｶﾅｺ)"` -> `["森沢ｶﾅ", "飯岡ｶﾅｺ"]`，
+ * `"Riri Koda (Miri Koda, Miki Iwashita)"` -> `["Riri Koda", "Miri Koda", "Miki Iwashita"]`）。
+ */
+internal fun extractActressNameVariants(rawName: String): List<String> {
+    val cleaned = rawName.replace('\u3000', ' ')
+        .trim()
+        .replace(ALIAS_PREFIX_REGEX, "")
+        .trim()
+    if (cleaned.isBlank()) return emptyList()
+    val result = linkedSetOf<String>()
+    val outside = PAREN_SEGMENT_REGEX.replace(cleaned, " ")
+    outside.split(ALIAS_SPLIT_REGEX)
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .forEach { result += it }
+    PAREN_SEGMENT_REGEX.findAll(cleaned).forEach { match ->
+        match.groupValues[1]
+            .split(ALIAS_SPLIT_REGEX)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .forEach { result += it }
+    }
+    return result.toList()
+}
+
+/** 提取全部包含日文字符的名称变体的归一化日文匹配键 */
+internal fun extractJapaneseActressKeys(rawName: String): Set<String> =
+    extractActressNameVariants(rawName)
+        .asSequence()
+        .filter { hasJapaneseScript(it) }
+        .map { normalizeActressMatchKey(it) }
+        .filter { it.isNotBlank() }
+        .toCollection(LinkedHashSet())
+
+/** 将单个拉丁/罗马音词元做常见训令式与长音折叠（ohtsuki/ou/oo->o, uu->u, si->shi 等） */
+internal fun normalizeEnglishRomajiToken(token: String): String {
+    val lower = token.trim().lowercase()
+    if (lower.isEmpty()) return ""
+    return lower
+        .replace("sya", "sha")
+        .replace("syu", "shu")
+        .replace("syo", "sho")
+        .replace("tya", "cha")
+        .replace("tyu", "chu")
+        .replace("tyo", "cho")
+        .replace("zya", "ja")
+        .replace("zyu", "ju")
+        .replace("zyo", "jo")
+        .replace(Regex("""(?<!s)si"""), "shi")
+        .replace(Regex("""(?<![cs])ti"""), "chi")
+        .replace(Regex("""(?<![cs])tu"""), "tsu")
+        .replace(Regex("""(?<![cs])hu"""), "fu")
+        .replace(Regex("""(?<!d)zi"""), "ji")
+        .let { ROMAJI_OH_BEFORE_NON_VOWEL.replace(it, "o") }
+        .replace("ou", "o")
+        .replace("oo", "o")
+        .replace("uu", "u")
+}
+
+private fun normalizeEnglishTokensForVariant(variant: String): List<String> {
+    if (variant.isBlank() || hasJapaneseScript(variant)) return emptyList()
+    return LATIN_WORD_REGEX.findAll(variant)
+        .map { normalizeEnglishRomajiToken(it.value) }
+        .filter { it.isNotBlank() }
+        .sorted()
+        .toList()
+}
+
+/** 将纯英文/罗马音名称归一化为词序无关的长音折叠键（如 `"Riri Nanatsumori"` / `"Nanatsumori Riri"` -> `"nanatsumori riri"`） */
+internal fun normalizeEnglishActressKey(rawName: String): String {
+    val primary = extractActressNameVariants(rawName).firstOrNull { !hasJapaneseScript(it) } ?: return ""
+    return normalizeEnglishTokensForVariant(primary).joinToString(" ")
+}
+
+/** 提取名称及括号别名中所有纯英文/罗马音变体的归一化键集合 */
+internal fun extractEnglishActressKeys(rawName: String): Set<String> =
+    extractActressNameVariants(rawName)
+        .asSequence()
+        .map { normalizeEnglishTokensForVariant(it) }
+        .filter { it.isNotEmpty() }
+        .map { it.joinToString(" ") }
+        .toCollection(LinkedHashSet())
+
+/** 生成英文名跨站检索兜底词（双词倒序 + 稳定长词元），仅在原序未命中时按需使用 */
+internal fun buildEnglishSearchFallbackQueries(rawName: String): List<String> {
+    val primary = extractActressNameVariants(rawName).firstOrNull { !hasJapaneseScript(it) }.orEmpty().trim()
+    if (primary.isBlank()) return emptyList()
+    val words = LATIN_WORD_REGEX.findAll(primary).map { it.value }.toList()
+    val result = linkedSetOf<String>()
+    if (words.size == 2) {
+        result += "${words[1]} ${words[0]}"
+    }
+    // 若存在至少 4 字符且不含常见长音拼写歧义的词元，可用作单次精准子串召回（如 Hibiki Otsuki -> Hibiki）
+    words.filter { it.length >= 4 }
+        .sortedByDescending { word ->
+            val lower = word.lowercase()
+            val hasAmbiguity = lower.contains("oh") || lower.contains("ou") ||
+                lower.contains("oo") || lower.contains("uu") ||
+                lower.contains("o") || lower.contains("u") ||
+                lower.contains("sh") || lower.contains("ch") || lower.contains("ts")
+            (if (hasAmbiguity) 0 else 100) + word.length
+        }
+        .firstOrNull()
+        ?.let { result += it }
+    return result.filterNot { it.equals(primary, ignoreCase = true) }
+}
+
+/**
+ * 跨站判定两位女优是否为同一人：
+ * 1. 若双方均有有效日文键，严格按日文键交集判断（日文冲突时绝不回退英文误合）；
+ * 2. 若至少一侧无日文名（如 123av /ja 仅显示英文名），按英文/罗马音归一化键匹配：
+ *    - 双词及以上全名（忽略词序与长音差异）直接匹配；
+ *    - 单词艺名仅在同 slug 或搜索候选唯一时才允许匹配，避免同名误合并。
+ */
+internal fun matchesActressCrossSite(
+    sourceName: String,
+    sourceJapaneseName: String,
+    sourceSlug: String = "",
+    candidateName: String,
+    candidateJapaneseName: String = "",
+    candidateSlug: String = "",
+    singleCandidateInSearch: Boolean = false
+): Boolean {
+    val sourceJaKeys = buildSet {
+        addAll(extractJapaneseActressKeys(sourceJapaneseName))
+        addAll(extractJapaneseActressKeys(sourceName))
+    }
+    val candJaKeys = buildSet {
+        addAll(extractJapaneseActressKeys(candidateJapaneseName))
+        addAll(extractJapaneseActressKeys(candidateName))
+    }
+    if (sourceJaKeys.isNotEmpty() && candJaKeys.isNotEmpty()) {
+        return sourceJaKeys.any { it in candJaKeys }
+    }
+
+    val sourceEnKeys = buildSet {
+        addAll(extractEnglishActressKeys(sourceName))
+        addAll(extractEnglishActressKeys(sourceJapaneseName))
+    }
+    val candEnKeys = buildSet {
+        addAll(extractEnglishActressKeys(candidateName))
+        addAll(extractEnglishActressKeys(candidateJapaneseName))
+    }
+    val commonEnKeys = sourceEnKeys.intersect(candEnKeys)
+    if (commonEnKeys.isEmpty()) return false
+    if (commonEnKeys.any { key -> key.count { it == ' ' } + 1 >= 2 }) return true
+
+    val sameSlug = sourceSlug.isNotBlank() && candidateSlug.isNotBlank() &&
+        sourceSlug.equals(candidateSlug, ignoreCase = true)
+    return sameSlug || singleCandidateInSearch
 }
 
 /**

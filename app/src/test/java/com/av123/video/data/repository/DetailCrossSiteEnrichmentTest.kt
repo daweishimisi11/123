@@ -115,13 +115,23 @@ class DetailCrossSiteEnrichmentTest {
     private class InMemoryActressMappingDao(
         initial: List<ActressMappingEntity> = emptyList()
     ) : ActressMappingDao {
-        val store = initial.associateByTo(linkedMapOf()) { it.normalizedJapaneseName }
+        val store = initial.associateByTo(linkedMapOf()) { it.matchKey }
+        override suspend fun getByMatchKey(matchKey: String): ActressMappingEntity? = store[matchKey]
         override suspend fun get(normalizedJapaneseName: String): ActressMappingEntity? =
-            store[normalizedJapaneseName]
+            store.values.firstOrNull {
+                it.normalizedJapaneseName == normalizedJapaneseName && it.normalizedJapaneseName.isNotBlank()
+            }
+        override suspend fun findByEnglishKey(normalizedEnglishKey: String): ActressMappingEntity? =
+            store.values.firstOrNull {
+                it.normalizedEnglishKey == normalizedEnglishKey && it.normalizedEnglishKey.isNotBlank()
+            }
         override suspend fun findBySitePath(path: String): ActressMappingEntity? =
             store.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
         override suspend fun upsert(entity: ActressMappingEntity) {
-            store[entity.normalizedJapaneseName] = entity
+            store[entity.matchKey] = entity
+        }
+        override suspend fun deleteByMatchKey(matchKey: String) {
+            store.remove(matchKey)
         }
         override suspend fun clear() {
             store.clear()
@@ -311,7 +321,9 @@ class DetailCrossSiteEnrichmentTest {
             val mappingDao = InMemoryActressMappingDao(
                 listOf(
                     ActressMappingEntity(
+                        matchKey = "ja:まっぷ",
                         normalizedJapaneseName = "まっぷ",
+                        normalizedEnglishKey = "mapped two",
                         site123avPath = "/cn/actresses/mapped-two",
                         siteLtxPath = "/idol/mapped-two",
                         displayName = "Mapped Two",
@@ -471,7 +483,9 @@ class DetailCrossSiteEnrichmentTest {
             val mappingDao = InMemoryActressMappingDao(
                 listOf(
                     ActressMappingEntity(
-                        normalizedJapaneseName = "cached",
+                        matchKey = "en:cached one",
+                        normalizedJapaneseName = "",
+                        normalizedEnglishKey = "cached one",
                         site123avPath = "/cn/actresses/cached-one",
                         siteLtxPath = "/idol/cached-one",
                         displayName = "Cached One",

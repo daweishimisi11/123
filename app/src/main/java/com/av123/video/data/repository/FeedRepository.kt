@@ -16,9 +16,9 @@ import com.av123.video.data.net.ErrorReporter
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.VideoSite
+import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.isLtxActressAvatarUrl
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
-import com.av123.video.data.source.normalizeActressMatchKey
 import com.av123.video.data.source.normalizeJapaneseKana
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -338,16 +338,13 @@ class FeedRepository(
                     ) {
                         channel
                     } else {
-                        val nameKey = normalizeActressMatchKey(channel.name)
                         val mapped123 = resolver?.findCached123Avatar(
                             sitePath = channel.path,
                             name = channel.name
                         ).orEmpty().ifBlank {
                             followedList.firstOrNull { followed ->
-                                isPreferred123ActressAvatarUrl(followed.avatarUrl, ltxBaseUrl) && (
-                                    followed.matches(channel.path) ||
-                                        (nameKey.isNotBlank() && normalizeActressMatchKey(followed.name) == nameKey)
-                                    )
+                                isPreferred123ActressAvatarUrl(followed.avatarUrl, ltxBaseUrl) &&
+                                    followed.matches(targetPath = channel.path, targetName = channel.name)
                             }?.avatarUrl.orEmpty()
                         }.ifBlank {
                             runCatchingCancellable {
@@ -414,8 +411,8 @@ class FeedRepository(
                 stillPending.map { ch ->
                     async {
                         semaphore.withPermit {
-                            if (resolver.hasActiveNegativeMapping(ch.path)) return@withPermit null
-                            val existingMapping = resolver.findCachedMapping(ch.path)
+                            if (resolver.hasActiveNegativeMapping(ch.path, name = ch.name)) return@withPermit null
+                            val existingMapping = resolver.findCachedMapping(ch.path, name = ch.name)
                             val cachedPage = runCatchingCancellable {
                                 pageCacheStore.getList(PageCacheStore.channelKey(ch.path, LTXJAV_SITE_ID))
                             }.getOrNull()?.first?.page
@@ -431,9 +428,6 @@ class FeedRepository(
                                     resolvedName = fetchedProfile.name.ifBlank { resolvedName }
                                     jaName = fetchedProfile.japaneseName
                                 }
-                            }
-                            if (jaName.isBlank() && existingMapping?.site123avPath.isNullOrBlank()) {
-                                return@withPermit null
                             }
                             val match = runCatchingCancellable {
                                 resolver.resolvePeerActress(
@@ -451,7 +445,9 @@ class FeedRepository(
                                     name = resolvedName,
                                     jaName = jaName.ifBlank { match?.japaneseName.orEmpty() },
                                     avatarUrl123 = avatar123,
-                                    ltxBaseUrl = ltxBaseUrl
+                                    ltxBaseUrl = ltxBaseUrl,
+                                    peerSiteId = match?.siteId.orEmpty(),
+                                    peerPath = match?.path.orEmpty()
                                 )
                                 ch.path to avatar123
                             } else {
@@ -512,35 +508,41 @@ class FeedRepository(
         name: String,
         jaName: String,
         avatarUrl123: String,
-        ltxBaseUrl: String
+        ltxBaseUrl: String,
+        peerSiteId: String = "",
+        peerPath: String = ""
     ) {
         val dao = followedActressDao ?: return
         if (!isPreferred123ActressAvatarUrl(avatarUrl123, ltxBaseUrl)) return
         val cleanPath = path.substringBefore('?').trim()
-        val nameKey = normalizeActressMatchKey(name)
         val matched = runCatchingCancellable {
             dao.getAll().firstOrNull { entity ->
-                val model = entity.toModel()
-                model.matches(cleanPath, jaName) ||
-                    (nameKey.isNotBlank() && normalizeActressMatchKey(entity.name) == nameKey)
+                entity.toModel().matches(cleanPath, jaName, name)
             }
         }.getOrNull() ?: return
         val nextJa = matched.japaneseName.ifBlank {
-            jaName.trim().takeIf { it.isNotBlank() }?.let(::normalizeJapaneseKana).orEmpty()
+            jaName.trim().takeIf { it.isNotBlank() && hasJapaneseScript(it) }?.let(::normalizeJapaneseKana).orEmpty()
         }
-        if ((matched.avatarUrl != avatarUrl123 && !isPreferred123ActressAvatarUrl(matched.avatarUrl, ltxBaseUrl)) ||
-            matched.japaneseName != nextJa
-        ) {
-            if (isLtxActressAvatarUrl(matched.avatarUrl, ltxBaseUrl) && matched.avatarUrl != avatarUrl123) {
+        val mergedPaths = decodeSitePaths(matched.sitePathsJson).toMutableMap()
+        if (peerSiteId.isNotBlank() && peerPath.isNotBlank()) {
+            mergedPaths[peerSiteId] = peerPath
+        }
+        val nextPathsJson = encodeSitePaths(mergedPaths)
+        val shouldUpgradeAvatar = matched.avatarUrl != avatarUrl123 &&
+            !isPreferred123ActressAvatarUrl(matched.avatarUrl, ltxBaseUrl)
+        if (shouldUpgradeAvatar || matched.japaneseName != nextJa || matched.sitePathsJson != nextPathsJson) {
+            if (shouldUpgradeAvatar && isLtxActressAvatarUrl(matched.avatarUrl, ltxBaseUrl)) {
                 onEvictLtxAvatar(matched.avatarUrl)
             }
-            val nextAvatar = if (isPreferred123ActressAvatarUrl(matched.avatarUrl, ltxBaseUrl)) {
-                matched.avatarUrl
-            } else {
-                avatarUrl123
-            }
+            val nextAvatar = if (shouldUpgradeAvatar) avatarUrl123 else matched.avatarUrl
             runCatchingCancellable {
-                dao.upsert(matched.copy(avatarUrl = nextAvatar, japaneseName = nextJa))
+                dao.upsert(
+                    matched.copy(
+                        avatarUrl = nextAvatar,
+                        japaneseName = nextJa,
+                        sitePathsJson = nextPathsJson
+                    )
+                )
             }
         }
     }

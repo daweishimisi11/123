@@ -225,14 +225,26 @@ data class CoverMappingEntity(
 )
 
 /**
- * 跨站女优日文原名映射缓存（v4 新增）：
- * - [normalizedJapaneseName] 经 `normalizeJapaneseKana` 归一后的日文原名
- * - [site123avPath] `123av` 站点路径（如 "/cn/actresses/hibiki-ohtsuki"）
- * - [siteLtxPath] `ltxjav` 站点路径（如 "/idol/hibiki-otsuki"）
+ * 跨站女优映射缓存（v6 起以通用 [matchKey] 为主键，拆出 [normalizedJapaneseName] 与 [normalizedEnglishKey]）：
+ * - [matchKey] 如 `"ja:三上悠亜"` 或 `"en:aika"`
+ * - [normalizedJapaneseName] 仅存有效日文归一化键（无日文名时为空串）
+ * - [normalizedEnglishKey] 英文/罗马音归一化键（如 `"nanatsumori riri"`）
+ * - [site123avPath] `123av` 站点路径（如 `"/cn/actresses/hibiki-ohtsuki"`）
+ * - [siteLtxPath] `ltxjav` 站点路径（如 `"/idol/hibiki-otsuki"`）
  */
-@Entity(tableName = "actress_mappings")
+@Entity(
+    tableName = "actress_mappings",
+    indices = [
+        Index(value = ["normalizedJapaneseName"]),
+        Index(value = ["normalizedEnglishKey"]),
+        Index(value = ["site123avPath"]),
+        Index(value = ["siteLtxPath"])
+    ]
+)
 data class ActressMappingEntity(
-    @PrimaryKey val normalizedJapaneseName: String,
+    @PrimaryKey val matchKey: String,
+    val normalizedJapaneseName: String = "",
+    val normalizedEnglishKey: String = "",
     val site123avPath: String,
     val siteLtxPath: String,
     val displayName: String,

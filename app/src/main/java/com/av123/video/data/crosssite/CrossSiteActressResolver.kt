@@ -4,19 +4,26 @@ import androidx.compose.runtime.Immutable
 import com.av123.video.data.db.ActressMappingDao
 import com.av123.video.data.db.ActressMappingEntity
 import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.net.HttpStatusException
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.LtxJavVideoDataSource
 import com.av123.video.data.source.SiteRegistry
+import com.av123.video.data.source.buildEnglishSearchFallbackQueries
+import com.av123.video.data.source.extractActressNameVariants
 import com.av123.video.data.source.extractActressSlugFromPath
+import com.av123.video.data.source.extractEnglishActressKeys
+import com.av123.video.data.source.extractJapaneseActressKeys
 import com.av123.video.data.source.foldHiraganaToKatakana
 import com.av123.video.data.source.foldKatakanaToHiragana
 import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.isLtxActressAvatarUrl
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
+import com.av123.video.data.source.matchesActressCrossSite
 import com.av123.video.data.source.normalizeActressMatchKey
+import com.av123.video.data.source.normalizeEnglishActressKey
 import com.av123.video.data.source.normalizeJapaneseKana
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.ConcurrentHashMap
@@ -32,10 +39,10 @@ data class CrossSiteActressMatch(
 
 /**
  * 跨站女优精准匹配器：
- * - 严禁直接按英文 slug 无校验跨站拼接（长音与名姓序差异极大）
- * - 严格基于 `normalizeJapaneseKana` + 异体字/假名折叠后的日文原名精确校验匹配
- * - 若来源女优无日文原名，尝试回查已有路径映射，未命中时静默降级返回 null
- * - 头像存储始终优先 123av 版本；检测到 LTX 头像被 123av 替换时回调清理旧缓存
+ * - 优先使用归一化日文原名精确匹配（含括号多别名拆分、半全角假名与异体字折叠）；
+ * - 任一侧缺少日文名（如 123av `/ja` 页同样只显示英文名）时，降级到词序无关+长音折叠的英文/罗马音匹配
+ *   （双词及以上直接匹配；单词艺名仅允许同 slug 或唯一候选命中）；
+ * - 头像存储始终优先 123av 版本；检测到 LTX 头像被 123av 替换时回调清理旧缓存。
  */
 class CrossSiteActressResolver(
     private val siteRegistry: SiteRegistry,
@@ -64,42 +71,62 @@ class CrossSiteActressResolver(
         name: String = "",
         japaneseName: String = ""
     ): String {
-        val cleanPath = sitePath.substringBefore('?').trim()
-        val byPath = cleanPath.takeIf { it.isNotBlank() }?.let {
-            runCatchingCancellable { actressMappingDao.findBySitePath(it) }.getOrNull()
-        }
-        if (byPath != null && is123Avatar(byPath.avatarUrl)) return byPath.avatarUrl
-
-        if (japaneseName.isNotBlank()) {
-            val byJa = runCatchingCancellable {
-                actressMappingDao.get(normalizeActressMatchKey(japaneseName))
-            }.getOrNull()
-            if (byJa != null && is123Avatar(byJa.avatarUrl)) return byJa.avatarUrl
-        }
-        if (name.isNotBlank() && hasJapaneseScript(name)) {
-            val byName = runCatchingCancellable {
-                actressMappingDao.get(normalizeActressMatchKey(name))
-            }.getOrNull()
-            if (byName != null && is123Avatar(byName.avatarUrl)) return byName.avatarUrl
-        }
-        return ""
+        val hit = findCachedMapping(sitePath = sitePath, japaneseName = japaneseName, name = name)
+            ?: return ""
+        return if (is123Avatar(hit.avatarUrl)) hit.avatarUrl else ""
     }
 
     suspend fun findCachedMapping(
         sitePath: String,
-        japaneseName: String = ""
+        japaneseName: String = "",
+        name: String = ""
     ): ActressMappingEntity? {
         val cleanPath = sitePath.substringBefore('?').trim()
         if (cleanPath.isNotBlank()) {
             runCatchingCancellable { actressMappingDao.findBySitePath(cleanPath) }
                 .getOrNull()
                 ?.let { return it }
+            val slug = extractActressSlugFromPath(cleanPath)
+            if (!slug.isNullOrBlank() && !cleanPath.startsWith("/idol/", ignoreCase = true) &&
+                !cleanPath.startsWith("/ja/idol/", ignoreCase = true)
+            ) {
+                for (alt in listOf("/cn/actresses/$slug", "/ja/actresses/$slug", "/en/actresses/$slug", "/tw/actresses/$slug")) {
+                    if (alt == cleanPath) continue
+                    runCatchingCancellable { actressMappingDao.findBySitePath(alt) }
+                        .getOrNull()
+                        ?.let { return it }
+                }
+            }
         }
-        val cleanJa = japaneseName.trim()
-        if (cleanJa.isNotBlank() && hasJapaneseScript(cleanJa)) {
-            val normKey = normalizeActressMatchKey(cleanJa)
-            if (normKey.isNotBlank()) {
-                return runCatchingCancellable { actressMappingDao.get(normKey) }.getOrNull()
+        val jaKeys = buildSet {
+            addAll(extractJapaneseActressKeys(japaneseName))
+            addAll(extractJapaneseActressKeys(name))
+        }
+        for (jaKey in jaKeys) {
+            runCatchingCancellable { actressMappingDao.get(jaKey) }
+                .getOrNull()
+                ?.let { return it }
+        }
+        val enKeys = buildSet {
+            addAll(extractEnglishActressKeys(name))
+            addAll(extractEnglishActressKeys(japaneseName))
+        }
+        for (enKey in enKeys) {
+            val byEn = runCatchingCancellable { actressMappingDao.findByEnglishKey(enKey) }.getOrNull() ?: continue
+            // 若查询方带日文名而缓存记录也有日文名且不一致，绝不通过英文键误命中
+            if (jaKeys.isNotEmpty() && byEn.normalizedJapaneseName.isNotBlank() &&
+                byEn.normalizedJapaneseName !in jaKeys
+            ) {
+                continue
+            }
+            if (enKey.count { it == ' ' } + 1 >= 2 ||
+                extractActressSlugFromPath(cleanPath)?.equals(
+                    extractActressSlugFromPath(byEn.site123avPath).orEmpty()
+                        .ifBlank { extractActressSlugFromPath(byEn.siteLtxPath).orEmpty() },
+                    ignoreCase = true
+                ) == true
+            ) {
+                return byEn
             }
         }
         return null
@@ -107,36 +134,22 @@ class CrossSiteActressResolver(
 
     suspend fun hasActiveNegativeMapping(
         sitePath: String,
-        japaneseName: String = ""
+        japaneseName: String = "",
+        name: String = ""
     ): Boolean {
-        val existing = findCachedMapping(sitePath, japaneseName) ?: return false
+        val existing = findCachedMapping(sitePath, japaneseName, name) ?: return false
         return existing.isNegativeHit && existing.expiresAt > clockMs()
     }
 
     suspend fun upgradeKnownMappingAvatar(
         sitePath: String,
         japaneseName: String = "",
-        avatarUrl123: String
+        avatarUrl123: String,
+        name: String = ""
     ) {
         if (!is123Avatar(avatarUrl123)) return
-        val cleanPath = sitePath.substringBefore('?').trim()
-        val slug = extractActressSlugFromPath(cleanPath)
-        var existing = cleanPath.takeIf { it.isNotBlank() }?.let {
-            runCatchingCancellable { actressMappingDao.findBySitePath(it) }.getOrNull()
-        }
-        if (existing == null && !slug.isNullOrBlank() && !cleanPath.startsWith("/idol/", ignoreCase = true)) {
-            for (alt in listOf("/cn/actresses/$slug", "/ja/actresses/$slug", "/en/actresses/$slug", "/tw/actresses/$slug")) {
-                if (alt == cleanPath) continue
-                existing = runCatchingCancellable { actressMappingDao.findBySitePath(alt) }.getOrNull()
-                if (existing != null) break
-            }
-        }
-        if (existing == null && japaneseName.isNotBlank()) {
-            existing = runCatchingCancellable {
-                actressMappingDao.get(normalizeActressMatchKey(japaneseName))
-            }.getOrNull()
-        }
-        existing ?: return
+        val existing = findCachedMapping(sitePath = sitePath, japaneseName = japaneseName, name = name)
+            ?: return
         missing123AvatarPaths.remove(existing.site123avPath)
 
         if (existing.avatarUrl != avatarUrl123) {
@@ -214,53 +227,28 @@ class CrossSiteActressResolver(
         if (!siteRegistry.hasSite(peerSiteId)) return null
 
         val trimmedJa = japaneseName.trim()
-        if (trimmedJa.isBlank() || !hasJapaneseScript(trimmedJa)) {
-            if (cleanSourcePath.isNotBlank()) {
-                val byPath = runCatchingCancellable {
-                    actressMappingDao.findBySitePath(cleanSourcePath)
-                }.getOrNull()
-                if (byPath != null) {
-                    val cachedPeerPath = if (peerSiteId == LTXJAV_SITE_ID) byPath.siteLtxPath else byPath.site123avPath
-                    if (cachedPeerPath.isNotBlank()) {
-                        var resolvedAvatar = byPath.avatarUrl
-                        if (peerSiteId == DEFAULT_SITE_ID && !is123Avatar(resolvedAvatar)) {
-                            val fetched123 = resolveMissing123AvatarFromKnownPeerPath(
-                                path123av = cachedPeerPath,
-                                fallbackName = byPath.displayName.ifBlank { actressName }
-                            )
-                            if (is123Avatar(fetched123)) {
-                                evictLtxAvatarIfReplaced(resolvedAvatar, fetched123)
-                                evictLtxAvatarIfReplaced(sourceAvatarUrl, fetched123)
-                                runCatchingCancellable {
-                                    actressMappingDao.upsert(
-                                        byPath.copy(avatarUrl = fetched123, updatedAt = clockMs())
-                                    )
-                                }
-                                resolvedAvatar = fetched123
-                            }
-                        } else if (is123Avatar(resolvedAvatar)) {
-                            evictLtxAvatarIfReplaced(sourceAvatarUrl, resolvedAvatar)
-                        }
-                        return CrossSiteActressMatch(
-                            siteId = peerSiteId,
-                            path = cachedPeerPath,
-                            name = byPath.displayName.ifBlank { actressName },
-                            japaneseName = byPath.normalizedJapaneseName,
-                            avatarUrl = resolvedAvatar
-                        )
-                    }
-                }
+        val jaSourceRaw = when {
+            trimmedJa.isNotBlank() && hasJapaneseScript(trimmedJa) -> trimmedJa
+            actressName.isNotBlank() && hasJapaneseScript(actressName) -> {
+                extractActressNameVariants(actressName).firstOrNull { hasJapaneseScript(it) }.orEmpty()
             }
+            else -> ""
+        }
+        val normalizedJaDisplay = if (jaSourceRaw.isNotBlank()) normalizeJapaneseKana(jaSourceRaw) else ""
+        val jaNormKey = if (jaSourceRaw.isNotBlank()) normalizeActressMatchKey(jaSourceRaw) else ""
+        val enNormKey = normalizeEnglishActressKey(actressName)
+            .ifBlank { normalizeEnglishActressKey(japaneseName) }
+
+        if (jaNormKey.isBlank() && enNormKey.isBlank() && cleanSourcePath.isBlank()) {
             return null
         }
 
-        val normalizedJaDisplay = normalizeJapaneseKana(trimmedJa)
-        val normKey = normalizeActressMatchKey(trimmedJa)
-        if (normKey.isBlank()) return null
-
         val now = clockMs()
-        val existing = actressMappingDao.get(normKey)
-            ?: cleanSourcePath.takeIf { it.isNotBlank() }?.let { actressMappingDao.findBySitePath(it) }
+        val existing = findCachedMapping(
+            sitePath = cleanSourcePath,
+            japaneseName = jaSourceRaw,
+            name = actressName
+        )
         if (existing != null) {
             val cachedPeerPath = if (peerSiteId == LTXJAV_SITE_ID) existing.siteLtxPath else existing.site123avPath
             if (cachedPeerPath.isNotBlank()) {
@@ -283,11 +271,18 @@ class CrossSiteActressResolver(
                 if (is123Avatar(preferredAvatar)) {
                     evictLtxAvatarIfReplaced(sourceAvatarUrl, preferredAvatar)
                 }
-                if (preferredAvatar.isNotBlank() && preferredAvatar != existing.avatarUrl) {
+                val upgradedJa = existing.normalizedJapaneseName.ifBlank { jaNormKey }
+                val upgradedEn = existing.normalizedEnglishKey.ifBlank { enNormKey }
+                val needsUpdate = (preferredAvatar.isNotBlank() && preferredAvatar != existing.avatarUrl) ||
+                    upgradedJa != existing.normalizedJapaneseName ||
+                    upgradedEn != existing.normalizedEnglishKey
+                if (needsUpdate) {
                     evictLtxAvatarIfReplaced(existing.avatarUrl, preferredAvatar)
                     actressMappingDao.upsert(
                         existing.copy(
-                            avatarUrl = preferredAvatar,
+                            normalizedJapaneseName = upgradedJa,
+                            normalizedEnglishKey = upgradedEn,
+                            avatarUrl = preferredAvatar.ifBlank { existing.avatarUrl },
                             updatedAt = now
                         )
                     )
@@ -305,15 +300,26 @@ class CrossSiteActressResolver(
             }
         }
 
+        if (jaNormKey.isBlank() && enNormKey.isBlank()) {
+            return null
+        }
+
+        val dedupIdentity = when {
+            jaNormKey.isNotBlank() -> "ja:$jaNormKey"
+            enNormKey.isNotBlank() -> "en:$enNormKey"
+            else -> cleanSourcePath
+        }
+
         return runCatchingCancellable {
-            rateLimiter.dedup("actress:$cleanSourceSite:$peerSiteId:$normKey") {
+            rateLimiter.dedup("actress:$cleanSourceSite:$peerSiteId:$dedupIdentity") {
                 probeAndSave(
                     sourceSiteId = cleanSourceSite,
                     sourcePath = cleanSourcePath,
                     actressName = actressName,
                     sourceAvatarUrl = sourceAvatarUrl,
                     normalizedJaDisplay = normalizedJaDisplay,
-                    normKey = normKey,
+                    jaNormKey = jaNormKey,
+                    enNormKey = enNormKey,
                     peerSiteId = peerSiteId
                 )
             }
@@ -326,12 +332,15 @@ class CrossSiteActressResolver(
         actressName: String,
         sourceAvatarUrl: String,
         normalizedJaDisplay: String,
-        normKey: String,
+        jaNormKey: String,
+        enNormKey: String,
         peerSiteId: String
     ): CrossSiteActressMatch? {
-        val existing = actressMappingDao.get(normKey)
-            ?: sourcePath.takeIf { it.isNotBlank() }?.let { actressMappingDao.findBySitePath(it) }
-        val storageKey = existing?.normalizedJapaneseName?.takeIf { it.isNotBlank() } ?: normKey
+        val existing = findCachedMapping(
+            sitePath = sourcePath,
+            japaneseName = normalizedJaDisplay,
+            name = actressName
+        )
         var path123av = existing?.site123avPath.orEmpty()
         var pathLtx = existing?.siteLtxPath.orEmpty()
         if (sourcePath.isNotBlank()) {
@@ -367,17 +376,22 @@ class CrossSiteActressResolver(
                 siteId = peerSiteId,
                 path = cachedPeerPath,
                 name = existing?.displayName?.ifBlank { actressName } ?: actressName,
-                japaneseName = normalizedJaDisplay,
+                japaneseName = normalizedJaDisplay.ifBlank { existing?.normalizedJapaneseName.orEmpty() },
                 avatarUrl = preferredAvatar
             )
         }
 
         val matched = if (peerSiteId == LTXJAV_SITE_ID) {
-            probeLtxIdol(normalizedJaDisplay, normKey)
+            probeLtxIdol(
+                normalizedJaDisplay = normalizedJaDisplay,
+                jaNormKey = jaNormKey,
+                actressName = actressName,
+                sourcePath = sourcePath
+            )
         } else {
             probe123AvActress(
                 normalizedJaDisplay = normalizedJaDisplay,
-                normKey = normKey,
+                jaNormKey = jaNormKey,
                 actressName = actressName,
                 sourcePath = sourcePath
             )
@@ -400,9 +414,34 @@ class CrossSiteActressResolver(
             if (isLtxActressAvatarUrl(sourceAvatarUrl, ltxBaseUrl()) && is123Avatar(preferredAvatar)) {
                 onEvictLtxAvatar(sourceAvatarUrl)
             }
+
+            val resolvedJaKey = buildList {
+                addAll(extractJapaneseActressKeys(normalizedJaDisplay))
+                addAll(extractJapaneseActressKeys(matched.japaneseName))
+                addAll(extractJapaneseActressKeys(matched.name))
+                existing?.normalizedJapaneseName?.takeIf { it.isNotBlank() }?.let(::add)
+            }.firstOrNull().orEmpty().ifBlank { jaNormKey }
+
+            val resolvedEnKey = buildList {
+                if (enNormKey.isNotBlank()) add(enNormKey)
+                addAll(extractEnglishActressKeys(matched.name))
+                existing?.normalizedEnglishKey?.takeIf { it.isNotBlank() }?.let(::add)
+            }.firstOrNull().orEmpty()
+
+            val storageMatchKey = buildStorageMatchKey(
+                jaNormKey = resolvedJaKey,
+                enNormKey = resolvedEnKey,
+                fallbackPath = path123av.ifBlank { pathLtx }
+            )
+            if (existing != null && existing.matchKey != storageMatchKey) {
+                runCatchingCancellable { actressMappingDao.deleteByMatchKey(existing.matchKey) }
+            }
+
             actressMappingDao.upsert(
                 ActressMappingEntity(
-                    normalizedJapaneseName = storageKey,
+                    matchKey = storageMatchKey,
+                    normalizedJapaneseName = resolvedJaKey,
+                    normalizedEnglishKey = resolvedEnKey,
                     site123avPath = path123av,
                     siteLtxPath = pathLtx,
                     displayName = actressName.ifBlank { matched.name },
@@ -422,9 +461,13 @@ class CrossSiteActressResolver(
             peerSiteId = peerSiteId,
             matchedAvatarUrl = ""
         )
+        val negativeMatchKey = existing?.matchKey?.takeIf { it.isNotBlank() }
+            ?: buildStorageMatchKey(jaNormKey = jaNormKey, enNormKey = enNormKey, fallbackPath = sourcePath)
         actressMappingDao.upsert(
             ActressMappingEntity(
-                normalizedJapaneseName = storageKey,
+                matchKey = negativeMatchKey,
+                normalizedJapaneseName = existing?.normalizedJapaneseName?.ifBlank { jaNormKey } ?: jaNormKey,
+                normalizedEnglishKey = existing?.normalizedEnglishKey?.ifBlank { enNormKey } ?: enNormKey,
                 site123avPath = path123av,
                 siteLtxPath = pathLtx,
                 displayName = actressName,
@@ -437,19 +480,86 @@ class CrossSiteActressResolver(
         return null
     }
 
+    private fun buildStorageMatchKey(
+        jaNormKey: String,
+        enNormKey: String,
+        fallbackPath: String
+    ): String = when {
+        jaNormKey.isNotBlank() -> "ja:$jaNormKey"
+        enNormKey.isNotBlank() -> "en:$enNormKey"
+        else -> "path:${fallbackPath.trim()}"
+    }
+
     private suspend fun probeLtxIdol(
         normalizedJaDisplay: String,
-        normKey: String
+        jaNormKey: String,
+        actressName: String,
+        sourcePath: String
     ): CrossSiteActressMatch? {
         val ltxSite = siteRegistry.siteFor(LTXJAV_SITE_ID)
-        val queries = listOf(
-            normalizedJaDisplay,
-            foldKatakanaToHiragana(normalizedJaDisplay),
-            foldHiraganaToKatakana(normalizedJaDisplay)
-        ).filter { it.isNotBlank() }.distinct()
+        val sourceSlug = extractActressSlugFromPath(sourcePath).orEmpty()
+        val jaQueries = if (normalizedJaDisplay.isNotBlank()) {
+            listOf(
+                normalizedJaDisplay,
+                foldKatakanaToHiragana(normalizedJaDisplay),
+                foldHiraganaToKatakana(normalizedJaDisplay)
+            ).filter { it.isNotBlank() }.distinct()
+        } else {
+            emptyList()
+        }
+        val primaryEnglish = extractActressNameVariants(actressName)
+            .firstOrNull { !hasJapaneseScript(it) }
+            .orEmpty()
+            .trim()
+        val enQueries = buildList {
+            if (primaryEnglish.isNotBlank()) add(primaryEnglish)
+            addAll(buildEnglishSearchFallbackQueries(actressName))
+        }.distinct()
+        val queries = (jaQueries + enQueries).distinct()
 
         val seenCandidatePaths = LinkedHashSet<String>()
         var lastTransientError: Throwable? = null
+
+        suspend fun verifyLtxCandidateDetail(
+            candidatePath: String,
+            fallbackName: String,
+            fallbackAvatar: String,
+            singleCandidateInSearch: Boolean
+        ): CrossSiteActressMatch? {
+            if (candidatePath.isBlank() || !seenCandidatePaths.add(candidatePath)) return null
+            val detail = try {
+                ltxSite.fetchByPath(path = candidatePath, label = fallbackName, page = 1)
+            } catch (e: HttpStatusException) {
+                if (e.code == 404 || e.code == 410) null else {
+                    lastTransientError = e
+                    null
+                }
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                lastTransientError = e
+                null
+            } ?: return null
+            val profile = detail.actressProfile ?: return null
+            val candSlug = extractActressSlugFromPath(candidatePath).orEmpty()
+            val matched = matchesActressCrossSite(
+                sourceName = actressName,
+                sourceJapaneseName = normalizedJaDisplay,
+                sourceSlug = sourceSlug,
+                candidateName = profile.name.ifBlank { fallbackName },
+                candidateJapaneseName = profile.japaneseName,
+                candidateSlug = candSlug,
+                singleCandidateInSearch = singleCandidateInSearch
+            )
+            if (!matched) return null
+            return CrossSiteActressMatch(
+                siteId = LTXJAV_SITE_ID,
+                path = candidatePath,
+                name = profile.name.ifBlank { fallbackName },
+                japaneseName = normalizeJapaneseKana(profile.japaneseName),
+                avatarUrl = profile.avatarUrl.ifBlank { fallbackAvatar }
+            )
+        }
+
         for (query in queries) {
             val candidates = try {
                 if (ltxSite is LtxJavVideoDataSource) {
@@ -462,10 +572,28 @@ class CrossSiteActressResolver(
             }
             if (candidates.isEmpty()) continue
 
+            val isSingle = candidates.size == 1
+            // 列表直出命中（含日文原名直出，或无日文名时的英文/罗马音规则直接命中）
             candidates.firstOrNull { candidate ->
-                candidate.japaneseName.isNotBlank() &&
-                    normalizeActressMatchKey(candidate.japaneseName) == normKey
+                val candSlug = extractActressSlugFromPath(candidate.path).orEmpty()
+                val hasDirectJaMatch = jaNormKey.isNotBlank() &&
+                    candidate.japaneseName.isNotBlank() &&
+                    normalizeActressMatchKey(candidate.japaneseName) == jaNormKey
+                val hasDirectEnMatch = jaNormKey.isBlank() && matchesActressCrossSite(
+                    sourceName = actressName,
+                    sourceJapaneseName = normalizedJaDisplay,
+                    sourceSlug = sourceSlug,
+                    candidateName = candidate.name,
+                    candidateJapaneseName = candidate.japaneseName,
+                    candidateSlug = candSlug,
+                    singleCandidateInSearch = isSingle
+                )
+                hasDirectJaMatch || hasDirectEnMatch
             }?.let { hit ->
+                // 若来源侧无日文名，顺手查一次 LTX 个人页看是否能补全日文原名；若已有或请求失败则直接复用列表条目
+                if (jaNormKey.isBlank() && hit.japaneseName.isBlank()) {
+                    verifyLtxCandidateDetail(hit.path, hit.name, hit.avatarUrl, isSingle)?.let { return it }
+                }
                 return CrossSiteActressMatch(
                     siteId = LTXJAV_SITE_ID,
                     path = hit.path,
@@ -475,55 +603,44 @@ class CrossSiteActressResolver(
                 )
             }
 
+            // 列表中未直接命中（如 /search/list JSON 未带日文别名）时，下探前 2 个候选详情页核验
             for (candidate in candidates.take(2)) {
-                if (!seenCandidatePaths.add(candidate.path)) continue
-                val detail = try {
-                    ltxSite.fetchByPath(path = candidate.path, label = candidate.name, page = 1)
-                } catch (e: HttpStatusException) {
-                    if (e.code == 404 || e.code == 410) null else {
-                        lastTransientError = e
-                        null
-                    }
-                } catch (e: Throwable) {
-                    if (e is CancellationException) throw e
-                    lastTransientError = e
-                    null
-                } ?: continue
-                val profile = detail.actressProfile ?: continue
-                val profileJa = profile.japaneseName
-                if (profileJa.isNotBlank() && normalizeActressMatchKey(profileJa) == normKey) {
-                    return CrossSiteActressMatch(
-                        siteId = LTXJAV_SITE_ID,
-                        path = candidate.path,
-                        name = profile.name.ifBlank { candidate.name },
-                        japaneseName = normalizeJapaneseKana(profileJa),
-                        avatarUrl = profile.avatarUrl.ifBlank { candidate.avatarUrl }
-                    )
-                }
+                verifyLtxCandidateDetail(
+                    candidatePath = candidate.path,
+                    fallbackName = candidate.name,
+                    fallbackAvatar = candidate.avatarUrl,
+                    singleCandidateInSearch = isSingle
+                )?.let { return it }
             }
         }
+
+        // 同 slug 直连兜底：应对如 Aika 等 /search/list 未召回但 /idol/aika 存在的站点条目
+        if (sourceSlug.isNotBlank()) {
+            verifyLtxCandidateDetail(
+                candidatePath = "/idol/$sourceSlug",
+                fallbackName = actressName,
+                fallbackAvatar = "",
+                singleCandidateInSearch = true
+            )?.let { return it }
+        }
+
         if (lastTransientError != null) throw lastTransientError
         return null
     }
 
     private suspend fun probe123AvActress(
         normalizedJaDisplay: String,
-        normKey: String,
+        jaNormKey: String,
         actressName: String,
         sourcePath: String
     ): CrossSiteActressMatch? {
         val avConfig = siteRegistry.siteConfig(DEFAULT_SITE_ID)
         val avSite = siteRegistry.siteFor(DEFAULT_SITE_ID)
         val localePrefix = avConfig.localePath.trim('/').let { if (it.isBlank()) "" else "/$it" }
+        val sourceSlug = extractActressSlugFromPath(sourcePath).orEmpty()
 
         fun targetPathFor(slug: String?, fallbackPath: String): String =
             if (!slug.isNullOrBlank()) "$localePrefix/actresses/$slug" else fallbackPath
-
-        val jaQueries = listOf(
-            normalizedJaDisplay,
-            foldHiraganaToKatakana(normalizedJaDisplay),
-            foldKatakanaToHiragana(normalizedJaDisplay)
-        ).filter { it.isNotBlank() }.distinct()
 
         val seenCandidateSlugs = LinkedHashSet<String>()
         var lastTransientError: Throwable? = null
@@ -531,7 +648,8 @@ class CrossSiteActressResolver(
         suspend fun verifyCandidateProfile(
             slug: String,
             fallbackName: String,
-            fallbackAvatar: String
+            fallbackAvatar: String,
+            singleCandidateInSearch: Boolean = false
         ): CrossSiteActressMatch? {
             if (slug.isBlank() || !seenCandidateSlugs.add(slug.lowercase())) return null
             val jaDetail = try {
@@ -547,26 +665,34 @@ class CrossSiteActressResolver(
                 null
             } ?: return null
 
-            val profile = jaDetail.actressProfile
-            val profileJa = profile?.japaneseName.orEmpty()
-            val profileName = profile?.name.orEmpty()
-            val matchedByJa = (profileJa.isNotBlank() && normalizeActressMatchKey(profileJa) == normKey) ||
-                (profileName.isNotBlank() && normalizeActressMatchKey(profileName) == normKey)
-            if (!matchedByJa) return null
+            val profile = jaDetail.actressProfile ?: return null
+            val profileJa = profile.japaneseName
+            val profileName = profile.name
+            val matched = matchesActressCrossSite(
+                sourceName = actressName,
+                sourceJapaneseName = normalizedJaDisplay,
+                sourceSlug = sourceSlug,
+                candidateName = profileName.ifBlank { fallbackName },
+                candidateJapaneseName = profileJa,
+                candidateSlug = slug,
+                singleCandidateInSearch = singleCandidateInSearch
+            )
+            if (!matched) return null
 
+            val resolvedJa = normalizeJapaneseKana(profileJa.ifBlank { normalizedJaDisplay })
             return CrossSiteActressMatch(
                 siteId = DEFAULT_SITE_ID,
                 path = targetPathFor(slug, "/ja/actresses/$slug"),
                 name = fallbackName.ifBlank { profileName.ifBlank { slug } },
-                japaneseName = normalizeJapaneseKana(profileJa.ifBlank { normalizedJaDisplay }),
-                avatarUrl = profile?.avatarUrl.orEmpty().ifBlank { fallbackAvatar }
+                japaneseName = if (hasJapaneseScript(resolvedJa)) resolvedJa else "",
+                avatarUrl = profile.avatarUrl.ifBlank { fallbackAvatar }
             )
         }
 
-        for (query in jaQueries) {
+        suspend fun fetchActressSearch(searchPath: String, query: String): List<IndexEntry> {
             val page = try {
                 avSite.fetchByPath(
-                    path = "/ja/actresses",
+                    path = searchPath,
                     label = "",
                     page = 1,
                     params = mapOf("q" to query)
@@ -580,77 +706,116 @@ class CrossSiteActressResolver(
                 if (e is CancellationException) throw e
                 lastTransientError = e
                 null
-            } ?: continue
+            }
+            return page?.entries.orEmpty()
+        }
 
-            page.entries.firstOrNull { entry ->
-                normalizeActressMatchKey(entry.name) == normKey ||
-                    (entry.japaneseName.isNotBlank() && normalizeActressMatchKey(entry.japaneseName) == normKey)
-            }?.let { hit ->
-                val slug = extractActressSlugFromPath(hit.path)
-                if (!is123Avatar(hit.avatarUrl) && !slug.isNullOrBlank()) {
-                    verifyCandidateProfile(slug, hit.name, hit.avatarUrl)?.let { return it }
-                }
-                return CrossSiteActressMatch(
-                    siteId = DEFAULT_SITE_ID,
-                    path = targetPathFor(slug, hit.path),
-                    name = hit.name,
-                    japaneseName = normalizedJaDisplay,
-                    avatarUrl = hit.avatarUrl
+        fun findDirectListHit(entries: List<IndexEntry>): IndexEntry? {
+            val isSingle = entries.size == 1
+            return entries.firstOrNull { entry ->
+                val candSlug = extractActressSlugFromPath(entry.path).orEmpty()
+                matchesActressCrossSite(
+                    sourceName = actressName,
+                    sourceJapaneseName = normalizedJaDisplay,
+                    sourceSlug = sourceSlug,
+                    candidateName = entry.name,
+                    candidateJapaneseName = entry.japaneseName,
+                    candidateSlug = candSlug,
+                    singleCandidateInSearch = isSingle
                 )
             }
-
-            // /ja/actresses?q= 返回候选但列表名未直接命中（如存在别名/中点差异）时，下探前 2 个详情页核验日文名
-            for (entry in page.entries.take(2)) {
-                val slug = extractActressSlugFromPath(entry.path) ?: continue
-                verifyCandidateProfile(slug, entry.name, entry.avatarUrl)?.let { return it }
-            }
         }
 
-        // 兜底 1：部分站内搜索按罗马音/英文名更易召回，查询英文名后逐一打开 /ja/actresses/<slug> 严格核验日文原名
-        val cleanEnglish = actressName.trim()
-        val englishKey = normalizeActressMatchKey(cleanEnglish)
-        if (cleanEnglish.isNotBlank() && englishKey != normKey) {
-            val searchPaths = listOf("$localePrefix/actresses", "/ja/actresses")
-                .map { it.replace("//", "/") }
-                .filter { it.isNotBlank() }
-                .distinct()
-            val candidatePool = mutableListOf<com.av123.video.data.model.IndexEntry>()
-            for (searchPath in searchPaths) {
-                val page = try {
-                    avSite.fetchByPath(
-                        path = searchPath,
-                        label = "",
-                        page = 1,
-                        params = mapOf("q" to cleanEnglish)
-                    )
-                } catch (e: HttpStatusException) {
-                    if (e.code == 404 || e.code == 410) null else {
-                        lastTransientError = e
-                        null
+        // 1. 若有日文名，先发 1 次 /ja/actresses?q=（不再盲发 3 轮假名变体；真实站点通常英文索引更易命中）
+        if (normalizedJaDisplay.isNotBlank()) {
+            val entries = fetchActressSearch("/ja/actresses", normalizedJaDisplay)
+            if (entries.isNotEmpty()) {
+                findDirectListHit(entries)?.let { hit ->
+                    val slug = extractActressSlugFromPath(hit.path)
+                    if (is123Avatar(hit.avatarUrl) || slug.isNullOrBlank()) {
+                        return CrossSiteActressMatch(
+                            siteId = DEFAULT_SITE_ID,
+                            path = targetPathFor(slug, hit.path),
+                            name = hit.name,
+                            japaneseName = normalizedJaDisplay,
+                            avatarUrl = hit.avatarUrl
+                        )
                     }
-                } catch (e: Throwable) {
-                    if (e is CancellationException) throw e
-                    lastTransientError = e
-                    null
+                    verifyCandidateProfile(slug, hit.name, hit.avatarUrl, entries.size == 1)?.let { return it }
                 }
-                if (page != null && page.entries.isNotEmpty()) {
-                    candidatePool += page.entries
-                    break
+                for (entry in entries.take(2)) {
+                    val slug = extractActressSlugFromPath(entry.path) ?: continue
+                    verifyCandidateProfile(slug, entry.name, entry.avatarUrl, entries.size == 1)?.let { return it }
                 }
-            }
-            val orderedCandidates = candidatePool.sortedByDescending { entry ->
-                if (normalizeActressMatchKey(entry.name) == englishKey) 1 else 0
-            }
-            for (entry in orderedCandidates.take(3)) {
-                val slug = extractActressSlugFromPath(entry.path) ?: continue
-                verifyCandidateProfile(slug, entry.name, entry.avatarUrl)?.let { return it }
             }
         }
 
-        // 兜底 2：同 slug 直连核验（仅当 /ja/actresses/<slug> 返回的日文原名精确一致时才算命中）
-        val sourceSlug = extractActressSlugFromPath(sourcePath)
-        if (!sourceSlug.isNullOrBlank()) {
-            verifyCandidateProfile(sourceSlug, cleanEnglish, "")?.let { return it }
+        // 2. 英文/罗马音查询：
+        //    - 来源自带日文名时优先搜 /ja/actresses?q=（列表直接带半全角日文名或英文回退名 + 123 头像，1 次请求核验）；
+        //    - 来源无日文名时优先搜当前语种页（如 /cn/actresses?q=，列表直接返回英文名 + 123 头像，避免 /ja/ 只返回日文导致无法与来源英文名比对）。
+        val primaryEnglish = extractActressNameVariants(actressName)
+            .firstOrNull { !hasJapaneseScript(it) }
+            .orEmpty()
+            .trim()
+        val englishQueries = buildList {
+            if (primaryEnglish.isNotBlank()) add(primaryEnglish)
+            addAll(buildEnglishSearchFallbackQueries(actressName))
+        }.distinct()
+
+        val primarySearchPath = if (normalizedJaDisplay.isNotBlank() || localePrefix.isBlank()) {
+            "/ja/actresses"
+        } else {
+            "$localePrefix/actresses"
+        }
+        val secondarySearchPath = if (primarySearchPath != "/ja/actresses") {
+            "/ja/actresses"
+        } else if (localePrefix.isNotBlank() && localePrefix != "/ja") {
+            "$localePrefix/actresses"
+        } else {
+            null
+        }
+
+        for ((idx, query) in englishQueries.withIndex()) {
+            var entries = fetchActressSearch(primarySearchPath, query)
+            if (entries.isEmpty() && idx == 0 && secondarySearchPath != null) {
+                entries = fetchActressSearch(secondarySearchPath, query)
+            }
+            if (entries.isEmpty()) continue
+
+            findDirectListHit(entries)?.let { hit ->
+                val slug = extractActressSlugFromPath(hit.path)
+                // 搜索列表已按英文/罗马音或日文规则命中且带可用 123av 头像时，直接采用，不再额外拉取 /ja 个人页
+                if (is123Avatar(hit.avatarUrl) || slug.isNullOrBlank()) {
+                    return CrossSiteActressMatch(
+                        siteId = DEFAULT_SITE_ID,
+                        path = targetPathFor(slug, hit.path),
+                        name = hit.name,
+                        japaneseName = normalizedJaDisplay.ifBlank { normalizeJapaneseKana(hit.japaneseName) },
+                        avatarUrl = hit.avatarUrl
+                    )
+                }
+                verifyCandidateProfile(slug, hit.name, hit.avatarUrl, entries.size == 1)?.let { return it }
+            }
+
+            // 列表返回条目未直接匹配（如 /cn/ 返回中文名，或括号别名/罗马音仍需打开 /ja 核验）时，下探前 2 个详情页
+            val englishKey = normalizeEnglishActressKey(actressName)
+            val orderedCandidates = entries.sortedByDescending { entry ->
+                if (englishKey.isNotBlank() && englishKey in extractEnglishActressKeys(entry.name)) 1 else 0
+            }
+            for (entry in orderedCandidates.take(2)) {
+                val slug = extractActressSlugFromPath(entry.path) ?: continue
+                verifyCandidateProfile(slug, entry.name, entry.avatarUrl, entries.size == 1)?.let { return it }
+            }
+        }
+
+        // 3. 同 slug 直连兜底（如 Aika / Julia 或同 slug 页面）
+        if (sourceSlug.isNotBlank()) {
+            verifyCandidateProfile(
+                slug = sourceSlug,
+                fallbackName = primaryEnglish.ifBlank { actressName },
+                fallbackAvatar = "",
+                singleCandidateInSearch = true
+            )?.let { return it }
         }
 
         if (lastTransientError != null) throw lastTransientError

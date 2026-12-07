@@ -178,6 +178,12 @@ class VideoRepository(
         avatarUrl123: String
     ) = categoryRepository.upgradeChannelActressAvatar(siteId, path, avatarUrl123)
 
+    suspend fun upgradeChannelActressJapaneseName(
+        siteId: String,
+        path: String,
+        japaneseName: String
+    ) = categoryRepository.upgradeChannelActressJapaneseName(siteId, path, japaneseName)
+
     fun loadChannelPage(
         path: String,
         label: String,

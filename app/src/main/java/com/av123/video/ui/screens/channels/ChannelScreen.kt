@@ -55,6 +55,7 @@ import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.formatActressSearchInput
+import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.data.source.parseActressSearchQuery
 import com.av123.video.ui.components.EmptyState
@@ -169,7 +170,8 @@ class ChannelViewModel(
                             crossSiteActressResolver.upgradeKnownMappingAvatar(
                                 sitePath = cleanPath,
                                 japaneseName = profile.japaneseName,
-                                avatarUrl123 = profile.avatarUrl
+                                avatarUrl123 = profile.avatarUrl,
+                                name = profile.name
                             )
                             followedActressRepository?.upgradeAvatarTo123(
                                 path = cleanPath,
@@ -186,16 +188,33 @@ class ChannelViewModel(
                             sourceAvatarUrl = profile.avatarUrl
                         )
                         _peerActress.value = match
-                        if (match != null && match.avatarUrl.isNotBlank()) {
-                            if (profileSite == LTXJAV_SITE_ID) {
-                                repository.upgradeChannelActressAvatar(profileSite, path, match.avatarUrl)
+                        if (match != null) {
+                            if (profileSite == DEFAULT_SITE_ID &&
+                                profile.japaneseName.isBlank() &&
+                                match.japaneseName.isNotBlank() &&
+                                hasJapaneseScript(match.japaneseName)
+                            ) {
+                                repository.upgradeChannelActressJapaneseName(profileSite, path, match.japaneseName)
                             }
-                            followedActressRepository?.upgradeAvatarTo123(
+                            followedActressRepository?.linkSitePath(
                                 path = cleanPath,
-                                japaneseName = profile.japaneseName.ifBlank { match.japaneseName },
-                                avatarUrl123 = match.avatarUrl,
+                                japaneseName = profile.japaneseName,
+                                targetSiteId = match.siteId,
+                                targetPath = match.path,
+                                targetJapaneseName = match.japaneseName,
                                 name = profile.name
                             )
+                            if (match.avatarUrl.isNotBlank()) {
+                                if (profileSite == LTXJAV_SITE_ID) {
+                                    repository.upgradeChannelActressAvatar(profileSite, path, match.avatarUrl)
+                                }
+                                followedActressRepository?.upgradeAvatarTo123(
+                                    path = cleanPath,
+                                    japaneseName = profile.japaneseName.ifBlank { match.japaneseName },
+                                    avatarUrl123 = match.avatarUrl,
+                                    name = profile.name
+                                )
+                            }
                         }
                     }
             }

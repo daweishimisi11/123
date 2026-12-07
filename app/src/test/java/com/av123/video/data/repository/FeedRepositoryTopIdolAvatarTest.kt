@@ -59,12 +59,23 @@ class FeedRepositoryTopIdolAvatarTest {
             val cacheStore = PageCacheStore(FakePageCacheDao())
             val mappingStore = linkedMapOf<String, ActressMappingEntity>()
             val mappingDao = object : ActressMappingDao {
+                override suspend fun getByMatchKey(matchKey: String): ActressMappingEntity? =
+                    mappingStore[matchKey]
                 override suspend fun get(normalizedJapaneseName: String): ActressMappingEntity? =
-                    mappingStore[normalizedJapaneseName]
+                    mappingStore.values.firstOrNull {
+                        it.normalizedJapaneseName == normalizedJapaneseName && it.normalizedJapaneseName.isNotBlank()
+                    }
+                override suspend fun findByEnglishKey(normalizedEnglishKey: String): ActressMappingEntity? =
+                    mappingStore.values.firstOrNull {
+                        it.normalizedEnglishKey == normalizedEnglishKey && it.normalizedEnglishKey.isNotBlank()
+                    }
                 override suspend fun findBySitePath(path: String): ActressMappingEntity? =
                     mappingStore.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
                 override suspend fun upsert(entity: ActressMappingEntity) {
-                    mappingStore[entity.normalizedJapaneseName] = entity
+                    mappingStore[entity.matchKey] = entity
+                }
+                override suspend fun deleteByMatchKey(matchKey: String) {
+                    mappingStore.remove(matchKey)
                 }
                 override suspend fun clear() { mappingStore.clear() }
             }
@@ -202,6 +213,131 @@ class FeedRepositoryTopIdolAvatarTest {
             assertEquals(1, idolDetailFetches)
             assertEquals(1, avActressLookups)
             assertTrue("https://ltx.example/avatars/yua-mikami.webp" in evictedUrls)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `ltx Top Idols without Japanese name still resolves 123av avatar via English match`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val cacheStore = PageCacheStore(FakePageCacheDao())
+            val mappingStore = linkedMapOf<String, ActressMappingEntity>()
+            val mappingDao = object : ActressMappingDao {
+                override suspend fun getByMatchKey(matchKey: String): ActressMappingEntity? = mappingStore[matchKey]
+                override suspend fun get(normalizedJapaneseName: String): ActressMappingEntity? =
+                    mappingStore.values.firstOrNull {
+                        it.normalizedJapaneseName == normalizedJapaneseName && it.normalizedJapaneseName.isNotBlank()
+                    }
+                override suspend fun findByEnglishKey(normalizedEnglishKey: String): ActressMappingEntity? =
+                    mappingStore.values.firstOrNull {
+                        it.normalizedEnglishKey == normalizedEnglishKey && it.normalizedEnglishKey.isNotBlank()
+                    }
+                override suspend fun findBySitePath(path: String): ActressMappingEntity? =
+                    mappingStore.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
+                override suspend fun upsert(entity: ActressMappingEntity) {
+                    mappingStore[entity.matchKey] = entity
+                }
+                override suspend fun deleteByMatchKey(matchKey: String) {
+                    mappingStore.remove(matchKey)
+                }
+                override suspend fun clear() { mappingStore.clear() }
+            }
+            val evictedUrls = mutableListOf<String>()
+
+            val ltxSite = object : VideoSite {
+                override suspend fun fetchHomeFeed(): HomeFeed = HomeFeed(
+                    categories = listOf("全部"),
+                    featured = emptyList(),
+                    hot = emptyList(),
+                    latest = emptyList(),
+                    byCategory = emptyMap(),
+                    navGroups = listOf(
+                        NavChannelGroup(
+                            title = "Top Idols",
+                            channels = listOf(
+                                NavChannel(
+                                    name = "Aika",
+                                    path = "/idol/aika",
+                                    avatarUrl = "https://ltx.example/avatars/aika.webp"
+                                )
+                            )
+                        )
+                    ),
+                    siteId = LTXJAV_SITE_ID
+                )
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun fetchByPath(path: String, label: String, page: Int, params: Map<String, String>): CategoryPage =
+                    CategoryPage(
+                        videos = emptyList(),
+                        actressProfile = ActressProfile(
+                            name = "Aika",
+                            japaneseName = "",
+                            avatarUrl = "https://ltx.example/avatars/aika.webp",
+                            siteId = LTXJAV_SITE_ID
+                        ),
+                        siteId = LTXJAV_SITE_ID
+                    )
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = throw NotImplementedError()
+                override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+            }
+
+            val avSite = object : VideoSite {
+                override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun fetchByPath(path: String, label: String, page: Int, params: Map<String, String>): CategoryPage =
+                    CategoryPage(
+                        videos = emptyList(),
+                        entries = listOf(
+                            IndexEntry(
+                                name = "Aika",
+                                path = "/cn/actresses/aika",
+                                avatarUrl = "https://cdn.123av.example/aika.jpg",
+                                siteId = DEFAULT_SITE_ID
+                            )
+                        ),
+                        isIndex = true,
+                        siteId = DEFAULT_SITE_ID
+                    )
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = throw NotImplementedError()
+                override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+            }
+
+            val registry = SiteRegistry(
+                bundleProvider = {
+                    SiteConfigBundle(
+                        sites = listOf(
+                            JsoupSiteConfig(id = DEFAULT_SITE_ID, baseUrl = "https://123av.example", localePath = "/cn"),
+                            JsoupSiteConfig(id = LTXJAV_SITE_ID, baseUrl = "https://ltx.example", parserKind = "ltxjav")
+                        )
+                    )
+                },
+                customSiteFactory = { cfg -> if (cfg.id == LTXJAV_SITE_ID) ltxSite else avSite }
+            )
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = mappingDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                onEvictLtxAvatar = { evictedUrls += it }
+            )
+            val feedRepo = FeedRepository(
+                siteProvider = { registry.siteFor(it) },
+                scope = scope,
+                errorReporter = ErrorReporter(),
+                pageCacheStore = cacheStore,
+                initialSiteId = LTXJAV_SITE_ID,
+                actressResolver = resolver,
+                onEvictLtxAvatar = { evictedUrls += it }
+            )
+
+            feedRepo.refresh(force = true, siteId = LTXJAV_SITE_ID)?.join()
+            val topIdol = feedRepo.feed.value!!.navGroups.single().channels.single()
+            assertEquals("https://cdn.123av.example/aika.jpg", topIdol.avatarUrl)
+            assertTrue("https://ltx.example/avatars/aika.webp" in evictedUrls)
+            assertEquals("en:aika", mappingStore.keys.single())
         } finally {
             scope.cancel()
         }

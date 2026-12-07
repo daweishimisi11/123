@@ -40,7 +40,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(5, sqlite.version)
+        assertEquals(6, sqlite.version)
 
         // v1 的历史/收藏/搜索词/列表缓存必须原样保留，并默认补齐 siteId = '123av'
         sqlite.query(
@@ -109,7 +109,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(5, sqlite.version)
+        assertEquals(6, sqlite.version)
         assertTrue(sqlite.hasTable("cover_mappings"))
         assertTrue(sqlite.hasTable("actress_mappings"))
         assertTrue(sqlite.hasTable("followed_actress_groups"))
@@ -150,7 +150,7 @@ class VideoHubDatabaseMigrationTest {
         val firstOpen = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = firstOpen.openHelper.writableDatabase
 
-        assertEquals(5, sqlite.version)
+        assertEquals(6, sqlite.version)
         sqlite.execSQL("INSERT INTO followed_actress_groups(groupId, name, createdAt) VALUES(1, '常看', 100)")
         sqlite.execSQL("INSERT INTO followed_actress_group_items(groupId, actressPath, addedAt) VALUES(1, '/cn/actresses/a1', 101)")
         sqlite.execSQL("INSERT INTO followed_actress_feeds(actressPath, siteId, videosJson, updatedAt) VALUES('/cn/actresses/a1', '123av', '[]', 102)")
@@ -160,6 +160,116 @@ class VideoHubDatabaseMigrationTest {
             assertEquals(1, c.getInt(0))
         }
         sqlite.query("SELECT COUNT(*) FROM followed_actress_feeds WHERE actressPath = '/cn/actresses/a1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(1, c.getInt(0))
+        }
+    }
+
+    @Test
+    fun migrateFromV5_rebuildsActressMappingsPreservingPositiveAndPurgingNegative() {
+        val v5Raw = context.openOrCreateDatabase(TEST_DB, Context.MODE_PRIVATE, null)
+        try {
+            createV3SchemaIn(v5Raw)
+            v5Raw.execSQL("ALTER TABLE `watch_history` ADD COLUMN `siteId` TEXT NOT NULL DEFAULT '123av'")
+            v5Raw.execSQL("ALTER TABLE `favorites` ADD COLUMN `siteId` TEXT NOT NULL DEFAULT '123av'")
+            v5Raw.execSQL("ALTER TABLE `favorite_group_items` ADD COLUMN `siteId` TEXT NOT NULL DEFAULT '123av'")
+            v5Raw.execSQL("ALTER TABLE `followed_actresses` ADD COLUMN `primarySiteId` TEXT NOT NULL DEFAULT '123av'")
+            v5Raw.execSQL("ALTER TABLE `followed_actresses` ADD COLUMN `japaneseName` TEXT NOT NULL DEFAULT ''")
+            v5Raw.execSQL("ALTER TABLE `followed_actresses` ADD COLUMN `sitePathsJson` TEXT NOT NULL DEFAULT '{}'")
+            v5Raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `cover_mappings` (
+                    `normalizedCode` TEXT NOT NULL,
+                    `canonicalSlug` TEXT NOT NULL,
+                    `coverUrl123av` TEXT NOT NULL,
+                    `isNegativeHit` INTEGER NOT NULL,
+                    `expiresAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`normalizedCode`)
+                )
+                """.trimIndent()
+            )
+            v5Raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `actress_mappings` (
+                    `normalizedJapaneseName` TEXT NOT NULL,
+                    `site123avPath` TEXT NOT NULL,
+                    `siteLtxPath` TEXT NOT NULL,
+                    `displayName` TEXT NOT NULL,
+                    `avatarUrl` TEXT NOT NULL,
+                    `isNegativeHit` INTEGER NOT NULL,
+                    `expiresAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`normalizedJapaneseName`)
+                )
+                """.trimIndent()
+            )
+            v5Raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `followed_actress_groups` (
+                    `groupId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            v5Raw.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_followed_actress_groups_name` " +
+                    "ON `followed_actress_groups` (`name`)"
+            )
+            v5Raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `followed_actress_group_items` (
+                    `groupId` INTEGER NOT NULL,
+                    `actressPath` TEXT NOT NULL,
+                    `addedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`groupId`, `actressPath`),
+                    FOREIGN KEY(`groupId`) REFERENCES `followed_actress_groups`(`groupId`) ON DELETE CASCADE,
+                    FOREIGN KEY(`actressPath`) REFERENCES `followed_actresses`(`path`) ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            v5Raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `followed_actress_feeds` (
+                    `actressPath` TEXT NOT NULL,
+                    `siteId` TEXT NOT NULL,
+                    `videosJson` TEXT NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`actressPath`, `siteId`),
+                    FOREIGN KEY(`actressPath`) REFERENCES `followed_actresses`(`path`) ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            v5Raw.execSQL(
+                "INSERT INTO `actress_mappings` VALUES('三上悠亜', '/cn/actresses/yua-mikami', '/idol/yua-mikami', 'Yua Mikami', 'https://cdn.example/yua.jpg', 0, 9999999999, 100)"
+            )
+            v5Raw.execSQL(
+                "INSERT INTO `actress_mappings` VALUES('ネガ', '', '/idol/neg', 'Neg', '', 1, 9999999999, 100)"
+            )
+            v5Raw.version = 5
+        } finally {
+            v5Raw.close()
+        }
+
+        val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val sqlite = db.openHelper.writableDatabase
+        assertEquals(6, sqlite.version)
+
+        sqlite.query("SELECT matchKey, normalizedJapaneseName, normalizedEnglishKey, site123avPath FROM actress_mappings").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("ja:三上悠亜", c.getString(0))
+            assertEquals("三上悠亜", c.getString(1))
+            assertEquals("", c.getString(2))
+            assertEquals("/cn/actresses/yua-mikami", c.getString(3))
+            assertTrue(!c.moveToNext())
+        }
+
+        sqlite.execSQL(
+            "INSERT INTO actress_mappings(matchKey, normalizedJapaneseName, normalizedEnglishKey, site123avPath, siteLtxPath, displayName, avatarUrl, isNegativeHit, expiresAt, updatedAt) " +
+                "VALUES('en:aika', '', 'aika', '/cn/actresses/aika', '/idol/aika', 'Aika', 'https://cdn.example/aika.jpg', 0, 9999999999, 200)"
+        )
+        sqlite.query("SELECT COUNT(*) FROM actress_mappings WHERE normalizedEnglishKey = 'aika'").use { c ->
             assertTrue(c.moveToFirst())
             assertEquals(1, c.getInt(0))
         }
@@ -232,6 +342,18 @@ class VideoHubDatabaseMigrationTest {
     private fun createV3Database() {
         val raw = context.openOrCreateDatabase(TEST_DB, Context.MODE_PRIVATE, null)
         try {
+            createV3SchemaIn(raw)
+            raw.execSQL("INSERT INTO favorites VALUES('v1', '{}', 100)")
+            raw.execSQL("INSERT INTO favorite_groups(groupId, name, createdAt) VALUES(1, 'g1', 10)")
+            raw.execSQL("INSERT INTO favorite_group_items VALUES(1, 'v1', 99)")
+            raw.execSQL("INSERT INTO followed_actresses VALUES('/cn/actresses/a1', 'Actor1', '', '', 50)")
+            raw.version = 3
+        } finally {
+            raw.close()
+        }
+    }
+
+    private fun createV3SchemaIn(raw: android.database.sqlite.SQLiteDatabase) {
             raw.execSQL(
                 """
                 CREATE TABLE IF NOT EXISTS `watch_history` (
@@ -326,14 +448,6 @@ class VideoHubDatabaseMigrationTest {
                 )
                 """.trimIndent()
             )
-            raw.execSQL("INSERT INTO favorites VALUES('v1', '{}', 100)")
-            raw.execSQL("INSERT INTO favorite_groups(groupId, name, createdAt) VALUES(1, 'g1', 10)")
-            raw.execSQL("INSERT INTO favorite_group_items VALUES(1, 'v1', 99)")
-            raw.execSQL("INSERT INTO followed_actresses VALUES('/cn/actresses/a1', 'Actor1', '', '', 50)")
-            raw.version = 3
-        } finally {
-            raw.close()
-        }
     }
 
     private companion object {

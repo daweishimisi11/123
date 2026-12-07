@@ -490,7 +490,7 @@ internal fun ActressCard(entry: IndexEntry, onClick: () -> Unit) {
     // 关注身份只认演员主页基础路径，不带筛选/排序查询串
     val followPath = entry.path.substringBefore('?')
     val isFollowed by container.followedActressRepository
-        .isFollowed(followPath, entry.japaneseName)
+        .isFollowed(followPath, entry.japaneseName, entry.name)
         .collectAsStateWithLifecycle(initialValue = false)
     var showGroupPicker by remember { mutableStateOf(false) }
     var pickerInitialGroups by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -581,7 +581,7 @@ internal fun ActressCard(entry: IndexEntry, onClick: () -> Unit) {
                         haptics.tick()
                         followScope.launch {
                             pickerInitialGroups = container.followedActressRepository
-                                .groupIdsForActress(followPath, entry.japaneseName)
+                                .groupIdsForActress(followPath, entry.japaneseName, entry.name)
                             showGroupPicker = true
                         }
                     }
@@ -648,7 +648,7 @@ internal fun ActressCard(entry: IndexEntry, onClick: () -> Unit) {
             },
             onUnfollow = {
                 followScope.launch {
-                    container.followedActressRepository.unfollow(followPath, entry.japaneseName)
+                    container.followedActressRepository.unfollow(followPath, entry.japaneseName, entry.name)
                 }
             },
             onDismiss = { showGroupPicker = false }

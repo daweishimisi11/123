@@ -10,10 +10,11 @@ import com.av123.video.data.db.FollowedActressGroupEntity
 import com.av123.video.data.db.FollowedActressGroupItemEntity
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
+import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.isLtxActressAvatarUrl
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
-import com.av123.video.data.source.normalizeActressMatchKey
+import com.av123.video.data.source.matchesActressCrossSite
 import com.av123.video.data.source.normalizeJapaneseKana
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -71,16 +72,35 @@ data class FollowedActress(
         sitePaths[siteId]?.takeIf { it.isNotBlank() }
             ?: if (primarySiteId == siteId && path.isNotBlank()) path else null
 
-    fun matches(targetPath: String, targetJapaneseName: String = ""): Boolean {
+    fun matches(
+        targetPath: String,
+        targetJapaneseName: String = "",
+        targetName: String = ""
+    ): Boolean {
         if (targetPath.isNotBlank()) {
             if (path == targetPath || sitePaths.values.any { it == targetPath }) return true
+            val targetSlug = extractActressSlugFromPath(targetPath)
+            val targetIsLtx = targetPath.startsWith("/idol/", ignoreCase = true) ||
+                targetPath.startsWith("/ja/idol/", ignoreCase = true)
+            if (!targetSlug.isNullOrBlank() && !targetIsLtx) {
+                val ownMatchesSlug = !path.startsWith("/idol/", ignoreCase = true) &&
+                    extractActressSlugFromPath(path)?.equals(targetSlug, ignoreCase = true) == true
+                val siteMatchesSlug = sitePaths.entries.any { (site, sitePath) ->
+                    site != "ltxjav" &&
+                        extractActressSlugFromPath(sitePath)?.equals(targetSlug, ignoreCase = true) == true
+                }
+                if (ownMatchesSlug || siteMatchesSlug) return true
+            }
         }
-        if (targetJapaneseName.isNotBlank() && japaneseName.isNotBlank() &&
-            hasJapaneseScript(targetJapaneseName) && hasJapaneseScript(japaneseName)
-        ) {
-            return normalizeActressMatchKey(targetJapaneseName) == normalizeActressMatchKey(japaneseName)
-        }
-        return false
+        return matchesActressCrossSite(
+            sourceName = name,
+            sourceJapaneseName = japaneseName,
+            sourceSlug = extractActressSlugFromPath(path).orEmpty(),
+            candidateName = targetName,
+            candidateJapaneseName = targetJapaneseName,
+            candidateSlug = extractActressSlugFromPath(targetPath).orEmpty(),
+            singleCandidateInSearch = false
+        )
     }
 }
 
@@ -130,9 +150,13 @@ class FollowedActressRepository(
             }
         } ?: flowOf(emptyList())
 
-    /** 指定演员是否已关注（同时匹配当前路径与日文原名），供两站女优页实时同步 */
-    fun isFollowed(path: String, japaneseName: String = ""): Flow<Boolean> =
-        actresses.map { list -> list.any { it.matches(path, japaneseName) } }
+    /** 指定演员是否已关注（同时匹配当前路径、日文原名与英文/罗马音归一化名），供两站女优页实时同步 */
+    fun isFollowed(
+        path: String,
+        japaneseName: String = "",
+        name: String = ""
+    ): Flow<Boolean> =
+        actresses.map { list -> list.any { it.matches(path, japaneseName, name) } }
 
     /** 关注（若同日文原名女优已在另一站关注，合并 sitePaths 保留统一实体；头像优先保留/升级 123 版本） */
     suspend fun follow(actress: FollowedActress) {
@@ -150,7 +174,7 @@ class FollowedActressRepository(
             if (raw.isNotBlank() && hasJapaneseScript(raw)) normalizeJapaneseKana(raw) else raw
         }
         val sourceSite = actress.primarySiteId.trim().ifBlank { DEFAULT_SITE_ID }
-        val existing = findExisting(actress.path, normalizedJa)
+        val existing = findExisting(actress.path, normalizedJa, actress.name)
 
         val mergedPaths = linkedMapOf<String, String>()
         existing?.let { mergedPaths.putAll(decodeSitePaths(it.sitePathsJson)) }
@@ -179,22 +203,38 @@ class FollowedActressRepository(
         return targetPkPath
     }
 
-    suspend fun unfollow(path: String, japaneseName: String = "") {
-        val existing = findExisting(path, japaneseName)
+    suspend fun unfollow(path: String, japaneseName: String = "", name: String = "") {
+        val existing = findExisting(path, japaneseName, name)
         val targetPath = existing?.path ?: path
         dao.delete(targetPath)
         groupDao?.deleteItemsForActress(targetPath)
         feedDao?.deleteByActress(targetPath)
     }
 
-    /** 跨站匹配成功后补充另一站的路径映射 */
-    suspend fun linkSitePath(path: String, japaneseName: String, targetSiteId: String, targetPath: String) {
+    /** 跨站匹配成功后补充另一站的路径映射与缺失日文原名 */
+    suspend fun linkSitePath(
+        path: String,
+        japaneseName: String,
+        targetSiteId: String,
+        targetPath: String,
+        targetJapaneseName: String = "",
+        name: String = ""
+    ) {
         if (targetPath.isBlank()) return
-        val existing = findExisting(path, japaneseName) ?: return
+        val existing = findExisting(path, japaneseName, name) ?: return
         val paths = decodeSitePaths(existing.sitePathsJson).toMutableMap()
-        if (paths[targetSiteId] == targetPath) return
+        val cleanTargetJa = targetJapaneseName.trim().takeIf {
+            it.isNotBlank() && hasJapaneseScript(it)
+        }?.let(::normalizeJapaneseKana).orEmpty()
+        val nextJa = existing.japaneseName.ifBlank { cleanTargetJa }
+        if (paths[targetSiteId] == targetPath && existing.japaneseName == nextJa) return
         paths[targetSiteId] = targetPath
-        dao.upsert(existing.copy(sitePathsJson = encodeSitePaths(paths)))
+        dao.upsert(
+            existing.copy(
+                japaneseName = nextJa,
+                sitePathsJson = encodeSitePaths(paths)
+            )
+        )
     }
 
     /** 将已关注创作者的头像升级为 123 版本，并通知清理旧 LTX 头像缓存 */
@@ -207,16 +247,7 @@ class FollowedActressRepository(
         val cleanNew = avatarUrl123.trim()
         val ltxBase = ltxBaseUrlProvider()
         if (!isPreferred123ActressAvatarUrl(cleanNew, ltxBase)) return
-        var existing = findExisting(path, japaneseName)
-        if (existing == null && name.isNotBlank()) {
-            val nameKey = normalizeActressMatchKey(name)
-            if (nameKey.isNotBlank()) {
-                existing = dao.getAll().firstOrNull { entity ->
-                    entity.japaneseName.isBlank() && normalizeActressMatchKey(entity.name) == nameKey
-                }
-            }
-        }
-        existing ?: return
+        val existing = findExisting(path, japaneseName, name) ?: return
         val normalizedJa = japaneseName.trim().let { raw ->
             if (raw.isNotBlank() && hasJapaneseScript(raw)) normalizeJapaneseKana(raw) else ""
         }
@@ -264,9 +295,13 @@ class FollowedActressRepository(
         groupDao?.delete(groupId)
     }
 
-    suspend fun groupIdsForActress(path: String, japaneseName: String = ""): Set<Long> {
+    suspend fun groupIdsForActress(
+        path: String,
+        japaneseName: String = "",
+        name: String = ""
+    ): Set<Long> {
         val gDao = groupDao ?: return emptySet()
-        val canonicalPath = findExisting(path, japaneseName)?.path ?: path
+        val canonicalPath = findExisting(path, japaneseName, name)?.path ?: path
         return gDao.getAllItems()
             .asSequence()
             .filter { it.actressPath == canonicalPath }
@@ -277,10 +312,11 @@ class FollowedActressRepository(
     suspend fun replaceActressGroups(
         actressPath: String,
         targetGroupIds: Set<Long>,
-        japaneseName: String = ""
+        japaneseName: String = "",
+        name: String = ""
     ) {
         val gDao = groupDao ?: return
-        val canonicalPath = findExisting(actressPath, japaneseName)?.path ?: actressPath
+        val canonicalPath = findExisting(actressPath, japaneseName, name)?.path ?: actressPath
         if (canonicalPath.isBlank()) return
         val currentIds = gDao.getAllItems()
             .asSequence()
@@ -320,13 +356,17 @@ class FollowedActressRepository(
         )
     }
 
-    private suspend fun findExisting(path: String, japaneseName: String): FollowedActressEntity? {
+    private suspend fun findExisting(
+        path: String,
+        japaneseName: String,
+        name: String = ""
+    ): FollowedActressEntity? {
         val normalizedJa = japaneseName.trim().let { raw ->
             if (raw.isNotBlank() && hasJapaneseScript(raw)) normalizeJapaneseKana(raw) else raw
         }
         return dao.get(path)
             ?: normalizedJa.takeIf { it.isNotBlank() }?.let { dao.getByJapaneseName(it) }
-            ?: dao.getAll().firstOrNull { it.toModel().matches(path, normalizedJa) }
+            ?: dao.getAll().firstOrNull { it.toModel().matches(path, normalizedJa, name) }
     }
 
     private fun selectPreferredAvatar(existingUrl: String, incomingUrl: String): String {
