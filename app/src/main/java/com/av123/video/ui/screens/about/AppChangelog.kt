@@ -9,6 +9,16 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.5.1",
+        date = "2026-12-07 17:37",
+        highlights = listOf(
+            "修复 LTX 视频详情页在已显示 123av 封面后又被刷新或错误回调回退回 LTX 封面的问题",
+            "全链路统一封面优先级为「本地满足要求不请求云端 / 有大尺寸删小尺寸 / 有 123av 删 LTX」：拦截器直查离线封面库与跨站映射表、详情加载 s800 与离线升级自动清理旧低清及 LTX 残留、已持久化本地高分辨率或同行封面免去冗余网页探测",
+            "补全首页「继续观看」、观看历史、我的收藏、下载管理与存储明细页的本地 123av 封面零网络同步及离线任务番号键匹配修复，确保历史与媒体索引写入时封面只升不降",
+            "移除详情未播放与全屏居中按钮阴影圈，并为画中画模式新增快进/快退控制操作"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.5.0",
         date = "2026-12-07 02:35",
         highlights = listOf(
