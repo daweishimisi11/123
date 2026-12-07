@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -88,6 +89,7 @@ import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP
+import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP
 import com.av123.video.data.prefs.MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP
 import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.ui.icons.AppIcons
@@ -236,6 +238,7 @@ internal fun rememberProgressThumbSize(
 
 /**
  * 共享进度条指示点：开启头像且存在有效非占位图片时渲染圆形白边头像，
+ * 使用 [requiredSize] 保证大尺寸与拖动放大时始终保持正圆不被压扁；
  * 加载失败自动回退下一候选或恢复默认 14dp 纯白圆点。
  */
 @Composable
@@ -244,20 +247,19 @@ internal fun PlayerProgressThumb(
     activeAvatarUrl: String?,
     onAvatarLoadError: (String) -> Unit,
     modifier: Modifier = Modifier,
+    borderWidthDp: Float = DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP,
     previewAvatarContent: (@Composable (Modifier) -> Unit)? = null
 ) {
     val showPreviewAvatar = previewAvatarContent != null
     val showRemoteAvatar = !showPreviewAvatar && activeAvatarUrl != null
     if (showPreviewAvatar || showRemoteAvatar) {
+        val borderDp = borderWidthDp.coerceAtLeast(0f).dp
         Box(
             modifier = modifier
-                .size(thumbSize)
+                .requiredSize(thumbSize)
                 .shadow(2.dp, CircleShape)
                 .clip(CircleShape)
-                .background(Color.White)
-                .border(1.5.dp, Color.White, CircleShape)
-                .padding(1.5.dp)
-                .clip(CircleShape),
+                .background(Color.White),
             contentAlignment = Alignment.Center
         ) {
             if (showPreviewAvatar) {
@@ -271,11 +273,18 @@ internal fun PlayerProgressThumb(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+            if (borderDp > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .border(borderDp, Color.White, CircleShape)
+                )
+            }
         }
     } else {
         Box(
             modifier = modifier
-                .size(thumbSize)
+                .requiredSize(thumbSize)
                 .clip(CircleShape)
                 .background(Color.White)
         )
@@ -295,6 +304,7 @@ internal fun PlayerProgressSlider(
     actressAvatarUrls: List<String> = emptyList(),
     avatarSizeDp: Int = DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP,
     avatarDragZoomEnabled: Boolean = true,
+    avatarBorderWidthDp: Float = DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP,
     previewAvatarContent: (@Composable (Modifier) -> Unit)? = null
 ) {
     val position = overridePositionMs ?: progressState.positionMs
@@ -349,6 +359,10 @@ internal fun PlayerProgressSlider(
     // 气泡与进度条之间的间距、当前指示点半径（随默认圆点或女优头像实时同步）
     val bubbleGap = 6.dp
     val thumbRadius = thumbSize / 2f
+    val containerHeight = maxOf(
+        28.dp,
+        if (showingAvatar) avatarSizeDp.dp else DEFAULT_PROGRESS_THUMB_SIZE
+    )
 
     // 自定义 Layout：Slider 正常占位测量，时间气泡按自然尺寸测量后浮于圆点/头像上方，
     // 水平跟随中心，靠近两端时夹紧在进度条内，垂直溢出不影响布局且默认不裁剪
@@ -357,7 +371,7 @@ internal fun PlayerProgressSlider(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(28.dp)
+                    .height(containerHeight)
             ) {
                 Slider(
                     value = currentValue,
@@ -382,6 +396,7 @@ internal fun PlayerProgressSlider(
                             onAvatarLoadError = { failedUrl ->
                                 failedAvatarUrls = failedAvatarUrls + failedUrl
                             },
+                            borderWidthDp = avatarBorderWidthDp,
                             previewAvatarContent = if (useActressAvatar) previewAvatarContent else null
                         )
                     },
@@ -490,7 +505,8 @@ internal fun PlayerProgressSlider(
                         val maxBubbleX = (sliderPlaceable.width - bubble.width).coerceAtLeast(0)
                         val bubbleX = (centerX.roundToInt() - bubble.width / 2)
                             .coerceIn(0, maxBubbleX)
-                        val thumbOverflowTopPx = ((thumbSize - 28.dp).coerceAtLeast(0.dp) / 2f).roundToPx()
+                        val thumbOverflowTopPx =
+                            ((thumbSize - containerHeight).coerceAtLeast(0.dp) / 2f).roundToPx()
                         val bubbleY = -bubble.height - bubbleGap.roundToPx() - thumbOverflowTopPx
                         bubble.placeRelative(bubbleX, bubbleY)
                     }

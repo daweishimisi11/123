@@ -851,3 +851,7 @@ internal fun extractVideoActressAvatarUrls(video: Video): List<String> =
         .map { it.avatarUrl.trim() }
         .distinct()
         .toList()
+
+/** 竖屏内嵌播放器进度条头像直径：按全屏设定值的 9/16 缩放，非整数时向上取整 */
+internal fun resolvePortraitAvatarSizeDp(fullscreenSizeDp: Int): Int =
+    kotlin.math.ceil(fullscreenSizeDp * 9.0 / 16.0).toInt().coerceAtLeast(1)

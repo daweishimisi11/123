@@ -67,7 +67,8 @@ class BackupCodecTest {
                     updatedAt = 301L,
                     isManualBinding = true
                 )
-            )
+            ),
+            localAvatarData = mapOf("path:/cn/actresses/a1" to "AAECAw==")
         )
 
         val decoded = decodeBackup(encodeBackup(data))
@@ -80,6 +81,7 @@ class BackupCodecTest {
         assertEquals(data.followedActressGroupItems, decoded.followedActressGroupItems)
         assertEquals(data.actressOverrides, decoded.actressOverrides)
         assertEquals(data.manualActressMappings, decoded.manualActressMappings)
+        assertEquals(data.localAvatarData, decoded.localAvatarData)
     }
 
     @Test

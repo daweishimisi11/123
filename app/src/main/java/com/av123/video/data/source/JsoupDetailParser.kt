@@ -56,6 +56,12 @@ internal fun JsoupVideoDataSource.parseDetailDocument(
     }
 
     val actressJapaneseNames = jaDoc?.let(::parseDetailActressJapaneseNames).orEmpty()
+    val resolvedPath = SiteUrls.pathAndQuery(resolvedUrl).ifBlank { reference.detailPath }
+    val isJaMain = resolvedPath.startsWith("/ja/", ignoreCase = true)
+    val isEnMain = resolvedPath.startsWith("/en/", ignoreCase = true)
+    val jaTitle = jaDoc?.selectFirst(config.detailTitleSelector)?.text()?.trim().orEmpty()
+        .ifBlank { if (isJaMain) title else "" }
+    val enTitle = if (isEnMain) title else ""
 
     // 详情键值对：dt 字段名 -> dd 字段值，按网页文档顺序保留；
     // chips 取 dd 内所有带 href 的同站链接（类型/演员/制作商/系列/类别/标签 等胶囊按钮），
@@ -125,7 +131,9 @@ internal fun JsoupVideoDataSource.parseDetailDocument(
             viewsText = viewsText?.trim().orEmpty(),
             publishedAgo = publishedAgo?.trim().orEmpty(),
             updatedAt = JsoupVideoDataSource.parsePublishedAgo(publishedAgo) ?: reference.updatedAt,
-            siteId = config.id
+            siteId = config.id,
+            englishTitle = enTitle,
+            japaneseTitle = jaTitle
         )
     )
 }

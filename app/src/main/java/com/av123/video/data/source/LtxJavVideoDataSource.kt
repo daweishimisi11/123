@@ -258,6 +258,59 @@ class LtxJavVideoDataSource(
         VideoDetail(video = mergedVideo, relatedStatic = related)
     }
 
+    override suspend fun fetchVideoDetailMainOnly(reference: Video): VideoDetail = withContext(Dispatchers.IO) {
+        val baseUrl = config.baseUrl
+        val slug = reference.id.trim().ifBlank {
+            extractSlugFromVideoPath(reference.detailPath).orEmpty()
+        }
+        if (slug.isBlank()) return@withContext VideoDetail(video = null)
+        val detailPath = reference.detailPath.trim()
+            .takeIf { it.isNotBlank() }
+            ?.let(::toRelativePathAndQuery)
+            ?: "/video/$slug"
+        val url = SiteUrls.resolve(baseUrl, detailPath)
+        val html = httpGet(url, emptyMap())
+        val parsed = LtxJavParsers.parseVideoDetail(
+            html = html,
+            baseUrl = baseUrl,
+            videoId = slug,
+            requestPath = detailPath,
+            jaHtml = null
+        ) ?: return@withContext VideoDetail(video = null)
+        val mergedVideo = if (parsed.coverUrl.isBlank() && reference.coverUrl.isNotBlank()) {
+            parsed.copy(coverUrl = reference.coverUrl)
+        } else {
+            parsed
+        }
+        val related = LtxJavParsers.parseRelatedVideosFromDetailHtml(html, baseUrl)
+        VideoDetail(video = mergedVideo, relatedStatic = related)
+    }
+
+    override suspend fun fetchVideoDetailLocale(reference: Video, locale: String): VideoDetail? =
+        withContext(Dispatchers.IO) {
+            val baseUrl = config.baseUrl
+            val slug = reference.id.trim().ifBlank {
+                extractSlugFromVideoPath(reference.detailPath).orEmpty()
+            }
+            if (slug.isBlank()) return@withContext null
+            val targetPath = when (locale.trim().lowercase()) {
+                "ja" -> "/ja/video/$slug"
+                "en" -> "/video/$slug"
+                else -> return@withContext null
+            }
+            val targetUrl = SiteUrls.resolve(baseUrl, targetPath)
+            val html = runCatchingCancellable { httpGet(targetUrl, emptyMap()) }.getOrNull()
+                ?: return@withContext null
+            val parsed = LtxJavParsers.parseVideoDetail(
+                html = html,
+                baseUrl = baseUrl,
+                videoId = slug,
+                requestPath = targetPath,
+                jaHtml = if (locale.equals("ja", ignoreCase = true)) html else null
+            ) ?: return@withContext null
+            VideoDetail(video = parsed)
+        }
+
     override suspend fun search(keyword: String, page: Int): CategoryPage = withContext(Dispatchers.IO) {
         val trimmed = keyword.trim()
         if (trimmed.isBlank()) {

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP
+import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP
 import com.av123.video.data.prefs.SeekGestureSensitivity
 import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
@@ -28,6 +29,7 @@ data class PlayerUiConfig(
     val progressBarActressAvatarEnabled: Boolean = true,
     val progressBarActressAvatarSizeDp: Int = DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP,
     val progressBarActressAvatarDragZoomEnabled: Boolean = true,
+    val progressBarActressAvatarBorderDp: Float = DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP,
     val actressAvatarUrls: List<String> = emptyList(),
     val cachedSlots: List<SegmentCacheState> = emptyList(),
     val isCachePinned: Boolean = false

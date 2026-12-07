@@ -252,11 +252,16 @@ class FollowedActressRepository(
             if (raw.isNotBlank() && hasJapaneseScript(raw)) normalizeJapaneseKana(raw) else ""
         }
         val nextJa = existing.japaneseName.ifBlank { normalizedJa }
-        if (existing.avatarUrl == cleanNew && existing.japaneseName == nextJa) return
-        if (existing.avatarUrl.isNotBlank() && isLtxActressAvatarUrl(existing.avatarUrl, ltxBase)) {
+        val shouldUpgradeAvatar = existing.avatarUrl != cleanNew &&
+            !isPreferred123ActressAvatarUrl(existing.avatarUrl, ltxBase)
+        if (!shouldUpgradeAvatar && existing.japaneseName == nextJa) return
+        if (shouldUpgradeAvatar && existing.avatarUrl.isNotBlank() &&
+            isLtxActressAvatarUrl(existing.avatarUrl, ltxBase)
+        ) {
             onEvictLtxAvatar(existing.avatarUrl)
         }
-        dao.upsert(existing.copy(avatarUrl = cleanNew, japaneseName = nextJa))
+        val nextAvatar = if (shouldUpgradeAvatar) cleanNew else existing.avatarUrl
+        dao.upsert(existing.copy(avatarUrl = nextAvatar, japaneseName = nextJa))
     }
 
     suspend fun createGroup(rawName: String): FollowGroupEditResult {
@@ -371,10 +376,19 @@ class FollowedActressRepository(
 
     private fun selectPreferredAvatar(existingUrl: String, incomingUrl: String): String {
         val ltxBase = ltxBaseUrlProvider()
+        val incomingIsLocal = ActressAvatarStore.isLocalFileAvatarUrl(incomingUrl)
+        val existingIsLocal = ActressAvatarStore.isLocalFileAvatarUrl(existingUrl)
         val incomingIs123 = isPreferred123ActressAvatarUrl(incomingUrl, ltxBase)
         val existingIs123 = isPreferred123ActressAvatarUrl(existingUrl, ltxBase)
         return when {
             incomingUrl.isBlank() -> existingUrl
+            incomingIsLocal -> {
+                if (existingUrl.isNotBlank() && existingUrl != incomingUrl) {
+                    onEvictLtxAvatar(existingUrl)
+                }
+                incomingUrl
+            }
+            existingIsLocal -> existingUrl
             incomingIs123 -> {
                 if (existingUrl.isNotBlank() && existingUrl != incomingUrl &&
                     isLtxActressAvatarUrl(existingUrl, ltxBase)

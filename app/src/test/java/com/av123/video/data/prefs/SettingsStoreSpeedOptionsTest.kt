@@ -41,11 +41,20 @@ class SettingsStoreSpeedOptionsTest {
     }
 
     @Test
-    fun `clampProgressBarActressAvatarSizeDp clamps out of range sizes to 16 to 36`() {
+    fun `clampProgressBarActressAvatarSizeDp clamps out of range sizes to 16 to 42`() {
         assertEquals(MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP, clampProgressBarActressAvatarSizeDp(8))
         assertEquals(16, clampProgressBarActressAvatarSizeDp(16))
         assertEquals(22, clampProgressBarActressAvatarSizeDp(22))
-        assertEquals(36, clampProgressBarActressAvatarSizeDp(36))
-        assertEquals(MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP, clampProgressBarActressAvatarSizeDp(48))
+        assertEquals(42, clampProgressBarActressAvatarSizeDp(42))
+        assertEquals(MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP, clampProgressBarActressAvatarSizeDp(56))
+    }
+
+    @Test
+    fun `normalizeProgressBarAvatarBorderDp snaps to nearest supported border width`() {
+        assertEquals(0f, normalizeProgressBarAvatarBorderDp(-1f), 0.001f)
+        assertEquals(0.5f, normalizeProgressBarAvatarBorderDp(0.5f), 0.001f)
+        assertEquals(1.5f, normalizeProgressBarAvatarBorderDp(1.4f), 0.001f)
+        assertEquals(2f, normalizeProgressBarAvatarBorderDp(5f), 0.001f)
+        assertEquals(DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP, normalizeProgressBarAvatarBorderDp(Float.NaN), 0.001f)
     }
 }

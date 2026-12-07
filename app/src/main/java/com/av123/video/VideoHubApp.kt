@@ -231,7 +231,13 @@ class AppContainer(context: Context) {
         ltxBaseUrlProvider = {
             if (siteRegistry.hasSite(LTXJAV_SITE_ID)) siteRegistry.siteConfig(LTXJAV_SITE_ID).baseUrl else ""
         },
-        onEvictReplacedAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) }
+        onEvictReplacedAvatar = { url ->
+            val ltxBase = if (siteRegistry.hasSite(LTXJAV_SITE_ID)) siteRegistry.siteConfig(LTXJAV_SITE_ID).baseUrl else ""
+            CoverCacheManager.evictReplacedAvatar(appContext, url, ltxBase)
+        },
+        onDeleteLocalAvatar = { url ->
+            com.av123.video.data.repository.ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, url)
+        }
     )
 
     val videoRepository: VideoRepository = VideoRepository(
@@ -249,7 +255,7 @@ class AppContainer(context: Context) {
         crossSiteRateLimiter = crossSiteRateLimiter,
         onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) }
     )
-    val backupRepository: BackupRepository by lazy { BackupRepository(database) }
+    val backupRepository: BackupRepository by lazy { BackupRepository(database, appContext) }
     val cacheManager: CacheManager = CacheManager(appContext, pageCacheStore)
     val historyRepository: HistoryRepository =
         HistoryRepository(database.historyDao(), database.watchDailyDao(), appScope)

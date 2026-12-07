@@ -138,10 +138,10 @@ internal fun EntriesGrid(
             }
         }
     }
-    // 四种条目形态：系列/演员/制作商=整行单列；类别=自适应多列小卡
+    // 四种条目形态：演员（优先于排行标记，兼容 LTX /idols 网页回退带的 rank）/系列/制作商=整行单列；类别=自适应多列小卡
     val first = entries.firstOrNull()
-    val ranked = first?.rank != null
     val actresses = actressLayout || first?.avatarUrl?.isNotBlank() == true
+    val ranked = !actresses && first?.rank != null
     val makers = first?.logo?.isNotBlank() == true
     val singleColumn = ranked || actresses || makers
     val gridState = rememberLazyGridState()
@@ -499,27 +499,29 @@ internal fun ActressCard(entry: IndexEntry, onClick: () -> Unit) {
         else R.string.actress_follow
     )
 
-    // 胶囊底色 / 爱心色随关注态平滑过渡，爱心带点赞弹出
+    // 胶囊底色 / 爱心色随关注态平滑过渡（与演员详情页关注按钮保持一致）
     val capsuleColor by animateColorAsState(
         targetValue = if (isFollowed) {
-            MaterialTheme.colorScheme.primaryContainer
+            MaterialTheme.colorScheme.primary
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
+            MaterialTheme.colorScheme.secondaryContainer
         },
         animationSpec = Motion.MorphColorSpring,
         label = "actressCapsule"
     )
     val heartColor by animateColorAsState(
         targetValue = if (isFollowed) {
-            MaterialTheme.colorScheme.primary
+            MaterialTheme.colorScheme.onPrimary
         } else {
-            MaterialTheme.colorScheme.onSurface
+            MaterialTheme.colorScheme.onSecondaryContainer
         },
         animationSpec = Motion.MorphColorSpring,
         label = "actressCapsuleHeart"
     )
     val heartScale = rememberTogglePopScale(active = isFollowed)
-    val detailTextMetrics = rememberDetailTextMetrics()
+    val (primaryName, secondaryJapaneseName) = remember(entry.name, entry.japaneseName) {
+        splitActressBilingualLines(entry.name, entry.japaneseName)
+    }
 
     Surface(
         shape = AppShapes.ExtraLarge,
@@ -538,84 +540,106 @@ internal fun ActressCard(entry: IndexEntry, onClick: () -> Unit) {
                 modifier = Modifier.size(84.dp),
                 iconSize = 36.dp
             )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 14.dp)
-            ) {
-                Text(
-                    text = entry.name,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = detailTextMetrics.videoTitleFontSp.sp,
-                        lineHeight = detailTextMetrics.videoTitleLineHeightSp.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // 只显示视频/观看；关注数由右侧心形胶囊（紧凑格式）展示，避免重复
-                    ActressStat(AppIcons.VideocamOutline, entry.videos, Modifier.weight(1f))
-                    ActressStat(AppIcons.VisibilityOutline, entry.views, Modifier.weight(1f))
-                }
-            }
-            // 网页给了关注数，或已被本机关注（关注数缺失时也要保留取关入口）：展示胶囊
-            if (entry.followersLabel.isNotBlank() || isFollowed) {
-                Surface(
-                    shape = CircleShape,
-                    color = capsuleColor,
-                    // 内层点击消费事件，不会冒泡触发整卡跳转
-                    modifier = Modifier.clickable(
-                        onClickLabel = stringResource(
-                            if (isFollowed) R.string.actress_followed
-                            else R.string.actress_follow
-                        )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp)
                     ) {
-                        haptics.tick()
-                        followScope.launch {
-                            pickerInitialGroups = container.followedActressRepository
-                                .groupIdsForActress(followPath, entry.japaneseName, entry.name)
-                            showGroupPicker = true
+                        Text(
+                            text = primaryName,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!secondaryJapaneseName.isNullOrBlank()) {
+                            Text(
+                                text = secondaryJapaneseName,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 17.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
                         }
                     }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isFollowed) {
-                                AppIcons.Favorite
-                            } else {
-                                AppIcons.FavoriteBorder
-                            },
-                            contentDescription = stringResource(
-                                if (isFollowed) R.string.actress_followed
-                                else R.string.actress_follow
-                            ),
-                            tint = heartColor,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .graphicsLayer {
-                                    scaleX = heartScale
-                                    scaleY = heartScale
+                    Surface(
+                        shape = CircleShape,
+                        color = capsuleColor,
+                        // 内层点击消费事件，不会冒泡触发整卡跳转
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(
+                                onClickLabel = followLabel
+                            ) {
+                                haptics.tick()
+                                followScope.launch {
+                                    pickerInitialGroups = container.followedActressRepository
+                                        .groupIdsForActress(followPath, entry.japaneseName, entry.name)
+                                    showGroupPicker = true
                                 }
-                        )
-                        Text(
-                            text = entry.followersLabel.ifBlank { followLabel },
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
-                        )
+                            }
+                    ) {
+                        val hasFollowersText = entry.followersLabel.isNotBlank()
+                        Row(
+                            modifier = Modifier.padding(
+                                horizontal = if (hasFollowersText) 12.dp else 11.dp,
+                                vertical = 8.dp
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isFollowed) {
+                                    AppIcons.Favorite
+                                } else {
+                                    AppIcons.FavoriteBorder
+                                },
+                                contentDescription = followLabel,
+                                tint = heartColor,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .graphicsLayer {
+                                        scaleX = heartScale
+                                        scaleY = heartScale
+                                    }
+                            )
+                            if (hasFollowersText) {
+                                Text(
+                                    text = entry.followersLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = heartColor,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+                if (entry.videos.isNotBlank() || entry.views.isNotBlank()) {
+                    // 下移到关注胶囊下方并独占头像右侧整行宽度，避免与右侧胶囊横向挤占导致数字截断
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        ActressStat(AppIcons.VideocamOutline, entry.videos)
+                        ActressStat(AppIcons.VisibilityOutline, entry.views)
                     }
                 }
             }

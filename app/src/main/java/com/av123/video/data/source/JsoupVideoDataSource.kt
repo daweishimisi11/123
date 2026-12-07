@@ -193,11 +193,15 @@ class JsoupVideoDataSource(
     ): CategoryPage =
         withContext(Dispatchers.IO) {
             val url = buildListUrl(path, page, params)
-            val jaActressUrl = if (page == 1 && extractActressSlugFromPath(path) != null) {
-                toJapaneseLocalePath(path.substringBefore('?'), config.localePath)
-                    ?.let { joinUrl(config.baseUrl, it) }
-            } else {
-                null
+            val cleanSegment = path.substringBefore('?').trimEnd('/').substringAfterLast('/')
+            val isActressIndex = cleanSegment.equals("actresses", ignoreCase = true)
+            val jaActressUrl = when {
+                page == 1 && extractActressSlugFromPath(path) != null ->
+                    toJapaneseLocalePath(path.substringBefore('?'), config.localePath)
+                        ?.let { joinUrl(config.baseUrl, it) }
+                isActressIndex ->
+                    toJapaneseLocaleUrl(url, config.baseUrl, config.localePath)
+                else -> null
             }
             val (doc, jaDoc) = if (jaActressUrl != null && !jaActressUrl.equals(url, ignoreCase = true)) {
                 coroutineScope {
@@ -220,7 +224,7 @@ class JsoupVideoDataSource(
     ): CategoryPage {
         val entries = parseIndexEntries(doc)
             .ifEmpty { parseIndexRows(doc) }
-            .ifEmpty { parseActresses(doc) }
+            .ifEmpty { parseActresses(doc, jaDoc) }
             .ifEmpty { parseMakers(doc) }
         // 索引容器存在即按索引页处理：筛选 0 结果时条目为空但容器/表单仍在，
         // 不能误判成视频流页，否则筛选栏会消失、用户无法改回条件。
@@ -337,6 +341,26 @@ class JsoupVideoDataSource(
         }
         parseDetailWithRelated(doc, reference, url, jaDoc)
     }
+
+    override suspend fun fetchVideoDetailMainOnly(reference: Video): VideoDetail = withContext(Dispatchers.IO) {
+        val url = reference.sourcePageUrl.ifBlank {
+            reference.detailPath.takeIf { it.isNotBlank() }?.let { joinUrl(config.baseUrl, it) }
+        } ?: joinUrl(config.baseUrl, "${config.localePath}/${config.videoPathSegment}/${reference.id}")
+        val doc = fetchDoc(url)
+        parseDetailWithRelated(doc, reference, url, jaDoc = null)
+    }
+
+    override suspend fun fetchVideoDetailLocale(reference: Video, locale: String): VideoDetail? =
+        withContext(Dispatchers.IO) {
+            val basePageUrl = reference.sourcePageUrl.ifBlank {
+                reference.detailPath.takeIf { it.isNotBlank() }?.let { joinUrl(config.baseUrl, it) }
+            } ?: joinUrl(config.baseUrl, "${config.localePath}/${config.videoPathSegment}/${reference.id}")
+            val targetUrl = toLocaleUrl(basePageUrl, config.baseUrl, locale, config.localePath)
+                ?: return@withContext null
+            val localeDoc = runCatchingCancellable { fetchDoc(targetUrl) }.getOrNull()
+                ?: return@withContext null
+            parseDetailWithRelated(localeDoc, reference, targetUrl, jaDoc = null)
+        }
 
     /**
      * 相关推荐解析（与网络请求分离，便于单元测试）：

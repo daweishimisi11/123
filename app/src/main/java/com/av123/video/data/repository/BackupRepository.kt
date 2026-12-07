@@ -1,5 +1,6 @@
 package com.av123.video.data.repository
 
+import android.content.Context
 import androidx.room.withTransaction
 import com.av123.video.data.db.ActressMappingEntity
 import com.av123.video.data.db.ActressOverrideEntity
@@ -35,7 +36,9 @@ internal data class BackupData(
     val searchKeywords: List<SearchKeywordEntity> = emptyList(),
     val watchDaily: List<WatchDailyEntity> = emptyList(),
     val actressOverrides: List<ActressOverrideEntity> = emptyList(),
-    val manualActressMappings: List<ActressMappingEntity> = emptyList()
+    val manualActressMappings: List<ActressMappingEntity> = emptyList(),
+    /** 仅导出备份时按需生成的本地裁剪头像 Base64（key = overrideKey），日常不落盘 */
+    val localAvatarData: Map<String, String> = emptyMap()
 )
 
 data class BackupCounts(
@@ -74,9 +77,33 @@ internal fun decodeBackup(raw: String): BackupData =
  * 用户数据导出/导入：兼容导入无 `siteId` 的旧版备份（自动补全为 `"123av"`），
  * 同时保留大小与条目安全上限校验及事务隔离。
  */
-class BackupRepository(private val database: VideoHubDatabase) {
+class BackupRepository(
+    private val database: VideoHubDatabase,
+    private val appContext: Context? = null
+) {
 
     suspend fun exportJson(): String = database.withTransaction {
+        val rawOverrides = database.actressOverrideDao().getAll()
+        val localAvatarData = linkedMapOf<String, String>()
+        val exportOverrides = rawOverrides.map { entity ->
+            if (appContext != null && ActressAvatarStore.isLocalFileAvatarUrl(entity.customAvatarUrl)) {
+                val base64 = ActressAvatarStore.encodeLocalAvatarBase64(appContext, entity.customAvatarUrl)
+                if (!base64.isNullOrBlank()) {
+                    localAvatarData[entity.overrideKey] = base64
+                }
+                // 不把本机私有绝对路径写入跨设备备份 JSON，由 localAvatarData 按需恢复
+                entity.copy(customAvatarUrl = "")
+            } else {
+                entity
+            }
+        }
+        val exportFollowed = database.followedActressDao().getAll().map { followed ->
+            if (ActressAvatarStore.isLocalFileAvatarUrl(followed.avatarUrl)) {
+                followed.copy(avatarUrl = "")
+            } else {
+                followed
+            }
+        }
         encodeBackup(
             BackupData(
                 exportedAt = System.currentTimeMillis(),
@@ -84,13 +111,14 @@ class BackupRepository(private val database: VideoHubDatabase) {
                 favorites = database.favoriteDao().getAll(),
                 favoriteGroups = database.favoriteGroupDao().getAll(),
                 favoriteGroupItems = database.favoriteGroupDao().getAllItems(),
-                followedActresses = database.followedActressDao().getAll(),
+                followedActresses = exportFollowed,
                 followedActressGroups = database.followedActressGroupDao().getAll(),
                 followedActressGroupItems = database.followedActressGroupDao().getAllItems(),
                 searchKeywords = database.searchKeywordDao().getAll(),
                 watchDaily = database.watchDailyDao().all(),
-                actressOverrides = database.actressOverrideDao().getAll(),
-                manualActressMappings = database.actressMappingDao().getManualBindings()
+                actressOverrides = exportOverrides,
+                manualActressMappings = database.actressMappingDao().getManualBindings(),
+                localAvatarData = localAvatarData
             )
         )
     }
@@ -189,7 +217,51 @@ class BackupRepository(private val database: VideoHubDatabase) {
                 database.watchDailyDao().upsertAll(data.watchDaily)
 
                 if (data.actressOverrides.isNotEmpty()) {
-                    database.actressOverrideDao().upsertAll(data.actressOverrides)
+                    val overrideDao = database.actressOverrideDao()
+                    val restoredOverrides = data.actressOverrides.mapNotNull { entity ->
+                        val base64 = data.localAvatarData[entity.overrideKey]
+                        val restoredCustom = if (appContext != null && !base64.isNullOrBlank()) {
+                            val existingCustom = overrideDao.getByKey(entity.overrideKey)?.customAvatarUrl.orEmpty()
+                            if (existingCustom.isNotBlank()) {
+                                ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, existingCustom)
+                            }
+                            ActressAvatarStore.decodeBackupAvatarToLocalFile(
+                                context = appContext,
+                                keyHint = entity.overrideKey,
+                                base64 = base64
+                            ).orEmpty()
+                        } else if (ActressAvatarStore.isLocalFileAvatarUrl(entity.customAvatarUrl) &&
+                            !ActressAvatarStore.avatarFileExists(entity.customAvatarUrl)
+                        ) {
+                            ""
+                        } else {
+                            entity.customAvatarUrl
+                        }
+                        val nextEntity = entity.copy(customAvatarUrl = restoredCustom)
+                        if (nextEntity.isEmptyOverride()) null else nextEntity
+                    }
+                    if (restoredOverrides.isNotEmpty()) {
+                        overrideDao.upsertAll(restoredOverrides)
+                        // 若已关注列表中有对应创作者，回填还原后的本地裁剪头像路径
+                        val restoredCustomByPath = buildMap<String, String> {
+                            restoredOverrides.forEach { ov ->
+                                if (ov.customAvatarUrl.isNotBlank()) {
+                                    if (ov.site123avPath.isNotBlank()) put(ov.site123avPath, ov.customAvatarUrl)
+                                    if (ov.siteLtxPath.isNotBlank()) put(ov.siteLtxPath, ov.customAvatarUrl)
+                                }
+                            }
+                        }
+                        if (restoredCustomByPath.isNotEmpty()) {
+                            followedActressDao.getAll().forEach { followed ->
+                                val model = followed.toModel()
+                                val matchedAvatar = restoredCustomByPath[followed.path]
+                                    ?: model.sitePaths.values.firstNotNullOfOrNull { restoredCustomByPath[it] }
+                                if (!matchedAvatar.isNullOrBlank() && matchedAvatar != followed.avatarUrl) {
+                                    followedActressDao.upsert(followed.copy(avatarUrl = matchedAvatar))
+                                }
+                            }
+                        }
+                    }
                 }
                 if (normalizedManualMappings.isNotEmpty()) {
                     val mappingDao = database.actressMappingDao()

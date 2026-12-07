@@ -159,35 +159,46 @@ internal fun extractActressSlugFromPath(path: String): String? {
     return ACTRESS_DETAIL_PATH.find(clean)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
 }
 
-/** 把同站相对路径转换为日文语种路径（`/ja/...`），保留查询串 */
-internal fun toJapaneseLocalePath(path: String, currentLocalePath: String = "/cn"): String? {
+/** 把同站相对路径转换为指定语种前缀路径（如 `/ja/...`、`/en/...`），保留查询串 */
+internal fun toLocalePath(
+    path: String,
+    targetLocale: String,
+    currentLocalePath: String = "/cn"
+): String? {
     val trimmed = path.trim()
-    if (trimmed.isBlank()) return null
+    val cleanTarget = targetLocale.trim('/').lowercase()
+    if (trimmed.isBlank() || cleanTarget.isBlank()) return null
     val queryIndex = trimmed.indexOf('?')
     val rawPath = if (queryIndex >= 0) trimmed.substring(0, queryIndex) else trimmed
     val rawQuery = if (queryIndex >= 0) trimmed.substring(queryIndex) else ""
 
     val normalizedPath = if (rawPath.startsWith("/")) rawPath else "/$rawPath"
+    val targetPrefix = "/$cleanTarget"
     val normalizedLocale = "/" + currentLocalePath.trim('/').lowercase()
-    val jaPath = when {
-        normalizedPath == "/ja" || normalizedPath.startsWith("/ja/") -> normalizedPath
+    val localizedPath = when {
+        normalizedPath == targetPrefix || normalizedPath.startsWith("$targetPrefix/") -> normalizedPath
         normalizedLocale.length > 1 &&
             (normalizedPath.equals(normalizedLocale, ignoreCase = true) ||
                 normalizedPath.startsWith("$normalizedLocale/", ignoreCase = true)) -> {
-            "/ja" + normalizedPath.substring(normalizedLocale.length)
+            targetPrefix + normalizedPath.substring(normalizedLocale.length)
         }
         LEADING_LOCALE_SEGMENT.containsMatchIn(normalizedPath) -> {
-            LEADING_LOCALE_SEGMENT.replaceFirst(normalizedPath, "/ja")
+            LEADING_LOCALE_SEGMENT.replaceFirst(normalizedPath, targetPrefix)
         }
-        else -> "/ja$normalizedPath"
+        else -> "$targetPrefix$normalizedPath"
     }
-    return jaPath + rawQuery
+    return localizedPath + rawQuery
 }
 
-/** 把同站完整 URL 或相对路径转换为对应的日文语种完整 URL */
-internal fun toJapaneseLocaleUrl(
+/** 把同站相对路径转换为日文语种路径（`/ja/...`），保留查询串 */
+internal fun toJapaneseLocalePath(path: String, currentLocalePath: String = "/cn"): String? =
+    toLocalePath(path = path, targetLocale = "ja", currentLocalePath = currentLocalePath)
+
+/** 把同站完整 URL 或相对路径转换为指定语种完整 URL */
+internal fun toLocaleUrl(
     url: String,
     baseUrl: String,
+    targetLocale: String,
     currentLocalePath: String = "/cn"
 ): String? {
     val raw = url.trim()
@@ -204,9 +215,16 @@ internal fun toJapaneseLocaleUrl(
     } else {
         raw
     }
-    val jaPath = toJapaneseLocalePath(sitePath, currentLocalePath) ?: return null
-    return baseUrl.trimEnd('/') + "/" + jaPath.trimStart('/')
+    val localizedPath = toLocalePath(sitePath, targetLocale, currentLocalePath) ?: return null
+    return baseUrl.trimEnd('/') + "/" + localizedPath.trimStart('/')
 }
+
+/** 把同站完整 URL 或相对路径转换为对应的日文语种完整 URL */
+internal fun toJapaneseLocaleUrl(
+    url: String,
+    baseUrl: String,
+    currentLocalePath: String = "/cn"
+): String? = toLocaleUrl(url = url, baseUrl = baseUrl, targetLocale = "ja", currentLocalePath = currentLocalePath)
 
 /**
  * 从 LtxJav `#aliasOf`（如 `"Also known as: 三上悠亜"` 或 `"別名: Yua Mikami (三上悠亜)"`）

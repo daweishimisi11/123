@@ -10,6 +10,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -40,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,9 +55,11 @@ import androidx.compose.runtime.setValue
 import com.av123.video.ui.screens.followed.FollowGroupPickerSheet
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -65,6 +72,8 @@ import com.av123.video.ui.theme.Motion
 import com.av123.video.data.model.ActressProfile
 import com.av123.video.data.model.Video
 import com.av123.video.data.repository.CategoryPageState
+import com.av123.video.data.source.hasJapaneseScript
+import com.av123.video.data.source.normalizeJapaneseKana
 import com.av123.video.ui.components.ActressAvatar
 import com.av123.video.ui.components.PaginationBar
 import com.av123.video.ui.components.rememberTogglePopScale
@@ -95,7 +104,10 @@ internal fun ActressHero(
     tpdbEnabled: Boolean = false,
     targetPeerSiteLabel: String = "",
     onOpenCustomAvatar: (() -> Unit)? = null,
+    onOpenCoverCrop: (() -> Unit)? = null,
     onRestoreDefaultAvatar: (() -> Unit)? = null,
+    onOpenInBrowser: (() -> Unit)? = null,
+    onCopyName: ((String) -> Unit)? = null,
     onOpenBindPeer: (() -> Unit)? = null,
     onUnbindPeer: (() -> Unit)? = null,
     onOpenTpdbMatch: (() -> Unit)? = null,
@@ -134,7 +146,10 @@ internal fun ActressHero(
         isManualPeerBinding = peerActress?.isManualBinding == true,
         targetPeerSiteLabel = targetPeerSiteLabel.ifBlank { peerSiteLabel.orEmpty() },
         onOpenCustomAvatar = onOpenCustomAvatar,
+        onOpenCoverCrop = onOpenCoverCrop,
         onRestoreDefaultAvatar = onRestoreDefaultAvatar,
+        onOpenInBrowser = onOpenInBrowser,
+        onCopyName = onCopyName,
         onOpenBindPeer = onOpenBindPeer,
         onUnbindPeer = onUnbindPeer,
         onOpenTpdbMatch = onOpenTpdbMatch,
@@ -178,7 +193,7 @@ internal fun ActressHero(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun ActressHeroCard(
     profile: ActressProfile,
@@ -191,7 +206,10 @@ internal fun ActressHeroCard(
     isManualPeerBinding: Boolean = false,
     targetPeerSiteLabel: String = "",
     onOpenCustomAvatar: (() -> Unit)? = null,
+    onOpenCoverCrop: (() -> Unit)? = null,
     onRestoreDefaultAvatar: (() -> Unit)? = null,
+    onOpenInBrowser: (() -> Unit)? = null,
+    onCopyName: ((String) -> Unit)? = null,
     onOpenBindPeer: (() -> Unit)? = null,
     onUnbindPeer: (() -> Unit)? = null,
     onOpenTpdbMatch: (() -> Unit)? = null,
@@ -199,9 +217,15 @@ internal fun ActressHeroCard(
 ) {
     val haptics = rememberAppHaptics()
     var menuExpanded by remember { mutableStateOf(false) }
-    val showMoreMenu = onOpenCustomAvatar != null ||
+    var showCopyNameDialog by remember { mutableStateOf(false) }
+    val showMoreMenu = onOpenCoverCrop != null ||
+        onOpenCustomAvatar != null ||
+        onOpenInBrowser != null ||
         onOpenBindPeer != null ||
         (tpdbEnabled && onOpenTpdbMatch != null)
+    val (primaryDisplayName, secondaryJapaneseName) = remember(profile.name, profile.japaneseName) {
+        splitActressBilingualLines(profile.name, profile.japaneseName)
+    }
     // 属性原文按中点拆成独立标签（如「38岁 · 163cm · 88-59-85 · E罩杯」）
     val metaTokens = remember(profile.meta) {
         profile.meta.split('·', '・', '•')
@@ -248,18 +272,50 @@ internal fun ActressHeroCard(
                     modifier = Modifier.size(96.dp),
                     iconSize = 40.dp
                 )
-                Column(modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 16.dp)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 16.dp)
+                        .clip(AppShapes.Small)
+                        .then(
+                            if (onCopyName != null && primaryDisplayName.isNotBlank()) {
+                                Modifier.combinedClickable(
+                                    onClick = {},
+                                    onLongClick = {
+                                        haptics.tick()
+                                        if (!secondaryJapaneseName.isNullOrBlank()) {
+                                            showCopyNameDialog = true
+                                        } else {
+                                            onCopyName(primaryDisplayName)
+                                        }
+                                    }
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .padding(vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
-                        text = profile.displayName(),
+                        text = primaryDisplayName,
                         style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = detailTextMetrics.videoTitleFontSp.sp,
-                            lineHeight = detailTextMetrics.videoTitleLineHeightSp.sp,
+                            fontSize = (detailTextMetrics.videoTitleFontSp - 1f).coerceAtLeast(14f).sp,
+                            lineHeight = (detailTextMetrics.videoTitleLineHeightSp - 2f).coerceAtLeast(19f).sp,
                             fontWeight = FontWeight.SemiBold
                         ),
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (!secondaryJapaneseName.isNullOrBlank()) {
+                        Text(
+                            text = secondaryJapaneseName,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 if (showMoreMenu) {
                     Box(modifier = Modifier.align(Alignment.Top)) {
@@ -279,6 +335,15 @@ internal fun ActressHeroCard(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false }
                         ) {
+                            onOpenCoverCrop?.let { openCrop ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.actress_menu_crop_cover_avatar)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        openCrop()
+                                    }
+                                )
+                            }
                             onOpenCustomAvatar?.let { openAvatar ->
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.actress_menu_custom_avatar)) },
@@ -294,6 +359,15 @@ internal fun ActressHeroCard(
                                     onClick = {
                                         menuExpanded = false
                                         onRestoreDefaultAvatar()
+                                    }
+                                )
+                            }
+                            onOpenInBrowser?.let { openBrowser ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.actress_menu_open_homepage)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        openBrowser()
                                     }
                                 )
                             }
@@ -509,6 +583,92 @@ internal fun ActressHeroCard(
             }
         }
     }
+
+    if (showCopyNameDialog && !secondaryJapaneseName.isNullOrBlank() && onCopyName != null) {
+        AlertDialog(
+            onDismissRequest = { showCopyNameDialog = false },
+            title = { Text(stringResource(R.string.actress_copy_name_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActressNameCopyOptionRow(
+                        label = stringResource(R.string.actress_copy_name_english),
+                        value = primaryDisplayName,
+                        onClick = {
+                            showCopyNameDialog = false
+                            onCopyName(primaryDisplayName)
+                        }
+                    )
+                    ActressNameCopyOptionRow(
+                        label = stringResource(R.string.actress_copy_name_japanese),
+                        value = secondaryJapaneseName,
+                        onClick = {
+                            showCopyNameDialog = false
+                            onCopyName(secondaryJapaneseName)
+                        }
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showCopyNameDialog = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ActressNameCopyOptionRow(
+    label: String,
+    value: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = AppShapes.Medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AppShapes.Medium)
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+/**
+ * 将演员英文名与日文名拆分为「主行 + 次行」用于双行无括号展示；
+ * 若两者相同或仅存在单一语种，则次行返回 null。
+ */
+internal fun splitActressBilingualLines(
+    englishOrPrimary: String,
+    japaneseName: String
+): Pair<String, String?> {
+    val primary = englishOrPrimary.trim()
+    val ja = normalizeJapaneseKana(japaneseName)
+    if (primary.isBlank()) return ja to null
+    if (ja.isBlank() ||
+        ja.equals(primary, ignoreCase = true) ||
+        !hasJapaneseScript(ja) ||
+        primary.contains(ja)
+    ) {
+        return primary to null
+    }
+    return primary to ja
 }
 
 /** 视频流页：双列卡片网格 + 顶部女演员资料头（仅演员页）+ 分页进度条 + 页脚换页 */
@@ -527,7 +687,10 @@ internal fun VideosGrid(
     tpdbEnabled: Boolean = false,
     targetPeerSiteLabel: String = "",
     onOpenCustomAvatar: (() -> Unit)? = null,
+    onOpenCoverCrop: (() -> Unit)? = null,
     onRestoreDefaultAvatar: (() -> Unit)? = null,
+    onOpenInBrowser: (() -> Unit)? = null,
+    onCopyName: ((String) -> Unit)? = null,
     onOpenBindPeer: (() -> Unit)? = null,
     onUnbindPeer: (() -> Unit)? = null,
     onOpenTpdbMatch: (() -> Unit)? = null,
@@ -558,7 +721,10 @@ internal fun VideosGrid(
                     tpdbEnabled = tpdbEnabled,
                     targetPeerSiteLabel = targetPeerSiteLabel,
                     onOpenCustomAvatar = onOpenCustomAvatar,
+                    onOpenCoverCrop = onOpenCoverCrop,
                     onRestoreDefaultAvatar = onRestoreDefaultAvatar,
+                    onOpenInBrowser = onOpenInBrowser,
+                    onCopyName = onCopyName,
                     onOpenBindPeer = onOpenBindPeer,
                     onUnbindPeer = onUnbindPeer,
                     onOpenTpdbMatch = onOpenTpdbMatch,

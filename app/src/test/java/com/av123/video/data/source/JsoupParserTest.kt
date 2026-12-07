@@ -712,4 +712,41 @@ class JsoupParserTest {
         assertEquals("CAWB-069-U — 可爱少女", detail.title)
         assertEquals("CAWB-069-U", detail.infoRows.single().value)
     }
+
+    @Test
+    fun parseActresses_withJaDoc_mergesJapaneseNameBySlug() {
+        val cnDoc = Jsoup.parse(
+            """
+            <div class="agrid">
+              <div class="actress">
+                <a class="actress__name" href="/cn/actresses/yua-mikami">Yua Mikami</a>
+                <div class="actress__avatar" style="background-image:url('https://cdn.example/yua.jpg')"></div>
+              </div>
+              <div class="actress">
+                <a class="actress__name" href="/cn/actresses/only-en">Only En</a>
+              </div>
+            </div>
+            """.trimIndent(),
+            "https://123av.com/"
+        )
+        val jaDoc = Jsoup.parse(
+            """
+            <div class="agrid">
+              <div class="actress">
+                <a class="actress__name" href="/ja/actresses/yua-mikami">三上悠亜</a>
+              </div>
+              <div class="actress">
+                <a class="actress__name" href="/ja/actresses/only-en">Only En</a>
+              </div>
+            </div>
+            """.trimIndent(),
+            "https://123av.com/"
+        )
+        val entries = source.parseActresses(cnDoc, jaDoc)
+        assertEquals(2, entries.size)
+        assertEquals("Yua Mikami", entries[0].name)
+        assertEquals("三上悠亜", entries[0].japaneseName)
+        assertEquals("Only En", entries[1].name)
+        assertEquals("", entries[1].japaneseName)
+    }
 }

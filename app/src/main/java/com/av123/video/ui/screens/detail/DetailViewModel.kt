@@ -153,6 +153,13 @@ class DetailViewModel(
     private val _relatedLoading = MutableStateFlow(true)
     val relatedLoading: StateFlow<Boolean> = _relatedLoading.asStateFlow()
 
+    /** 按需拉取视频英/日文标题的加载与失败态（用于长按复制弹窗） */
+    private val _localeTitleLoading = MutableStateFlow<String?>(null)
+    val localeTitleLoading: StateFlow<String?> = _localeTitleLoading.asStateFlow()
+
+    private val _localeTitleFailed = MutableStateFlow<Set<String>>(emptySet())
+    val localeTitleFailed: StateFlow<Set<String>> = _localeTitleFailed.asStateFlow()
+
     /**
      * 当前播放地址是否来自仓库缓存。命中缓存时不再创建抓流 WebView；
      * 若缓存地址播放失败（签名过期等），需剔除缓存并回退为重新抓流。
@@ -351,6 +358,46 @@ class DetailViewModel(
         viewModelScope.launch { loadDetailOnce() }
     }
 
+    /** 按需拉取指定语种（`"en"` / `"ja"`）视频标题（已缓存则零请求直接返回） */
+    fun ensureLocaleTitle(locale: String) {
+        val normLocale = locale.trim().lowercase()
+        if (normLocale != "en" && normLocale != "ja") return
+        val current = _video.value ?: return
+        val alreadyHas = when (normLocale) {
+            "en" -> current.englishTitle.isNotBlank()
+            "ja" -> current.japaneseTitle.isNotBlank()
+            else -> false
+        }
+        if (alreadyHas || _localeTitleLoading.value == normLocale) return
+        viewModelScope.launch {
+            _localeTitleLoading.value = normLocale
+            _localeTitleFailed.value = _localeTitleFailed.value - normLocale
+            val updated = videoRepository.fetchLocaleTitle(current, normLocale)
+            if (updated != null) {
+                applyEnrichedVideoUpdate { cur ->
+                    if (cur.id != updated.id || cur.siteId != updated.siteId) cur
+                    else cur.copy(
+                        englishTitle = updated.englishTitle.ifBlank { cur.englishTitle },
+                        japaneseTitle = updated.japaneseTitle.ifBlank { cur.japaneseTitle }
+                    )
+                }
+                val stillMissing = when (normLocale) {
+                    "en" -> updated.englishTitle.isBlank()
+                    "ja" -> updated.japaneseTitle.isBlank()
+                    else -> true
+                }
+                if (stillMissing) {
+                    _localeTitleFailed.value = _localeTitleFailed.value + normLocale
+                }
+            } else {
+                _localeTitleFailed.value = _localeTitleFailed.value + normLocale
+            }
+            if (_localeTitleLoading.value == normLocale) {
+                _localeTitleLoading.value = null
+            }
+        }
+    }
+
     private suspend fun loadDetailOnce() {
         _isLoading.value = true
         _loadError.value = null
@@ -506,12 +553,20 @@ class DetailViewModel(
         val withAvatars = mergeAvatarFields(withCover, previous)
         val mergedSynopsis = withAvatars.synopsis.ifBlank { previous.synopsis }
         val mergedVersions = withAvatars.alternateVersions.ifEmpty { previous.alternateVersions }
-        return if (mergedSynopsis == withAvatars.synopsis && mergedVersions == withAvatars.alternateVersions) {
+        val mergedEnTitle = withAvatars.englishTitle.ifBlank { previous.englishTitle }
+        val mergedJaTitle = withAvatars.japaneseTitle.ifBlank { previous.japaneseTitle }
+        return if (mergedSynopsis == withAvatars.synopsis &&
+            mergedVersions == withAvatars.alternateVersions &&
+            mergedEnTitle == withAvatars.englishTitle &&
+            mergedJaTitle == withAvatars.japaneseTitle
+        ) {
             withAvatars
         } else {
             withAvatars.copy(
                 synopsis = mergedSynopsis,
-                alternateVersions = mergedVersions
+                alternateVersions = mergedVersions,
+                englishTitle = mergedEnTitle,
+                japaneseTitle = mergedJaTitle
             )
         }
     }

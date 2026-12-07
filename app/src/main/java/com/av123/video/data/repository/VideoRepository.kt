@@ -66,6 +66,7 @@ class VideoRepository(
         initialSiteId = resolvedInitialSite,
         actressResolver = actressResolver,
         followedActressDao = followedActressDao,
+        actressOverrideRepository = actressOverrideRepository,
         onEvictLtxAvatar = onEvictLtxAvatar
     )
 
@@ -101,6 +102,7 @@ class VideoRepository(
         followedActressDao = followedActressDao,
         actressMappingDao = actressMappingDao,
         actressResolver = actressResolver,
+        actressOverrideRepository = actressOverrideRepository,
         crossSiteRateLimiter = crossSiteRateLimiter,
         onEvictLtxAvatar = onEvictLtxAvatar
     )
@@ -189,8 +191,10 @@ class VideoRepository(
     fun rawChannelActressProfile(siteId: String, path: String) =
         categoryRepository.rawChannelActressProfile(siteId, path)
 
-    suspend fun reapplyChannelActressOverride(siteId: String, path: String) =
+    suspend fun reapplyChannelActressOverride(siteId: String, path: String) {
         categoryRepository.reapplyChannelActressOverride(siteId, path)
+        feedRepository.reapplyTopIdolOverrides()
+    }
 
     fun loadChannelPage(
         path: String,
@@ -268,6 +272,9 @@ class VideoRepository(
         reportFailureSnackbar: Boolean = true,
         siteId: String = DEFAULT_SITE_ID
     ): DetailResult = detailRepository.refreshDetail(videoId, reportFailureSnackbar, siteId)
+
+    suspend fun fetchLocaleTitle(video: Video, locale: String): Video? =
+        detailRepository.fetchLocaleTitle(video, locale)
 
     suspend fun enrichCrossSite(video: Video, related: List<Video> = emptyList()): Video =
         detailRepository.enrichCrossSite(video, related)

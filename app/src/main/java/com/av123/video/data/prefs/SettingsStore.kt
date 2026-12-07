@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -182,13 +183,25 @@ const val MIN_PAGE_CACHE_ENTRIES: Int = 20
 const val MAX_PAGE_CACHE_ENTRIES: Int = 5000
 const val DEFAULT_PAGE_CACHE_ENTRIES: Int = 300
 
-/** 全屏进度条女优头像圆点直径范围与默认值（dp） */
+/** 进度条女优头像圆点直径范围与默认值（dp，全屏基准；竖屏按 9/16 向上取整） */
 const val MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP: Int = 16
-const val MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP: Int = 36
+const val MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP: Int = 42
 const val DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP: Int = 22
+
+/** 进度条女优头像白边描边档位（dp）与默认值（极细 0.5dp） */
+val PROGRESS_BAR_AVATAR_BORDER_OPTIONS_DP: List<Float> = listOf(0f, 0.5f, 1f, 1.5f, 2f)
+const val DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP: Float = 0.5f
 
 fun clampProgressBarActressAvatarSizeDp(dp: Int): Int =
     dp.coerceIn(MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP, MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP)
+
+fun normalizeProgressBarAvatarBorderDp(dp: Float): Float =
+    if (!dp.isFinite()) {
+        DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP
+    } else {
+        PROGRESS_BAR_AVATAR_BORDER_OPTIONS_DP.minByOrNull { abs(it - dp) }
+            ?: DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP
+    }
 
 sealed interface CacheLimitParseResult<out T> {
     data class Valid<T>(val value: T) : CacheLimitParseResult<T>
@@ -296,12 +309,14 @@ data class AppSettings(
     val showTrackButton: Boolean = true,
     /** 倍速菜单中显示的可选倍速列表 */
     val speedOptions: List<Float> = DEFAULT_PLAYBACK_SPEEDS,
-    /** 全屏播放进度条圆点是否替换为当前影片女优头像 */
+    /** 播放进度条圆点是否替换为当前影片女优头像（竖屏按 9/16 比例缩放） */
     val progressBarActressAvatarEnabled: Boolean = true,
-    /** 全屏播放进度条女优头像圆点直径（dp，16..36） */
+    /** 全屏播放进度条女优头像圆点直径（dp，16..42） */
     val progressBarActressAvatarSizeDp: Int = DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP,
-    /** 拖动全屏进度条时是否平滑放大女优头像圆点 */
+    /** 拖动进度条时是否平滑放大女优头像圆点 */
     val progressBarActressAvatarDragZoomEnabled: Boolean = true,
+    /** 进度条女优头像外圈白边粗细（dp） */
+    val progressBarActressAvatarBorderDp: Float = DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP,
     /** 媒体分片（自动视频缓存）上限，单位字节（不含独立离线/锁定视频缓存池） */
     val mediaCacheLimitBytes: Long = DEFAULT_MEDIA_CACHE_BYTES,
     /** 图片缓存（封面与头像磁盘缓存）上限，单位 MB */
@@ -425,6 +440,10 @@ class SettingsStore(context: Context) {
             ),
             progressBarActressAvatarDragZoomEnabled =
                 prefs[KEY_PROGRESS_BAR_ACTRESS_AVATAR_DRAG_ZOOM_ENABLED] ?: true,
+            progressBarActressAvatarBorderDp = normalizeProgressBarAvatarBorderDp(
+                prefs[KEY_PROGRESS_BAR_ACTRESS_AVATAR_BORDER_DP]
+                    ?: DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP
+            ),
             mediaCacheLimitBytes = resolveMediaCacheLimitBytes(prefs),
             imageCacheLimitMb = clampImageCacheLimitMb(
                 prefs[KEY_IMAGE_CACHE_LIMIT_MB] ?: DEFAULT_IMAGE_CACHE_MB
@@ -545,6 +564,11 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_PROGRESS_BAR_ACTRESS_AVATAR_DRAG_ZOOM_ENABLED] = enabled }
     }
 
+    suspend fun setProgressBarActressAvatarBorderDp(borderDp: Float) {
+        val normalized = normalizeProgressBarAvatarBorderDp(borderDp)
+        store.edit { it[KEY_PROGRESS_BAR_ACTRESS_AVATAR_BORDER_DP] = normalized }
+    }
+
     suspend fun setMediaCacheLimitBytes(bytes: Long) {
         val clamped = clampMediaCacheLimitBytes(bytes)
         store.edit { it[KEY_MEDIA_CACHE_LIMIT_BYTES] = clamped }
@@ -613,6 +637,8 @@ class SettingsStore(context: Context) {
             intPreferencesKey("progress_bar_actress_avatar_size_dp")
         val KEY_PROGRESS_BAR_ACTRESS_AVATAR_DRAG_ZOOM_ENABLED =
             booleanPreferencesKey("progress_bar_actress_avatar_drag_zoom_enabled")
+        val KEY_PROGRESS_BAR_ACTRESS_AVATAR_BORDER_DP =
+            floatPreferencesKey("progress_bar_actress_avatar_border_dp")
         val KEY_CACHE_BUDGET_PRESET = stringPreferencesKey("cache_budget_preset")
         val KEY_MEDIA_CACHE_LIMIT_BYTES = longPreferencesKey("media_cache_limit_bytes")
         val KEY_IMAGE_CACHE_LIMIT_MB = intPreferencesKey("image_cache_limit_mb")

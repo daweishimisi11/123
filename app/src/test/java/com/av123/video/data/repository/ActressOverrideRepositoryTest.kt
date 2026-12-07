@@ -286,4 +286,66 @@ class ActressOverrideRepositoryTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun localCroppedFileAvatar_hasHighestPriorityAndEvictsReplacedOldAvatars() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val overrideDao = FakeOverrideDao()
+            val followedDao = FakeFollowedDao()
+            val mappingDao = FakeMappingDao()
+            val registry = SiteRegistry(
+                bundleProvider = {
+                    SiteConfigBundle(
+                        sites = listOf(
+                            JsoupSiteConfig(id = DEFAULT_SITE_ID, baseUrl = "https://123av.example", localePath = "cn"),
+                            JsoupSiteConfig(id = LTXJAV_SITE_ID, baseUrl = "https://ltxjav.example")
+                        )
+                    )
+                }
+            )
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = mappingDao,
+                rateLimiter = CrossSiteRateLimiter(scope = scope)
+            )
+            val evicted = mutableListOf<String>()
+            val deletedLocal = mutableListOf<String>()
+            val repo = ActressOverrideRepository(
+                overrideDao = overrideDao,
+                followedActressDao = followedDao,
+                crossSiteActressResolver = resolver,
+                ltxBaseUrlProvider = { "https://ltxjav.example" },
+                onEvictReplacedAvatar = { evicted += it },
+                onDeleteLocalAvatar = { deletedLocal += it }
+            )
+
+            val base123 = ActressProfile(
+                name = "Yua Mikami",
+                avatarUrl = "https://123av.example/yua.jpg",
+                japaneseName = "三上悠亜",
+                siteId = DEFAULT_SITE_ID
+            )
+            val crop1 = "file:///data/user/0/com.av123.video/files/actress-avatars/avatar_1.jpg"
+            val crop2 = "file:///data/user/0/com.av123.video/files/actress-avatars/avatar_2.jpg"
+
+            val saved1 = repo.saveCustomAvatar(DEFAULT_SITE_ID, "/cn/actresses/yua-mikami", base123, null, crop1)
+            assertEquals(crop1, saved1.avatarUrl)
+            assertTrue(saved1.hasCustomAvatar)
+            assertTrue("https://123av.example/yua.jpg" in evicted)
+
+            val saved2 = repo.saveCustomAvatar(DEFAULT_SITE_ID, "/cn/actresses/yua-mikami", base123, null, crop2)
+            assertEquals(crop2, saved2.avatarUrl)
+            assertTrue(crop1 in evicted)
+            assertTrue(crop1 in deletedLocal)
+
+            val cleared = repo.clearCustomAvatar(DEFAULT_SITE_ID, "/cn/actresses/yua-mikami", base123, null)
+            assertEquals("https://123av.example/yua.jpg", cleared.avatarUrl)
+            assertFalse(cleared.hasCustomAvatar)
+            assertTrue(crop2 in evicted)
+            assertTrue(crop2 in deletedLocal)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

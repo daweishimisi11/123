@@ -9,6 +9,15 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.5.5",
+        date = "2026-12-08 01:28",
+        highlights = listOf(
+            "修复播放进度条女优头像直径超过 28dp 时被压扁的问题，确保任何尺寸及拖动放大状态下始终保持正圆",
+            "将进度条女优头像大小设定上限提升至 42dp（16–42dp），并将外框白边默认调至极细 0.5dp，支持在设置弹窗内自由调整描边粗细（无 / 0.5dp / 1dp / 1.5dp / 2dp）并实时预览",
+            "详情页竖屏内嵌播放器同步启用进度条女优头像圆点，按全屏基准尺寸的 9/16 等比缩放（非整数向上取整）"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.5.4",
         date = "2026-12-08 00:06",
         highlights = listOf(

@@ -64,9 +64,11 @@ import com.av123.video.data.prefs.AppLockTimeout
 import com.av123.video.data.prefs.AVAILABLE_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP
+import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP
 import com.av123.video.data.prefs.DarkMode
 import com.av123.video.data.prefs.MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP
 import com.av123.video.data.prefs.MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP
+import com.av123.video.data.prefs.PROGRESS_BAR_AVATAR_BORDER_OPTIONS_DP
 import com.av123.video.data.prefs.SeekGestureSensitivity
 import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
@@ -75,6 +77,7 @@ import com.av123.video.data.prefs.togglePlaybackSpeedOption
 import com.av123.video.ui.components.player.PlaybackProgressState
 import com.av123.video.ui.components.player.PlaybackTimeText
 import com.av123.video.ui.components.player.PlayerProgressSlider
+import com.av123.video.ui.components.player.resolvePortraitAvatarSizeDp
 import com.av123.video.ui.components.videoBackBufferSizeDesc
 import com.av123.video.ui.components.videoBackBufferSizeLabel
 import com.av123.video.ui.components.videoBackBufferSizeTierLabel
@@ -1008,16 +1011,24 @@ internal fun SpeedOptionsSheet(
     }
 }
 
-/** 全屏进度条女优头像圆点设置弹窗：支持开关、1dp 步进大小调节、拖动放大开关与可交互暗色播放器实时预览 */
+internal fun formatAvatarBorderDpLabel(borderDp: Float, noneLabel: String): String = when {
+    borderDp <= 0f -> noneLabel
+    borderDp % 1f == 0f -> "${borderDp.toInt()}dp"
+    else -> "${borderDp}dp"
+}
+
+/** 进度条女优头像圆点设置弹窗：支持开关、1dp 步进大小调节（16–42dp）、外框白边粗细、拖动放大开关与可交互暗色播放器实时预览 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ProgressBarAvatarSheet(
     enabled: Boolean,
     avatarSizeDp: Int,
     dragZoomEnabled: Boolean,
+    avatarBorderDp: Float,
     onEnabledChange: (Boolean) -> Unit,
     onAvatarSizeDpChange: (Int) -> Unit,
     onDragZoomEnabledChange: (Boolean) -> Unit,
+    onAvatarBorderDpChange: (Float) -> Unit,
     onDismiss: () -> Unit
 ) {
     val haptics = rememberAppHaptics()
@@ -1043,9 +1054,11 @@ internal fun ProgressBarAvatarSheet(
             else SegmentCacheState.UNCACHED
         }
     }
+    val portraitSizeDp = resolvePortraitAvatarSizeDp(localSizeDp)
     val isDefault = enabled &&
         localSizeDp == DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP &&
-        dragZoomEnabled
+        dragZoomEnabled &&
+        kotlin.math.abs(avatarBorderDp - DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP) < 0.01f
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1077,6 +1090,7 @@ internal fun ProgressBarAvatarSheet(
                             onEnabledChange(true)
                             onAvatarSizeDpChange(DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP)
                             onDragZoomEnabledChange(true)
+                            onAvatarBorderDpChange(DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP)
                         }
                     ) {
                         Text(stringResource(R.string.player_settings_reset_default))
@@ -1091,7 +1105,7 @@ internal fun ProgressBarAvatarSheet(
             )
             Spacer(Modifier.height(14.dp))
 
-            // 模拟暗色全屏播放器底部条：可直接在弹窗里拖动圆点预览实际尺寸与放大效果
+            // 模拟暗色全屏播放器底部条：可直接在弹窗里拖动圆点预览实际尺寸、白边与放大效果
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1113,7 +1127,7 @@ internal fun ProgressBarAvatarSheet(
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.72f)
                 )
-                Spacer(Modifier.height(34.dp))
+                Spacer(Modifier.height(42.dp))
                 PlayerProgressSlider(
                     progressState = previewProgressState,
                     onSeek = { targetMs -> previewPosMs = targetMs },
@@ -1121,6 +1135,7 @@ internal fun ProgressBarAvatarSheet(
                     useActressAvatar = enabled,
                     avatarSizeDp = localSizeDp,
                     avatarDragZoomEnabled = dragZoomEnabled,
+                    avatarBorderWidthDp = avatarBorderDp,
                     previewAvatarContent = { modifier ->
                         Box(
                             modifier = modifier.background(
@@ -1151,7 +1166,11 @@ internal fun ProgressBarAvatarSheet(
                     PlaybackTimeText(progressState = previewProgressState)
                     Text(
                         text = if (enabled) {
-                            stringResource(R.string.profile_progress_avatar_size_value, localSizeDp)
+                            stringResource(
+                                R.string.profile_progress_avatar_preview_sizes,
+                                localSizeDp,
+                                portraitSizeDp
+                            )
                         } else {
                             "14 dp"
                         },
@@ -1177,7 +1196,7 @@ internal fun ProgressBarAvatarSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .alpha(if (enabled) 1f else 0.45f)
-                    .padding(top = 12.dp, bottom = 6.dp)
+                    .padding(top = 12.dp, bottom = 10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1217,6 +1236,87 @@ internal fun ProgressBarAvatarSheet(
                     steps = (MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP -
                         MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP) - 1
                 )
+                Text(
+                    text = stringResource(
+                        R.string.profile_progress_avatar_size_ratio_note,
+                        portraitSizeDp
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            HorizontalDivider(
+                thickness = 0.8.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+            val noneLabel = stringResource(R.string.profile_progress_avatar_border_none)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (enabled) 1f else 0.45f)
+                    .padding(vertical = 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.profile_progress_avatar_border),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = formatAvatarBorderDpLabel(avatarBorderDp, noneLabel),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PROGRESS_BAR_AVATAR_BORDER_OPTIONS_DP.forEach { option ->
+                        val isSelected = kotlin.math.abs(option - avatarBorderDp) < 0.01f
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(AppShapes.Medium)
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                )
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.border(
+                                            width = 1.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            shape = AppShapes.Medium
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable(enabled = enabled) {
+                                    haptics.tick()
+                                    onAvatarBorderDpChange(option)
+                                }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = formatAvatarBorderDpLabel(option, noneLabel),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
             HorizontalDivider(
                 thickness = 0.8.dp,

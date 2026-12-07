@@ -551,6 +551,13 @@ internal object LtxJavParsers {
         }
 
         val cleanPath = normalizeRelativePath(requestPath).ifBlank { "/video/$videoId" }
+        val isJaMain = cleanPath.startsWith("/ja/", ignoreCase = true)
+        val jaTitle = jaHtml?.takeIf { it.isNotBlank() }?.let { rawJa ->
+            val jaDoc = Jsoup.parse(rawJa, baseUrl)
+            (jaDoc.selectFirst("div.deck-main h1") ?: jaDoc.selectFirst("h1"))
+                ?.text()?.trim().orEmpty()
+        }.orEmpty().ifBlank { if (isJaMain) title else "" }
+        val enTitle = if (!isJaMain) title else ""
         val resolvedCode = codeValue.ifBlank { extractCodeFromTitle(title, videoId) }
         return VideoCodeNormalizer.normalizeVideoPresentation(
             Video(
@@ -569,7 +576,9 @@ internal object LtxJavParsers {
                 publishedAgo = publishedAgo,
                 year = releaseYear,
                 infoRows = infoRows,
-                siteId = LTXJAV_SITE_ID
+                siteId = LTXJAV_SITE_ID,
+                englishTitle = enTitle,
+                japaneseTitle = jaTitle
             )
         )
     }

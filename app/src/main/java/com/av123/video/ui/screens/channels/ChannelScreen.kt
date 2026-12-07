@@ -1,5 +1,11 @@
 package com.av123.video.ui.screens.channels
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import com.av123.video.ui.icons.AppIcons
 
 import androidx.activity.compose.BackHandler
@@ -31,6 +37,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,6 +57,7 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.prefs.SettingsStore
 import com.av123.video.data.prefs.VideoLayout
+import com.av123.video.data.repository.ActressAvatarStore
 import com.av123.video.data.repository.ActressOverrideRepository
 import com.av123.video.data.repository.CategoryPageState
 import com.av123.video.data.repository.CategoryRepository
@@ -56,6 +65,7 @@ import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.SiteUrls
 import com.av123.video.data.source.VideoCodeNormalizer
 import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.formatActressSearchInput
@@ -78,7 +88,9 @@ import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.screens.detail.rememberDetailTextMetrics
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -356,6 +368,43 @@ class ChannelViewModel(
                 _snackbarEvents.tryEmit((e.message ?: "保存头像失败") to SnackbarTone.Error)
             }
         }
+    }
+
+    fun saveCroppedAvatar(appContext: Context, bitmap: Bitmap) {
+        val overrideRepo = actressOverrideRepository ?: return
+        val baseProfile = repository.rawChannelActressProfile(siteId, path)
+            ?: state.value.actressProfile
+            ?: return
+        val cleanPath = path.substringBefore('?').trim()
+        val keyHint = "${baseProfile.japaneseName.ifBlank { baseProfile.name }}|$cleanPath"
+        viewModelScope.launch {
+            runCatchingCancellable {
+                val localUri = withContext(Dispatchers.IO) {
+                    ActressAvatarStore.saveCroppedAvatar(appContext, keyHint, bitmap)
+                }
+                try {
+                    overrideRepo.saveCustomAvatar(
+                        siteId = siteId,
+                        sitePath = path,
+                        baseProfile = baseProfile,
+                        peerMatch = _peerActress.value,
+                        avatarUrl = localUri
+                    )
+                    repository.reapplyChannelActressOverride(siteId, path)
+                } catch (t: Throwable) {
+                    ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, localUri)
+                    throw t
+                }
+            }.onSuccess {
+                _snackbarEvents.tryEmit("已截取并保存自定义头像" to SnackbarTone.Success)
+            }.onFailure { e ->
+                _snackbarEvents.tryEmit((e.message ?: "保存裁剪头像失败") to SnackbarTone.Error)
+            }
+        }
+    }
+
+    fun showMessage(message: String, tone: SnackbarTone = SnackbarTone.Neutral) {
+        _snackbarEvents.tryEmit(message to tone)
     }
 
     fun clearCustomAvatar() {
@@ -801,8 +850,43 @@ fun ChannelScreen(
     }
 
     var showCustomAvatarDialog by remember { mutableStateOf(false) }
+    var showCoverPickerSheet by remember { mutableStateOf(false) }
+    var cropTargetVideo by remember { mutableStateOf<Video?>(null) }
     var showTpdbMatchSheet by remember { mutableStateOf(false) }
     var showManualBindSheet by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val clipboard = remember(context) {
+        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    }
+    val actressHomepageUrl = remember(resolvedSiteId, path) {
+        val baseUrl = container.siteRegistry.siteConfig(resolvedSiteId).baseUrl
+        SiteUrls.resolve(baseUrl, path)
+    }
+    val onOpenActressHomepage: (() -> Unit)? = remember(actressHomepageUrl, context, resources) {
+        if (actressHomepageUrl.isBlank()) null
+        else {
+            {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(actressHomepageUrl))
+                runCatching { context.startActivity(intent) }.onFailure {
+                    viewModel.showMessage(
+                        resources.getString(R.string.actress_open_homepage_failed),
+                        SnackbarTone.Error
+                    )
+                }
+            }
+        }
+    }
+    val onCopyActressName: (String) -> Unit = { copied ->
+        val clean = copied.trim()
+        if (clean.isNotBlank()) {
+            clipboard?.setPrimaryClip(ClipData.newPlainText(null, clean))
+            viewModel.showMessage(
+                resources.getString(R.string.actress_copy_name_copied, clean),
+                SnackbarTone.Success
+            )
+        }
+    }
     val tpdbSheetState by viewModel.tpdbSheetState.collectAsStateWithLifecycle()
     val manualBindSheetState by viewModel.manualBindSheetState.collectAsStateWithLifecycle()
     val pageCodeVideos = remember(state.videos) {
@@ -1056,7 +1140,10 @@ fun ChannelScreen(
                             tpdbEnabled = tpdbEnabled,
                             targetPeerSiteLabel = targetPeerSiteLabel,
                             onOpenCustomAvatar = { showCustomAvatarDialog = true },
+                            onOpenCoverCrop = { showCoverPickerSheet = true },
                             onRestoreDefaultAvatar = { viewModel.clearCustomAvatar() },
+                            onOpenInBrowser = onOpenActressHomepage,
+                            onCopyName = onCopyActressName,
                             onOpenBindPeer = if (targetPeerSiteLabel.isNotBlank()) {
                                 {
                                     viewModel.openManualBindSheet(targetPeerSiteId)
@@ -1118,7 +1205,10 @@ fun ChannelScreen(
                     tpdbEnabled = tpdbEnabled,
                     targetPeerSiteLabel = targetPeerSiteLabel,
                     onOpenCustomAvatar = { showCustomAvatarDialog = true },
+                    onOpenCoverCrop = { showCoverPickerSheet = true },
                     onRestoreDefaultAvatar = { viewModel.clearCustomAvatar() },
+                    onOpenInBrowser = onOpenActressHomepage,
+                    onCopyName = onCopyActressName,
                     onOpenBindPeer = if (targetPeerSiteLabel.isNotBlank()) {
                         {
                             viewModel.openManualBindSheet(targetPeerSiteId)
@@ -1155,8 +1245,11 @@ fun ChannelScreen(
 
     if (showCustomAvatarDialog) {
         val currentProfile = state.actressProfile
+        val initialRemoteUrl = currentProfile?.takeIf {
+            it.hasCustomAvatar && !ActressAvatarStore.isLocalFileAvatarUrl(it.avatarUrl)
+        }?.avatarUrl.orEmpty()
         CustomAvatarDialog(
-            initialUrl = if (currentProfile?.hasCustomAvatar == true) currentProfile.avatarUrl else "",
+            initialUrl = initialRemoteUrl,
             hasCustomAvatar = currentProfile?.hasCustomAvatar == true,
             onDismiss = { showCustomAvatarDialog = false },
             onConfirm = { newUrl ->
@@ -1166,6 +1259,32 @@ fun ChannelScreen(
             onRestoreDefault = {
                 showCustomAvatarDialog = false
                 viewModel.clearCustomAvatar()
+            }
+        )
+    }
+
+    if (showCoverPickerSheet) {
+        ActressCoverPickerSheet(
+            videos = state.videos,
+            onSelectVideo = { picked ->
+                showCoverPickerSheet = false
+                cropTargetVideo = picked
+            },
+            onDismiss = { showCoverPickerSheet = false }
+        )
+    }
+
+    cropTargetVideo?.let { targetVideo ->
+        ActressAvatarCropDialog(
+            video = targetVideo,
+            onReselectCover = {
+                cropTargetVideo = null
+                showCoverPickerSheet = true
+            },
+            onDismiss = { cropTargetVideo = null },
+            onConfirmBitmap = { cropped ->
+                cropTargetVideo = null
+                viewModel.saveCroppedAvatar(context.applicationContext, cropped)
             }
         )
     }

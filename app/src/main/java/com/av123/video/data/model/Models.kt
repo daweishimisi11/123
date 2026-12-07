@@ -56,7 +56,11 @@ data class Video(
     /** 原站兜底封面图（当主封面被跨站高清封面替换失败时可用于展示兜底） */
     val fallbackCoverUrl: String = "",
     /** 主封面是否已由对端站点高清封面替换 */
-    val isCoverResolvedFromPeer: Boolean = false
+    val isCoverResolvedFromPeer: Boolean = false,
+    /** 英文原标题（LTX 默认页或 123av `/en/` 页） */
+    val englishTitle: String = "",
+    /** 日文原标题（`/ja/` 详情页） */
+    val japaneseTitle: String = ""
 ) {
     /** 观看数展示文本：优先使用页面原文，否则按数值格式化为 K/M */
     val viewsDisplay: String

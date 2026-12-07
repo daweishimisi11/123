@@ -254,10 +254,10 @@ private fun ChannelChip(
             )
             .clickable(onClick = onClick)
             .padding(
-                start = if (renderAvatar) 5.dp else 14.dp,
+                start = if (renderAvatar) 0.dp else 14.dp,
                 end = 14.dp,
-                top = if (renderAvatar) 5.dp else 9.dp,
-                bottom = if (renderAvatar) 5.dp else 9.dp
+                top = if (renderAvatar) 0.dp else 9.dp,
+                bottom = if (renderAvatar) 0.dp else 9.dp
             )
     ) {
         if (renderAvatar) {
@@ -267,7 +267,7 @@ private fun ChannelChip(
                 contentScale = ContentScale.Crop,
                 onError = { avatarFailed = true },
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
                     .background(colorScheme.surfaceContainerHighest)
             )

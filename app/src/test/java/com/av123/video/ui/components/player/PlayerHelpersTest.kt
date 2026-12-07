@@ -581,4 +581,12 @@ class PlayerHelpersTest {
             )
         )
     }
+
+    @Test
+    fun `resolvePortraitAvatarSizeDp scales by 9 over 16 with ceiling rounding`() {
+        assertEquals(9, resolvePortraitAvatarSizeDp(16))
+        assertEquals(13, resolvePortraitAvatarSizeDp(22))
+        assertEquals(18, resolvePortraitAvatarSizeDp(32))
+        assertEquals(24, resolvePortraitAvatarSizeDp(42))
+    }
 }

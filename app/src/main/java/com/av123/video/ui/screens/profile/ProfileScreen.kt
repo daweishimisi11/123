@@ -780,6 +780,10 @@ fun ProfileScreen(
                         onClick = { showSpeedOptionsSheet = true }
                     )
                     SettingsDivider()
+                    val borderLabel = formatAvatarBorderDpLabel(
+                        borderDp = settings.progressBarActressAvatarBorderDp,
+                        noneLabel = stringResource(R.string.profile_progress_avatar_border_none)
+                    )
                     SettingsItem(
                         icon = AppIcons.Person,
                         iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -791,12 +795,14 @@ fun ProfileScreen(
                             settings.progressBarActressAvatarDragZoomEnabled ->
                                 stringResource(
                                     R.string.profile_progress_avatar_summary_on_zoom,
-                                    settings.progressBarActressAvatarSizeDp
+                                    settings.progressBarActressAvatarSizeDp,
+                                    borderLabel
                                 )
                             else ->
                                 stringResource(
                                     R.string.profile_progress_avatar_summary_on,
-                                    settings.progressBarActressAvatarSizeDp
+                                    settings.progressBarActressAvatarSizeDp,
+                                    borderLabel
                                 )
                         },
                         trailing = {
@@ -1011,6 +1017,7 @@ fun ProfileScreen(
             enabled = settings.progressBarActressAvatarEnabled,
             avatarSizeDp = settings.progressBarActressAvatarSizeDp,
             dragZoomEnabled = settings.progressBarActressAvatarDragZoomEnabled,
+            avatarBorderDp = settings.progressBarActressAvatarBorderDp,
             onEnabledChange = { enabled ->
                 scope.launch { container.settingsStore.setProgressBarActressAvatarEnabled(enabled) }
             },
@@ -1020,6 +1027,11 @@ fun ProfileScreen(
             onDragZoomEnabledChange = { enabled ->
                 scope.launch {
                     container.settingsStore.setProgressBarActressAvatarDragZoomEnabled(enabled)
+                }
+            },
+            onAvatarBorderDpChange = { borderDp ->
+                scope.launch {
+                    container.settingsStore.setProgressBarActressAvatarBorderDp(borderDp)
                 }
             },
             onDismiss = { showProgressAvatarSheet = false }

@@ -204,6 +204,8 @@ object VideoCodeNormalizer {
     fun normalizeVideoPresentation(video: Video): Video {
         val isLtxRestored = isLtxRestoredPresentation(video)
         val normalizedTitle = normalizeDisplayTitle(video.title, video.siteId)
+        val normalizedEnTitle = if (video.englishTitle.isBlank()) "" else normalizeDisplayTitle(video.englishTitle, video.siteId)
+        val normalizedJaTitle = if (video.japaneseTitle.isBlank()) "" else normalizeDisplayTitle(video.japaneseTitle, video.siteId)
         val rawCode = video.code.ifBlank { extractLtxRestoredCode(video.title) }
         val normalizedCode = normalizeDisplayCode(
             rawCode = rawCode,
@@ -259,6 +261,8 @@ object VideoCodeNormalizer {
             if (versionsChanged) updated else video.alternateVersions
         }
         if (normalizedTitle == video.title &&
+            normalizedEnTitle == video.englishTitle &&
+            normalizedJaTitle == video.japaneseTitle &&
             normalizedCode == video.code &&
             normalizedRows === video.infoRows &&
             normalizedVersions === video.alternateVersions
@@ -267,6 +271,8 @@ object VideoCodeNormalizer {
         }
         return video.copy(
             title = normalizedTitle,
+            englishTitle = normalizedEnTitle,
+            japaneseTitle = normalizedJaTitle,
             code = normalizedCode,
             infoRows = normalizedRows,
             alternateVersions = normalizedVersions

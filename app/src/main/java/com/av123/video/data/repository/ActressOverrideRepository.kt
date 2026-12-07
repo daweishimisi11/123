@@ -43,6 +43,10 @@ internal fun isValidCustomAvatarUrl(raw: String): Boolean {
     return !uri.host.isNullOrBlank()
 }
 
+/** 校验持久化保存的自定义头像地址（远程 HTTP/HTTPS URL 或本地裁剪 `file://` URI）。 */
+internal fun isValidStoredCustomAvatarUrl(raw: String): Boolean =
+    isValidCustomAvatarUrl(raw) || ActressAvatarStore.isLocalFileAvatarUrl(raw)
+
 internal fun encodeTpdbAliases(aliases: List<String>): String {
     val cleaned = aliases.map { it.trim() }.filter { it.isNotBlank() }.distinct()
     return if (cleaned.isEmpty()) "" else AppJson.encodeToString(ALIASES_LIST_SERIALIZER, cleaned)
@@ -71,6 +75,29 @@ internal fun ActressOverrideEntity.isEmptyOverride(): Boolean =
     customAvatarUrl.isBlank() && !hasTpdbData()
 
 /**
+ * 按统一优先级解析创作者最终展示头像：
+ * 手动自定义头像（URL 或本地裁剪文件） > TPDB 头像（强制或原站缺失/LTX） > 原站头像（123av > LTX）。
+ */
+fun resolveOverrideAvatarUrl(
+    baseAvatarUrl: String,
+    override: ActressOverrideEntity?,
+    ltxBaseUrl: String = ""
+): String {
+    if (override == null || override.isEmptyOverride()) return baseAvatarUrl
+    val customAvatar = override.customAvatarUrl.trim().takeIf { isValidStoredCustomAvatarUrl(it) }.orEmpty()
+    val tpdbAvatar = override.tpdbAvatarUrl.trim().takeIf { isUsableAvatarUrl(it) }.orEmpty()
+    return when {
+        customAvatar.isNotBlank() -> customAvatar
+        tpdbAvatar.isNotBlank() && (
+            override.forceUseTpdbAvatar ||
+                !isUsableAvatarUrl(baseAvatarUrl) ||
+                isLtxActressAvatarUrl(baseAvatarUrl, ltxBaseUrl)
+            ) -> tpdbAvatar
+        else -> baseAvatarUrl
+    }
+}
+
+/**
  * 纯函数合并器：将本地 [ActressOverrideEntity]（自定义头像 + TPDB 补全）按优先级融入原站 [ActressProfile]。
  * 严格遵循「仅补非空缺失，空值不占位」。
  */
@@ -81,20 +108,10 @@ fun mergeActressProfileWithOverride(
 ): ActressProfile {
     if (override == null || override.isEmptyOverride()) return profile
 
-    val customAvatar = override.customAvatarUrl.trim().takeIf { isValidCustomAvatarUrl(it) }.orEmpty()
-    val tpdbAvatar = override.tpdbAvatarUrl.trim().takeIf { isUsableAvatarUrl(it) }.orEmpty()
+    val customAvatar = override.customAvatarUrl.trim().takeIf { isValidStoredCustomAvatarUrl(it) }.orEmpty()
     val hasCustomAvatar = customAvatar.isNotBlank()
     val hasTpdb = override.hasTpdbData()
-
-    val resolvedAvatar = when {
-        hasCustomAvatar -> customAvatar
-        tpdbAvatar.isNotBlank() && (
-            override.forceUseTpdbAvatar ||
-                !isUsableAvatarUrl(profile.avatarUrl) ||
-                isLtxActressAvatarUrl(profile.avatarUrl, ltxBaseUrl)
-            ) -> tpdbAvatar
-        else -> profile.avatarUrl
-    }
+    val resolvedAvatar = resolveOverrideAvatarUrl(profile.avatarUrl, override, ltxBaseUrl)
 
     val resolvedJapaneseName = profile.japaneseName.ifBlank {
         override.tpdbJapaneseName.trim().takeIf { it.isNotBlank() && hasJapaneseScript(it) }
@@ -170,6 +187,7 @@ class ActressOverrideRepository(
     private val crossSiteActressResolver: CrossSiteActressResolver,
     private val ltxBaseUrlProvider: () -> String = { "" },
     private val onEvictReplacedAvatar: (String) -> Unit = {},
+    private val onDeleteLocalAvatar: (String) -> Unit = {},
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
 
@@ -286,6 +304,23 @@ class ActressOverrideRepository(
         return mergeActressProfileWithOverride(baseProfile, override, ltxBaseUrlProvider())
     }
 
+    /** 按统一优先级解析某位创作者当前应展示的最高优头像（无覆盖返回空串或原头像） */
+    suspend fun resolvePreferredAvatar(
+        siteId: String,
+        sitePath: String,
+        name: String = "",
+        japaneseName: String = "",
+        baseAvatarUrl: String = ""
+    ): String {
+        val override = findOverride(
+            siteId = siteId,
+            sitePath = sitePath,
+            name = name,
+            japaneseName = japaneseName
+        ) ?: return baseAvatarUrl
+        return resolveOverrideAvatarUrl(baseAvatarUrl, override, ltxBaseUrlProvider())
+    }
+
     suspend fun saveCustomAvatar(
         siteId: String,
         sitePath: String,
@@ -294,10 +329,11 @@ class ActressOverrideRepository(
         avatarUrl: String
     ): ActressProfile {
         val cleanUrl = avatarUrl.trim()
-        require(isValidCustomAvatarUrl(cleanUrl)) { "请输入有效的 http/https 图片链接" }
+        require(isValidStoredCustomAvatarUrl(cleanUrl)) { "请输入有效的图片链接或本地裁剪文件" }
 
         val now = clockMs()
         val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
+        val previousCustom = existing?.customAvatarUrl?.trim().orEmpty()
         val merged = buildBaseEntity(
             existing = existing,
             siteId = siteId,
@@ -311,7 +347,14 @@ class ActressOverrideRepository(
             updatedAt = now
         )
         overrideDao.upsert(merged)
+        if (previousCustom.isNotBlank() && previousCustom != cleanUrl) {
+            onEvictReplacedAvatar(previousCustom)
+            onDeleteLocalAvatar(previousCustom)
+        }
         evictOldAvatarIfReplaced(baseProfile.avatarUrl, cleanUrl)
+        peerMatch?.avatarUrl?.takeIf { it.isNotBlank() }?.let { peerUrl ->
+            evictOldAvatarIfReplaced(peerUrl, cleanUrl)
+        }
         val resultProfile = mergeActressProfileWithOverride(baseProfile, merged, ltxBaseUrlProvider())
         syncFollowedActressIfPresent(siteId, sitePath, resultProfile, peerMatch)
         return resultProfile
@@ -326,11 +369,16 @@ class ActressOverrideRepository(
         val now = clockMs()
         val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
             ?: return baseProfile
+        val previousCustom = existing.customAvatarUrl.trim()
         val updated = existing.copy(customAvatarUrl = "", updatedAt = now)
         if (updated.isEmptyOverride()) {
             overrideDao.deleteByKey(existing.overrideKey)
         } else {
             overrideDao.upsert(updated)
+        }
+        if (previousCustom.isNotBlank()) {
+            onEvictReplacedAvatar(previousCustom)
+            onDeleteLocalAvatar(previousCustom)
         }
         val resultProfile = mergeActressProfileWithOverride(
             baseProfile,
@@ -528,7 +576,8 @@ class ActressOverrideRepository(
             nextMeta != matched.meta ||
             nextPathsJson != matched.sitePathsJson
         ) {
-            if (isLtxActressAvatarUrl(matched.avatarUrl, ltxBaseUrlProvider()) &&
+            if (matched.avatarUrl.isNotBlank() &&
+                isUsableAvatarUrl(matched.avatarUrl) &&
                 nextAvatar != matched.avatarUrl
             ) {
                 onEvictReplacedAvatar(matched.avatarUrl)
@@ -642,8 +691,10 @@ class ActressOverrideRepository(
     }
 
     private fun evictOldAvatarIfReplaced(oldUrl: String, newUrl: String) {
-        if (oldUrl.isNotBlank() && oldUrl != newUrl && isLtxActressAvatarUrl(oldUrl, ltxBaseUrlProvider())) {
-            onEvictReplacedAvatar(oldUrl)
+        val cleanOld = oldUrl.trim()
+        val cleanNew = newUrl.trim()
+        if (cleanOld.isNotBlank() && cleanOld != cleanNew && isUsableAvatarUrl(cleanOld)) {
+            onEvictReplacedAvatar(cleanOld)
         }
     }
 }

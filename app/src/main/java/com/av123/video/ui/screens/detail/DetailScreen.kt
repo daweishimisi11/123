@@ -12,9 +12,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
@@ -23,15 +26,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -47,6 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -75,6 +86,7 @@ import com.av123.video.data.playback.OfflineDownloadManager
 import com.av123.video.data.playback.OfflineDownloadMode
 import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
+import com.av123.video.data.source.VideoCodeNormalizer
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.LoadingSkeleton
@@ -90,6 +102,7 @@ import com.av123.video.ui.components.player.readBufferNetworkCategory
 import com.av123.video.ui.components.player.resolveEffectiveFullscreen
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.findActivity
 import com.av123.video.ui.util.rememberAppHaptics
@@ -103,7 +116,7 @@ import kotlin.time.Duration.Companion.milliseconds
 private const val NEXT_EPISODE_PREFETCH_LEAD_MS = 45_000L
 
 @androidx.annotation.OptIn(UnstableApi::class)
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun DetailScreen(
     videoId: String,
@@ -165,6 +178,8 @@ fun DetailScreen(
     val relatedLoading by detailViewModel.relatedLoading.collectAsStateWithLifecycle()
     val canLoadMoreRelated by detailViewModel.canLoadMoreRelated
         .collectAsStateWithLifecycle()
+    val localeTitleLoading by detailViewModel.localeTitleLoading.collectAsStateWithLifecycle()
+    val localeTitleFailed by detailViewModel.localeTitleFailed.collectAsStateWithLifecycle()
     // 画中画开关：控制全屏回桌面时是否自动进入小窗
     val appSettingsState by container.appSettingsState.collectAsStateWithLifecycle()
     val appSettings = appSettingsState.settings
@@ -343,6 +358,7 @@ fun DetailScreen(
     // 收藏分组弹层：详情页收藏按钮点开，可就地选择收藏夹或取消收藏
     var showFavoritePicker by remember(storageKey) { mutableStateOf(false) }
     var showOfflineSheet by remember(storageKey) { mutableStateOf(false) }
+    var showCopyTitleDialog by remember(storageKey) { mutableStateOf(false) }
     var pendingCellularDownload by remember(storageKey) {
         mutableStateOf<Triple<OfflineDownloadMode, Long?, Long?>?>(null)
     }
@@ -499,18 +515,40 @@ fun DetailScreen(
     }
 
     val renderTopAppBar: @Composable () -> Unit = {
+        val headerTitle = video?.detailHeaderTitle().orEmpty()
+        val standardCodeToCopy = video?.detailStandardCodeForCopy().orEmpty()
         TopAppBar(
             expandedHeight = detailTextMetrics.topBarHeightDp.dp,
             title = {
                 Text(
-                    text = video?.detailHeaderTitle().orEmpty(),
+                    text = headerTitle,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = detailTextMetrics.headerCodeFontSp.sp,
                         lineHeight = detailTextMetrics.headerCodeLineHeightSp.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
                     maxLines = detailTextMetrics.headerMaxLines,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(AppShapes.Small)
+                        .then(
+                            if (standardCodeToCopy.isNotBlank()) {
+                                Modifier.combinedClickable(
+                                    onClick = {},
+                                    onLongClick = {
+                                        haptics.tick()
+                                        clipboard?.setPrimaryClip(ClipData.newPlainText(null, standardCodeToCopy))
+                                        scope.launch {
+                                            snackbarHostState.showAppSnackbar(
+                                                resources.getString(R.string.detail_copy_code_copied, standardCodeToCopy)
+                                            )
+                                        }
+                                    }
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
                 )
             },
             navigationIcon = {
@@ -625,6 +663,8 @@ fun DetailScreen(
                         progressBarActressAvatarSizeDp = appSettings.progressBarActressAvatarSizeDp,
                         progressBarActressAvatarDragZoomEnabled =
                             appSettings.progressBarActressAvatarDragZoomEnabled,
+                        progressBarActressAvatarBorderDp =
+                            appSettings.progressBarActressAvatarBorderDp,
                         actressAvatarUrls = actressAvatarUrls,
                         cachedSlots = episodeCoverage.slots,
                         isCachePinned = isCachePinned
@@ -754,6 +794,7 @@ fun DetailScreen(
                         )
                     },
                     onCopyValue = onCopyValue,
+                    onTitleLongClick = { showCopyTitleDialog = true },
                     relatedVideos = relatedVideos,
                     relatedLoading = relatedLoading,
                     canLoadMoreRelated = canLoadMoreRelated,
@@ -902,6 +943,21 @@ fun DetailScreen(
         )
     }
 
+    val currentVideo = video
+    if (showCopyTitleDialog && currentVideo != null) {
+        DetailCopyTitleDialog(
+            video = currentVideo,
+            loadingLocale = localeTitleLoading,
+            failedLocales = localeTitleFailed,
+            onRequestLocaleTitle = detailViewModel::ensureLocaleTitle,
+            onCopyAll = { textToCopy ->
+                showCopyTitleDialog = false
+                onCopyValue(textToCopy)
+            },
+            onDismiss = { showCopyTitleDialog = false }
+        )
+    }
+
     val pendingDownload = pendingCellularDownload
     if (pendingDownload != null) {
         AlertDialog(
@@ -947,6 +1003,15 @@ internal fun Video.detailHeaderTitle(): String =
     detailCodeFromInfoRows()
         .ifBlank { code.trim() }
         .ifBlank { title.trim() }
+
+/** 顶栏长按复制的标准番号：剥离 `-L` / `-U` / `-uncensored` 等后缀并转为大写；无番号时回退原顶栏文本 */
+internal fun Video.detailStandardCodeForCopy(): String {
+    val rawCode = detailCodeFromInfoRows().ifBlank { code.trim() }
+    val normalized = if (rawCode.isNotBlank()) VideoCodeNormalizer.normalizeCode(rawCode) else ""
+    return normalized.ifBlank {
+        VideoCodeNormalizer.normalizeCode(id).takeIf { rawCode.isNotBlank() }.orEmpty()
+    }.ifBlank { detailHeaderTitle() }
+}
 
 @Composable
 internal fun FullscreenBackFallback(
@@ -994,6 +1059,7 @@ private fun DetailContent(
     onRetry: () -> Unit,
     onChipClick: (InfoChip) -> Unit,
     onCopyValue: (String) -> Unit,
+    onTitleLongClick: () -> Unit = {},
     relatedVideos: List<Video>,
     relatedLoading: Boolean,
     canLoadMoreRelated: Boolean,
@@ -1056,6 +1122,7 @@ private fun DetailContent(
                         onToggleFavorite = onToggleFavorite,
                         onChipClick = onChipClick,
                         onCopyValue = onCopyValue,
+                        onTitleLongClick = onTitleLongClick,
                         relatedVideos = relatedVideos,
                         relatedLoading = relatedLoading,
                         canLoadMoreRelated = canLoadMoreRelated,
@@ -1112,6 +1179,7 @@ private fun DetailBody(
     onToggleFavorite: () -> Unit,
     onChipClick: (InfoChip) -> Unit,
     onCopyValue: (String) -> Unit,
+    onTitleLongClick: () -> Unit = {},
     relatedVideos: List<Video>,
     relatedLoading: Boolean,
     canLoadMoreRelated: Boolean,
@@ -1139,7 +1207,8 @@ private fun DetailBody(
                 fontSize = detailTextMetrics.videoTitleFontSp.sp,
                 lineHeight = detailTextMetrics.videoTitleLineHeightSp.sp,
                 fontWeight = FontWeight.SemiBold
-            )
+            ),
+            onLongClick = onTitleLongClick
         )
         Spacer(Modifier.height(10.dp))
 
@@ -1231,4 +1300,145 @@ private fun DetailBody(
             )
         }
     }
+}
+
+@Composable
+private fun DetailCopyTitleDialog(
+    video: Video,
+    loadingLocale: String?,
+    failedLocales: Set<String>,
+    onRequestLocaleTitle: (String) -> Unit,
+    onCopyAll: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedLocale by remember(video.id, video.siteId) {
+        mutableStateOf(
+            when {
+                video.englishTitle.isNotBlank() -> "en"
+                video.japaneseTitle.isNotBlank() -> "ja"
+                else -> "en"
+            }
+        )
+    }
+    LaunchedEffect(selectedLocale, video.englishTitle, video.japaneseTitle) {
+        val missing = when (selectedLocale) {
+            "en" -> video.englishTitle.isBlank()
+            "ja" -> video.japaneseTitle.isBlank()
+            else -> false
+        }
+        if (missing && selectedLocale !in failedLocales) {
+            onRequestLocaleTitle(selectedLocale)
+        }
+    }
+
+    val activeTitle = when (selectedLocale) {
+        "en" -> video.englishTitle.trim()
+        "ja" -> video.japaneseTitle.trim()
+        else -> video.title.trim()
+    }
+    val isLoading = loadingLocale == selectedLocale
+    val fallbackTitle = video.title.trim()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.detail_copy_title_dialog_title)) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = selectedLocale == "en",
+                        onClick = { selectedLocale = "en" },
+                        label = { Text(stringResource(R.string.detail_copy_title_tab_english)) }
+                    )
+                    FilterChip(
+                        selected = selectedLocale == "ja",
+                        onClick = { selectedLocale = "ja" },
+                        label = { Text(stringResource(R.string.detail_copy_title_tab_japanese)) }
+                    )
+                }
+
+                when {
+                    isLoading -> Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = stringResource(R.string.detail_copy_title_loading),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    activeTitle.isNotBlank() -> {
+                        Text(
+                            text = stringResource(R.string.detail_copy_title_select_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Surface(
+                            shape = AppShapes.Medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = activeTitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(12.dp)
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        Text(
+                            text = stringResource(R.string.detail_copy_title_unavailable),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (fallbackTitle.isNotBlank()) {
+                            Surface(
+                                shape = AppShapes.Medium,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = fallbackTitle,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            val copyCandidate = activeTitle.ifBlank { fallbackTitle }
+            TextButton(
+                enabled = !isLoading && copyCandidate.isNotBlank(),
+                onClick = { onCopyAll(copyCandidate) }
+            ) {
+                Text(stringResource(R.string.detail_copy_all))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        }
+    )
 }

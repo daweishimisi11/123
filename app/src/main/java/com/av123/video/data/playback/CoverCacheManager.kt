@@ -186,6 +186,16 @@ object CoverCacheManager {
         evictCoilEntries(context, cleanUrl)
     }
 
+    /** 已被更高优先级头像（如 123av 或手动自定义头像）替代的旧头像从 Coil 缓存清理 */
+    fun evictReplacedAvatar(context: Context, url: String, ltxBaseUrl: String = "") {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) return
+        if (com.av123.video.data.source.isLtxActressAvatarUrl(cleanUrl, ltxBaseUrl)) {
+            evictedLtxAvatarUrls[cleanUrl] = System.currentTimeMillis()
+        }
+        evictCoilEntries(context, cleanUrl)
+    }
+
     internal fun isRecentlyEvictedLtxAvatar(url: String): Boolean {
         val cleanUrl = url.trim()
         if (cleanUrl.isBlank()) return false

@@ -1,12 +1,18 @@
 package com.av123.video.data.repository
 
+import com.av123.video.data.db.FollowedActressDao
+import com.av123.video.data.db.FollowedActressEntity
 import com.av123.video.data.db.PageCacheDao
 import com.av123.video.data.db.PageCacheEntity
 import com.av123.video.data.db.PageCacheStatRow
 import com.av123.video.data.model.CategoryPage
 import com.av123.video.data.model.HomeFeed
+import com.av123.video.data.model.InfoChip
 import com.av123.video.data.model.Video
+import com.av123.video.data.model.VideoInfoRow
 import com.av123.video.data.net.ErrorReporter
+import com.av123.video.data.source.SiteConfigBundle
+import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoDataSource
 import com.av123.video.data.source.VideoDetail
 import kotlinx.coroutines.CoroutineScope
@@ -281,5 +287,185 @@ class VideoRepositoryDetailCacheTest {
         // 成功后清理残留路径，再次强制刷新不再携带旧路径
         repository.refreshDetail("v-alt")
         assertEquals("", dataSource.lastRequestedDetailPath)
+    }
+
+    @Test
+    fun fetchLocaleTitle_fetchesOnDemandAndCachesInPageStore() = runBlocking {
+        val localeCalls = mutableListOf<String>()
+        val multiLocaleSource = object : VideoDataSource {
+            override suspend fun fetchVideoDetail(reference: Video): VideoDetail =
+                VideoDetail(
+                    video = Video(
+                        id = reference.id,
+                        title = "中文标题",
+                        category = ""
+                    )
+                )
+
+            override suspend fun fetchVideoDetailLocale(reference: Video, locale: String): VideoDetail {
+                localeCalls += locale
+                return when (locale) {
+                    "en" -> VideoDetail(
+                        video = Video(
+                            id = reference.id,
+                            title = "English Full Title",
+                            englishTitle = "English Full Title",
+                            category = ""
+                        )
+                    )
+                    "ja" -> VideoDetail(
+                        video = Video(
+                            id = reference.id,
+                            title = "日本語フルタイトル",
+                            japaneseTitle = "日本語フルタイトル",
+                            category = ""
+                        )
+                    )
+                    else -> VideoDetail(video = null)
+                }
+            }
+
+            override suspend fun fetchHomeFeed(): HomeFeed = throw RuntimeException("no feed in test")
+            override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+            override suspend fun fetchByPath(path: String, label: String, page: Int, params: Map<String, String>): CategoryPage =
+                throw NotImplementedError()
+            override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+            override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> =
+                throw NotImplementedError()
+        }
+        val repo = VideoRepository(
+            dataSource = multiLocaleSource,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            errorReporter = ErrorReporter(),
+            pageCacheStore = PageCacheStore(dao)
+        )
+
+        val initial = (repo.getVideo("v-lang") as DetailResult.Success).video
+        assertEquals("", initial.englishTitle)
+        assertEquals("", initial.japaneseTitle)
+        assertTrue(localeCalls.isEmpty())
+
+        val withEn = repo.fetchLocaleTitle(initial, "en")!!
+        assertEquals("English Full Title", withEn.englishTitle)
+        assertEquals(listOf("en"), localeCalls)
+
+        // 再次请求英文标题直接命中缓存，不再请求网络
+        repo.fetchLocaleTitle(withEn, "en")
+        assertEquals(listOf("en"), localeCalls)
+
+        val withJa = repo.fetchLocaleTitle(withEn, "ja")!!
+        assertEquals("日本語フルタイトル", withJa.japaneseTitle)
+        assertEquals(listOf("en", "ja"), localeCalls)
+
+        val reloaded = (repo.getVideo("v-lang") as DetailResult.Success).video
+        assertEquals("English Full Title", reloaded.englishTitle)
+        assertEquals("日本語フルタイトル", reloaded.japaneseTitle)
+    }
+
+    @Test
+    fun getVideo_skipsJaRequestWhenActressJapaneseNameIsCachedLocally() = runBlocking {
+        val localeCalls = mutableListOf<String>()
+        val source = object : VideoDataSource {
+            override suspend fun fetchVideoDetail(reference: Video): VideoDetail =
+                VideoDetail(
+                    video = Video(
+                        id = reference.id,
+                        title = "中文标题",
+                        category = "",
+                        infoRows = listOf(
+                            VideoInfoRow(
+                                label = "演员",
+                                value = "Yua Mikami",
+                                chips = listOf(InfoChip(text = "Yua Mikami", path = "/cn/actresses/yua-mikami"))
+                            )
+                        )
+                    )
+                )
+
+            override suspend fun fetchVideoDetailLocale(reference: Video, locale: String): VideoDetail {
+                localeCalls += locale
+                return VideoDetail(
+                    video = Video(
+                        id = reference.id,
+                        title = "日本語タイトル",
+                        japaneseTitle = "日本語タイトル",
+                        category = "",
+                        infoRows = listOf(
+                            VideoInfoRow(
+                                label = "演员",
+                                value = "三上悠亜",
+                                chips = listOf(
+                                    InfoChip(
+                                        text = "Yua Mikami",
+                                        path = "/cn/actresses/yua-mikami",
+                                        japaneseName = "三上悠亜"
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            }
+
+            override suspend fun fetchHomeFeed(): HomeFeed = throw RuntimeException("no feed in test")
+            override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+            override suspend fun fetchByPath(path: String, label: String, page: Int, params: Map<String, String>): CategoryPage =
+                throw NotImplementedError()
+            override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+            override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> =
+                throw NotImplementedError()
+        }
+
+        val followedList = mutableListOf(
+            FollowedActressEntity(
+                path = "/cn/actresses/yua-mikami",
+                name = "Yua Mikami",
+                avatarUrl = "https://123av.example/yua.jpg",
+                meta = "",
+                followedAt = 1L,
+                japaneseName = "三上悠亜"
+            )
+        )
+        val fakeFollowedDao = object : FollowedActressDao {
+            override fun observeAll() = kotlinx.coroutines.flow.flowOf(followedList.toList())
+            override fun observeByPath(path: String) = kotlinx.coroutines.flow.flowOf(followedList.firstOrNull { it.path == path })
+            override fun observeByJapaneseName(japaneseName: String) = kotlinx.coroutines.flow.flowOf(followedList.firstOrNull { it.japaneseName == japaneseName })
+            override suspend fun get(path: String) = followedList.firstOrNull { it.path == path }
+            override suspend fun getByJapaneseName(japaneseName: String) = followedList.firstOrNull { it.japaneseName == japaneseName }
+            override suspend fun getAll() = followedList.toList()
+            override suspend fun upsert(entity: FollowedActressEntity) {
+                followedList.removeAll { it.path == entity.path }
+                followedList += entity
+            }
+            override suspend fun upsertAll(entities: List<FollowedActressEntity>) {
+                entities.forEach { upsert(it) }
+            }
+            override suspend fun delete(path: String) {
+                followedList.removeAll { it.path == path }
+            }
+            override suspend fun clear() = followedList.clear()
+        }
+
+        val repo = VideoRepository(
+            siteRegistry = SiteRegistry(
+                bundleProvider = { SiteConfigBundle() },
+                customSiteFactory = { source }
+            ),
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            errorReporter = ErrorReporter(),
+            pageCacheStore = PageCacheStore(dao),
+            followedActressDao = fakeFollowedDao
+        )
+
+        val cachedHit = (repo.getVideo("v-cached-actress") as DetailResult.Success).video
+        assertTrue(localeCalls.isEmpty())
+        assertEquals("三上悠亜", cachedHit.infoRows.first().chips.first().japaneseName)
+
+        // 若演员日文名不在任何本地缓存中，则按需触发一次 /ja/ 请求并同时回填日文标题
+        followedList.clear()
+        val uncachedHit = (repo.getVideo("v-new-actress") as DetailResult.Success).video
+        assertEquals(listOf("ja"), localeCalls)
+        assertEquals("三上悠亜", uncachedHit.infoRows.first().chips.first().japaneseName)
+        assertEquals("日本語タイトル", uncachedHit.japaneseTitle)
     }
 }

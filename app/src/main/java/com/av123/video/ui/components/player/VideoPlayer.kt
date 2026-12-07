@@ -89,6 +89,8 @@ import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.model.Episode
 import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP
+import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP
+import com.av123.video.data.prefs.MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP
 import com.av123.video.ui.icons.AppIconSize
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.lock.LocalAppLockState
@@ -874,7 +876,8 @@ fun VideoPlayer(
                 useActressAvatar = uiConfig.progressBarActressAvatarEnabled,
                 actressAvatarUrls = uiConfig.actressAvatarUrls,
                 avatarSizeDp = uiConfig.progressBarActressAvatarSizeDp,
-                avatarDragZoomEnabled = uiConfig.progressBarActressAvatarDragZoomEnabled
+                avatarDragZoomEnabled = uiConfig.progressBarActressAvatarDragZoomEnabled,
+                avatarBorderWidthDp = uiConfig.progressBarActressAvatarBorderDp
             )
         }
 
@@ -1156,19 +1159,24 @@ private fun MiniSeekOverlay(
     useActressAvatar: Boolean = false,
     actressAvatarUrls: List<String> = emptyList(),
     avatarSizeDp: Int = DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP,
-    avatarDragZoomEnabled: Boolean = true
+    avatarDragZoomEnabled: Boolean = true,
+    avatarBorderWidthDp: Float = DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP
 ) {
     if (progressState.durationMs <= 0L) return
+    val overlayHeight = maxOf(
+        54.dp,
+        if (useActressAvatar) (avatarSizeDp * 1.25f + 16f).dp else 54.dp
+    )
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .height(overlayHeight)
             .background(
                 Brush.verticalGradient(
                     listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f))
                 )
             )
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         MiniSeekBar(
             progressState = progressState,
@@ -1178,6 +1186,7 @@ private fun MiniSeekOverlay(
             actressAvatarUrls = actressAvatarUrls,
             avatarSizeDp = avatarSizeDp,
             avatarDragZoomEnabled = avatarDragZoomEnabled,
+            avatarBorderWidthDp = avatarBorderWidthDp,
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.Center)
@@ -1195,6 +1204,7 @@ private fun MiniSeekBar(
     actressAvatarUrls: List<String> = emptyList(),
     avatarSizeDp: Int = DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP,
     avatarDragZoomEnabled: Boolean = true,
+    avatarBorderWidthDp: Float = DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP,
     modifier: Modifier = Modifier
 ) {
     val safeDuration = progressState.durationMs.coerceAtLeast(1L)
@@ -1218,9 +1228,14 @@ private fun MiniSeekBar(
         dragZoomEnabled = avatarDragZoomEnabled,
         isMiniBar = true
     )
+    val baseContainerHeight = if (activeAvatarUrl != null) {
+        (avatarSizeDp - 2).coerceAtLeast(MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP).dp
+    } else {
+        14.dp
+    }
     val cacheColor = rememberPlayerCacheSegmentColor()
     val primaryColor = MaterialTheme.colorScheme.primary
-    BoxWithConstraints(modifier = modifier.height(24.dp)) {
+    BoxWithConstraints(modifier = modifier.height(maxOf(24.dp, baseContainerHeight))) {
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -1255,6 +1270,7 @@ private fun MiniSeekBar(
             onAvatarLoadError = { failedUrl ->
                 failedAvatarUrls = failedAvatarUrls + failedUrl
             },
+            borderWidthDp = avatarBorderWidthDp,
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .offset(x = thumbOffsetX)

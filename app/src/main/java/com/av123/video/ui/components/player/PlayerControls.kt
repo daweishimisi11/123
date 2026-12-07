@@ -322,6 +322,16 @@ internal fun PlayerControls(
                     bottom = 8.dp
                 )
         ) {
+            val resolvedAvatarSizeDp = if (isFullscreen) {
+                uiConfig.progressBarActressAvatarSizeDp
+            } else {
+                resolvePortraitAvatarSizeDp(uiConfig.progressBarActressAvatarSizeDp)
+            }
+            val resolvedBorderWidthDp = if (isFullscreen || uiConfig.progressBarActressAvatarBorderDp <= 0f) {
+                uiConfig.progressBarActressAvatarBorderDp
+            } else {
+                (uiConfig.progressBarActressAvatarBorderDp * 9f / 16f).coerceAtLeast(0.5f)
+            }
             PlayerProgressSlider(
                 progressState = progressState,
                 overridePositionMs = seekPreviewTargetMs,
@@ -329,10 +339,11 @@ internal fun PlayerControls(
                 onDragStateChange = controlsCallbacks.onSeekDragStateChange,
                 abLoopState = abLoopState,
                 cachedSlots = uiConfig.cachedSlots,
-                useActressAvatar = isFullscreen && uiConfig.progressBarActressAvatarEnabled,
+                useActressAvatar = uiConfig.progressBarActressAvatarEnabled,
                 actressAvatarUrls = uiConfig.actressAvatarUrls,
-                avatarSizeDp = uiConfig.progressBarActressAvatarSizeDp,
-                avatarDragZoomEnabled = uiConfig.progressBarActressAvatarDragZoomEnabled
+                avatarSizeDp = resolvedAvatarSizeDp,
+                avatarDragZoomEnabled = uiConfig.progressBarActressAvatarDragZoomEnabled,
+                avatarBorderWidthDp = resolvedBorderWidthDp
             )
 
             val bottomIconButtonSize = if (isFullscreen) 36.dp else 32.dp

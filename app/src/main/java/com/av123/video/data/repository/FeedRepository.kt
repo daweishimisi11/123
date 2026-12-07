@@ -16,6 +16,7 @@ import com.av123.video.data.net.ErrorReporter
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.VideoSite
+import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.isLtxActressAvatarUrl
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
@@ -43,6 +44,7 @@ class FeedRepository(
     initialSiteId: String = DEFAULT_SITE_ID,
     private val actressResolver: CrossSiteActressResolver? = null,
     private val followedActressDao: FollowedActressDao? = null,
+    private val actressOverrideRepository: ActressOverrideRepository? = null,
     private val onEvictLtxAvatar: (String) -> Unit = {}
 ) {
     constructor(
@@ -76,6 +78,7 @@ class FeedRepository(
     private val refreshJobs = ConcurrentHashMap<String, Job>()
     private val coverJobs = ConcurrentHashMap<String, Job>()
     private val idolAvatarJobs = ConcurrentHashMap<String, Job>()
+    private val rawTopIdolAvatars = ConcurrentHashMap<String, String>()
     private val refreshingSites = ConcurrentHashMap<String, Boolean>()
     private val errorsBySite = ConcurrentHashMap<String, AppError?>()
 
@@ -132,11 +135,11 @@ class FeedRepository(
 
     private fun publishHydratedFeeds() {
         val current = _activeSiteId.value
-        feedsBySite[LTXJAV_SITE_ID]?.let { ltxFeed ->
-            if (current != LTXJAV_SITE_ID) {
+        feedsBySite.values.toList().forEach { siteFeed ->
+            if (siteFeed.siteId == LTXJAV_SITE_ID || actressOverrideRepository != null) {
                 scope.launch {
-                    val upgraded = applyCached123TopIdolAvatars(ltxFeed)
-                    if (upgraded != ltxFeed) {
+                    val upgraded = applyCached123TopIdolAvatars(siteFeed)
+                    if (upgraded != siteFeed) {
                         applyTopIdolFeedUpdate(upgraded)
                     }
                 }
@@ -234,7 +237,7 @@ class FeedRepository(
                 } else {
                     baseFeed
                 }
-                val feed = if (feedWithCovers.siteId == LTXJAV_SITE_ID) {
+                val feed = if (feedWithCovers.siteId == LTXJAV_SITE_ID || actressOverrideRepository != null) {
                     applyCached123TopIdolAvatars(feedWithCovers)
                 } else {
                     feedWithCovers
@@ -311,13 +314,24 @@ class FeedRepository(
         }
     }
 
+    /** 当本地头像覆盖变更（设置/恢复默认）时，立即同步刷新各站已加载首页 Top Idols 头像 */
+    suspend fun reapplyTopIdolOverrides() {
+        feedsBySite.values.toList().forEach { siteFeed ->
+            val updated = applyCached123TopIdolAvatars(siteFeed)
+            if (updated != siteFeed) {
+                applyTopIdolFeedUpdate(updated)
+            }
+        }
+    }
+
     private suspend fun applyCached123TopIdolAvatars(feed: HomeFeed): HomeFeed {
         val resolver = actressResolver
+        val overrideRepo = actressOverrideRepository
         val ltxBaseUrl = resolver?.ltxBaseUrl().orEmpty()
         val hasCandidate = feed.navGroups.any { group ->
             group.channels.any { ch ->
-                ch.path.startsWith("/idol/", ignoreCase = true) &&
-                    !isPreferred123ActressAvatarUrl(ch.avatarUrl, ltxBaseUrl)
+                extractActressSlugFromPath(ch.path) != null &&
+                    (overrideRepo != null || !isPreferred123ActressAvatarUrl(ch.avatarUrl, ltxBaseUrl))
             }
         }
         if (!hasCandidate) return feed
@@ -328,37 +342,68 @@ class FeedRepository(
 
         var changed = false
         val updatedGroups = feed.navGroups.map { group ->
-            if (!group.channels.any { it.path.startsWith("/idol/", ignoreCase = true) }) {
+            if (!group.channels.any { extractActressSlugFromPath(it.path) != null }) {
                 group
             } else {
                 var groupChanged = false
                 val updatedChannels = group.channels.map { channel ->
-                    if (!channel.path.startsWith("/idol/", ignoreCase = true) ||
-                        isPreferred123ActressAvatarUrl(channel.avatarUrl, ltxBaseUrl)
-                    ) {
+                    if (extractActressSlugFromPath(channel.path) == null) {
                         channel
                     } else {
-                        val mapped123 = resolver?.findCached123Avatar(
-                            sitePath = channel.path,
-                            name = channel.name
-                        ).orEmpty().ifBlank {
-                            followedList.firstOrNull { followed ->
-                                isPreferred123ActressAvatarUrl(followed.avatarUrl, ltxBaseUrl) &&
-                                    followed.matches(targetPath = channel.path, targetName = channel.name)
-                            }?.avatarUrl.orEmpty()
-                        }.ifBlank {
-                            runCatchingCancellable {
-                                pageCacheStore.getList(PageCacheStore.channelKey(channel.path, LTXJAV_SITE_ID))
-                            }.getOrNull()?.first?.page?.actressProfile?.avatarUrl.orEmpty()
-                                .takeIf { isPreferred123ActressAvatarUrl(it, ltxBaseUrl) }
-                                .orEmpty()
+                        val rawKey = "${feed.siteId}|${channel.path}"
+                        val currentAvatar = channel.avatarUrl
+                        if (!ActressAvatarStore.isLocalFileAvatarUrl(currentAvatar) &&
+                            currentAvatar.isNotBlank() &&
+                            (rawTopIdolAvatars[rawKey].isNullOrBlank() ||
+                                (isPreferred123ActressAvatarUrl(currentAvatar, ltxBaseUrl) &&
+                                    !isPreferred123ActressAvatarUrl(rawTopIdolAvatars[rawKey].orEmpty(), ltxBaseUrl)))
+                        ) {
+                            rawTopIdolAvatars[rawKey] = currentAvatar
                         }
-                        if (isPreferred123ActressAvatarUrl(mapped123, ltxBaseUrl) && mapped123 != channel.avatarUrl) {
+                        val baseCandidate = if (ActressAvatarStore.isLocalFileAvatarUrl(currentAvatar)) {
+                            rawTopIdolAvatars[rawKey].orEmpty()
+                        } else {
+                            currentAvatar
+                        }
+                        val mapped123 = if (isPreferred123ActressAvatarUrl(baseCandidate, ltxBaseUrl)) {
+                            baseCandidate
+                        } else {
+                            resolver?.findCached123Avatar(
+                                sitePath = channel.path,
+                                name = channel.name
+                            ).orEmpty().ifBlank {
+                                followedList.firstOrNull { followed ->
+                                    isPreferred123ActressAvatarUrl(followed.avatarUrl, ltxBaseUrl) &&
+                                        !ActressAvatarStore.isLocalFileAvatarUrl(followed.avatarUrl) &&
+                                        followed.matches(targetPath = channel.path, targetName = channel.name)
+                                }?.avatarUrl.orEmpty()
+                            }.ifBlank {
+                                runCatchingCancellable {
+                                    pageCacheStore.getList(PageCacheStore.channelKey(channel.path, feed.siteId))
+                                }.getOrNull()?.first?.page?.actressProfile?.avatarUrl.orEmpty()
+                                    .takeIf {
+                                        isPreferred123ActressAvatarUrl(it, ltxBaseUrl) &&
+                                            !ActressAvatarStore.isLocalFileAvatarUrl(it)
+                                    }
+                                    .orEmpty()
+                            }.ifBlank { baseCandidate }
+                        }
+                        val finalAvatar = overrideRepo?.let { repo ->
+                            runCatchingCancellable {
+                                repo.resolvePreferredAvatar(
+                                    siteId = feed.siteId,
+                                    sitePath = channel.path,
+                                    name = channel.name,
+                                    baseAvatarUrl = mapped123
+                                )
+                            }.getOrNull()
+                        } ?: mapped123
+                        if (finalAvatar.isNotBlank() && finalAvatar != channel.avatarUrl) {
                             if (isLtxActressAvatarUrl(channel.avatarUrl, ltxBaseUrl)) {
                                 onEvictLtxAvatar(channel.avatarUrl)
                             }
                             groupChanged = true
-                            channel.copy(avatarUrl = mapped123)
+                            channel.copy(avatarUrl = finalAvatar)
                         } else {
                             channel
                         }
@@ -449,7 +494,18 @@ class FeedRepository(
                                     peerSiteId = match?.siteId.orEmpty(),
                                     peerPath = match?.path.orEmpty()
                                 )
-                                ch.path to avatar123
+                                val finalAvatar = actressOverrideRepository?.let { repo ->
+                                    runCatchingCancellable {
+                                        repo.resolvePreferredAvatar(
+                                            siteId = LTXJAV_SITE_ID,
+                                            sitePath = ch.path,
+                                            name = resolvedName,
+                                            japaneseName = jaName.ifBlank { match?.japaneseName.orEmpty() },
+                                            baseAvatarUrl = avatar123
+                                        )
+                                    }.getOrNull()
+                                } ?: avatar123
+                                ch.path to finalAvatar
                             } else {
                                 null
                             }

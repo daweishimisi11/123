@@ -795,4 +795,65 @@ class CategoryRepositoryTest {
                 .first.page.actressProfile?.japaneseName
         )
     }
+
+    @Test
+    fun loadLtxIdolsIndex_enrichesMissingVideosAndViewsFromIdolCacheOrDetail() = runBlocking {
+        var idolDetailFetches = 0
+        val ltxSite = FakeSite(
+            channelPageProvider = { path, _, _ ->
+                when (path) {
+                    "/idols" -> CategoryPage(
+                        videos = emptyList(),
+                        entries = listOf(
+                            IndexEntry(
+                                name = "Yua Mikami",
+                                path = "/idol/yua-mikami",
+                                avatarUrl = "https://ltx.example/avatars/yua-mikami.webp",
+                                siteId = LTXJAV_SITE_ID
+                            )
+                        ),
+                        isIndex = true,
+                        siteId = LTXJAV_SITE_ID
+                    )
+                    "/idol/yua-mikami" -> {
+                        idolDetailFetches++
+                        CategoryPage(
+                            videos = emptyList(),
+                            actressProfile = ActressProfile(
+                                name = "Yua Mikami",
+                                japaneseName = "三上悠亜",
+                                videos = "128",
+                                views = "45.6K",
+                                avatarUrl = "https://ltx.example/avatars/yua-mikami.webp",
+                                siteId = LTXJAV_SITE_ID
+                            ),
+                            siteId = LTXJAV_SITE_ID
+                        )
+                    }
+                    else -> CategoryPage(videos = emptyList(), siteId = LTXJAV_SITE_ID)
+                }
+            }
+        )
+        val repo = CategoryRepository(
+            siteProvider = { ltxSite },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            errorReporter = ErrorReporter(),
+            pageCacheStore = store,
+            initialSiteId = LTXJAV_SITE_ID
+        )
+
+        repo.loadChannelPage("/idols", "Idols", page = 1, siteId = LTXJAV_SITE_ID).join()
+        val firstEntry = repo.channelPages.value.getValue("/idols").entries.single()
+        assertEquals("128", firstEntry.videos)
+        assertEquals("45.6K", firstEntry.views)
+        assertEquals("三上悠亜", firstEntry.japaneseName)
+        assertEquals(1, idolDetailFetches)
+
+        // 再次加载 /idols 时直接复用本地已缓存的演员详情统计，不再重复请求 /idol/<slug>
+        repo.loadChannelPage("/idols", "Idols", page = 1, siteId = LTXJAV_SITE_ID).join()
+        val reloadedEntry = repo.channelPages.value.getValue("/idols").entries.single()
+        assertEquals("128", reloadedEntry.videos)
+        assertEquals("45.6K", reloadedEntry.views)
+        assertEquals(1, idolDetailFetches)
+    }
 }

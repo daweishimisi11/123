@@ -1,5 +1,7 @@
 package com.av123.video.ui.screens.detail
 
+import com.av123.video.data.model.Video
+import com.av123.video.data.model.VideoInfoRow
 import com.av123.video.data.playback.EpisodeCoverageInfo
 import com.av123.video.data.playback.OfflineDownloadMode
 import com.av123.video.data.playback.OfflineDownloadStatus
@@ -9,6 +11,34 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DetailPlaybackPolicyTest {
+
+    @Test
+    fun `detailStandardCodeForCopy strips L U and uncensored suffixes and returns uppercase standard code`() {
+        val ltxVideo = Video(
+            id = "abc-123",
+            title = "ABC-123-L Title",
+            category = "",
+            code = "abc-123-L",
+            infoRows = listOf(VideoInfoRow(label = "代码", value = "abc-123-L"))
+        )
+        assertEquals("ABC-123", ltxVideo.detailStandardCodeForCopy())
+
+        val uncensoredVideo = Video(
+            id = "ipx-589-uncensored-leaked",
+            title = "IPX-589-U Title",
+            category = "",
+            code = "ipx-589-U",
+            infoRows = listOf(VideoInfoRow(label = "Code", value = "ipx-589-uncensored-leaked"))
+        )
+        assertEquals("IPX-589", uncensoredVideo.detailStandardCodeForCopy())
+
+        val fallbackTitleVideo = Video(
+            id = "misc",
+            title = "Plain Title Only",
+            category = ""
+        )
+        assertEquals("Plain Title Only", fallbackTitleVideo.detailStandardCodeForCopy())
+    }
 
     @Test
     fun `resolveDetailOfflineUiState differentiates active, failed, partial, and completed offline states`() {

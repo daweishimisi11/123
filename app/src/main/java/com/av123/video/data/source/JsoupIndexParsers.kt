@@ -54,8 +54,24 @@ internal fun JsoupVideoDataSource.parseIndexRows(doc: Document): List<IndexEntry
  * 关注按钮 .actress__follow 内 span 是紧凑关注数（如 16.3K）。
  * 关注/取关交互是 Alpine 行为，不解析。页面无 .agrid 时返回空列表。
  */
-internal fun JsoupVideoDataSource.parseActresses(doc: Document): List<IndexEntry> {
+internal fun JsoupVideoDataSource.parseActresses(
+    doc: Document,
+    jaDoc: Document? = null
+): List<IndexEntry> {
     val grid = doc.selectFirst(config.indexActressGridSelector) ?: return emptyList()
+    val jaNamesBySlug = buildMap {
+        jaDoc?.selectFirst(config.indexActressGridSelector)
+            ?.select(config.indexActressSelector)
+            ?.forEach { jaCard ->
+                val link = jaCard.selectFirst(config.indexActressName) ?: return@forEach
+                val jaHref = link.attr("href").trim()
+                val slug = extractActressSlugFromPath(toSitePath(jaHref))?.lowercase() ?: return@forEach
+                val jaText = normalizeJapaneseKana(link.text())
+                if (jaText.isNotBlank() && hasJapaneseScript(jaText)) {
+                    put(slug, jaText)
+                }
+            }
+    }
     return grid.select(config.indexActressSelector).mapNotNull { card ->
         val nameLink = card.selectFirst(config.indexActressName)
         val href = nameLink?.attr("href")?.trim().orEmpty()
@@ -75,6 +91,14 @@ internal fun JsoupVideoDataSource.parseActresses(doc: Document): List<IndexEntry
             }
             .toMap()
 
+        val slug = extractActressSlugFromPath(toSitePath(href))?.lowercase()
+        val jaCandidate = slug?.let(jaNamesBySlug::get).orEmpty()
+        val japaneseName = if (jaCandidate.isNotBlank() && !jaCandidate.equals(name, ignoreCase = true)) {
+            jaCandidate
+        } else {
+            ""
+        }
+
         IndexEntry(
             name = name,
             path = href,
@@ -83,7 +107,8 @@ internal fun JsoupVideoDataSource.parseActresses(doc: Document): List<IndexEntry
             views = stats["观看"].orEmpty(),
             followers = stats["关注者"].orEmpty(),
             followersLabel = card.selectFirst(config.indexActressFollow)?.text()?.trim().orEmpty(),
-            siteId = config.id
+            siteId = config.id,
+            japaneseName = japaneseName
         )
     }
 }

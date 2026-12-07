@@ -833,14 +833,41 @@
     <string name="common_clear">清空</string>
 
     <string name="actress_more_actions">更多操作</string>
+    <string name="actress_menu_crop_cover_avatar">从封面截取头像</string>
     <string name="actress_menu_custom_avatar">替换头像链接</string>
     <string name="actress_menu_restore_avatar">恢复默认头像</string>
+    <string name="actress_menu_open_homepage">访问演员主页</string>
     <string name="actress_menu_bind_peer">关联 %1$s 主页</string>
     <string name="actress_menu_rebind_peer">更改 %1$s 关联</string>
     <string name="actress_menu_unbind_peer">解除跨站关联</string>
     <string name="actress_menu_fetch_tpdb">从 TPDB 拉取资料</string>
     <string name="actress_menu_rematch_tpdb">重新匹配 TPDB</string>
     <string name="actress_menu_clear_tpdb">清除 TPDB 资料</string>
+
+    <string name="actress_cover_picker_title">选择视频封面</string>
+    <string name="actress_cover_picker_empty">当前页暂无可用视频封面</string>
+    <string name="actress_cover_crop_title">截取头像</string>
+    <string name="actress_cover_crop_hint">双指缩放、单指拖动，将头像居中对齐圆形框内</string>
+    <string name="actress_cover_crop_reselect">重选封面</string>
+    <string name="actress_cover_crop_reset">重置</string>
+    <string name="actress_cover_crop_loading">正在加载高清封面…</string>
+    <string name="actress_cover_crop_failed">封面加载失败，请重试或更换视频</string>
+    <string name="actress_open_homepage_failed">未找到可用的浏览器应用</string>
+
+    <string name="actress_copy_name_title">选择要复制的名称</string>
+    <string name="actress_copy_name_english">英文名</string>
+    <string name="actress_copy_name_japanese">日文名</string>
+    <string name="actress_copy_name_copied">已复制「%1$s」</string>
+
+    <string name="detail_copy_code_copied">已复制标准番号 %1$s</string>
+    <string name="detail_copy_title_dialog_title">复制标题</string>
+    <string name="detail_copy_title_tab_english">英语</string>
+    <string name="detail_copy_title_tab_japanese">日语</string>
+    <string name="detail_copy_title_tab_current">当前</string>
+    <string name="detail_copy_title_loading">正在获取该语种标题…</string>
+    <string name="detail_copy_title_unavailable">未能获取到该语种标题</string>
+    <string name="detail_copy_title_select_hint">可长按下方文字自由划词选择，或点击「复制全部」</string>
+    <string name="detail_copy_all">复制全部</string>
 
     <string name="actress_custom_avatar_title">自定义头像链接</string>
     <string name="actress_custom_avatar_label">图片链接（http:// 或 https://）</string>
@@ -868,17 +895,21 @@
     <string name="actress_bind_saved">已手动关联 %1$s 主页</string>
     <string name="actress_bind_removed">已解除手动跨站关联</string>
 
-    <!-- 全屏播放进度条女优头像设置 -->
-    <string name="profile_progress_avatar_title">全屏进度条女优头像</string>
-    <string name="profile_progress_avatar_desc">全屏播放时用当前影片女优头像替代进度条圆点；无可用头像或为占位符时自动显示圆点</string>
-    <string name="profile_progress_avatar_summary_on">已开启 · %1$ddp</string>
-    <string name="profile_progress_avatar_summary_on_zoom">已开启 · %1$ddp · 拖动放大</string>
+    <!-- 播放进度条女优头像设置 -->
+    <string name="profile_progress_avatar_title">进度条女优头像</string>
+    <string name="profile_progress_avatar_desc">播放时用当前影片女优头像替代进度条圆点（竖屏按 9/16 比例缩放）；无可用头像或为占位符时自动显示圆点</string>
+    <string name="profile_progress_avatar_summary_on">已开启 · 全屏 %1$ddp · 描边 %2$s</string>
+    <string name="profile_progress_avatar_summary_on_zoom">已开启 · 全屏 %1$ddp · 描边 %2$s · 拖动放大</string>
     <string name="profile_progress_avatar_summary_off">已关闭 · 使用默认圆点</string>
     <string name="profile_progress_avatar_toggle">进度条显示女优头像</string>
-    <string name="profile_progress_avatar_size">头像大小</string>
+    <string name="profile_progress_avatar_size">头像大小（全屏基准）</string>
     <string name="profile_progress_avatar_size_value">%1$d dp</string>
+    <string name="profile_progress_avatar_size_ratio_note">竖屏模式按 9/16 等比缩放（当前竖屏 %1$d dp）</string>
+    <string name="profile_progress_avatar_border">头像外框白边</string>
+    <string name="profile_progress_avatar_border_none">无</string>
     <string name="profile_progress_avatar_drag_zoom">拖动时平滑放大</string>
     <string name="profile_progress_avatar_drag_zoom_desc">拖动进度条时将头像圆点平滑放大约 1.25 倍</string>
-    <string name="profile_progress_avatar_preview_label">实时预览（可拖动进度条体验大小与放大效果）</string>
+    <string name="profile_progress_avatar_preview_label">实时预览（可拖动进度条体验大小、白边与放大效果）</string>
+    <string name="profile_progress_avatar_preview_sizes">全屏 %1$d dp · 竖屏 %2$d dp</string>
     <string name="player_settings_progress_avatar">进度条女优头像</string>
 </resources>

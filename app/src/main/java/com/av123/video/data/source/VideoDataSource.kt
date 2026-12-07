@@ -60,6 +60,15 @@ interface VideoSite {
     suspend fun fetchVideoDetail(reference: Video): VideoDetail
 
     /**
+     * 仅拉取主语种详情页（不主动并发抓 `/ja/`），用于仓库层先查本地演员日文名缓存、
+     * 仅在缺失新演员日文名或按需复制多语言标题时才额外发起 `/ja/` 或 `/en/` 请求。
+     */
+    suspend fun fetchVideoDetailMainOnly(reference: Video): VideoDetail = fetchVideoDetail(reference)
+
+    /** 按需拉取指定语种（`"ja"` / `"en"`）的详情页解析结果（返回 null 表示不支持或不可用）。 */
+    suspend fun fetchVideoDetailLocale(reference: Video, locale: String): VideoDetail? = null
+
+    /**
      * 关键词搜索（分页）。
      * 返回该页视频列表 + 页脚分页信息（站点无 .pager 结构时 pagination 为 null）
      * + 页面头部声明的结果总数（如 .pagehead__count 的“960个视频”，无则为 null）。

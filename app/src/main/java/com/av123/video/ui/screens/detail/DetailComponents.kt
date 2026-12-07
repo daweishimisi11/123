@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -577,12 +578,14 @@ internal fun ExpandableTitle(
         fontSize = 16.sp,
         lineHeight = 22.sp,
         fontWeight = FontWeight.SemiBold
-    )
+    ),
+    onLongClick: (() -> Unit)? = null
 ) {
     ExpandableInlineText(
         text = text,
         collapsedMaxLines = 2,
-        style = titleStyle
+        style = titleStyle,
+        onLongClick = onLongClick
     )
 }
 
@@ -604,12 +607,14 @@ internal fun ExpandableSynopsis(text: String) {
  * 可点击文字区域展开/收起的内联文本组件，供标题（2 行）与简介（3 行）复用：
  * 折叠态在最后一行右端实测扣掉“…更多”像素宽度并内联追加，点击整段切换展开与收起。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ExpandableInlineText(
     text: String,
     collapsedMaxLines: Int,
     style: TextStyle,
-    color: Color = Color.Unspecified
+    color: Color = Color.Unspecified,
+    onLongClick: (() -> Unit)? = null
 ) {
     val haptics = rememberAppHaptics()
     // 详情从缓存补全为完整文本或切换影片时全部重置，避免沿用上一条目的展开状态
@@ -670,14 +675,36 @@ internal fun ExpandableInlineText(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize()
-            .clickable(
-                enabled = overflowing,
-                role = Role.Button,
-                onClickLabel = if (expanded) collapseLabel else expandLabel
-            ) {
-                haptics.tick()
-                expanded = !expanded
-            }
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(
+                        enabled = overflowing || true,
+                        role = Role.Button,
+                        onClickLabel = if (overflowing) {
+                            if (expanded) collapseLabel else expandLabel
+                        } else null,
+                        onClick = {
+                            if (overflowing) {
+                                haptics.tick()
+                                expanded = !expanded
+                            }
+                        },
+                        onLongClick = {
+                            haptics.tick()
+                            onLongClick()
+                        }
+                    )
+                } else {
+                    Modifier.clickable(
+                        enabled = overflowing,
+                        role = Role.Button,
+                        onClickLabel = if (expanded) collapseLabel else expandLabel
+                    ) {
+                        haptics.tick()
+                        expanded = !expanded
+                    }
+                }
+            )
     )
 }
 
