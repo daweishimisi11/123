@@ -23,6 +23,8 @@ import android.util.Rational
 import android.webkit.WebView
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -86,10 +88,16 @@ class MainActivity : FragmentActivity() {
     @Volatile
     var pipTogglePlayListener: (() -> Unit)? = null
 
+    /** 用户点击画中画浮窗上的快退/快进按钮时回调（正数快进、负数快退，单位毫秒） */
+    @Volatile
+    var pipSeekByListener: ((Long) -> Unit)? = null
+
     private val pipActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == ACTION_PIP_TOGGLE_PLAY) {
-                pipTogglePlayListener?.invoke()
+            when (intent?.action) {
+                ACTION_PIP_TOGGLE_PLAY -> pipTogglePlayListener?.invoke()
+                ACTION_PIP_SEEK_BACK -> pipSeekByListener?.invoke(-PIP_SEEK_STEP_MS)
+                ACTION_PIP_SEEK_FORWARD -> pipSeekByListener?.invoke(PIP_SEEK_STEP_MS)
             }
         }
     }
@@ -99,18 +107,23 @@ class MainActivity : FragmentActivity() {
     private data class PipParamsSnapshot(
         val eligible: Boolean,
         val isPlaying: Boolean,
+        val includeActions: Boolean,
         val numerator: Int,
         val denominator: Int,
         val sourceRect: Rect?
     )
 
-    private fun buildPipPlayPauseAction(isPlaying: Boolean): RemoteAction {
-        val iconRes = if (isPlaying) R.drawable.ic_pip_pause else R.drawable.ic_pip_play
-        val label = getString(if (isPlaying) R.string.common_pause else R.string.common_play)
+    private fun buildPipRemoteAction(
+        @DrawableRes iconRes: Int,
+        @StringRes labelRes: Int,
+        requestCode: Int,
+        action: String
+    ): RemoteAction {
+        val label = getString(labelRes)
         val pendingIntent = PendingIntent.getBroadcast(
             this,
-            PIP_REQUEST_CODE_TOGGLE_PLAY,
-            Intent(ACTION_PIP_TOGGLE_PLAY).setPackage(packageName),
+            requestCode,
+            Intent(action).setPackage(packageName),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return RemoteAction(
@@ -119,6 +132,30 @@ class MainActivity : FragmentActivity() {
             label,
             pendingIntent
         )
+    }
+
+    private fun buildPipActions(isPlaying: Boolean): List<RemoteAction> {
+        val playPauseAction = buildPipRemoteAction(
+            iconRes = if (isPlaying) R.drawable.ic_pip_pause else R.drawable.ic_pip_play,
+            labelRes = if (isPlaying) R.string.common_pause else R.string.common_play,
+            requestCode = PIP_REQUEST_CODE_TOGGLE_PLAY,
+            action = ACTION_PIP_TOGGLE_PLAY
+        )
+        val maxActions = runCatching { maxNumPictureInPictureActions }.getOrDefault(3)
+        if (maxActions < 3) return listOf(playPauseAction)
+        val seekBackAction = buildPipRemoteAction(
+            iconRes = R.drawable.ic_pip_replay_10,
+            labelRes = R.string.player_seek_back,
+            requestCode = PIP_REQUEST_CODE_SEEK_BACK,
+            action = ACTION_PIP_SEEK_BACK
+        )
+        val seekForwardAction = buildPipRemoteAction(
+            iconRes = R.drawable.ic_pip_forward_10,
+            labelRes = R.string.player_seek_forward,
+            requestCode = PIP_REQUEST_CODE_SEEK_FORWARD,
+            action = ACTION_PIP_SEEK_FORWARD
+        )
+        return listOf(seekBackAction, playPauseAction, seekForwardAction)
     }
 
     private fun buildPipParams(
@@ -145,13 +182,7 @@ class MainActivity : FragmentActivity() {
         val isPlaying = pipIsPlayingProvider()
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(aspectRatio)
-            .setActions(
-                if (includeActions) {
-                    listOf(buildPipPlayPauseAction(isPlaying))
-                } else {
-                    emptyList()
-                }
-            )
+            .setActions(if (includeActions) buildPipActions(isPlaying) else emptyList())
         // 源区域提示：Android 12+ 无缝缩放动画的起点/终点
         sourceRect?.let { builder.setSourceRectHint(it) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -161,6 +192,7 @@ class MainActivity : FragmentActivity() {
         val snapshot = PipParamsSnapshot(
             eligible = eligible,
             isPlaying = isPlaying,
+            includeActions = includeActions,
             numerator = aspectRatio.numerator,
             denominator = aspectRatio.denominator,
             sourceRect = sourceRect
@@ -275,7 +307,11 @@ class MainActivity : FragmentActivity() {
         ContextCompat.registerReceiver(
             this,
             pipActionReceiver,
-            IntentFilter(ACTION_PIP_TOGGLE_PLAY),
+            IntentFilter().apply {
+                addAction(ACTION_PIP_TOGGLE_PLAY)
+                addAction(ACTION_PIP_SEEK_BACK)
+                addAction(ACTION_PIP_SEEK_FORWARD)
+            },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         // 边到边布局，MD3 推荐
@@ -382,7 +418,12 @@ private const val SPLASH_SETTINGS_TIMEOUT_MS = 800L
 
 private const val TAG_PIP = "MainActivity"
 private const val ACTION_PIP_TOGGLE_PLAY = "com.av123.video.action.PIP_TOGGLE_PLAY"
+private const val ACTION_PIP_SEEK_BACK = "com.av123.video.action.PIP_SEEK_BACK"
+private const val ACTION_PIP_SEEK_FORWARD = "com.av123.video.action.PIP_SEEK_FORWARD"
 private const val PIP_REQUEST_CODE_TOGGLE_PLAY = 1001
+private const val PIP_REQUEST_CODE_SEEK_BACK = 1002
+private const val PIP_REQUEST_CODE_SEEK_FORWARD = 1003
+private const val PIP_SEEK_STEP_MS = 10_000L
 
 /**
  * 读取真实系统的明暗模式。

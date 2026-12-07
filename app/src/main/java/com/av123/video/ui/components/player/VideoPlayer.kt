@@ -388,6 +388,17 @@ fun VideoPlayer(
         }
     }
 
+    // 画中画浮窗快退/快进：在合法时长范围内按增量跳转并同步进度条状态
+    fun seekByFromPip(deltaMs: Long) {
+        if (currentHasError) return
+        val durationMs = player.duration.coerceAtLeast(0L)
+        if (durationMs <= 0L) return
+        val currentPosMs = player.currentPosition.coerceAtLeast(0L)
+        val targetMs = (currentPosMs + deltaMs).coerceIn(0L, durationMs)
+        player.seekTo(targetMs)
+        progressState.positionMs = targetMs
+    }
+
     val syncPipParams = {
         mainActivity?.let { hostActivity ->
             val eligible = currentPipEnabled &&
@@ -420,6 +431,11 @@ fun VideoPlayer(
                     togglePlayOrReplay()
                 }
             }
+            mainActivity.pipSeekByListener = { deltaMs ->
+                if (appLockState?.isLockedOrPendingRelock() != true) {
+                    seekByFromPip(deltaMs)
+                }
+            }
             mainActivity.pipSourceRectProvider = {
                 val playerView = playerViewHolder[0]
                 if (playerView == null || !playerView.isAttachedToWindow) {
@@ -439,6 +455,7 @@ fun VideoPlayer(
                 it.pipAspectRatioProvider = null
                 it.pipIsPlayingProvider = { false }
                 it.pipTogglePlayListener = null
+                it.pipSeekByListener = null
                 it.pipSourceRectProvider = null
                 it.updatePipParams(false)
             }

@@ -50,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -833,7 +832,7 @@ private fun BatteryGlyph(level: Int, charging: Boolean) {
     )
 }
 
-/** 播放器居中操作图标：去掉黑圈底与白边，保留极轻柔光保证浅色画面可读，按压轻微回弹 */
+/** 播放器居中操作图标：纯白裸图标，按压轻微回弹 */
 @Composable
 private fun CenterIconButton(
     icon: ImageVector,
@@ -854,16 +853,6 @@ private fun CenterIconButton(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-            }
-            .drawBehind {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.28f),
-                            Color.Transparent
-                        )
-                    )
-                )
             }
             .clickable(
                 interactionSource = interaction,

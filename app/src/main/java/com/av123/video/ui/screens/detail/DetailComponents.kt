@@ -64,9 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -834,20 +832,9 @@ internal fun PlayerArea(
             }
             // 中央状态图标：独立居中，位置不随下方提示出现/消失而移动，
             // 避免“正在解析”提示消失时按钮突然下坠的跳动。
-            // 保持封面原图亮度，不叠加全图暗色遮罩或黑圈底，仅在图标背后加极轻柔光保证浅色封面可读
+            // 保持封面原图亮度，不叠加暗色遮罩、黑圈底或阴影圈
             Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .drawBehind {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = 0.26f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
-                    },
+                modifier = Modifier.size(56.dp),
                 contentAlignment = Alignment.Center
             ) {
                 when {
