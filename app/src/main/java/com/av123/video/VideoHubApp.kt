@@ -29,6 +29,7 @@ import com.av123.video.data.prefs.AppSettings
 import com.av123.video.data.prefs.BYTES_PER_MB
 import com.av123.video.data.prefs.MIN_IMAGE_CACHE_MB
 import com.av123.video.data.prefs.SettingsStore
+import com.av123.video.data.repository.ActressOverrideRepository
 import com.av123.video.data.repository.BackupRepository
 import com.av123.video.data.repository.CacheManager
 import com.av123.video.data.repository.CategoryCacheLimits
@@ -45,6 +46,7 @@ import com.av123.video.data.source.SiteConfigLoader
 import com.av123.video.data.source.SiteConfigStore
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoSite
+import com.av123.video.data.tpdb.TpdbClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -221,6 +223,16 @@ class AppContainer(context: Context) {
         rateLimiter = crossSiteRateLimiter,
         onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) }
     )
+    val tpdbClient: TpdbClient by lazy { TpdbClient() }
+    val actressOverrideRepository: ActressOverrideRepository = ActressOverrideRepository(
+        overrideDao = database.actressOverrideDao(),
+        followedActressDao = database.followedActressDao(),
+        crossSiteActressResolver = crossSiteActressResolver,
+        ltxBaseUrlProvider = {
+            if (siteRegistry.hasSite(LTXJAV_SITE_ID)) siteRegistry.siteConfig(LTXJAV_SITE_ID).baseUrl else ""
+        },
+        onEvictReplacedAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) }
+    )
 
     val videoRepository: VideoRepository = VideoRepository(
         siteRegistry = siteRegistry,
@@ -233,6 +245,7 @@ class AppContainer(context: Context) {
         followedActressDao = database.followedActressDao(),
         actressMappingDao = database.actressMappingDao(),
         actressResolver = crossSiteActressResolver,
+        actressOverrideRepository = actressOverrideRepository,
         crossSiteRateLimiter = crossSiteRateLimiter,
         onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) }
     )

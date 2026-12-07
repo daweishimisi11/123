@@ -306,11 +306,11 @@ internal fun extractJapaneseActressKeys(rawName: String): Set<String> =
         .filter { it.isNotBlank() }
         .toCollection(LinkedHashSet())
 
-/** 将单个拉丁/罗马音词元做常见训令式与长音折叠（ohtsuki/ou/oo->o, uu->u, si->shi 等） */
+/** 将单个拉丁/罗马音词元做常见训令式与长音折叠（ohtsuki/ou/oo->o, uu->u, si->shi 等），并折叠常见外来语/惯用音译等价词 */
 internal fun normalizeEnglishRomajiToken(token: String): String {
     val lower = token.trim().lowercase()
     if (lower.isEmpty()) return ""
-    return lower
+    val folded = lower
         .replace("sya", "sha")
         .replace("syu", "shu")
         .replace("syo", "sho")
@@ -329,6 +329,13 @@ internal fun normalizeEnglishRomajiToken(token: String): String {
         .replace("ou", "o")
         .replace("oo", "o")
         .replace("uu", "u")
+    return when (folded) {
+        "arisu" -> "alice"
+        "erica" -> "erika"
+        "mariya" -> "maria"
+        "kurea" -> "crea"
+        else -> folded
+    }
 }
 
 private fun normalizeEnglishTokensForVariant(variant: String): List<String> {

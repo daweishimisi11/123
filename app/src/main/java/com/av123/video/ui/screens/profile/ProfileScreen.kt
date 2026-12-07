@@ -24,6 +24,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -31,6 +32,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -119,6 +122,7 @@ fun ProfileScreen(
     var showPlayerButtonsSheet by remember { mutableStateOf(false) }
     var showSpeedOptionsSheet by remember { mutableStateOf(false) }
     var showImportConfirm by remember { mutableStateOf(false) }
+    var showTpdbTokenDialog by remember { mutableStateOf(false) }
     var cacheSizeBytes by remember { mutableStateOf<Long?>(null) }
     var offlineStats by remember { mutableStateOf(0 to 0L) }
     val offlineTasks by container.offlineDownloadManager.tasks.collectAsStateWithLifecycle()
@@ -777,6 +781,58 @@ fun ProfileScreen(
                 }
             }
 
+            // —— 网络与高级 ——
+            item {
+                SettingsSection(
+                    title = stringResource(R.string.profile_group_network_advanced),
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                ) {
+                    SettingsItem(
+                        icon = AppIcons.Public,
+                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        title = stringResource(R.string.profile_tpdb_enrichment),
+                        subtitle = stringResource(R.string.profile_tpdb_enrichment_desc),
+                        trailing = {
+                            HapticSwitch(
+                                checked = settings.tpdbEnrichmentEnabled,
+                                onCheckedChange = { enabled ->
+                                    scope.launch {
+                                        container.settingsStore.setTpdbEnrichmentEnabled(enabled)
+                                        if (enabled && settings.tpdbApiToken.isBlank()) {
+                                            snackbarHostState.showAppSnackbar(
+                                                message = resources.getString(R.string.profile_tpdb_enabled_need_token),
+                                                tone = SnackbarTone.Neutral
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    )
+                    SettingsDivider()
+                    SettingsItem(
+                        icon = AppIcons.Lock,
+                        iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        title = stringResource(R.string.profile_tpdb_token),
+                        subtitle = if (settings.tpdbApiToken.isBlank()) {
+                            stringResource(R.string.profile_tpdb_token_empty)
+                        } else {
+                            maskTpdbToken(settings.tpdbApiToken)
+                        },
+                        trailing = {
+                            Icon(
+                                AppIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        onClick = { showTpdbTokenDialog = true }
+                    )
+                }
+            }
+
             // —— 关于 ——
             item {
                 SettingsSection(
@@ -1009,6 +1065,90 @@ fun ProfileScreen(
             }
         )
     }
+
+    if (showTpdbTokenDialog) {
+        TpdbTokenDialog(
+            initialToken = settings.tpdbApiToken,
+            onDismiss = { showTpdbTokenDialog = false },
+            onSave = { newToken ->
+                showTpdbTokenDialog = false
+                val cleaned = newToken.trim()
+                scope.launch {
+                    container.settingsStore.setTpdbApiToken(cleaned)
+                    snackbarHostState.showAppSnackbar(
+                        message = resources.getString(
+                            if (cleaned.isBlank()) R.string.profile_tpdb_token_cleared
+                            else R.string.profile_tpdb_token_saved
+                        ),
+                        tone = SnackbarTone.Success
+                    )
+                }
+            }
+        )
+    }
+}
+
+internal fun maskTpdbToken(token: String): String {
+    val trimmed = token.trim()
+    if (trimmed.isBlank()) return ""
+    if (trimmed.length <= 8) return "•".repeat(trimmed.length)
+    return "${trimmed.take(4)}••••${trimmed.takeLast(4)}"
+}
+
+@Composable
+private fun TpdbTokenDialog(
+    initialToken: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var draft by remember(initialToken) { mutableStateOf(initialToken) }
+    var visible by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.profile_tpdb_token)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(R.string.profile_tpdb_token_dialog_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.profile_tpdb_token_placeholder)) },
+                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        androidx.compose.material3.IconButton(onClick = { visible = !visible }) {
+                            Icon(
+                                imageVector = if (visible) AppIcons.VisibilityOff else AppIcons.VisibilityOutline,
+                                contentDescription = null
+                            )
+                        }
+                    }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(draft) }) {
+                Text(stringResource(R.string.common_save))
+            }
+        },
+        dismissButton = {
+            Row {
+                if (draft.isNotBlank()) {
+                    TextButton(onClick = { onSave("") }) {
+                        Text(stringResource(R.string.common_clear))
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            }
+        }
+    )
 }
 
 /**

@@ -817,4 +817,54 @@
     <string name="player_error_ssl">HTTPS 安全连接或证书校验失败</string>
     <string name="player_error_connect">无法连接到媒体服务器（连接被拒绝或中断）</string>
     <string name="player_error_decoder">视频解码失败，设备不支持该编码或分片异常</string>
+
+    <!-- 创作者资料增强（TPDB / 自定义头像 / 手动跨站绑定） -->
+    <string name="profile_group_network_advanced">网络与高级</string>
+    <string name="profile_tpdb_enrichment">TPDB 资料补全</string>
+    <string name="profile_tpdb_enrichment_desc">在创作者主页菜单显示从 ThePornDB 拉取缺失资料的入口</string>
+    <string name="profile_tpdb_token">TPDB API Token</string>
+    <string name="profile_tpdb_token_empty">未填写（免费注册 TPDB 账号获取）</string>
+    <string name="profile_tpdb_token_dialog_hint">仅保存在本机，不会随 JSON 备份文件导出或上传。</string>
+    <string name="profile_tpdb_token_placeholder">粘贴 Bearer API Token</string>
+    <string name="profile_tpdb_token_saved">已保存 TPDB API Token</string>
+    <string name="profile_tpdb_token_cleared">已清空 TPDB API Token</string>
+    <string name="profile_tpdb_enabled_need_token">已开启 TPDB 补全，可点击下方填写 API Token</string>
+    <string name="common_save">保存</string>
+    <string name="common_clear">清空</string>
+
+    <string name="actress_more_actions">更多操作</string>
+    <string name="actress_menu_custom_avatar">替换头像链接</string>
+    <string name="actress_menu_restore_avatar">恢复默认头像</string>
+    <string name="actress_menu_bind_peer">关联 %1$s 主页</string>
+    <string name="actress_menu_rebind_peer">更改 %1$s 关联</string>
+    <string name="actress_menu_unbind_peer">解除跨站关联</string>
+    <string name="actress_menu_fetch_tpdb">从 TPDB 拉取资料</string>
+    <string name="actress_menu_rematch_tpdb">重新匹配 TPDB</string>
+    <string name="actress_menu_clear_tpdb">清除 TPDB 资料</string>
+
+    <string name="actress_custom_avatar_title">自定义头像链接</string>
+    <string name="actress_custom_avatar_label">图片链接（http:// 或 https://）</string>
+    <string name="actress_custom_avatar_invalid">请输入有效的 http:// 或 https:// 图片链接</string>
+    <string name="actress_custom_avatar_saved">已更新自定义头像</string>
+    <string name="actress_custom_avatar_restored">已恢复默认头像</string>
+
+    <string name="actress_tpdb_sheet_title">从 TPDB 补全资料</string>
+    <string name="actress_tpdb_token_missing_title">尚未配置 TPDB API Token</string>
+    <string name="actress_tpdb_token_missing_desc">可先在此快速填入个人 Token（仅存本机），或前往「我的 → 网络与高级」设置。</string>
+    <string name="actress_tpdb_save_and_search">保存并检索</string>
+    <string name="actress_tpdb_search_hint">输入英文名、别名或日文名</string>
+    <string name="actress_tpdb_code_lookup_title">按当前页编号反查</string>
+    <string name="actress_tpdb_force_avatar">强制使用此 TPDB 头像</string>
+    <string name="actress_tpdb_force_avatar_desc">默认仅原站无可用头像或为 LTX 头像时替换；开启后强行覆盖原站头像</string>
+    <string name="actress_tpdb_apply_confirm">确认应用</string>
+    <string name="actress_tpdb_empty">未找到匹配的 TPDB 创作者，可尝试修改关键词或用下方编号反查</string>
+    <string name="actress_tpdb_applied">已应用 TPDB 资料</string>
+    <string name="actress_tpdb_cleared">已清除 TPDB 资料</string>
+
+    <string name="actress_bind_sheet_title">关联 %1$s 主页</string>
+    <string name="actress_bind_search_hint">搜索对方站点创作者名称</string>
+    <string name="actress_bind_code_lookup_title">用当前页编号反查</string>
+    <string name="actress_bind_empty">暂未搜到对应创作者，可更换关键词或点选当前页作品编号反查</string>
+    <string name="actress_bind_saved">已手动关联 %1$s 主页</string>
+    <string name="actress_bind_removed">已解除手动跨站关联</string>
 </resources>

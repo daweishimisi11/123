@@ -34,6 +34,7 @@ class VideoRepository(
     followedActressDao: FollowedActressDao? = null,
     actressMappingDao: ActressMappingDao? = null,
     actressResolver: CrossSiteActressResolver? = null,
+    actressOverrideRepository: ActressOverrideRepository? = null,
     crossSiteRateLimiter: CrossSiteRateLimiter? = null,
     onEvictLtxAvatar: (String) -> Unit = {}
 ) {
@@ -77,6 +78,7 @@ class VideoRepository(
         initialSiteId = resolvedInitialSite,
         actressResolver = actressResolver,
         followedActressDao = followedActressDao,
+        actressOverrideRepository = actressOverrideRepository,
         onEvictLtxAvatar = onEvictLtxAvatar
     )
 
@@ -183,6 +185,12 @@ class VideoRepository(
         path: String,
         japaneseName: String
     ) = categoryRepository.upgradeChannelActressJapaneseName(siteId, path, japaneseName)
+
+    fun rawChannelActressProfile(siteId: String, path: String) =
+        categoryRepository.rawChannelActressProfile(siteId, path)
+
+    suspend fun reapplyChannelActressOverride(siteId: String, path: String) =
+        categoryRepository.reapplyChannelActressOverride(siteId, path)
 
     fun loadChannelPage(
         path: String,

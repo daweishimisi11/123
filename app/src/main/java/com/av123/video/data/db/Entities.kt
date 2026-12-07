@@ -232,6 +232,7 @@ data class CoverMappingEntity(
  * - [site123avPath] `123av` 站点路径（如 `"/cn/actresses/hibiki-ohtsuki"`）
  * - [siteLtxPath] `ltxjav` 站点路径（如 `"/idol/hibiki-otsuki"`）
  */
+@Serializable
 @Entity(
     tableName = "actress_mappings",
     indices = [
@@ -251,5 +252,44 @@ data class ActressMappingEntity(
     val avatarUrl: String,
     val isNegativeHit: Boolean,
     val expiresAt: Long,
+    val updatedAt: Long,
+    val isManualBinding: Boolean = false
+)
+
+/**
+ * 创作者本地覆盖与 TPDB 资料补全记录（v7 新增，支持 123av / LTX 双站共用）：
+ * - [overrideKey] 稳定主键（优先使用路径/日文/英文键生成）
+ * - [customAvatarUrl] 用户手动粘贴的自定义头像链接（最高优先级）
+ * - [tpdb*] 用户手动匹配应用的 TPDB 补全资料（空字段不覆盖原站已有内容）
+ */
+@Serializable
+@Entity(
+    tableName = "actress_overrides",
+    indices = [
+        Index(value = ["site123avPath"]),
+        Index(value = ["siteLtxPath"]),
+        Index(value = ["normalizedJapaneseName"]),
+        Index(value = ["normalizedEnglishKey"])
+    ]
+)
+data class ActressOverrideEntity(
+    @PrimaryKey val overrideKey: String,
+    val site123avPath: String = "",
+    val siteLtxPath: String = "",
+    val normalizedJapaneseName: String = "",
+    val normalizedEnglishKey: String = "",
+    val customAvatarUrl: String = "",
+    val tpdbPerformerId: String = "",
+    val tpdbName: String = "",
+    val tpdbJapaneseName: String = "",
+    val tpdbAvatarUrl: String = "",
+    val forceUseTpdbAvatar: Boolean = false,
+    val tpdbAge: String = "",
+    val tpdbHeight: String = "",
+    val tpdbMeasurements: String = "",
+    val tpdbCup: String = "",
+    val tpdbDebut: String = "",
+    val tpdbAliasesJson: String = "",
+    val tpdbBio: String = "",
     val updatedAt: Long
 )

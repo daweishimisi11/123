@@ -428,12 +428,79 @@ interface ActressMappingDao {
     @Query("SELECT * FROM actress_mappings WHERE site123avPath = :path OR siteLtxPath = :path LIMIT 1")
     suspend fun findBySitePath(path: String): ActressMappingEntity?
 
+    @Query("SELECT * FROM actress_mappings WHERE site123avPath = :path OR siteLtxPath = :path")
+    suspend fun findAllBySitePath(path: String): List<ActressMappingEntity>
+
+    @Query("SELECT * FROM actress_mappings")
+    suspend fun getAll(): List<ActressMappingEntity>
+
+    @Query("SELECT * FROM actress_mappings WHERE isManualBinding = 1")
+    suspend fun getManualBindings(): List<ActressMappingEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: ActressMappingEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<ActressMappingEntity>)
 
     @Query("DELETE FROM actress_mappings WHERE matchKey = :matchKey")
     suspend fun deleteByMatchKey(matchKey: String)
 
     @Query("DELETE FROM actress_mappings")
+    suspend fun clear()
+}
+
+@Dao
+interface ActressOverrideDao {
+
+    @Query("SELECT * FROM actress_overrides")
+    fun observeAll(): Flow<List<ActressOverrideEntity>>
+
+    @Query("SELECT * FROM actress_overrides")
+    suspend fun getAll(): List<ActressOverrideEntity>
+
+    @Query("SELECT * FROM actress_overrides WHERE overrideKey = :overrideKey LIMIT 1")
+    suspend fun getByKey(overrideKey: String): ActressOverrideEntity?
+
+    @Query("SELECT * FROM actress_overrides WHERE site123avPath = :path OR siteLtxPath = :path LIMIT 1")
+    suspend fun findBySitePath(path: String): ActressOverrideEntity?
+
+    @Query("SELECT * FROM actress_overrides WHERE site123avPath = :path OR siteLtxPath = :path")
+    suspend fun findAllBySitePath(path: String): List<ActressOverrideEntity>
+
+    @Query(
+        "SELECT * FROM actress_overrides " +
+            "WHERE normalizedJapaneseName = :normalizedJapaneseName AND normalizedJapaneseName != '' LIMIT 1"
+    )
+    suspend fun findByJapaneseName(normalizedJapaneseName: String): ActressOverrideEntity?
+
+    @Query(
+        "SELECT * FROM actress_overrides " +
+            "WHERE normalizedEnglishKey = :normalizedEnglishKey AND normalizedEnglishKey != '' LIMIT 1"
+    )
+    suspend fun findByEnglishKey(normalizedEnglishKey: String): ActressOverrideEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: ActressOverrideEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<ActressOverrideEntity>)
+
+    @Query("UPDATE actress_overrides SET customAvatarUrl = '', updatedAt = :updatedAt WHERE overrideKey = :overrideKey")
+    suspend fun clearCustomAvatar(overrideKey: String, updatedAt: Long)
+
+    @Query(
+        "UPDATE actress_overrides SET " +
+            "tpdbPerformerId = '', tpdbName = '', tpdbJapaneseName = '', tpdbAvatarUrl = '', " +
+            "forceUseTpdbAvatar = 0, tpdbAge = '', tpdbHeight = '', tpdbMeasurements = '', " +
+            "tpdbCup = '', tpdbDebut = '', tpdbAliasesJson = '', tpdbBio = '', updatedAt = :updatedAt " +
+            "WHERE overrideKey = :overrideKey"
+    )
+    suspend fun clearTpdbFields(overrideKey: String, updatedAt: Long)
+
+    @Query("DELETE FROM actress_overrides WHERE overrideKey = :overrideKey")
+    suspend fun deleteByKey(overrideKey: String)
+
+    @Query("DELETE FROM actress_overrides")
     suspend fun clear()
 }

@@ -335,7 +335,11 @@ data class ActressProfile(
     val debut: String = "",
     val followersLabel: String = "",
     val japaneseName: String = "",
-    val siteId: String = DEFAULT_SITE_ID
+    val siteId: String = DEFAULT_SITE_ID,
+    val aliases: List<String> = emptyList(),
+    val bio: String = "",
+    val hasCustomAvatar: Boolean = false,
+    val hasTpdbEnrichment: Boolean = false
 ) {
     /** 若含有效日文名则格式化为 `英文名 (日文名)`，否则原样返回 [name] */
     fun displayName(): String =

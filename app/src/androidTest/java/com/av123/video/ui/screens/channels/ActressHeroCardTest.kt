@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
@@ -141,5 +142,47 @@ class ActressHeroCardTest {
 
         composeRule.onNodeWithText("在 LTX 查看").assertIsDisplayed().performClick()
         assertTrue(switched)
+    }
+
+    @Test
+    fun actressHeroCard_rendersMoreMenuAliasesAndExpandableBio() {
+        var customAvatarClicked = false
+        var tpdbClicked = false
+        val profile = ActressProfile(
+            name = "Yua Mikami",
+            japaneseName = "三上悠亜",
+            aliases = listOf("鬼頭桃菜"),
+            bio = "第一行个人简介内容用于测试两行折叠展示效果以及点击展开收起交互逻辑，这段文字刻意写得比较长确保在窄屏下触发超过两行的折叠截断。",
+            hasCustomAvatar = true,
+            hasTpdbEnrichment = false
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.width(320.dp)) {
+                    ActressHeroCard(
+                        profile = profile,
+                        isFollowed = false,
+                        followEnabled = true,
+                        onToggleFollow = {},
+                        tpdbEnabled = true,
+                        targetPeerSiteLabel = "LTX",
+                        onOpenCustomAvatar = { customAvatarClicked = true },
+                        onRestoreDefaultAvatar = {},
+                        onOpenBindPeer = {},
+                        onOpenTpdbMatch = { tpdbClicked = true }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("鬼頭桃菜").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("更多操作").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("替换头像链接").assertIsDisplayed()
+        composeRule.onNodeWithText("恢复默认头像").assertIsDisplayed()
+        composeRule.onNodeWithText("关联 LTX 主页").assertIsDisplayed()
+        composeRule.onNodeWithText("从 TPDB 拉取资料").assertIsDisplayed().performClick()
+        assertTrue(tpdbClicked)
+        assertFalse(customAvatarClicked)
     }
 }

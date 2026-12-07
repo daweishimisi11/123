@@ -89,6 +89,7 @@ class CategoryRepository(
     initialSiteId: String = DEFAULT_SITE_ID,
     private val actressResolver: CrossSiteActressResolver? = null,
     private val followedActressDao: FollowedActressDao? = null,
+    private val actressOverrideRepository: ActressOverrideRepository? = null,
     private val onEvictLtxAvatar: (String) -> Unit = {}
 ) {
     constructor(
@@ -130,6 +131,9 @@ class CategoryRepository(
     private val coverEnrichJobs = ConcurrentHashMap<String, Job>()
     private val actressEnrichJobs = ConcurrentHashMap<String, Job>()
 
+    /** 记录每个创作者分栏页的原始未叠加 override 的头像与基础资料，供用户清除覆盖/TPDB 时零网络瞬时还原 */
+    private val rawChannelActressProfiles = ConcurrentHashMap<String, ActressProfile>()
+
     /** 切换首页激活站点，立即切换分类页映射表 */
     fun switchSite(siteId: String) {
         val targetSite = normalizeSiteId(siteId)
@@ -141,6 +145,9 @@ class CategoryRepository(
     /** 从冷启动缓存条目恢复各站分类/栏目第一页到内存状态 */
     fun hydrate(entries: List<PageCacheEntity>) {
         val (decodedBySite, channelsByComposite) = decodeHydratedPages(entries)
+        channelsByComposite.forEach { (key, state) ->
+            state.actressProfile?.let { rawChannelActressProfiles.putIfAbsent(key, it) }
+        }
         publishHydratedPages(decodedBySite, channelsByComposite)
     }
 
@@ -175,6 +182,22 @@ class CategoryRepository(
                             channelsByComposite[key] = state.copy(videos = upgraded)
                         }
                     }
+                }
+            }
+        }
+        val overrideRepo = actressOverrideRepository
+        if (overrideRepo != null) {
+            channelsByComposite.keys.toList().forEach { key ->
+                val state = channelsByComposite[key] ?: return@forEach
+                val profile = state.actressProfile ?: return@forEach
+                val siteId = key.substringBefore('|')
+                val path = key.substringAfter('|')
+                rawChannelActressProfiles.putIfAbsent(key, profile)
+                val merged = runCatchingCancellable {
+                    overrideRepo.applyOverride(siteId, path, profile)
+                }.getOrNull()
+                if (merged != null && merged != profile) {
+                    channelsByComposite[key] = state.copy(actressProfile = merged)
                 }
             }
         }
@@ -434,46 +457,41 @@ class CategoryRepository(
         avatarUrl123: String
     ) {
         val targetSite = normalizeSiteId(siteId)
+        val key = channelStateKey(targetSite, path)
         val ltxBaseUrl = actressResolver?.ltxBaseUrl().orEmpty()
         if (!isPreferred123ActressAvatarUrl(avatarUrl123, ltxBaseUrl)) return
-        var changed = false
-        var updatedSnapshot: CategoryPageState? = null
-        updateChannelState(targetSite, path) { prev ->
-            val profile = prev?.actressProfile ?: return@updateChannelState prev
-            if (profile.avatarUrl == avatarUrl123) return@updateChannelState prev
-            if (isLtxActressAvatarUrl(profile.avatarUrl, ltxBaseUrl)) {
-                onEvictLtxAvatar(profile.avatarUrl)
-            }
-            changed = true
-            prev.copy(actressProfile = profile.copy(avatarUrl = avatarUrl123)).also {
-                updatedSnapshot = it
-            }
+        val currentState = _channelPagesBySite.value[key]
+        val baseProfile = rawChannelActressProfiles[key] ?: currentState?.actressProfile ?: return
+        if (baseProfile.avatarUrl == avatarUrl123) return
+        if (isLtxActressAvatarUrl(baseProfile.avatarUrl, ltxBaseUrl)) {
+            onEvictLtxAvatar(baseProfile.avatarUrl)
         }
-        val snapshot = updatedSnapshot
-        if (changed && snapshot != null) {
-            if (snapshot.page == 1) {
+        val nextRaw = baseProfile.copy(avatarUrl = avatarUrl123)
+        rawChannelActressProfiles[key] = nextRaw
+        reapplyChannelActressOverride(targetSite, path)
+        val snapshot = _channelPagesBySite.value[key] ?: currentState ?: return
+        if (snapshot.page == 1) {
+            runCatchingCancellable {
+                pageCacheStore.putList(
+                    PageCacheStore.channelKey(path, targetSite),
+                    label = null,
+                    page = snapshot.toCategoryPageSnapshot(targetSite).copy(actressProfile = nextRaw)
+                )
+            }
+        } else {
+            val cachedPage1 = runCatchingCancellable {
+                pageCacheStore.getList(PageCacheStore.channelKey(path, targetSite))
+            }.getOrNull()?.first
+            val p1Profile = cachedPage1?.page?.actressProfile
+            if (cachedPage1 != null && p1Profile != null && p1Profile.avatarUrl != avatarUrl123) {
                 runCatchingCancellable {
                     pageCacheStore.putList(
                         PageCacheStore.channelKey(path, targetSite),
-                        label = null,
-                        page = snapshot.toCategoryPageSnapshot(targetSite)
-                    )
-                }
-            } else {
-                val cachedPage1 = runCatchingCancellable {
-                    pageCacheStore.getList(PageCacheStore.channelKey(path, targetSite))
-                }.getOrNull()?.first
-                val p1Profile = cachedPage1?.page?.actressProfile
-                if (cachedPage1 != null && p1Profile != null && p1Profile.avatarUrl != avatarUrl123) {
-                    runCatchingCancellable {
-                        pageCacheStore.putList(
-                            PageCacheStore.channelKey(path, targetSite),
-                            label = cachedPage1.label,
-                            page = cachedPage1.page.copy(
-                                actressProfile = p1Profile.copy(avatarUrl = avatarUrl123)
-                            )
+                        label = cachedPage1.label,
+                        page = cachedPage1.page.copy(
+                            actressProfile = p1Profile.copy(avatarUrl = avatarUrl123)
                         )
-                    }
+                    )
                 }
             }
         }
@@ -489,45 +507,40 @@ class CategoryRepository(
             it.isNotBlank() && hasJapaneseScript(it)
         }?.let(::normalizeJapaneseKana) ?: return
         val targetSite = normalizeSiteId(siteId)
-        var changed = false
-        var updatedSnapshot: CategoryPageState? = null
-        updateChannelState(targetSite, path) { prev ->
-            val profile = prev?.actressProfile ?: return@updateChannelState prev
-            if (profile.japaneseName.isNotBlank() && hasJapaneseScript(profile.japaneseName)) {
-                return@updateChannelState prev
-            }
-            changed = true
-            prev.copy(actressProfile = profile.copy(japaneseName = cleanJa)).also {
-                updatedSnapshot = it
-            }
+        val key = channelStateKey(targetSite, path)
+        val currentState = _channelPagesBySite.value[key]
+        val baseProfile = rawChannelActressProfiles[key] ?: currentState?.actressProfile ?: return
+        if (baseProfile.japaneseName.isNotBlank() && hasJapaneseScript(baseProfile.japaneseName)) {
+            return
         }
-        val snapshot = updatedSnapshot
-        if (changed && snapshot != null) {
-            if (snapshot.page == 1) {
+        val nextRaw = baseProfile.copy(japaneseName = cleanJa)
+        rawChannelActressProfiles[key] = nextRaw
+        reapplyChannelActressOverride(targetSite, path)
+        val snapshot = _channelPagesBySite.value[key] ?: currentState ?: return
+        if (snapshot.page == 1) {
+            runCatchingCancellable {
+                pageCacheStore.putList(
+                    PageCacheStore.channelKey(path, targetSite),
+                    label = null,
+                    page = snapshot.toCategoryPageSnapshot(targetSite).copy(actressProfile = nextRaw)
+                )
+            }
+        } else {
+            val cachedPage1 = runCatchingCancellable {
+                pageCacheStore.getList(PageCacheStore.channelKey(path, targetSite))
+            }.getOrNull()?.first
+            val p1Profile = cachedPage1?.page?.actressProfile
+            if (cachedPage1 != null && p1Profile != null &&
+                (p1Profile.japaneseName.isBlank() || !hasJapaneseScript(p1Profile.japaneseName))
+            ) {
                 runCatchingCancellable {
                     pageCacheStore.putList(
                         PageCacheStore.channelKey(path, targetSite),
-                        label = null,
-                        page = snapshot.toCategoryPageSnapshot(targetSite)
-                    )
-                }
-            } else {
-                val cachedPage1 = runCatchingCancellable {
-                    pageCacheStore.getList(PageCacheStore.channelKey(path, targetSite))
-                }.getOrNull()?.first
-                val p1Profile = cachedPage1?.page?.actressProfile
-                if (cachedPage1 != null && p1Profile != null &&
-                    (p1Profile.japaneseName.isBlank() || !hasJapaneseScript(p1Profile.japaneseName))
-                ) {
-                    runCatchingCancellable {
-                        pageCacheStore.putList(
-                            PageCacheStore.channelKey(path, targetSite),
-                            label = cachedPage1.label,
-                            page = cachedPage1.page.copy(
-                                actressProfile = p1Profile.copy(japaneseName = cleanJa)
-                            )
+                        label = cachedPage1.label,
+                        page = cachedPage1.page.copy(
+                            actressProfile = p1Profile.copy(japaneseName = cleanJa)
                         )
-                    }
+                    )
                 }
             }
         }
@@ -741,14 +754,30 @@ class CategoryRepository(
                 val videoAdjusted = if (preVideos != baseResult.videos) baseResult.copy(videos = preVideos) else baseResult
                 val result = applyPreferred123ActressAvatars(siteId, path, videoAdjusted)
                 var persistedResult = result
-                updateChannelState(siteId, path) { prev ->
-                    val mergedProfile = mergeActressProfile(
+                var mergedBaseProfileForCache: ActressProfile? = null
+                val rawMergedProfile = run {
+                    val prevRaw = rawChannelActressProfiles[channelStateKey(siteId, path)]
+                        ?: _channelPagesBySite.value[channelStateKey(siteId, path)]?.actressProfile
+                    mergeActressProfile(
                         incoming = result.actressProfile,
-                        previous = prev?.actressProfile,
+                        previous = prevRaw,
                         ltxBaseUrl = actressResolver?.ltxBaseUrl().orEmpty()
                     )
-                    if (mergedProfile != result.actressProfile) {
-                        persistedResult = result.copy(actressProfile = mergedProfile)
+                }
+                if (rawMergedProfile != null) {
+                    rawChannelActressProfiles[channelStateKey(siteId, path)] = rawMergedProfile
+                    mergedBaseProfileForCache = rawMergedProfile
+                }
+                val finalDisplayProfile = if (rawMergedProfile != null && actressOverrideRepository != null) {
+                    runCatchingCancellable {
+                        actressOverrideRepository.applyOverride(siteId, path, rawMergedProfile)
+                    }.getOrNull() ?: rawMergedProfile
+                } else {
+                    rawMergedProfile
+                }
+                updateChannelState(siteId, path) { prev ->
+                    if (mergedBaseProfileForCache != result.actressProfile) {
+                        persistedResult = result.copy(actressProfile = mergedBaseProfileForCache)
                     }
                     CategoryPageState(
                         videos = result.videos,
@@ -763,7 +792,7 @@ class CategoryRepository(
                         isIndex = result.isIndex || prev?.isIndex == true,
                         filters = result.filters.ifEmpty { prev?.filters.orEmpty() },
                         searchField = result.searchField ?: prev?.searchField,
-                        actressProfile = mergedProfile,
+                        actressProfile = finalDisplayProfile ?: prev?.actressProfile,
                         page = resolvedPage,
                         isLoading = false
                     )
@@ -1302,6 +1331,27 @@ class CategoryRepository(
 
     private fun normalizeSiteId(siteId: String): String =
         siteId.trim().ifBlank { DEFAULT_SITE_ID }
+
+    /** 获取当前创作者分栏页的原始基础资料（不含自定义头像与 TPDB 覆盖），用于编辑/恢复 */
+    fun rawChannelActressProfile(siteId: String, path: String): ActressProfile? {
+        val key = channelStateKey(normalizeSiteId(siteId), path)
+        return rawChannelActressProfiles[key] ?: _channelPagesBySite.value[key]?.actressProfile
+    }
+
+    /** 重新将本地 ActressOverrideEntity 合并到指定频道页并即时刷新内存状态 */
+    suspend fun reapplyChannelActressOverride(siteId: String, path: String) {
+        val targetSite = normalizeSiteId(siteId)
+        val key = channelStateKey(targetSite, path)
+        val baseProfile = rawChannelActressProfiles[key]
+            ?: _channelPagesBySite.value[key]?.actressProfile
+            ?: return
+        val merged = actressOverrideRepository?.let { repo ->
+            runCatchingCancellable { repo.applyOverride(targetSite, path, baseProfile) }.getOrNull()
+        } ?: baseProfile
+        updateChannelState(targetSite, path) { prev ->
+            prev?.copy(actressProfile = merged)
+        }
+    }
 
     companion object {
         const val LIST_STALE_MS = 60L * 60_000L

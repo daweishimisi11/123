@@ -1,5 +1,7 @@
 package com.av123.video.data.repository
 
+import com.av123.video.data.db.ActressMappingEntity
+import com.av123.video.data.db.ActressOverrideEntity
 import com.av123.video.data.db.FollowedActressGroupEntity
 import com.av123.video.data.db.FollowedActressGroupItemEntity
 import com.av123.video.data.db.HistoryEntity
@@ -27,6 +29,44 @@ class BackupCodecTest {
             followedActressGroups = listOf(FollowedActressGroupEntity(groupId = 3L, name = "精选", createdAt = 200L)),
             followedActressGroupItems = listOf(
                 FollowedActressGroupItemEntity(groupId = 3L, actressPath = "/cn/actresses/a1", addedAt = 201L)
+            ),
+            actressOverrides = listOf(
+                ActressOverrideEntity(
+                    overrideKey = "path:/cn/actresses/a1",
+                    site123avPath = "/cn/actresses/a1",
+                    siteLtxPath = "/idol/a1",
+                    normalizedJapaneseName = "テスト",
+                    normalizedEnglishKey = "test actor",
+                    customAvatarUrl = "https://cdn.example/custom.jpg",
+                    tpdbPerformerId = "tpdb-1",
+                    tpdbName = "Test Actor",
+                    tpdbJapaneseName = "テスト",
+                    tpdbAvatarUrl = "https://cdn.theporndb.net/face.jpg",
+                    forceUseTpdbAvatar = true,
+                    tpdbAge = "25岁",
+                    tpdbHeight = "162cm",
+                    tpdbMeasurements = "86-60-88",
+                    tpdbCup = "D罩杯",
+                    tpdbDebut = "2020",
+                    tpdbAliasesJson = "[\"Alias A\"]",
+                    tpdbBio = "Bio text",
+                    updatedAt = 300L
+                )
+            ),
+            manualActressMappings = listOf(
+                ActressMappingEntity(
+                    matchKey = "manual:/cn/actresses/a1|/idol/a1",
+                    normalizedJapaneseName = "",
+                    normalizedEnglishKey = "",
+                    site123avPath = "/cn/actresses/a1",
+                    siteLtxPath = "/idol/a1",
+                    displayName = "Test Actor",
+                    avatarUrl = "https://cdn.example/a1.jpg",
+                    isNegativeHit = false,
+                    expiresAt = Long.MAX_VALUE,
+                    updatedAt = 301L,
+                    isManualBinding = true
+                )
             )
         )
 
@@ -38,6 +78,8 @@ class BackupCodecTest {
         assertEquals(data.searchKeywords, decoded.searchKeywords)
         assertEquals(data.followedActressGroups, decoded.followedActressGroups)
         assertEquals(data.followedActressGroupItems, decoded.followedActressGroupItems)
+        assertEquals(data.actressOverrides, decoded.actressOverrides)
+        assertEquals(data.manualActressMappings, decoded.manualActressMappings)
     }
 
     @Test

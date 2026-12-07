@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.av123.video.data.db.ActressMappingEntity
+import com.av123.video.data.db.ActressOverrideEntity
 import com.av123.video.data.db.FavoriteEntity
 import com.av123.video.data.db.FavoriteGroupEntity
 import com.av123.video.data.db.FavoriteGroupItemEntity
@@ -121,5 +123,59 @@ class BackupRepositoryTest {
     fun import_rejectsNewerSchemaVersion() = runBlocking {
         val result = repository.importJson("""{"schemaVersion":99}""")
         assertTrue(result is BackupImportResult.Failure)
+    }
+
+    @Test
+    fun exportImport_includesOverridesAndOnlyManualMappings() = runBlocking {
+        database.actressOverrideDao().upsert(
+            ActressOverrideEntity(
+                overrideKey = "path:/cn/actresses/a1",
+                site123avPath = "/cn/actresses/a1",
+                customAvatarUrl = "https://cdn.example/avatar.jpg",
+                updatedAt = 100L
+            )
+        )
+        database.actressMappingDao().upsertAll(
+            listOf(
+                ActressMappingEntity(
+                    matchKey = "en:auto",
+                    normalizedEnglishKey = "auto",
+                    site123avPath = "/cn/actresses/auto",
+                    siteLtxPath = "/idol/auto",
+                    displayName = "Auto",
+                    avatarUrl = "",
+                    isNegativeHit = false,
+                    expiresAt = 999L,
+                    updatedAt = 10L,
+                    isManualBinding = false
+                ),
+                ActressMappingEntity(
+                    matchKey = "manual:/cn/actresses/a1|/idol/b1",
+                    site123avPath = "/cn/actresses/a1",
+                    siteLtxPath = "/idol/b1",
+                    displayName = "Manual",
+                    avatarUrl = "",
+                    isNegativeHit = false,
+                    expiresAt = Long.MAX_VALUE,
+                    updatedAt = 20L,
+                    isManualBinding = true
+                )
+            )
+        )
+
+        val backup = repository.exportJson()
+        database.actressOverrideDao().clear()
+        database.actressMappingDao().clear()
+
+        val result = repository.importJson(backup)
+        assertTrue(result is BackupImportResult.Success)
+        val counts = (result as BackupImportResult.Success).counts
+        assertEquals(1, counts.actressOverrides)
+        assertEquals(1, counts.manualActressMappings)
+        assertEquals(1, database.actressOverrideDao().getAll().size)
+        val restoredMappings = database.actressMappingDao().getAll()
+        assertEquals(1, restoredMappings.size)
+        assertTrue(restoredMappings.single().isManualBinding)
+        assertEquals("/idol/b1", restoredMappings.single().siteLtxPath)
     }
 }

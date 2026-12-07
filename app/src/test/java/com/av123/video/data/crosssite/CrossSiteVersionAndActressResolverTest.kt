@@ -7,8 +7,10 @@ import com.av123.video.data.model.CategoryPage
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.IndexEntry
+import com.av123.video.data.model.InfoChip
 import com.av123.video.data.model.Pagination
 import com.av123.video.data.model.Video
+import com.av123.video.data.model.VideoInfoRow
 import com.av123.video.data.model.VideoVersionLink
 import com.av123.video.data.net.HttpStatusException
 import com.av123.video.data.source.JsoupSiteConfig
@@ -49,8 +51,20 @@ class CrossSiteVersionAndActressResolverTest {
         override suspend fun findBySitePath(path: String): ActressMappingEntity? =
             store.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
 
+        override suspend fun findAllBySitePath(path: String): List<ActressMappingEntity> =
+            store.values.filter { it.site123avPath == path || it.siteLtxPath == path }
+
+        override suspend fun getAll(): List<ActressMappingEntity> = store.values.toList()
+
+        override suspend fun getManualBindings(): List<ActressMappingEntity> =
+            store.values.filter { it.isManualBinding }
+
         override suspend fun upsert(entity: ActressMappingEntity) {
             store[entity.matchKey] = entity
+        }
+
+        override suspend fun upsertAll(entities: List<ActressMappingEntity>) {
+            entities.forEach { store[it.matchKey] = it }
         }
 
         override suspend fun deleteByMatchKey(matchKey: String) {
@@ -888,6 +902,123 @@ class CrossSiteVersionAndActressResolverTest {
                 japaneseName = ""
             )
             assertNull(ambiguousAoi)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `manual cross-site binding overrides negative cache, survives auto probe, and unbinds cleanly`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeActressMappingDao()
+            // 先写入一条自动负缓存
+            dao.upsert(
+                ActressMappingEntity(
+                    matchKey = "en:alias old",
+                    normalizedEnglishKey = "alias old",
+                    site123avPath = "/cn/actresses/old-name",
+                    siteLtxPath = "",
+                    displayName = "Old Name",
+                    avatarUrl = "",
+                    isNegativeHit = true,
+                    expiresAt = System.currentTimeMillis() + 100_000L,
+                    updatedAt = 1L,
+                    isManualBinding = false
+                )
+            )
+            val bundle = testBundle()
+            val registry = SiteRegistry(
+                bundleProvider = { bundle },
+                customSiteFactory = { cfg ->
+                    if (cfg.id == LTXJAV_SITE_ID) {
+                        FakeVideoSite(
+                            config = cfg,
+                            detailHandler = { ref ->
+                                if (ref.id == "ssis-001") {
+                                    VideoDetail(
+                                        video = Video(
+                                            id = "ssis-001",
+                                            code = "SSIS-001",
+                                            title = "SSIS-001",
+                                            category = "",
+                                            infoRows = listOf(
+                                                VideoInfoRow(
+                                                    label = "女优",
+                                                    value = "Completely Different Stage Name",
+                                                    chips = listOf(
+                                                        InfoChip(
+                                                            text = "Completely Different Stage Name",
+                                                            path = "/idol/new-stage-name",
+                                                            avatarUrl = "https://ltxjav.example/avatars/new.webp"
+                                                        )
+                                                    )
+                                                )
+                                            ),
+                                            siteId = LTXJAV_SITE_ID
+                                        ),
+                                        relatedStatic = emptyList()
+                                    )
+                                } else {
+                                    VideoDetail(null, emptyList())
+                                }
+                            }
+                        )
+                    } else {
+                        FakeVideoSite(config = cfg)
+                    }
+                }
+            )
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            )
+
+            // 1. 按当前页编号反查对方站点作品详情拿到高置信创作者候选
+            val codeCandidates = resolver.lookupPeerActressesByVideoCode(
+                peerSiteId = LTXJAV_SITE_ID,
+                video = Video(id = "ssis-001", code = "SSIS-001", title = "SSIS-001", category = "")
+            )
+            assertEquals(1, codeCandidates.size)
+            assertEquals("/idol/new-stage-name", codeCandidates.single().path)
+
+            // 2. 手动绑定写入永久映射，清理旧负缓存并双向直达
+            val bound = resolver.bindManualPeerActress(
+                sourceSiteId = DEFAULT_SITE_ID,
+                sourcePath = "/cn/actresses/old-name",
+                sourceName = "Old Name",
+                sourceJapaneseName = "",
+                sourceAvatarUrl = "https://img.123av.example/old.jpg",
+                peerCandidate = codeCandidates.single()
+            )
+            assertTrue(bound.isManualBinding)
+            assertEquals("/idol/new-stage-name", bound.path)
+            assertTrue(!resolver.hasActiveNegativeMapping("/cn/actresses/old-name", "", "Old Name"))
+
+            // 两侧自动解析均直接命中手动绑定，不被负缓存/不同名覆盖
+            val from123 = resolver.resolvePeerActress(
+                sourceSiteId = DEFAULT_SITE_ID,
+                sourcePath = "/cn/actresses/old-name",
+                actressName = "Old Name",
+                japaneseName = ""
+            )
+            assertEquals("/idol/new-stage-name", from123?.path)
+            assertTrue(from123?.isManualBinding == true)
+
+            val fromLtx = resolver.resolvePeerActress(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/new-stage-name",
+                actressName = "Completely Different Stage Name",
+                japaneseName = ""
+            )
+            assertEquals("/cn/actresses/old-name", fromLtx?.path)
+            assertTrue(fromLtx?.isManualBinding == true)
+
+            // 3. 解除手动绑定后映射被删除
+            val unbound = resolver.unbindManualPeerActress("/cn/actresses/old-name")
+            assertTrue(unbound)
+            assertNull(resolver.findCachedMapping("/cn/actresses/old-name"))
         } finally {
             scope.cancel()
         }

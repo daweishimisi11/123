@@ -1,0 +1,289 @@
+package com.av123.video.data.repository
+
+import com.av123.video.data.crosssite.CrossSiteActressMatch
+import com.av123.video.data.crosssite.CrossSiteActressResolver
+import com.av123.video.data.crosssite.CrossSiteRateLimiter
+import com.av123.video.data.db.ActressMappingDao
+import com.av123.video.data.db.ActressMappingEntity
+import com.av123.video.data.db.ActressOverrideDao
+import com.av123.video.data.db.ActressOverrideEntity
+import com.av123.video.data.db.FollowedActressDao
+import com.av123.video.data.db.FollowedActressEntity
+import com.av123.video.data.model.ActressProfile
+import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.source.JsoupSiteConfig
+import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.SiteConfigBundle
+import com.av123.video.data.source.SiteRegistry
+import com.av123.video.data.tpdb.TpdbPerformerCandidate
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ActressOverrideRepositoryTest {
+
+    private class FakeOverrideDao : ActressOverrideDao {
+        val store = linkedMapOf<String, ActressOverrideEntity>()
+        private val flow = MutableStateFlow<List<ActressOverrideEntity>>(emptyList())
+        override fun observeAll(): Flow<List<ActressOverrideEntity>> = flow
+        override suspend fun getAll(): List<ActressOverrideEntity> = store.values.toList()
+        override suspend fun getByKey(overrideKey: String): ActressOverrideEntity? = store[overrideKey]
+        override suspend fun findBySitePath(path: String): ActressOverrideEntity? =
+            store.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
+        override suspend fun findAllBySitePath(path: String): List<ActressOverrideEntity> =
+            store.values.filter { it.site123avPath == path || it.siteLtxPath == path }
+        override suspend fun findByJapaneseName(normalizedJapaneseName: String): ActressOverrideEntity? =
+            store.values.firstOrNull { it.normalizedJapaneseName == normalizedJapaneseName && it.normalizedJapaneseName.isNotBlank() }
+        override suspend fun findByEnglishKey(normalizedEnglishKey: String): ActressOverrideEntity? =
+            store.values.firstOrNull { it.normalizedEnglishKey == normalizedEnglishKey && it.normalizedEnglishKey.isNotBlank() }
+        override suspend fun upsert(entity: ActressOverrideEntity) {
+            store[entity.overrideKey] = entity
+            flow.value = store.values.toList()
+        }
+        override suspend fun upsertAll(entities: List<ActressOverrideEntity>) {
+            entities.forEach { store[it.overrideKey] = it }
+            flow.value = store.values.toList()
+        }
+        override suspend fun clearCustomAvatar(overrideKey: String, updatedAt: Long) {
+            store[overrideKey]?.let { store[overrideKey] = it.copy(customAvatarUrl = "", updatedAt = updatedAt) }
+            flow.value = store.values.toList()
+        }
+        override suspend fun clearTpdbFields(overrideKey: String, updatedAt: Long) {
+            store[overrideKey]?.let {
+                store[overrideKey] = it.copy(
+                    tpdbPerformerId = "", tpdbName = "", tpdbJapaneseName = "", tpdbAvatarUrl = "",
+                    forceUseTpdbAvatar = false, tpdbAge = "", tpdbHeight = "", tpdbMeasurements = "",
+                    tpdbCup = "", tpdbDebut = "", tpdbAliasesJson = "", tpdbBio = "", updatedAt = updatedAt
+                )
+            }
+            flow.value = store.values.toList()
+        }
+        override suspend fun deleteByKey(overrideKey: String) {
+            store.remove(overrideKey)
+            flow.value = store.values.toList()
+        }
+        override suspend fun clear() {
+            store.clear()
+            flow.value = emptyList()
+        }
+    }
+
+    private class FakeFollowedDao : FollowedActressDao {
+        val store = linkedMapOf<String, FollowedActressEntity>()
+        private val flow = MutableStateFlow<List<FollowedActressEntity>>(emptyList())
+        override fun observeAll(): Flow<List<FollowedActressEntity>> = flow
+        override fun observeByPath(path: String): Flow<FollowedActressEntity?> = MutableStateFlow(store[path])
+        override fun observeByJapaneseName(japaneseName: String): Flow<FollowedActressEntity?> =
+            MutableStateFlow(store.values.firstOrNull { it.japaneseName == japaneseName })
+        override suspend fun get(path: String): FollowedActressEntity? = store[path]
+        override suspend fun getByJapaneseName(japaneseName: String): FollowedActressEntity? =
+            store.values.firstOrNull { it.japaneseName == japaneseName && it.japaneseName.isNotBlank() }
+        override suspend fun getAll(): List<FollowedActressEntity> = store.values.toList()
+        override suspend fun upsert(entity: FollowedActressEntity) {
+            store[entity.path] = entity
+            flow.value = store.values.toList()
+        }
+        override suspend fun upsertAll(entities: List<FollowedActressEntity>) {
+            entities.forEach { store[it.path] = it }
+            flow.value = store.values.toList()
+        }
+        override suspend fun delete(path: String) {
+            store.remove(path)
+            flow.value = store.values.toList()
+        }
+        override suspend fun clear() {
+            store.clear()
+            flow.value = emptyList()
+        }
+    }
+
+    private class FakeMappingDao : ActressMappingDao {
+        val store = linkedMapOf<String, ActressMappingEntity>()
+        override suspend fun getByMatchKey(matchKey: String): ActressMappingEntity? = store[matchKey]
+        override suspend fun get(normalizedJapaneseName: String): ActressMappingEntity? =
+            store.values.firstOrNull { it.normalizedJapaneseName == normalizedJapaneseName && it.normalizedJapaneseName.isNotBlank() }
+        override suspend fun findByEnglishKey(normalizedEnglishKey: String): ActressMappingEntity? =
+            store.values.firstOrNull { it.normalizedEnglishKey == normalizedEnglishKey && it.normalizedEnglishKey.isNotBlank() }
+        override suspend fun findBySitePath(path: String): ActressMappingEntity? =
+            store.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
+        override suspend fun findAllBySitePath(path: String): List<ActressMappingEntity> =
+            store.values.filter { it.site123avPath == path || it.siteLtxPath == path }
+        override suspend fun getAll(): List<ActressMappingEntity> = store.values.toList()
+        override suspend fun getManualBindings(): List<ActressMappingEntity> = store.values.filter { it.isManualBinding }
+        override suspend fun upsert(entity: ActressMappingEntity) { store[entity.matchKey] = entity }
+        override suspend fun upsertAll(entities: List<ActressMappingEntity>) { entities.forEach { store[it.matchKey] = it } }
+        override suspend fun deleteByMatchKey(matchKey: String) { store.remove(matchKey) }
+        override suspend fun clear() { store.clear() }
+    }
+
+    @Test
+    fun mergeActressProfileWithOverride_respectsPriorityAndNonEmptyFillOnly() {
+        val base123 = ActressProfile(
+            name = "Yua Mikami",
+            avatarUrl = "https://cdn.123av.example/yua.jpg",
+            meta = "159cm · D罩杯",
+            debut = "",
+            japaneseName = "",
+            siteId = DEFAULT_SITE_ID
+        )
+        val override = ActressOverrideEntity(
+            overrideKey = "ja:三上悠亜",
+            customAvatarUrl = "",
+            tpdbPerformerId = "tpdb-1",
+            tpdbName = "Yua Mikami",
+            tpdbJapaneseName = "三上悠亜",
+            tpdbAvatarUrl = "https://cdn.theporndb.net/face.jpg",
+            forceUseTpdbAvatar = false,
+            tpdbAge = "33岁",
+            tpdbHeight = "160cm",
+            tpdbMeasurements = "76-56-89",
+            tpdbCup = "E罩杯",
+            tpdbDebut = "2015",
+            tpdbAliasesJson = """["Yua Mikami","三上悠亜","鬼頭桃菜"]""",
+            tpdbBio = "Retired idol",
+            updatedAt = 100L
+        )
+
+        // 不强制覆盖时保留 123av 原头像，仅补全缺失的年龄/三围/日文名/出道年/别名/简介
+        val merged = mergeActressProfileWithOverride(base123, override, "https://ltxjav.example")
+        assertEquals("https://cdn.123av.example/yua.jpg", merged.avatarUrl)
+        assertEquals("三上悠亜", merged.japaneseName)
+        assertEquals("159cm · D罩杯 · 33岁 · 76-56-89", merged.meta)
+        assertEquals("2015", merged.debut)
+        assertEquals(listOf("鬼頭桃菜"), merged.aliases)
+        assertEquals("Retired idol", merged.bio)
+        assertFalse(merged.hasCustomAvatar)
+        assertTrue(merged.hasTpdbEnrichment)
+
+        // 开启强制 TPDB 头像时覆盖原站头像；设置自定义头像时最高优先
+        val forced = mergeActressProfileWithOverride(base123, override.copy(forceUseTpdbAvatar = true))
+        assertEquals("https://cdn.theporndb.net/face.jpg", forced.avatarUrl)
+        val custom = mergeActressProfileWithOverride(
+            base123,
+            override.copy(forceUseTpdbAvatar = true, customAvatarUrl = "https://custom.example/a.jpg")
+        )
+        assertEquals("https://custom.example/a.jpg", custom.avatarUrl)
+        assertTrue(custom.hasCustomAvatar)
+    }
+
+    @Test
+    fun saveAndClearCustomAvatarAndTpdb_sharesAcrossSitesAndSyncsFollowed() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val overrideDao = FakeOverrideDao()
+            val followedDao = FakeFollowedDao()
+            val mappingDao = FakeMappingDao()
+            val registry = SiteRegistry(
+                bundleProvider = {
+                    SiteConfigBundle(
+                        sites = listOf(
+                            JsoupSiteConfig(id = DEFAULT_SITE_ID, baseUrl = "https://123av.example", localePath = "cn"),
+                            JsoupSiteConfig(id = LTXJAV_SITE_ID, baseUrl = "https://ltxjav.example")
+                        )
+                    )
+                }
+            )
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = mappingDao,
+                rateLimiter = CrossSiteRateLimiter(scope = scope)
+            )
+            val repo = ActressOverrideRepository(
+                overrideDao = overrideDao,
+                followedActressDao = followedDao,
+                crossSiteActressResolver = resolver,
+                ltxBaseUrlProvider = { "https://ltxjav.example" }
+            )
+
+            followedDao.upsert(
+                FollowedActressEntity(
+                    path = "/cn/actresses/arisu-miyuki",
+                    name = "Arisu Miyuki",
+                    avatarUrl = "https://123av.example/orig.jpg",
+                    meta = "",
+                    followedAt = 1L,
+                    primarySiteId = DEFAULT_SITE_ID
+                )
+            )
+
+            val base123 = ActressProfile(
+                name = "Arisu Miyuki",
+                avatarUrl = "https://123av.example/orig.jpg",
+                siteId = DEFAULT_SITE_ID
+            )
+            val peerLtx = CrossSiteActressMatch(
+                siteId = LTXJAV_SITE_ID,
+                path = "/idol/miyuki-alice",
+                name = "Miyuki Alice",
+                japaneseName = ""
+            )
+
+            val afterCustom = repo.saveCustomAvatar(
+                siteId = DEFAULT_SITE_ID,
+                sitePath = "/cn/actresses/arisu-miyuki",
+                baseProfile = base123,
+                peerMatch = peerLtx,
+                avatarUrl = "https://custom.example/new.jpg"
+            )
+            assertEquals("https://custom.example/new.jpg", afterCustom.avatarUrl)
+            assertEquals("https://custom.example/new.jpg", followedDao.get("/cn/actresses/arisu-miyuki")?.avatarUrl)
+
+            // 对端 LTX 页直接共用同一个自定义头像与 TPDB 资料
+            val ltxApplied = repo.applyOverride(
+                siteId = LTXJAV_SITE_ID,
+                sitePath = "/idol/miyuki-alice",
+                baseProfile = ActressProfile(
+                    name = "Miyuki Alice",
+                    avatarUrl = "https://ltxjav.example/avatars/miyuki.webp",
+                    siteId = LTXJAV_SITE_ID
+                )
+            )
+            assertEquals("https://custom.example/new.jpg", ltxApplied.avatarUrl)
+
+            // 再应用 TPDB 资料并清除自定义头像，确认恢复到 TPDB/原站头像且空记录被清理
+            repo.applyTpdbCandidate(
+                siteId = DEFAULT_SITE_ID,
+                sitePath = "/cn/actresses/arisu-miyuki",
+                baseProfile = base123,
+                peerMatch = peerLtx,
+                candidate = TpdbPerformerCandidate(
+                    id = "p-1",
+                    name = "Arisu Miyuki",
+                    japaneseName = "有栖みゆき",
+                    avatarUrl = "https://cdn.theporndb.net/face.jpg",
+                    age = "25岁"
+                ),
+                forceUseTpdbAvatar = false
+            )
+            val afterClearAvatar = repo.clearCustomAvatar(
+                siteId = DEFAULT_SITE_ID,
+                sitePath = "/cn/actresses/arisu-miyuki",
+                baseProfile = base123,
+                peerMatch = peerLtx
+            )
+            assertEquals("https://123av.example/orig.jpg", afterClearAvatar.avatarUrl)
+            assertNotNull(overrideDao.findBySitePath("/cn/actresses/arisu-miyuki"))
+
+            val afterClearTpdb = repo.clearTpdbEnrichment(
+                siteId = DEFAULT_SITE_ID,
+                sitePath = "/cn/actresses/arisu-miyuki",
+                baseProfile = base123,
+                peerMatch = peerLtx
+            )
+            assertEquals("", afterClearTpdb.japaneseName)
+            assertNull(overrideDao.findBySitePath("/cn/actresses/arisu-miyuki"))
+        } finally {
+            scope.cancel()
+        }
+    }
+}

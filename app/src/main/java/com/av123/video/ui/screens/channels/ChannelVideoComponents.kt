@@ -11,9 +11,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,8 +29,12 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -65,6 +70,7 @@ import com.av123.video.ui.components.PaginationBar
 import com.av123.video.ui.components.rememberTogglePopScale
 import com.av123.video.ui.components.VideoGridCard
 import com.av123.video.ui.components.VideoListRow
+import com.av123.video.ui.screens.detail.ExpandableInlineText
 import com.av123.video.ui.screens.detail.rememberDetailTextMetrics
 import com.av123.video.ui.util.ScrollToTopOnChangeEffect
 import com.av123.video.ui.util.canonicalFilterKey
@@ -85,7 +91,15 @@ internal fun ActressHero(
     profile: ActressProfile,
     actressPath: String?,
     peerActress: CrossSiteActressMatch? = null,
-    onSwitchPeerSite: ((CrossSiteActressMatch) -> Unit)? = null
+    onSwitchPeerSite: ((CrossSiteActressMatch) -> Unit)? = null,
+    tpdbEnabled: Boolean = false,
+    targetPeerSiteLabel: String = "",
+    onOpenCustomAvatar: (() -> Unit)? = null,
+    onRestoreDefaultAvatar: (() -> Unit)? = null,
+    onOpenBindPeer: (() -> Unit)? = null,
+    onUnbindPeer: (() -> Unit)? = null,
+    onOpenTpdbMatch: (() -> Unit)? = null,
+    onClearTpdb: (() -> Unit)? = null
 ) {
     val container = LocalAppContainer.current
     val followScope = rememberCoroutineScope()
@@ -115,7 +129,16 @@ internal fun ActressHero(
         peerSiteLabel = peerSiteLabel,
         onSwitchPeerSite = peerActress?.let { match ->
             { onSwitchPeerSite?.invoke(match) }
-        }
+        },
+        tpdbEnabled = tpdbEnabled,
+        isManualPeerBinding = peerActress?.isManualBinding == true,
+        targetPeerSiteLabel = targetPeerSiteLabel.ifBlank { peerSiteLabel.orEmpty() },
+        onOpenCustomAvatar = onOpenCustomAvatar,
+        onRestoreDefaultAvatar = onRestoreDefaultAvatar,
+        onOpenBindPeer = onOpenBindPeer,
+        onUnbindPeer = onUnbindPeer,
+        onOpenTpdbMatch = onOpenTpdbMatch,
+        onClearTpdb = onClearTpdb
     )
 
     if (showGroupPicker && !followPath.isNullOrBlank()) {
@@ -163,9 +186,22 @@ internal fun ActressHeroCard(
     followEnabled: Boolean,
     onToggleFollow: () -> Unit,
     peerSiteLabel: String? = null,
-    onSwitchPeerSite: (() -> Unit)? = null
+    onSwitchPeerSite: (() -> Unit)? = null,
+    tpdbEnabled: Boolean = false,
+    isManualPeerBinding: Boolean = false,
+    targetPeerSiteLabel: String = "",
+    onOpenCustomAvatar: (() -> Unit)? = null,
+    onRestoreDefaultAvatar: (() -> Unit)? = null,
+    onOpenBindPeer: (() -> Unit)? = null,
+    onUnbindPeer: (() -> Unit)? = null,
+    onOpenTpdbMatch: (() -> Unit)? = null,
+    onClearTpdb: (() -> Unit)? = null
 ) {
     val haptics = rememberAppHaptics()
+    var menuExpanded by remember { mutableStateOf(false) }
+    val showMoreMenu = onOpenCustomAvatar != null ||
+        onOpenBindPeer != null ||
+        (tpdbEnabled && onOpenTpdbMatch != null)
     // 属性原文按中点拆成独立标签（如「38岁 · 163cm · 88-59-85 · E罩杯」）
     val metaTokens = remember(profile.meta) {
         profile.meta.split('·', '・', '•')
@@ -225,6 +261,97 @@ internal fun ActressHeroCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
+                if (showMoreMenu) {
+                    Box(modifier = Modifier.align(Alignment.Top)) {
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
+                                menuExpanded = true
+                            }
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.MoreVert,
+                                contentDescription = stringResource(R.string.actress_more_actions),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            onOpenCustomAvatar?.let { openAvatar ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.actress_menu_custom_avatar)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        openAvatar()
+                                    }
+                                )
+                            }
+                            if (profile.hasCustomAvatar && onRestoreDefaultAvatar != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.actress_menu_restore_avatar)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onRestoreDefaultAvatar()
+                                    }
+                                )
+                            }
+                            if (onOpenBindPeer != null && targetPeerSiteLabel.isNotBlank()) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                if (isManualPeerBinding) R.string.actress_menu_rebind_peer
+                                                else R.string.actress_menu_bind_peer,
+                                                targetPeerSiteLabel
+                                            )
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onOpenBindPeer()
+                                    }
+                                )
+                            }
+                            if (isManualPeerBinding && onUnbindPeer != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.actress_menu_unbind_peer)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onUnbindPeer()
+                                    }
+                                )
+                            }
+                            if (tpdbEnabled && onOpenTpdbMatch != null) {
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                if (profile.hasTpdbEnrichment) R.string.actress_menu_rematch_tpdb
+                                                else R.string.actress_menu_fetch_tpdb
+                                            )
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onOpenTpdbMatch()
+                                    }
+                                )
+                                if (profile.hasTpdbEnrichment && onClearTpdb != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.actress_menu_clear_tpdb)) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onClearTpdb()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
             // 属性标签整卡宽度排布，自动换行；不再挤在名字下面的一行里
             if (metaTokens.isNotEmpty()) {
@@ -245,6 +372,31 @@ internal fun ActressHeroCard(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (profile.aliases.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = if (metaTokens.isNotEmpty()) 8.dp else 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    profile.aliases.forEach { alias ->
+                        Surface(
+                            shape = AppShapes.Small,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
+                        ) {
+                            Text(
+                                text = alias,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 maxLines = 1
                             )
                         }
@@ -286,6 +438,15 @@ internal fun ActressHeroCard(
                         )
                     }
                 }
+            }
+            if (profile.bio.isNotBlank()) {
+                Spacer(Modifier.height(12.dp))
+                ExpandableInlineText(
+                    text = profile.bio,
+                    collapsedMaxLines = 2,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             // 本地关注/已关注：资料写入本机，个人中心“我的关注”聚合新片。
             // 底色/文字/爱心均随关注态做动画：颜色平滑过渡、爱心弹出回弹、文案淡入切换。
@@ -362,7 +523,15 @@ internal fun VideosGrid(
     peerActress: CrossSiteActressMatch? = null,
     onSwitchPeerSite: ((CrossSiteActressMatch) -> Unit)? = null,
     listLayout: Boolean = false,
-    filterSelections: Map<String, String> = emptyMap()
+    filterSelections: Map<String, String> = emptyMap(),
+    tpdbEnabled: Boolean = false,
+    targetPeerSiteLabel: String = "",
+    onOpenCustomAvatar: (() -> Unit)? = null,
+    onRestoreDefaultAvatar: (() -> Unit)? = null,
+    onOpenBindPeer: (() -> Unit)? = null,
+    onUnbindPeer: (() -> Unit)? = null,
+    onOpenTpdbMatch: (() -> Unit)? = null,
+    onClearTpdb: (() -> Unit)? = null
 ) {
     val gridState = rememberLazyGridState()
     // 翻页或切换筛选条件后回到列表顶部；从详情页返回时保持原滚动位置
@@ -385,7 +554,15 @@ internal fun VideosGrid(
                     profile = profile,
                     actressPath = actressPath,
                     peerActress = peerActress,
-                    onSwitchPeerSite = onSwitchPeerSite
+                    onSwitchPeerSite = onSwitchPeerSite,
+                    tpdbEnabled = tpdbEnabled,
+                    targetPeerSiteLabel = targetPeerSiteLabel,
+                    onOpenCustomAvatar = onOpenCustomAvatar,
+                    onRestoreDefaultAvatar = onRestoreDefaultAvatar,
+                    onOpenBindPeer = onOpenBindPeer,
+                    onUnbindPeer = onUnbindPeer,
+                    onOpenTpdbMatch = onOpenTpdbMatch,
+                    onClearTpdb = onClearTpdb
                 )
             }
         }

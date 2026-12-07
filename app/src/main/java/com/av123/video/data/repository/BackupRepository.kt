@@ -1,6 +1,8 @@
 package com.av123.video.data.repository
 
 import androidx.room.withTransaction
+import com.av123.video.data.db.ActressMappingEntity
+import com.av123.video.data.db.ActressOverrideEntity
 import com.av123.video.data.db.FavoriteEntity
 import com.av123.video.data.db.FavoriteGroupEntity
 import com.av123.video.data.db.FavoriteGroupItemEntity
@@ -31,7 +33,9 @@ internal data class BackupData(
     val followedActressGroups: List<FollowedActressGroupEntity> = emptyList(),
     val followedActressGroupItems: List<FollowedActressGroupItemEntity> = emptyList(),
     val searchKeywords: List<SearchKeywordEntity> = emptyList(),
-    val watchDaily: List<WatchDailyEntity> = emptyList()
+    val watchDaily: List<WatchDailyEntity> = emptyList(),
+    val actressOverrides: List<ActressOverrideEntity> = emptyList(),
+    val manualActressMappings: List<ActressMappingEntity> = emptyList()
 )
 
 data class BackupCounts(
@@ -43,7 +47,9 @@ data class BackupCounts(
     val searchKeywords: Int,
     val watchDays: Int,
     val followedActressGroups: Int = 0,
-    val followedActressGroupItems: Int = 0
+    val followedActressGroupItems: Int = 0,
+    val actressOverrides: Int = 0,
+    val manualActressMappings: Int = 0
 )
 
 sealed interface BackupImportResult {
@@ -82,7 +88,9 @@ class BackupRepository(private val database: VideoHubDatabase) {
                 followedActressGroups = database.followedActressGroupDao().getAll(),
                 followedActressGroupItems = database.followedActressGroupDao().getAllItems(),
                 searchKeywords = database.searchKeywordDao().getAll(),
-                watchDaily = database.watchDailyDao().all()
+                watchDaily = database.watchDailyDao().all(),
+                actressOverrides = database.actressOverrideDao().getAll(),
+                manualActressMappings = database.actressMappingDao().getManualBindings()
             )
         )
     }
@@ -106,7 +114,9 @@ class BackupRepository(private val database: VideoHubDatabase) {
             data.followedActressGroups.size +
             data.followedActressGroupItems.size +
             data.searchKeywords.size +
-            data.watchDaily.size
+            data.watchDaily.size +
+            data.actressOverrides.size +
+            data.manualActressMappings.size
         if (totalItems > MAX_BACKUP_ITEMS) {
             return BackupImportResult.Failure("备份条目过多（上限 $MAX_BACKUP_ITEMS）")
         }
@@ -122,6 +132,13 @@ class BackupRepository(private val database: VideoHubDatabase) {
             val paths = entity.sitePathsJson.ifBlank { "{}" }
             if (entity.primarySiteId == site && entity.sitePathsJson == paths) entity
             else entity.copy(primarySiteId = site, sitePathsJson = paths)
+        }
+        val normalizedManualMappings = data.manualActressMappings.map { entity ->
+            entity.copy(
+                isManualBinding = true,
+                isNegativeHit = false,
+                expiresAt = Long.MAX_VALUE
+            )
         }
 
         return runCatching {
@@ -171,6 +188,26 @@ class BackupRepository(private val database: VideoHubDatabase) {
                 database.searchKeywordDao().upsertAll(data.searchKeywords)
                 database.watchDailyDao().upsertAll(data.watchDaily)
 
+                if (data.actressOverrides.isNotEmpty()) {
+                    database.actressOverrideDao().upsertAll(data.actressOverrides)
+                }
+                if (normalizedManualMappings.isNotEmpty()) {
+                    val mappingDao = database.actressMappingDao()
+                    normalizedManualMappings.forEach { manual ->
+                        if (manual.site123avPath.isNotBlank()) {
+                            mappingDao.findAllBySitePath(manual.site123avPath)
+                                .filter { it.matchKey != manual.matchKey }
+                                .forEach { mappingDao.deleteByMatchKey(it.matchKey) }
+                        }
+                        if (manual.siteLtxPath.isNotBlank()) {
+                            mappingDao.findAllBySitePath(manual.siteLtxPath)
+                                .filter { it.matchKey != manual.matchKey }
+                                .forEach { mappingDao.deleteByMatchKey(it.matchKey) }
+                        }
+                    }
+                    mappingDao.upsertAll(normalizedManualMappings)
+                }
+
                 BackupCounts(
                     history = normalizedHistory.size,
                     favorites = normalizedFavorites.size,
@@ -180,7 +217,9 @@ class BackupRepository(private val database: VideoHubDatabase) {
                     searchKeywords = data.searchKeywords.size,
                     watchDays = data.watchDaily.size,
                     followedActressGroups = data.followedActressGroups.size,
-                    followedActressGroupItems = followGroupItems.size
+                    followedActressGroupItems = followGroupItems.size,
+                    actressOverrides = data.actressOverrides.size,
+                    manualActressMappings = normalizedManualMappings.size
                 )
             }
         }.fold(

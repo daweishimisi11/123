@@ -1,0 +1,154 @@
+package com.av123.video.data.tpdb
+
+import com.av123.video.data.net.HttpClient
+import com.av123.video.data.net.HttpRequestException
+import com.av123.video.data.source.buildEnglishSearchFallbackQueries
+import com.av123.video.data.source.extractActressNameVariants
+import com.av123.video.data.source.hasJapaneseScript
+import com.av123.video.data.source.normalizeEnglishRomajiToken
+import kotlinx.coroutines.CancellationException
+import java.io.IOException
+import java.net.URLEncoder
+
+/**
+ * ThePornDB (TPDB) REST API 客户端：
+ * - 复用全局 [HttpClient.client]（不新建 OkHttpClient）；
+ * - 仅在用户主动触发搜索/编号反查时携带个人 Bearer Token 请求，不后台静默扫盘或外泄 Token。
+ */
+class TpdbClient(
+    private val baseUrl: String = DEFAULT_TPDB_BASE_URL
+) {
+
+    suspend fun searchPerformers(query: String, token: String): List<TpdbPerformerCandidate> {
+        val cleanQuery = query.trim()
+        val cleanToken = token.trim()
+        if (cleanQuery.isBlank() || cleanToken.isBlank()) return emptyList()
+        val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
+        val url = "${baseUrl.trimEnd('/')}/performers?q=$encoded"
+        val body = executeAuthorizedGet(url, cleanToken)
+        return TpdbProfileMapper.parsePerformersListResponse(body)
+    }
+
+    suspend fun fetchPerformerDetail(idOrSlug: String, token: String): TpdbPerformerCandidate? {
+        val cleanId = idOrSlug.trim()
+        val cleanToken = token.trim()
+        if (cleanId.isBlank() || cleanToken.isBlank()) return null
+        val encoded = URLEncoder.encode(cleanId, "UTF-8")
+        val url = "${baseUrl.trimEnd('/')}/performers/$encoded"
+        val body = executeAuthorizedGet(url, cleanToken)
+        return TpdbProfileMapper.parseSinglePerformerResponse(body)
+    }
+
+    /**
+     * 按当前创作者名称自动生成多变体检索（原名、倒序名、常见外来语拼写等价词、日文名），
+     * 汇总去重候选。遇到鉴权失败或限流立即上抛给 UI 提示。
+     */
+    suspend fun searchPerformersMultiVariant(
+        name: String,
+        japaneseName: String,
+        token: String
+    ): List<TpdbPerformerCandidate> {
+        val queries = buildSearchVariants(name, japaneseName)
+        if (queries.isEmpty()) return emptyList()
+        val collected = mutableListOf<TpdbPerformerCandidate>()
+        val seenIds = LinkedHashSet<String>()
+        for ((index, q) in queries.withIndex()) {
+            val batch = searchPerformers(q, token)
+            for (candidate in batch) {
+                val key = candidate.id.ifBlank { candidate.slug }.ifBlank { candidate.name.lowercase() }
+                if (seenIds.add(key)) {
+                    collected += candidate
+                }
+            }
+            // 主名已命中足够多精确/高置信候选时不必继续浪费配额，仅当主名未召回或仅有少量结果时补充变体
+            if (index == 0 && collected.isNotEmpty()) break
+            if (collected.size >= 10) break
+        }
+        return collected
+    }
+
+    /**
+     * 编号反查兜底：先查 `/jav?q={code}`，无结果时回退 `/scenes?parse={code}`，
+     * 提取参演创作者列表（并合并 `parent` 规范资料）。
+     */
+    suspend fun lookupPerformersByCode(code: String, token: String): List<TpdbPerformerCandidate> {
+        val cleanCode = code.trim()
+        val cleanToken = token.trim()
+        if (cleanCode.isBlank() || cleanToken.isBlank()) return emptyList()
+        val encoded = URLEncoder.encode(cleanCode, "UTF-8")
+        val javUrl = "${baseUrl.trimEnd('/')}/jav?q=$encoded"
+        val javBody = executeAuthorizedGet(javUrl, cleanToken)
+        val fromJav = TpdbProfileMapper.parseJavScenePerformersResponse(javBody)
+        if (fromJav.isNotEmpty()) return fromJav
+
+        val scenesUrl = "${baseUrl.trimEnd('/')}/scenes?parse=$encoded"
+        val scenesBody = executeAuthorizedGet(scenesUrl, cleanToken)
+        return TpdbProfileMapper.parseJavScenePerformersResponse(scenesBody)
+    }
+
+    internal fun buildSearchVariants(name: String, japaneseName: String): List<String> {
+        val variants = linkedSetOf<String>()
+        val primaryEnglish = extractActressNameVariants(name)
+            .firstOrNull { !hasJapaneseScript(it) }
+            .orEmpty()
+            .trim()
+        if (primaryEnglish.isNotBlank()) {
+            variants += primaryEnglish
+            val words = primaryEnglish.split(Regex("""\s+""")).filter { it.isNotBlank() }
+            if (words.size == 2) {
+                variants += "${words[1]} ${words[0]}"
+            }
+            val foldedWords = words.map { word ->
+                val norm = normalizeEnglishRomajiToken(word)
+                if (norm.equals(word, ignoreCase = true)) word else norm
+            }
+            val foldedPhrase = foldedWords.joinToString(" ")
+            if (foldedPhrase.isNotBlank() && !foldedPhrase.equals(primaryEnglish, ignoreCase = true)) {
+                variants += foldedPhrase
+                if (foldedWords.size == 2) {
+                    variants += "${foldedWords[1]} ${foldedWords[0]}"
+                }
+            }
+            buildEnglishSearchFallbackQueries(primaryEnglish).forEach { fallback ->
+                if (fallback.contains(' ')) variants += fallback
+            }
+        }
+        val cleanJa = japaneseName.trim()
+        if (cleanJa.isNotBlank() && hasJapaneseScript(cleanJa)) {
+            variants += cleanJa
+        }
+        if (variants.isEmpty() && name.isNotBlank()) {
+            variants += name.trim()
+        }
+        return variants.toList()
+    }
+
+    private suspend fun executeAuthorizedGet(url: String, token: String): String {
+        val response = try {
+            HttpClient.execute(
+                url = url,
+                headers = mapOf(
+                    "Authorization" to "Bearer $token",
+                    "Accept" to "application/json"
+                )
+            )
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: HttpRequestException) {
+            throw TpdbApiException.NetworkError(e)
+        } catch (e: IOException) {
+            throw TpdbApiException.NetworkError(e)
+        }
+
+        return when (response.code) {
+            in 200..299 -> response.body
+            401, 403 -> throw TpdbApiException.Unauthorized(response.code)
+            429, 503 -> throw TpdbApiException.RateLimited(response.code)
+            else -> throw TpdbApiException.HttpError(response.code)
+        }
+    }
+
+    companion object {
+        const val DEFAULT_TPDB_BASE_URL = "https://api.theporndb.net"
+    }
+}

@@ -26,9 +26,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PageCacheEntity::class,
         WatchDailyEntity::class,
         CoverMappingEntity::class,
-        ActressMappingEntity::class
+        ActressMappingEntity::class,
+        ActressOverrideEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 abstract class VideoHubDatabase : RoomDatabase() {
@@ -44,6 +45,7 @@ abstract class VideoHubDatabase : RoomDatabase() {
     abstract fun pageCacheDao(): PageCacheDao
     abstract fun coverMappingDao(): CoverMappingDao
     abstract fun actressMappingDao(): ActressMappingDao
+    abstract fun actressOverrideDao(): ActressOverrideDao
 
     companion object {
         @Volatile
@@ -436,6 +438,61 @@ abstract class VideoHubDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v6 -> v7：
+         * 1. `actress_mappings` 新增 `isManualBinding` 列（手动跨站绑定标记，永久优先于自动探测与负缓存）；
+         * 2. 新建 `actress_overrides` 表（自定义头像链接 + TPDB 资料补全本地持久化，跨站共用）。
+         */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `actress_mappings` ADD COLUMN `isManualBinding` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `actress_overrides` (
+                        `overrideKey` TEXT NOT NULL,
+                        `site123avPath` TEXT NOT NULL,
+                        `siteLtxPath` TEXT NOT NULL,
+                        `normalizedJapaneseName` TEXT NOT NULL,
+                        `normalizedEnglishKey` TEXT NOT NULL,
+                        `customAvatarUrl` TEXT NOT NULL,
+                        `tpdbPerformerId` TEXT NOT NULL,
+                        `tpdbName` TEXT NOT NULL,
+                        `tpdbJapaneseName` TEXT NOT NULL,
+                        `tpdbAvatarUrl` TEXT NOT NULL,
+                        `forceUseTpdbAvatar` INTEGER NOT NULL,
+                        `tpdbAge` TEXT NOT NULL,
+                        `tpdbHeight` TEXT NOT NULL,
+                        `tpdbMeasurements` TEXT NOT NULL,
+                        `tpdbCup` TEXT NOT NULL,
+                        `tpdbDebut` TEXT NOT NULL,
+                        `tpdbAliasesJson` TEXT NOT NULL,
+                        `tpdbBio` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`overrideKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_actress_overrides_site123avPath` " +
+                        "ON `actress_overrides` (`site123avPath`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_actress_overrides_siteLtxPath` " +
+                        "ON `actress_overrides` (`siteLtxPath`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_actress_overrides_normalizedJapaneseName` " +
+                        "ON `actress_overrides` (`normalizedJapaneseName`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_actress_overrides_normalizedEnglishKey` " +
+                        "ON `actress_overrides` (`normalizedEnglishKey`)"
+                )
+            }
+        }
+
         private const val DATABASE_NAME = "videohub.db"
 
         /**
@@ -448,7 +505,14 @@ abstract class VideoHubDatabase : RoomDatabase() {
                 VideoHubDatabase::class.java,
                 databaseName
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6,
+                    MIGRATION_6_7
+                )
                 .build()
 
         fun get(context: Context): VideoHubDatabase =

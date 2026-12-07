@@ -620,8 +620,16 @@ class CategoryRepositoryTest {
                     }
                 override suspend fun findBySitePath(path: String): ActressMappingEntity? =
                     mappingStore.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
+                override suspend fun findAllBySitePath(path: String): List<ActressMappingEntity> =
+                    mappingStore.values.filter { it.site123avPath == path || it.siteLtxPath == path }
+                override suspend fun getAll(): List<ActressMappingEntity> = mappingStore.values.toList()
+                override suspend fun getManualBindings(): List<ActressMappingEntity> =
+                    mappingStore.values.filter { it.isManualBinding }
                 override suspend fun upsert(entity: ActressMappingEntity) {
                     mappingStore[entity.matchKey] = entity
+                }
+                override suspend fun upsertAll(entities: List<ActressMappingEntity>) {
+                    entities.forEach { mappingStore[it.matchKey] = it }
                 }
                 override suspend fun deleteByMatchKey(matchKey: String) {
                     mappingStore.remove(matchKey)

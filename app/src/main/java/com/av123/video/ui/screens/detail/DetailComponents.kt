@@ -605,7 +605,7 @@ internal fun ExpandableSynopsis(text: String) {
  * 折叠态在最后一行右端实测扣掉“…更多”像素宽度并内联追加，点击整段切换展开与收起。
  */
 @Composable
-private fun ExpandableInlineText(
+internal fun ExpandableInlineText(
     text: String,
     collapsedMaxLines: Int,
     style: TextStyle,

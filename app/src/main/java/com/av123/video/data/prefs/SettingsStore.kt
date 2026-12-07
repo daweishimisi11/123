@@ -297,7 +297,11 @@ data class AppSettings(
     /** 手动离线缓存是否仅允许在 Wi-Fi 下执行 */
     val wifiOnlyOfflineDownload: Boolean = true,
     /** 当前激活的视频站点标识（"123av" / "ltxjav"） */
-    val activeSiteId: String = DEFAULT_SITE_ID
+    val activeSiteId: String = DEFAULT_SITE_ID,
+    /** 是否启用 TPDB 创作者资料补全高级功能（默认关闭） */
+    val tpdbEnrichmentEnabled: Boolean = false,
+    /** 用户自备的 TPDB Bearer API Token（仅存本地 DataStore，不随备份导出） */
+    val tpdbApiToken: String = ""
 ) {
     val imageCacheLimitBytes: Long
         get() = imageMbToBytes(imageCacheLimitMb)
@@ -408,7 +412,9 @@ class SettingsStore(context: Context) {
                 prefs[KEY_PAGE_CACHE_MAX_ENTRIES] ?: DEFAULT_PAGE_CACHE_ENTRIES
             ),
             wifiOnlyOfflineDownload = prefs[KEY_WIFI_ONLY_OFFLINE_DOWNLOAD] ?: true,
-            activeSiteId = prefs[KEY_ACTIVE_SITE_ID]?.trim()?.ifBlank { DEFAULT_SITE_ID } ?: DEFAULT_SITE_ID
+            activeSiteId = prefs[KEY_ACTIVE_SITE_ID]?.trim()?.ifBlank { DEFAULT_SITE_ID } ?: DEFAULT_SITE_ID,
+            tpdbEnrichmentEnabled = prefs[KEY_TPDB_ENRICHMENT_ENABLED] ?: false,
+            tpdbApiToken = prefs[KEY_TPDB_API_TOKEN]?.trim().orEmpty()
         )
     }.onEach { writeStartupMirror(it) }
 
@@ -532,6 +538,14 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_ACTIVE_SITE_ID] = clean }
     }
 
+    suspend fun setTpdbEnrichmentEnabled(enabled: Boolean) {
+        store.edit { it[KEY_TPDB_ENRICHMENT_ENABLED] = enabled }
+    }
+
+    suspend fun setTpdbApiToken(token: String) {
+        store.edit { it[KEY_TPDB_API_TOKEN] = token.trim() }
+    }
+
     private companion object {
         const val STARTUP_PREFS = "startup_settings"
         const val STARTUP_KEY_DARK_MODE = "dark_mode"
@@ -565,5 +579,7 @@ class SettingsStore(context: Context) {
         val KEY_PAGE_CACHE_MAX_ENTRIES = intPreferencesKey("page_cache_max_entries")
         val KEY_WIFI_ONLY_OFFLINE_DOWNLOAD = booleanPreferencesKey("wifi_only_offline_download")
         val KEY_ACTIVE_SITE_ID = stringPreferencesKey("active_site_id")
+        val KEY_TPDB_ENRICHMENT_ENABLED = booleanPreferencesKey("tpdb_enrichment_enabled")
+        val KEY_TPDB_API_TOKEN = stringPreferencesKey("tpdb_api_token")
     }
 }

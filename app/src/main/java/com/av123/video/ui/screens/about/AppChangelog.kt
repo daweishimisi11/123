@@ -9,6 +9,16 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.5.3",
+        date = "2026-12-07 20:22",
+        highlights = listOf(
+            "创作者主页右上角新增「···」菜单，支持随时粘贴外部图片 URL 替换头像并实时预览，或一键恢复默认头像",
+            "新增「手动跨站绑定」与当前页编号反查功能，并在英文/罗马音归一化中加入常见外来语拼写等价折叠（如 arisu ↔ alice）；手动绑定永久优先于自动探测，支持更改与解除关联",
+            "在「我的 → 网络与高级」新增可选高级开关「TPDB 资料补全」及个人 Bearer Token 本地设置（不随备份导出）；开启后可从创作者主页手动检索或按编号反查 ThePornDB 资料并完成英制三围/身高换算、罩杯提取、年龄计算，以及曾用名与可折叠简介展示",
+            "升级本地数据库至 v7 新增 actress_overrides 表与手动绑定标记，自定义头像、TPDB 资料与手动关联均在 123av 与 LTX 双站间自动共用，并同步更新「我的关注」及纳入 JSON 备份导入/导出"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.5.2",
         date = "2026-12-07 18:32",
         highlights = listOf(

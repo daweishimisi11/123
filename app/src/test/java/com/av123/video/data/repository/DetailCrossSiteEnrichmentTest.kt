@@ -127,8 +127,16 @@ class DetailCrossSiteEnrichmentTest {
             }
         override suspend fun findBySitePath(path: String): ActressMappingEntity? =
             store.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
+        override suspend fun findAllBySitePath(path: String): List<ActressMappingEntity> =
+            store.values.filter { it.site123avPath == path || it.siteLtxPath == path }
+        override suspend fun getAll(): List<ActressMappingEntity> = store.values.toList()
+        override suspend fun getManualBindings(): List<ActressMappingEntity> =
+            store.values.filter { it.isManualBinding }
         override suspend fun upsert(entity: ActressMappingEntity) {
             store[entity.matchKey] = entity
+        }
+        override suspend fun upsertAll(entities: List<ActressMappingEntity>) {
+            entities.forEach { store[it.matchKey] = it }
         }
         override suspend fun deleteByMatchKey(matchKey: String) {
             store.remove(matchKey)

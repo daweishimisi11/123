@@ -16,6 +16,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -45,33 +46,45 @@ import com.av123.video.R
 import com.av123.video.data.crosssite.CrossSiteActressMatch
 import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.model.DEFAULT_SITE_ID
-import com.av123.video.ui.theme.Motion
 import com.av123.video.data.model.Video
+import com.av123.video.data.prefs.SettingsStore
 import com.av123.video.data.prefs.VideoLayout
+import com.av123.video.data.repository.ActressOverrideRepository
 import com.av123.video.data.repository.CategoryPageState
 import com.av123.video.data.repository.CategoryRepository
 import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.repository.VideoRepository
+import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.VideoCodeNormalizer
 import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.formatActressSearchInput
 import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.data.source.parseActressSearchQuery
+import com.av123.video.data.tpdb.TpdbApiException
+import com.av123.video.data.tpdb.TpdbClient
+import com.av123.video.data.tpdb.TpdbPerformerCandidate
+import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.LoadingState
-import com.av123.video.ui.components.appErrorText
 import com.av123.video.ui.components.PaginationBar
+import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.VideoLayoutToggle
 import com.av123.video.ui.components.VideoPreviewDialog
+import com.av123.video.ui.components.appErrorText
+import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.screens.detail.rememberDetailTextMetrics
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChangedBy
@@ -80,6 +93,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
  * 分栏栏目页：按首页 nav 解析出的路径（/cn/hot、/cn/all?sort=today、
@@ -98,6 +112,10 @@ class ChannelViewModel(
     private val label: String,
     private val crossSiteActressResolver: CrossSiteActressResolver? = null,
     private val followedActressRepository: FollowedActressRepository? = null,
+    private val actressOverrideRepository: ActressOverrideRepository? = null,
+    private val tpdbClient: TpdbClient? = null,
+    private val settingsStore: SettingsStore? = null,
+    private val tokenProvider: () -> String = { "" },
     autoRefresh: Boolean = false
 ) : ViewModel() {
 
@@ -128,6 +146,19 @@ class ChannelViewModel(
     // 每次下拉刷新完成（成功或失败）自增一次，UI 据此播放瞬间淡入反馈
     private val _refreshFinishTick = MutableStateFlow(0L)
     val refreshFinishTick: StateFlow<Long> = _refreshFinishTick.asStateFlow()
+
+    private val _tpdbSheetState = MutableStateFlow(TpdbMatchSheetState())
+    internal val tpdbSheetState: StateFlow<TpdbMatchSheetState> = _tpdbSheetState.asStateFlow()
+
+    private val _manualBindSheetState = MutableStateFlow(ManualBindSheetState())
+    internal val manualBindSheetState: StateFlow<ManualBindSheetState> = _manualBindSheetState.asStateFlow()
+
+    private val _snackbarEvents = MutableSharedFlow<Pair<String, SnackbarTone>>(extraBufferCapacity = 8)
+    val snackbarEvents: SharedFlow<Pair<String, SnackbarTone>> = _snackbarEvents.asSharedFlow()
+
+    private var lastTpdbQueryKey = ""
+    private var lastTpdbQueryTimeMs = 0L
+    private var lastManualUnbindAtMs = 0L
 
     init {
         if (autoRefresh) {
@@ -187,7 +218,9 @@ class ChannelViewModel(
                             japaneseName = profile.japaneseName,
                             sourceAvatarUrl = profile.avatarUrl
                         )
-                        _peerActress.value = match
+                        if (match != null || System.currentTimeMillis() - lastManualUnbindAtMs > 1_000L) {
+                            _peerActress.value = match
+                        }
                         if (match != null) {
                             if (profileSite == DEFAULT_SITE_ID &&
                                 profile.japaneseName.isBlank() &&
@@ -302,9 +335,416 @@ class ChannelViewModel(
         }
     }
 
+    fun saveCustomAvatar(url: String) {
+        val overrideRepo = actressOverrideRepository ?: return
+        val baseProfile = repository.rawChannelActressProfile(siteId, path)
+            ?: state.value.actressProfile
+            ?: return
+        viewModelScope.launch {
+            runCatchingCancellable {
+                overrideRepo.saveCustomAvatar(
+                    siteId = siteId,
+                    sitePath = path,
+                    baseProfile = baseProfile,
+                    peerMatch = _peerActress.value,
+                    avatarUrl = url
+                )
+                repository.reapplyChannelActressOverride(siteId, path)
+            }.onSuccess {
+                _snackbarEvents.tryEmit("已更新自定义头像" to SnackbarTone.Success)
+            }.onFailure { e ->
+                _snackbarEvents.tryEmit((e.message ?: "保存头像失败") to SnackbarTone.Error)
+            }
+        }
+    }
+
+    fun clearCustomAvatar() {
+        val overrideRepo = actressOverrideRepository ?: return
+        val baseProfile = repository.rawChannelActressProfile(siteId, path)
+            ?: state.value.actressProfile
+            ?: return
+        viewModelScope.launch {
+            runCatchingCancellable {
+                overrideRepo.clearCustomAvatar(
+                    siteId = siteId,
+                    sitePath = path,
+                    baseProfile = baseProfile,
+                    peerMatch = _peerActress.value
+                )
+                repository.reapplyChannelActressOverride(siteId, path)
+            }.onSuccess {
+                _snackbarEvents.tryEmit("已恢复默认头像" to SnackbarTone.Neutral)
+            }.onFailure { e ->
+                _snackbarEvents.tryEmit((e.message ?: "恢复头像失败") to SnackbarTone.Error)
+            }
+        }
+    }
+
+    fun openTpdbMatchSheet() {
+        val profile = state.value.actressProfile ?: return
+        val initialQuery = profile.name.ifBlank { profile.japaneseName }
+        _tpdbSheetState.value = TpdbMatchSheetState(
+            query = initialQuery,
+            isLoading = false
+        )
+        if (tokenProvider().isNotBlank()) {
+            searchTpdbDefault(profile.name, profile.japaneseName)
+        }
+    }
+
+    fun updateTpdbQuery(query: String) {
+        _tpdbSheetState.update { it.copy(query = query) }
+    }
+
+    fun updateTpdbForceAvatar(force: Boolean) {
+        _tpdbSheetState.update { it.copy(forceUseTpdbAvatar = force) }
+    }
+
+    fun selectTpdbCandidate(candidate: TpdbPerformerCandidate) {
+        _tpdbSheetState.update { it.copy(selectedCandidateId = candidate.id) }
+    }
+
+    fun saveTpdbTokenAndSearch(token: String) {
+        val clean = token.trim()
+        if (clean.isBlank()) return
+        val store = settingsStore ?: return
+        val profile = state.value.actressProfile ?: return
+        viewModelScope.launch {
+            store.setTpdbApiToken(clean)
+            searchTpdbDefault(profile.name, profile.japaneseName, explicitToken = clean)
+        }
+    }
+
+    private fun searchTpdbDefault(
+        name: String,
+        japaneseName: String,
+        explicitToken: String? = null
+    ) {
+        val client = tpdbClient ?: return
+        val token = (explicitToken ?: tokenProvider()).trim()
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            _tpdbSheetState.update {
+                it.copy(isLoading = true, errorMessage = null, hasSearched = true)
+            }
+            runCatchingCancellable {
+                client.searchPerformersMultiVariant(name, japaneseName, token)
+            }.onSuccess { list ->
+                _tpdbSheetState.update {
+                    it.copy(
+                        isLoading = false,
+                        candidates = list,
+                        selectedCandidateId = list.firstOrNull()?.id,
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { e ->
+                _tpdbSheetState.update {
+                    it.copy(isLoading = false, errorMessage = mapTpdbErrorMessage(e))
+                }
+            }
+        }
+    }
+
+    fun searchTpdbByQuery(rawQuery: String) {
+        val client = tpdbClient ?: return
+        val token = tokenProvider().trim()
+        val cleanQuery = rawQuery.trim()
+        if (token.isBlank() || cleanQuery.isBlank()) return
+        val now = System.currentTimeMillis()
+        val cacheKey = "q:$cleanQuery"
+        if (cacheKey == lastTpdbQueryKey && now - lastTpdbQueryTimeMs < TPDB_THROTTLE_MS &&
+            _tpdbSheetState.value.candidates.isNotEmpty()
+        ) {
+            return
+        }
+        lastTpdbQueryKey = cacheKey
+        lastTpdbQueryTimeMs = now
+
+        viewModelScope.launch {
+            _tpdbSheetState.update {
+                it.copy(isLoading = true, errorMessage = null, hasSearched = true)
+            }
+            runCatchingCancellable {
+                client.searchPerformers(cleanQuery, token)
+            }.onSuccess { list ->
+                _tpdbSheetState.update {
+                    it.copy(
+                        isLoading = false,
+                        candidates = list,
+                        selectedCandidateId = list.firstOrNull()?.id,
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { e ->
+                _tpdbSheetState.update {
+                    it.copy(isLoading = false, errorMessage = mapTpdbErrorMessage(e))
+                }
+            }
+        }
+    }
+
+    fun lookupTpdbByCode(code: String) {
+        val client = tpdbClient ?: return
+        val token = tokenProvider().trim()
+        val cleanCode = code.trim()
+        if (token.isBlank() || cleanCode.isBlank()) return
+        val now = System.currentTimeMillis()
+        val cacheKey = "code:$cleanCode"
+        if (cacheKey == lastTpdbQueryKey && now - lastTpdbQueryTimeMs < TPDB_THROTTLE_MS &&
+            _tpdbSheetState.value.candidates.isNotEmpty()
+        ) {
+            return
+        }
+        lastTpdbQueryKey = cacheKey
+        lastTpdbQueryTimeMs = now
+
+        viewModelScope.launch {
+            _tpdbSheetState.update {
+                it.copy(isLoading = true, errorMessage = null, hasSearched = true)
+            }
+            runCatchingCancellable {
+                client.lookupPerformersByCode(cleanCode, token)
+            }.onSuccess { list ->
+                _tpdbSheetState.update {
+                    it.copy(
+                        isLoading = false,
+                        candidates = list,
+                        selectedCandidateId = list.firstOrNull()?.id,
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { e ->
+                _tpdbSheetState.update {
+                    it.copy(isLoading = false, errorMessage = mapTpdbErrorMessage(e))
+                }
+            }
+        }
+    }
+
+    fun applyTpdbCandidate(candidate: TpdbPerformerCandidate, forceUseTpdbAvatar: Boolean) {
+        val overrideRepo = actressOverrideRepository ?: return
+        val baseProfile = repository.rawChannelActressProfile(siteId, path)
+            ?: state.value.actressProfile
+            ?: return
+        viewModelScope.launch {
+            runCatchingCancellable {
+                val token = tokenProvider().trim()
+                val enrichedCandidate = if (
+                    token.isNotBlank() &&
+                    tpdbClient != null &&
+                    candidate.bio.isBlank() &&
+                    candidate.aliases.isEmpty() &&
+                    candidate.id.isNotBlank()
+                ) {
+                    runCatchingCancellable { tpdbClient.fetchPerformerDetail(candidate.id, token) }
+                        .getOrNull() ?: candidate
+                } else {
+                    candidate
+                }
+                overrideRepo.applyTpdbCandidate(
+                    siteId = siteId,
+                    sitePath = path,
+                    baseProfile = baseProfile,
+                    peerMatch = _peerActress.value,
+                    candidate = enrichedCandidate,
+                    forceUseTpdbAvatar = forceUseTpdbAvatar
+                )
+                repository.reapplyChannelActressOverride(siteId, path)
+            }.onSuccess {
+                _snackbarEvents.tryEmit("已应用 TPDB 资料" to SnackbarTone.Success)
+            }.onFailure { e ->
+                _snackbarEvents.tryEmit((e.message ?: "应用 TPDB 资料失败") to SnackbarTone.Error)
+            }
+        }
+    }
+
+    fun clearTpdbEnrichment() {
+        val overrideRepo = actressOverrideRepository ?: return
+        val baseProfile = repository.rawChannelActressProfile(siteId, path)
+            ?: state.value.actressProfile
+            ?: return
+        viewModelScope.launch {
+            runCatchingCancellable {
+                overrideRepo.clearTpdbEnrichment(
+                    siteId = siteId,
+                    sitePath = path,
+                    baseProfile = baseProfile,
+                    peerMatch = _peerActress.value
+                )
+                repository.reapplyChannelActressOverride(siteId, path)
+            }.onSuccess {
+                _snackbarEvents.tryEmit("已清除 TPDB 资料" to SnackbarTone.Removal)
+            }.onFailure { e ->
+                _snackbarEvents.tryEmit((e.message ?: "清除 TPDB 资料失败") to SnackbarTone.Error)
+            }
+        }
+    }
+
+    fun openManualBindSheet(targetPeerSiteId: String) {
+        val profile = state.value.actressProfile ?: return
+        val resolver = crossSiteActressResolver ?: return
+        val initialQuery = profile.japaneseName.ifBlank { profile.name }
+        _manualBindSheetState.value = ManualBindSheetState(
+            query = initialQuery,
+            isLoading = true,
+            hasSearched = true
+        )
+        viewModelScope.launch {
+            runCatchingCancellable {
+                val queries = resolver.buildDefaultPeerSearchQueries(profile.name, profile.japaneseName)
+                val collected = mutableListOf<CrossSiteActressMatch>()
+                val seenPaths = LinkedHashSet<String>()
+                for (q in queries.take(4)) {
+                    val batch = resolver.searchPeerActressesManual(targetPeerSiteId, q)
+                    batch.forEach { item ->
+                        if (seenPaths.add(item.path.substringBefore('?'))) {
+                            collected += item
+                        }
+                    }
+                    if (collected.size >= 8) break
+                }
+                collected.toList()
+            }.onSuccess { list ->
+                _manualBindSheetState.update {
+                    it.copy(isLoading = false, candidates = list, errorMessage = null)
+                }
+            }.onFailure { e ->
+                _manualBindSheetState.update {
+                    it.copy(isLoading = false, errorMessage = e.message ?: "检索失败")
+                }
+            }
+        }
+    }
+
+    fun updateManualBindQuery(query: String) {
+        _manualBindSheetState.update { it.copy(query = query) }
+    }
+
+    fun searchManualBindPeer(targetPeerSiteId: String, rawQuery: String) {
+        val resolver = crossSiteActressResolver ?: return
+        val cleanQuery = rawQuery.trim()
+        if (cleanQuery.isBlank()) return
+        viewModelScope.launch {
+            _manualBindSheetState.update {
+                it.copy(isLoading = true, errorMessage = null, hasSearched = true)
+            }
+            runCatchingCancellable {
+                resolver.searchPeerActressesManual(targetPeerSiteId, cleanQuery)
+            }.onSuccess { list ->
+                _manualBindSheetState.update {
+                    it.copy(isLoading = false, candidates = list, errorMessage = null)
+                }
+            }.onFailure { e ->
+                _manualBindSheetState.update {
+                    it.copy(isLoading = false, errorMessage = e.message ?: "搜索失败")
+                }
+            }
+        }
+    }
+
+    fun lookupManualBindByVideo(targetPeerSiteId: String, video: Video) {
+        val resolver = crossSiteActressResolver ?: return
+        viewModelScope.launch {
+            _manualBindSheetState.update {
+                it.copy(isLoading = true, errorMessage = null, hasSearched = true)
+            }
+            runCatchingCancellable {
+                resolver.lookupPeerActressesByVideoCode(targetPeerSiteId, video)
+            }.onSuccess { list ->
+                _manualBindSheetState.update {
+                    it.copy(isLoading = false, candidates = list, errorMessage = null)
+                }
+            }.onFailure { e ->
+                _manualBindSheetState.update {
+                    it.copy(isLoading = false, errorMessage = e.message ?: "编号反查失败")
+                }
+            }
+        }
+    }
+
+    fun bindManualPeerActress(
+        candidate: CrossSiteActressMatch,
+        targetPeerLabel: String
+    ) {
+        val resolver = crossSiteActressResolver ?: return
+        val profile = state.value.actressProfile ?: return
+        val cleanPath = path.substringBefore('?').trim()
+        val sourceSite = profile.siteId.ifBlank { siteId }
+        viewModelScope.launch {
+            runCatchingCancellable {
+                val bound = resolver.bindManualPeerActress(
+                    sourceSiteId = sourceSite,
+                    sourcePath = cleanPath,
+                    sourceName = profile.name,
+                    sourceJapaneseName = profile.japaneseName,
+                    sourceAvatarUrl = profile.avatarUrl,
+                    peerCandidate = candidate
+                )
+                val path123 = if (sourceSite == DEFAULT_SITE_ID) cleanPath else bound.path
+                val pathLtx = if (sourceSite == LTXJAV_SITE_ID) cleanPath else bound.path
+                actressOverrideRepository?.mergeOverridesForBinding(
+                    path123av = path123,
+                    pathLtx = pathLtx,
+                    name = profile.name,
+                    japaneseName = profile.japaneseName.ifBlank { bound.japaneseName }
+                )
+                repository.reapplyChannelActressOverride(sourceSite, path)
+                val latestProfile = repository.channelPagesBySite.value[stateKey]?.actressProfile ?: profile
+                actressOverrideRepository?.syncFollowedActressIfPresent(
+                    siteId = sourceSite,
+                    sitePath = cleanPath,
+                    profile = latestProfile,
+                    peerMatch = bound
+                )
+                followedActressRepository?.linkSitePath(
+                    path = cleanPath,
+                    japaneseName = latestProfile.japaneseName,
+                    targetSiteId = bound.siteId,
+                    targetPath = bound.path,
+                    targetJapaneseName = bound.japaneseName,
+                    name = latestProfile.name
+                )
+                bound
+            }.onSuccess { bound ->
+                _peerActress.value = bound
+                _snackbarEvents.tryEmit("已手动关联 $targetPeerLabel 主页" to SnackbarTone.Success)
+            }.onFailure { e ->
+                _snackbarEvents.tryEmit((e.message ?: "跨站绑定失败") to SnackbarTone.Error)
+            }
+        }
+    }
+
+    fun unbindManualPeerActress() {
+        val resolver = crossSiteActressResolver ?: return
+        val profile = state.value.actressProfile ?: return
+        val cleanPath = path.substringBefore('?').trim()
+        viewModelScope.launch {
+            runCatchingCancellable {
+                resolver.unbindManualPeerActress(cleanPath, profile.japaneseName, profile.name)
+            }.onSuccess { removed ->
+                if (removed) {
+                    lastManualUnbindAtMs = System.currentTimeMillis()
+                    _peerActress.value = null
+                    _snackbarEvents.tryEmit("已解除手动跨站关联" to SnackbarTone.Removal)
+                }
+            }.onFailure { e ->
+                _snackbarEvents.tryEmit((e.message ?: "解除关联失败") to SnackbarTone.Error)
+            }
+        }
+    }
+
+    private fun mapTpdbErrorMessage(e: Throwable): String = when (e) {
+        is TpdbApiException.Unauthorized -> e.message
+        is TpdbApiException.RateLimited -> e.message
+        is TpdbApiException -> e.message
+        else -> e.message ?: "TPDB 请求失败，请稍后再试"
+    }
+
     private companion object {
         /** 下拉指示器最短展示时长：兼容手势动画落定 + 保证用户能看到反馈 */
         const val MIN_REFRESH_INDICATOR_MS = 600L
+        const val TPDB_THROTTLE_MS = 1_200L
     }
 }
 
@@ -322,6 +762,7 @@ fun ChannelScreen(
 ) {
     val container = LocalAppContainer.current
     val resolvedSiteId = container.siteRegistry.normalizeSiteId(siteId)
+    val appSettings by container.appSettingsState.collectAsStateWithLifecycle()
     val viewModel: ChannelViewModel = viewModel(key = "$resolvedSiteId|$path") {
         ChannelViewModel(
             repository = container.videoRepository,
@@ -330,13 +771,47 @@ fun ChannelScreen(
             label = title,
             crossSiteActressResolver = container.crossSiteActressResolver,
             followedActressRepository = container.followedActressRepository,
+            actressOverrideRepository = container.actressOverrideRepository,
+            tpdbClient = container.tpdbClient,
+            settingsStore = container.settingsStore,
+            tokenProvider = { container.appSettingsState.value.settings.tpdbApiToken },
             autoRefresh = autoRefresh
         )
     }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val peerActress by viewModel.peerActress.collectAsStateWithLifecycle()
-    val appSettings by container.appSettingsState.collectAsStateWithLifecycle()
     val listLayout = appSettings.settings.videoLayout == VideoLayout.LIST
+    val tpdbEnabled = appSettings.settings.tpdbEnrichmentEnabled
+    val tpdbHasToken = appSettings.settings.tpdbApiToken.isNotBlank()
+    val targetPeerSiteId = remember(resolvedSiteId) {
+        if (resolvedSiteId == LTXJAV_SITE_ID) DEFAULT_SITE_ID else LTXJAV_SITE_ID
+    }
+    val targetPeerSiteLabel = remember(targetPeerSiteId) {
+        if (container.siteRegistry.hasSite(targetPeerSiteId)) {
+            container.siteRegistry.shortBadge(targetPeerSiteId)
+        } else {
+            ""
+        }
+    }
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(viewModel) {
+        viewModel.snackbarEvents.collect { (message, tone) ->
+            snackbarHostState.showAppSnackbar(message = message, tone = tone)
+        }
+    }
+
+    var showCustomAvatarDialog by remember { mutableStateOf(false) }
+    var showTpdbMatchSheet by remember { mutableStateOf(false) }
+    var showManualBindSheet by remember { mutableStateOf(false) }
+    val tpdbSheetState by viewModel.tpdbSheetState.collectAsStateWithLifecycle()
+    val manualBindSheetState by viewModel.manualBindSheetState.collectAsStateWithLifecycle()
+    val pageCodeVideos = remember(state.videos) {
+        val seen = LinkedHashSet<String>()
+        state.videos.mapNotNull { video ->
+            val code = VideoCodeNormalizer.normalizeCode(video.code.ifBlank { video.id })
+            if (code.isBlank() || !seen.add(code)) null else code to video
+        }.take(5)
+    }
     val haptics = rememberAppHaptics()
     val filterSelections by viewModel.filterSelections.collectAsStateWithLifecycle()
     val isPullRefreshing by viewModel.isPullRefreshing.collectAsStateWithLifecycle()
@@ -391,6 +866,7 @@ fun ChannelScreen(
         }
 
     Scaffold(
+        snackbarHost = { AppSnackbarHost(snackbarHostState) },
         topBar = {
             Crossfade(
                 targetState = searchExpanded,
@@ -576,7 +1052,25 @@ fun ChannelScreen(
                                 onSwitchActressSite(match.siteId, match.name.ifBlank { title }, match.path)
                             },
                             listLayout = listLayout,
-                            filterSelections = filterSelections
+                            filterSelections = filterSelections,
+                            tpdbEnabled = tpdbEnabled,
+                            targetPeerSiteLabel = targetPeerSiteLabel,
+                            onOpenCustomAvatar = { showCustomAvatarDialog = true },
+                            onRestoreDefaultAvatar = { viewModel.clearCustomAvatar() },
+                            onOpenBindPeer = if (targetPeerSiteLabel.isNotBlank()) {
+                                {
+                                    viewModel.openManualBindSheet(targetPeerSiteId)
+                                    showManualBindSheet = true
+                                }
+                            } else {
+                                null
+                            },
+                            onUnbindPeer = { viewModel.unbindManualPeerActress() },
+                            onOpenTpdbMatch = {
+                                viewModel.openTpdbMatchSheet()
+                                showTpdbMatchSheet = true
+                            },
+                            onClearTpdb = { viewModel.clearTpdbEnrichment() }
                         )
                     }
                 }
@@ -620,7 +1114,25 @@ fun ChannelScreen(
                         onSwitchActressSite(match.siteId, match.name.ifBlank { title }, match.path)
                     },
                     listLayout = listLayout,
-                    filterSelections = filterSelections
+                    filterSelections = filterSelections,
+                    tpdbEnabled = tpdbEnabled,
+                    targetPeerSiteLabel = targetPeerSiteLabel,
+                    onOpenCustomAvatar = { showCustomAvatarDialog = true },
+                    onRestoreDefaultAvatar = { viewModel.clearCustomAvatar() },
+                    onOpenBindPeer = if (targetPeerSiteLabel.isNotBlank()) {
+                        {
+                            viewModel.openManualBindSheet(targetPeerSiteId)
+                            showManualBindSheet = true
+                        }
+                    } else {
+                        null
+                    },
+                    onUnbindPeer = { viewModel.unbindManualPeerActress() },
+                    onOpenTpdbMatch = {
+                        viewModel.openTpdbMatchSheet()
+                        showTpdbMatchSheet = true
+                    },
+                    onClearTpdb = { viewModel.clearTpdbEnrichment() }
                 )
             }
         }
@@ -638,6 +1150,58 @@ fun ChannelScreen(
                 previewOpen.value = false
                 onVideoClick(it.siteId, it.id)
             }
+        )
+    }
+
+    if (showCustomAvatarDialog) {
+        val currentProfile = state.actressProfile
+        CustomAvatarDialog(
+            initialUrl = if (currentProfile?.hasCustomAvatar == true) currentProfile.avatarUrl else "",
+            hasCustomAvatar = currentProfile?.hasCustomAvatar == true,
+            onDismiss = { showCustomAvatarDialog = false },
+            onConfirm = { newUrl ->
+                showCustomAvatarDialog = false
+                viewModel.saveCustomAvatar(newUrl)
+            },
+            onRestoreDefault = {
+                showCustomAvatarDialog = false
+                viewModel.clearCustomAvatar()
+            }
+        )
+    }
+
+    if (showTpdbMatchSheet) {
+        TpdbMatchSheet(
+            state = tpdbSheetState,
+            hasToken = tpdbHasToken,
+            codeChips = pageCodeVideos.map { it.first },
+            onSaveTokenAndSearch = { token -> viewModel.saveTpdbTokenAndSearch(token) },
+            onQueryChange = viewModel::updateTpdbQuery,
+            onSearch = { q -> viewModel.searchTpdbByQuery(q) },
+            onLookupByCode = { code -> viewModel.lookupTpdbByCode(code) },
+            onSelectCandidate = viewModel::selectTpdbCandidate,
+            onForceAvatarChange = viewModel::updateTpdbForceAvatar,
+            onConfirmApply = { candidate, force ->
+                showTpdbMatchSheet = false
+                viewModel.applyTpdbCandidate(candidate, force)
+            },
+            onDismiss = { showTpdbMatchSheet = false }
+        )
+    }
+
+    if (showManualBindSheet && targetPeerSiteLabel.isNotBlank()) {
+        ManualCrossSiteBindSheet(
+            targetPeerLabel = targetPeerSiteLabel,
+            state = manualBindSheetState,
+            codeVideos = pageCodeVideos,
+            onQueryChange = viewModel::updateManualBindQuery,
+            onSearch = { q -> viewModel.searchManualBindPeer(targetPeerSiteId, q) },
+            onLookupByVideo = { video -> viewModel.lookupManualBindByVideo(targetPeerSiteId, video) },
+            onSelectCandidate = { candidate ->
+                showManualBindSheet = false
+                viewModel.bindManualPeerActress(candidate, targetPeerSiteLabel)
+            },
+            onDismiss = { showManualBindSheet = false }
         )
     }
 }
