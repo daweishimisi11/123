@@ -9,6 +9,16 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.5.2",
+        date = "2026-12-07 18:32",
+        highlights = listOf(
+            "修复部分女优在 123av /ja 页面缺少日文原名（同样显示英文名）时，跨站演员页切换失效及 LTX 头像无法识别替换的问题",
+            "新增词序无关的英文/罗马音归一化匹配（支持名姓倒序与长音/训令式拼写折叠、单词艺名同 slug / 唯一候选校验），并支持拆分 123av 括号多别名（如「森沢ｶﾅ(飯岡ｶﾅｺ)」）避免拼接失配",
+            "精简跨站探测请求链路：123av 搜索列表已按规则命中且携带可用头像时不再额外拉取 /ja 个人页；缺失日文名时同样支持首页 Top Idols、女优索引页、影片详情页及「我的关注」自动替换 123av 头像",
+            "升级本地数据库至 v6 重建跨站女优映射表（保留已有正向映射并清理旧版误记负缓存），并打通无日文名时的跨站关注状态同步与 123av 演员页头部日文名补全展示"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.5.1",
         date = "2026-12-07 17:37",
         highlights = listOf(
