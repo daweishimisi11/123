@@ -1033,11 +1033,17 @@ class CrossSiteVersionAndActressResolverTest {
                 bundleProvider = { bundle },
                 customSiteFactory = { cfg ->
                     if (cfg.id == DEFAULT_SITE_ID) {
-                        FakeVideoSite(
-                            config = cfg,
-                            pathHandler = { path, _, page ->
-                                val q = path.substringAfter("q=", "").replace("+", " ")
-                                if (path.startsWith("/cn/actresses") &&
+                        object : VideoSite by FakeVideoSite(config = cfg) {
+                            override suspend fun fetchByPath(
+                                path: String,
+                                label: String,
+                                page: Int,
+                                params: Map<String, String>
+                            ): CategoryPage {
+                                val q = params["q"].orEmpty().ifBlank {
+                                    path.substringAfter("q=", "").replace("+", " ")
+                                }
+                                return if (path.startsWith("/cn/actresses") &&
                                     (q.equals("Miyuki Alice", ignoreCase = true) || q.equals("Alice Miyuki", ignoreCase = true))
                                 ) {
                                     CategoryPage(
@@ -1058,7 +1064,7 @@ class CrossSiteVersionAndActressResolverTest {
                                     CategoryPage(videos = emptyList(), isIndex = true, siteId = DEFAULT_SITE_ID)
                                 }
                             }
-                        )
+                        }
                     } else {
                         FakeVideoSite(
                             config = cfg,
