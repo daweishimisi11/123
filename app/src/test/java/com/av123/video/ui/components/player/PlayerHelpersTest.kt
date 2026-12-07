@@ -3,6 +3,9 @@ package com.av123.video.ui.components.player
 import android.media.AudioManager
 import androidx.compose.ui.Alignment
 import androidx.media3.common.Player
+import com.av123.video.data.model.InfoChip
+import com.av123.video.data.model.Video
+import com.av123.video.data.model.VideoInfoRow
 import com.av123.video.data.prefs.SeekGestureSensitivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -495,5 +498,87 @@ class PlayerHelpersTest {
         assertFalse(shouldShowTrackButton(showTrackButton = true, availableTrackCount = 0, activeTrackHeight = 0))
         assertTrue(shouldShowTrackButton(showTrackButton = true, availableTrackCount = 1, activeTrackHeight = 0))
         assertTrue(shouldShowTrackButton(showTrackButton = true, availableTrackCount = 0, activeTrackHeight = 720))
+    }
+
+    @Test
+    fun `extractVideoActressAvatarUrls filters non-actress chips and placeholders while preserving order`() {
+        val video = Video(
+            id = "demo-1",
+            title = "Demo",
+            category = "HD",
+            infoRows = listOf(
+                VideoInfoRow(
+                    label = "女优",
+                    value = "A B C D",
+                    chips = listOf(
+                        InfoChip(text = "NoAvatar", path = "/cn/actresses/no-avatar", avatarUrl = ""),
+                        InfoChip(
+                            text = "SvgPlaceholder",
+                            path = "/cn/actresses/svg",
+                            avatarUrl = "data:image/svg+xml,%3Csvg%3E%3C/svg%3E"
+                        ),
+                        InfoChip(
+                            text = "ActressOne",
+                            path = "/cn/actresses/one",
+                            avatarUrl = "https://cdn.example.com/one.jpg"
+                        ),
+                        InfoChip(
+                            text = "ActressTwo",
+                            path = "/idol/two",
+                            avatarUrl = "https://cdn.example.com/two.webp"
+                        ),
+                        InfoChip(
+                            text = "ActressOneDup",
+                            path = "/cn/actresses/one-dup",
+                            avatarUrl = "https://cdn.example.com/one.jpg"
+                        )
+                    )
+                ),
+                VideoInfoRow(
+                    label = "类别",
+                    value = "Genre",
+                    chips = listOf(
+                        InfoChip(
+                            text = "GenreChip",
+                            path = "/cn/genres/11",
+                            avatarUrl = "https://cdn.example.com/genre.jpg"
+                        )
+                    )
+                )
+            )
+        )
+        assertEquals(
+            listOf("https://cdn.example.com/one.jpg", "https://cdn.example.com/two.webp"),
+            extractVideoActressAvatarUrls(video)
+        )
+    }
+
+    @Test
+    fun `resolveActressThumbAvatarUrl falls back across candidates and disabled state`() {
+        val candidates = listOf(
+            "data:image/svg+xml,%3Csvg/%3E",
+            "https://cdn.example.com/first.jpg",
+            "https://cdn.example.com/second.jpg"
+        )
+        assertNull(resolveActressThumbAvatarUrl(enabled = false, candidateAvatarUrls = candidates, failedUrls = emptySet()))
+        assertEquals(
+            "https://cdn.example.com/first.jpg",
+            resolveActressThumbAvatarUrl(enabled = true, candidateAvatarUrls = candidates, failedUrls = emptySet())
+        )
+        assertEquals(
+            "https://cdn.example.com/second.jpg",
+            resolveActressThumbAvatarUrl(
+                enabled = true,
+                candidateAvatarUrls = candidates,
+                failedUrls = setOf("https://cdn.example.com/first.jpg")
+            )
+        )
+        assertNull(
+            resolveActressThumbAvatarUrl(
+                enabled = true,
+                candidateAvatarUrls = candidates,
+                failedUrls = setOf("https://cdn.example.com/first.jpg", "https://cdn.example.com/second.jpg")
+            )
+        )
     }
 }

@@ -121,6 +121,7 @@ fun ProfileScreen(
     var showBufferSizeSheet by remember { mutableStateOf(false) }
     var showPlayerButtonsSheet by remember { mutableStateOf(false) }
     var showSpeedOptionsSheet by remember { mutableStateOf(false) }
+    var showProgressAvatarSheet by remember { mutableStateOf(false) }
     var showImportConfirm by remember { mutableStateOf(false) }
     var showTpdbTokenDialog by remember { mutableStateOf(false) }
     var cacheSizeBytes by remember { mutableStateOf<Long?>(null) }
@@ -778,6 +779,35 @@ fun ProfileScreen(
                         },
                         onClick = { showSpeedOptionsSheet = true }
                     )
+                    SettingsDivider()
+                    SettingsItem(
+                        icon = AppIcons.Person,
+                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        title = stringResource(R.string.profile_progress_avatar_title),
+                        subtitle = when {
+                            !settings.progressBarActressAvatarEnabled ->
+                                stringResource(R.string.profile_progress_avatar_summary_off)
+                            settings.progressBarActressAvatarDragZoomEnabled ->
+                                stringResource(
+                                    R.string.profile_progress_avatar_summary_on_zoom,
+                                    settings.progressBarActressAvatarSizeDp
+                                )
+                            else ->
+                                stringResource(
+                                    R.string.profile_progress_avatar_summary_on,
+                                    settings.progressBarActressAvatarSizeDp
+                                )
+                        },
+                        trailing = {
+                            Icon(
+                                AppIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        onClick = { showProgressAvatarSheet = true }
+                    )
                 }
             }
 
@@ -973,6 +1003,26 @@ fun ProfileScreen(
                 scope.launch { container.settingsStore.setSpeedOptions(speeds) }
             },
             onDismiss = { showSpeedOptionsSheet = false }
+        )
+    }
+
+    if (showProgressAvatarSheet) {
+        ProgressBarAvatarSheet(
+            enabled = settings.progressBarActressAvatarEnabled,
+            avatarSizeDp = settings.progressBarActressAvatarSizeDp,
+            dragZoomEnabled = settings.progressBarActressAvatarDragZoomEnabled,
+            onEnabledChange = { enabled ->
+                scope.launch { container.settingsStore.setProgressBarActressAvatarEnabled(enabled) }
+            },
+            onAvatarSizeDpChange = { sizeDp ->
+                scope.launch { container.settingsStore.setProgressBarActressAvatarSizeDp(sizeDp) }
+            },
+            onDragZoomEnabledChange = { enabled ->
+                scope.launch {
+                    container.settingsStore.setProgressBarActressAvatarDragZoomEnabled(enabled)
+                }
+            },
+            onDismiss = { showProgressAvatarSheet = false }
         )
     }
 

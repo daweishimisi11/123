@@ -40,7 +40,10 @@ import com.av123.video.R
 import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.diagnostics.DiagnosticLogStore
 import com.av123.video.data.diagnostics.DiagnosticStage
+import com.av123.video.data.model.Video
+import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.net.HttpClient
+import com.av123.video.data.source.extractActressSlugFromPath
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -833,3 +836,18 @@ internal fun accumulateDoubleSeekFeedback(
         null
     }
 }
+
+/**
+ * 按详情页演员链接出现顺序提取可用女优头像 URL 列表，自动跳过空白与内联 SVG 占位符。
+ */
+internal fun extractVideoActressAvatarUrls(video: Video): List<String> =
+    video.infoRows.asSequence()
+        .flatMap { it.chips.asSequence() }
+        .filter { chip ->
+            chip.path.isNotBlank() &&
+                extractActressSlugFromPath(chip.path) != null &&
+                isUsableAvatarUrl(chip.avatarUrl)
+        }
+        .map { it.avatarUrl.trim() }
+        .distinct()
+        .toList()

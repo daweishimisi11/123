@@ -83,6 +83,12 @@ internal fun SettingsSheet(
             onCheckedChange = uiCallbacks.onShowBufferHealthChange
         )
         SettingsSheetDivider()
+        SettingsSheetSwitchRow(
+            label = stringResource(R.string.player_settings_progress_avatar),
+            checked = uiConfig.progressBarActressAvatarEnabled,
+            onCheckedChange = uiCallbacks.onProgressBarActressAvatarChange
+        )
+        SettingsSheetDivider()
         SettingsSheetRow(
             label = stringResource(R.string.player_menu_stats),
             onClick = onShowStats

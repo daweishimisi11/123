@@ -85,6 +85,7 @@ import com.av123.video.ui.components.player.AbLoopState
 import com.av123.video.ui.components.player.BufferNetworkCategory
 import com.av123.video.ui.components.player.PlayerUiCallbacks
 import com.av123.video.ui.components.player.PlayerUiConfig
+import com.av123.video.ui.components.player.extractVideoActressAvatarUrls
 import com.av123.video.ui.components.player.readBufferNetworkCategory
 import com.av123.video.ui.components.player.resolveEffectiveFullscreen
 import com.av123.video.ui.components.showAppSnackbar
@@ -598,7 +599,15 @@ fun DetailScreen(
                     .padding(padding)
                     .fillMaxSize()
             ) {
-                val playerUiConfig = remember(appSettings, episodeCoverage.slots, isCachePinned) {
+                val actressAvatarUrls = remember(video?.infoRows) {
+                    video?.let(::extractVideoActressAvatarUrls).orEmpty()
+                }
+                val playerUiConfig = remember(
+                    appSettings,
+                    episodeCoverage.slots,
+                    isCachePinned,
+                    actressAvatarUrls
+                ) {
                     PlayerUiConfig(
                         pipEnabled = appSettings.pipEnabled,
                         autoPlayNext = appSettings.autoPlayNext,
@@ -612,6 +621,11 @@ fun DetailScreen(
                         showEpisodeButton = appSettings.showEpisodeButton,
                         showTrackButton = appSettings.showTrackButton,
                         speedOptions = appSettings.speedOptions,
+                        progressBarActressAvatarEnabled = appSettings.progressBarActressAvatarEnabled,
+                        progressBarActressAvatarSizeDp = appSettings.progressBarActressAvatarSizeDp,
+                        progressBarActressAvatarDragZoomEnabled =
+                            appSettings.progressBarActressAvatarDragZoomEnabled,
+                        actressAvatarUrls = actressAvatarUrls,
                         cachedSlots = episodeCoverage.slots,
                         isCachePinned = isCachePinned
                     )
@@ -684,6 +698,11 @@ fun DetailScreen(
                     },
                     onSpeedOptionsChange = { speeds ->
                         scope.launch { container.settingsStore.setSpeedOptions(speeds) }
+                    },
+                    onProgressBarActressAvatarChange = { enabled ->
+                        scope.launch {
+                            container.settingsStore.setProgressBarActressAvatarEnabled(enabled)
+                        }
                     },
                     onTogglePinCache = onTogglePinCache,
                     onAbLoopChanged = { abLoopState = it }

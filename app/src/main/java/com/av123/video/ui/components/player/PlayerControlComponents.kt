@@ -3,6 +3,8 @@ package com.av123.video.ui.components.player
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -46,16 +48,22 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -65,7 +73,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -74,10 +81,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import coil.compose.AsyncImage
 import com.av123.video.R
 import com.av123.video.data.model.Episode
+import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
+import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP
+import com.av123.video.data.prefs.MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP
 import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
@@ -117,6 +128,160 @@ internal fun PlaybackTimeText(
     }
 }
 
+private val DEFAULT_PROGRESS_THUMB_SIZE = 14.dp
+private const val AVATAR_THUMB_DRAG_SCALE = 1.25f
+
+/**
+ * 进度条缓存分片颜色（普通自动缓存与离线缓存统一使用）：
+ * 基于主题 `tertiary` 适当加深/提纯并提高不透明度，在深色播放器底栏上清晰可辨且不压过 `primary` 已播进度。
+ */
+@Composable
+internal fun rememberPlayerCacheSegmentColor(): Color {
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val primary = MaterialTheme.colorScheme.primary
+    return remember(tertiary, primary) {
+        val enriched = lerp(tertiary, primary, 0.24f)
+        val toned = if (enriched.luminance() > 0.32f) {
+            lerp(enriched, Color(0xFF3E1F2B), 0.30f)
+        } else {
+            enriched
+        }
+        toned.copy(alpha = 0.88f)
+    }
+}
+
+/**
+ * 统一绘制播放进度条上的实时内存缓冲（仅播放点前方）与分段缓存覆盖层。
+ * 普通缓存与离线缓存共用同一颜色 [cacheColor]，已播部分略微淡化（0.34f）。
+ */
+internal fun DrawScope.drawPlayerTrackOverlays(
+    playFrac: Float,
+    bufferedFraction: Float,
+    cachedSlots: List<SegmentCacheState>,
+    cacheColor: Color,
+    bufferedColor: Color = Color.White.copy(alpha = 0.38f)
+) {
+    if (bufferedFraction > playFrac) {
+        val startX = playFrac * size.width
+        val width = (bufferedFraction - playFrac) * size.width
+        drawRect(
+            color = bufferedColor,
+            topLeft = Offset(startX, 0f),
+            size = Size(width = width, height = size.height)
+        )
+    }
+    if (cachedSlots.isNotEmpty()) {
+        val count = cachedSlots.size
+        val slotW = size.width / count.toFloat()
+        val playedX = playFrac * size.width
+        cachedSlots.forEachIndexed { index, state ->
+            if (state != SegmentCacheState.UNCACHED) {
+                val startX = index * slotW
+                val color = if (startX + slotW <= playedX) {
+                    cacheColor.copy(alpha = 0.34f)
+                } else {
+                    cacheColor
+                }
+                drawRect(
+                    color = color,
+                    topLeft = Offset(startX, 0f),
+                    size = Size(
+                        width = (slotW + 0.5f).coerceAtLeast(1f),
+                        height = size.height
+                    )
+                )
+            }
+        }
+    }
+}
+
+/** 按候选顺序选取首位非空、非占位符且未加载失败的女优头像 URL */
+internal fun resolveActressThumbAvatarUrl(
+    enabled: Boolean,
+    candidateAvatarUrls: List<String>,
+    failedUrls: Set<String>
+): String? {
+    if (!enabled) return null
+    return candidateAvatarUrls.firstOrNull { url ->
+        url !in failedUrls && isUsableAvatarUrl(url)
+    }
+}
+
+/** 计算进度条圆点（默认圆点或女优头像）当前应呈现的直径（dp） */
+@Composable
+internal fun rememberProgressThumbSize(
+    showingAvatar: Boolean,
+    avatarSizeDp: Int,
+    isDragging: Boolean,
+    dragZoomEnabled: Boolean,
+    isMiniBar: Boolean = false
+): Dp {
+    val targetDp = if (!showingAvatar) {
+        DEFAULT_PROGRESS_THUMB_SIZE.value
+    } else {
+        val baseDp = if (isMiniBar) {
+            (avatarSizeDp - 2).coerceAtLeast(MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP)
+        } else {
+            avatarSizeDp
+        }.toFloat()
+        if (isDragging && dragZoomEnabled) baseDp * AVATAR_THUMB_DRAG_SCALE else baseDp
+    }
+    val animatedSize by animateDpAsState(
+        targetValue = targetDp.dp,
+        animationSpec = tween(durationMillis = 150),
+        label = "progressThumbSize"
+    )
+    return animatedSize
+}
+
+/**
+ * 共享进度条指示点：开启头像且存在有效非占位图片时渲染圆形白边头像，
+ * 加载失败自动回退下一候选或恢复默认 14dp 纯白圆点。
+ */
+@Composable
+internal fun PlayerProgressThumb(
+    thumbSize: Dp,
+    activeAvatarUrl: String?,
+    onAvatarLoadError: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    previewAvatarContent: (@Composable (Modifier) -> Unit)? = null
+) {
+    val showPreviewAvatar = previewAvatarContent != null
+    val showRemoteAvatar = !showPreviewAvatar && activeAvatarUrl != null
+    if (showPreviewAvatar || showRemoteAvatar) {
+        Box(
+            modifier = modifier
+                .size(thumbSize)
+                .shadow(2.dp, CircleShape)
+                .clip(CircleShape)
+                .background(Color.White)
+                .border(1.5.dp, Color.White, CircleShape)
+                .padding(1.5.dp)
+                .clip(CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (showPreviewAvatar) {
+                previewAvatarContent.invoke(Modifier.fillMaxSize())
+            } else if (activeAvatarUrl != null) {
+                AsyncImage(
+                    model = activeAvatarUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onError = { onAvatarLoadError(activeAvatarUrl) },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    } else {
+        Box(
+            modifier = modifier
+                .size(thumbSize)
+                .clip(CircleShape)
+                .background(Color.White)
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PlayerProgressSlider(
@@ -125,7 +290,12 @@ internal fun PlayerProgressSlider(
     onSeek: (Long) -> Unit,
     onDragStateChange: (Boolean) -> Unit = {},
     abLoopState: AbLoopState = AbLoopState(),
-    cachedSlots: List<SegmentCacheState> = emptyList()
+    cachedSlots: List<SegmentCacheState> = emptyList(),
+    useActressAvatar: Boolean = false,
+    actressAvatarUrls: List<String> = emptyList(),
+    avatarSizeDp: Int = DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP,
+    avatarDragZoomEnabled: Boolean = true,
+    previewAvatarContent: (@Composable (Modifier) -> Unit)? = null
 ) {
     val position = overridePositionMs ?: progressState.positionMs
     val safeDuration = progressState.durationMs.coerceAtLeast(0L)
@@ -146,6 +316,23 @@ internal fun PlayerProgressSlider(
     val interactionSource = remember { MutableInteractionSource() }
     val dragStateChangeCallback by rememberUpdatedState(onDragStateChange)
 
+    var failedAvatarUrls by remember(actressAvatarUrls) { mutableStateOf(emptySet<String>()) }
+    val activeAvatarUrl = remember(useActressAvatar, actressAvatarUrls, failedAvatarUrls) {
+        resolveActressThumbAvatarUrl(
+            enabled = useActressAvatar,
+            candidateAvatarUrls = actressAvatarUrls,
+            failedUrls = failedAvatarUrls
+        )
+    }
+    val showingAvatar = useActressAvatar && (previewAvatarContent != null || activeAvatarUrl != null)
+    val thumbSize = rememberProgressThumbSize(
+        showingAvatar = showingAvatar,
+        avatarSizeDp = avatarSizeDp,
+        isDragging = isDragging,
+        dragZoomEnabled = avatarDragZoomEnabled
+    )
+    val cacheColor = rememberPlayerCacheSegmentColor()
+
     // 拖动状态上抛：父层据此暂停控制层自动隐藏计时；拖动被打断或组件销毁时强制复位
     LaunchedEffect(isDragging) { dragStateChangeCallback(isDragging) }
     LaunchedEffect(interactionSource) {
@@ -159,12 +346,12 @@ internal fun PlayerProgressSlider(
         onDispose { dragStateChangeCallback(false) }
     }
 
-    // 气泡与进度条之间的间距、小圆点半径（与 thumbSize 14dp 对应）
+    // 气泡与进度条之间的间距、当前指示点半径（随默认圆点或女优头像实时同步）
     val bubbleGap = 6.dp
-    val thumbRadius = 7.dp
+    val thumbRadius = thumbSize / 2f
 
-    // 自定义 Layout：Slider 正常占位测量，时间气泡按自然尺寸测量后浮于小圆点上方，
-    // 水平跟随圆点中心，靠近两端时夹紧在进度条内，垂直溢出不影响布局且默认不裁剪
+    // 自定义 Layout：Slider 正常占位测量，时间气泡按自然尺寸测量后浮于圆点/头像上方，
+    // 水平跟随中心，靠近两端时夹紧在进度条内，垂直溢出不影响布局且默认不裁剪
     Layout(
         content = {
             Box(
@@ -189,10 +376,13 @@ internal fun PlayerProgressSlider(
                         inactiveTrackColor = Color.White.copy(alpha = 0.28f)
                     ),
                     thumb = {
-                        SliderDefaults.Thumb(
-                            interactionSource = interactionSource,
-                            thumbSize = DpSize(14.dp, 14.dp),
-                            colors = SliderDefaults.colors(thumbColor = Color.White)
+                        PlayerProgressThumb(
+                            thumbSize = thumbSize,
+                            activeAvatarUrl = activeAvatarUrl,
+                            onAvatarLoadError = { failedUrl ->
+                                failedAvatarUrls = failedAvatarUrls + failedUrl
+                            },
+                            previewAvatarContent = if (useActressAvatar) previewAvatarContent else null
                         )
                     },
                     track = { sliderState ->
@@ -215,48 +405,13 @@ internal fun PlayerProgressSlider(
                             )
                             val playFrac = currentValue.coerceIn(0f, 1f)
                             if (bufferedFraction > playFrac || cachedSlots.isNotEmpty()) {
-                                val autoColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
-                                val offlineColor = Color(0xFF80CBC4).copy(alpha = 0.85f)
-                                val bufferedColor = Color.White.copy(alpha = 0.38f)
                                 Canvas(modifier = Modifier.fillMaxSize()) {
-                                    // 实时内存缓冲进度条：仅绘制当前播放位置前方的缓冲区间，与 MiniSeekBar 视觉一致
-                                    if (bufferedFraction > playFrac) {
-                                        val startX = playFrac * size.width
-                                        val width = (bufferedFraction - playFrac) * size.width
-                                        drawRect(
-                                            color = bufferedColor,
-                                            topLeft = Offset(startX, 0f),
-                                            size = Size(width = width, height = size.height)
-                                        )
-                                    }
-                                    if (cachedSlots.isNotEmpty()) {
-                                        val count = cachedSlots.size
-                                        val slotW = size.width / count.toFloat()
-                                        val playedX = playFrac * size.width
-                                        cachedSlots.forEachIndexed { index, state ->
-                                            if (state != SegmentCacheState.UNCACHED) {
-                                                val startX = index * slotW
-                                                val base = if (state == SegmentCacheState.OFFLINE_PINNED) {
-                                                    offlineColor
-                                                } else {
-                                                    autoColor
-                                                }
-                                                val color = if (startX + slotW <= playedX) {
-                                                    base.copy(alpha = 0.3f)
-                                                } else {
-                                                    base
-                                                }
-                                                drawRect(
-                                                    color = color,
-                                                    topLeft = Offset(startX, 0f),
-                                                    size = Size(
-                                                        width = (slotW + 0.5f).coerceAtLeast(1f),
-                                                        height = size.height
-                                                    )
-                                                )
-                                            }
-                                        }
-                                    }
+                                    drawPlayerTrackOverlays(
+                                        playFrac = playFrac,
+                                        bufferedFraction = bufferedFraction,
+                                        cachedSlots = cachedSlots,
+                                        cacheColor = cacheColor
+                                    )
                                 }
                             }
                         }
@@ -335,7 +490,8 @@ internal fun PlayerProgressSlider(
                         val maxBubbleX = (sliderPlaceable.width - bubble.width).coerceAtLeast(0)
                         val bubbleX = (centerX.roundToInt() - bubble.width / 2)
                             .coerceIn(0, maxBubbleX)
-                        val bubbleY = -bubble.height - bubbleGap.roundToPx()
+                        val thumbOverflowTopPx = ((thumbSize - 28.dp).coerceAtLeast(0.dp) / 2f).roundToPx()
+                        val bubbleY = -bubble.height - bubbleGap.roundToPx() - thumbOverflowTopPx
                         bubble.placeRelative(bubbleX, bubbleY)
                     }
                 }

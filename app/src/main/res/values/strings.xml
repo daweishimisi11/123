@@ -867,4 +867,18 @@
     <string name="actress_bind_empty">暂未搜到对应创作者，可更换关键词或点选当前页作品编号反查</string>
     <string name="actress_bind_saved">已手动关联 %1$s 主页</string>
     <string name="actress_bind_removed">已解除手动跨站关联</string>
+
+    <!-- 全屏播放进度条女优头像设置 -->
+    <string name="profile_progress_avatar_title">全屏进度条女优头像</string>
+    <string name="profile_progress_avatar_desc">全屏播放时用当前影片女优头像替代进度条圆点；无可用头像或为占位符时自动显示圆点</string>
+    <string name="profile_progress_avatar_summary_on">已开启 · %1$ddp</string>
+    <string name="profile_progress_avatar_summary_on_zoom">已开启 · %1$ddp · 拖动放大</string>
+    <string name="profile_progress_avatar_summary_off">已关闭 · 使用默认圆点</string>
+    <string name="profile_progress_avatar_toggle">进度条显示女优头像</string>
+    <string name="profile_progress_avatar_size">头像大小</string>
+    <string name="profile_progress_avatar_size_value">%1$d dp</string>
+    <string name="profile_progress_avatar_drag_zoom">拖动时平滑放大</string>
+    <string name="profile_progress_avatar_drag_zoom_desc">拖动进度条时将头像圆点平滑放大约 1.25 倍</string>
+    <string name="profile_progress_avatar_preview_label">实时预览（可拖动进度条体验大小与放大效果）</string>
+    <string name="player_settings_progress_avatar">进度条女优头像</string>
 </resources>

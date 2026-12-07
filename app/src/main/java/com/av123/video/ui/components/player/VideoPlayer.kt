@@ -24,6 +24,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,7 +32,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,6 +58,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -85,6 +87,8 @@ import com.av123.video.MainActivity
 import com.av123.video.R
 import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.model.Episode
+import com.av123.video.data.playback.SegmentCacheState
+import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP
 import com.av123.video.ui.icons.AppIconSize
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.lock.LocalAppLockState
@@ -865,7 +869,12 @@ fun VideoPlayer(
         ) {
             MiniSeekOverlay(
                 progressState = progressState,
-                overridePositionMs = seekPreviewTargetMs
+                overridePositionMs = seekPreviewTargetMs,
+                cachedSlots = uiConfig.cachedSlots,
+                useActressAvatar = uiConfig.progressBarActressAvatarEnabled,
+                actressAvatarUrls = uiConfig.actressAvatarUrls,
+                avatarSizeDp = uiConfig.progressBarActressAvatarSizeDp,
+                avatarDragZoomEnabled = uiConfig.progressBarActressAvatarDragZoomEnabled
             )
         }
 
@@ -1142,13 +1151,18 @@ private fun HorizontalSeekPreviewOverlay(
 @Composable
 private fun MiniSeekOverlay(
     progressState: PlaybackProgressState,
-    overridePositionMs: Long?
+    overridePositionMs: Long?,
+    cachedSlots: List<SegmentCacheState> = emptyList(),
+    useActressAvatar: Boolean = false,
+    actressAvatarUrls: List<String> = emptyList(),
+    avatarSizeDp: Int = DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP,
+    avatarDragZoomEnabled: Boolean = true
 ) {
     if (progressState.durationMs <= 0L) return
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(54.dp)
             .background(
                 Brush.verticalGradient(
                     listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f))
@@ -1159,6 +1173,11 @@ private fun MiniSeekOverlay(
         MiniSeekBar(
             progressState = progressState,
             overridePositionMs = overridePositionMs,
+            cachedSlots = cachedSlots,
+            useActressAvatar = useActressAvatar,
+            actressAvatarUrls = actressAvatarUrls,
+            avatarSizeDp = avatarSizeDp,
+            avatarDragZoomEnabled = avatarDragZoomEnabled,
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.Center)
@@ -1166,17 +1185,41 @@ private fun MiniSeekOverlay(
     }
 }
 
-/** 全屏且控件隐藏时，拖动只在底部显示的细进度条（不可交互，跟随预览位置） */
+/** 全屏且控件隐藏时，拖动只在底部显示的细进度条（不可交互，跟随预览位置，含缓存分片与女优头像指示点） */
 @Composable
 private fun MiniSeekBar(
     progressState: PlaybackProgressState,
     overridePositionMs: Long?,
+    cachedSlots: List<SegmentCacheState> = emptyList(),
+    useActressAvatar: Boolean = false,
+    actressAvatarUrls: List<String> = emptyList(),
+    avatarSizeDp: Int = DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP,
+    avatarDragZoomEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val safeDuration = progressState.durationMs.coerceAtLeast(1L)
     val position = overridePositionMs ?: progressState.positionMs
     val fraction = (position.toFloat() / safeDuration).coerceIn(0f, 1f)
     val buffered = (progressState.bufferedPositionMs.toFloat() / safeDuration).coerceIn(0f, 1f)
+    var failedAvatarUrls by remember(actressAvatarUrls) { mutableStateOf(emptySet<String>()) }
+    val activeAvatarUrl = remember(useActressAvatar, actressAvatarUrls, failedAvatarUrls) {
+        resolveActressThumbAvatarUrl(
+            enabled = useActressAvatar,
+            candidateAvatarUrls = actressAvatarUrls,
+            failedUrls = failedAvatarUrls
+        )
+    }
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val thumbSize = rememberProgressThumbSize(
+        showingAvatar = activeAvatarUrl != null,
+        avatarSizeDp = avatarSizeDp,
+        isDragging = entered,
+        dragZoomEnabled = avatarDragZoomEnabled,
+        isMiniBar = true
+    )
+    val cacheColor = rememberPlayerCacheSegmentColor()
+    val primaryColor = MaterialTheme.colorScheme.primary
     BoxWithConstraints(modifier = modifier.height(24.dp)) {
         Box(
             modifier = Modifier
@@ -1184,31 +1227,37 @@ private fun MiniSeekBar(
                 .fillMaxWidth()
                 .height(3.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.28f))
+                .background(Color.White.copy(alpha = 0.24f))
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(buffered)
-                    .background(Color.White.copy(alpha = 0.38f))
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(fraction)
-                    .background(MaterialTheme.colorScheme.primary)
-            )
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                if (fraction > 0f) {
+                    drawRect(
+                        color = primaryColor,
+                        topLeft = Offset.Zero,
+                        size = Size(width = fraction * size.width, height = size.height)
+                    )
+                }
+                drawPlayerTrackOverlays(
+                    playFrac = fraction,
+                    bufferedFraction = buffered,
+                    cachedSlots = cachedSlots,
+                    cacheColor = cacheColor
+                )
+            }
         }
-        Box(
+        val thumbRadius = thumbSize / 2f
+        val thumbOffsetX = (
+            thumbRadius + (maxWidth - thumbSize).coerceAtLeast(0.dp) * fraction - thumbRadius
+            ).coerceIn(0.dp, (maxWidth - thumbSize).coerceAtLeast(0.dp))
+        PlayerProgressThumb(
+            thumbSize = thumbSize,
+            activeAvatarUrl = activeAvatarUrl,
+            onAvatarLoadError = { failedUrl ->
+                failedAvatarUrls = failedAvatarUrls + failedUrl
+            },
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .offset(
-                    x = (maxWidth * fraction - 7.dp)
-                        .coerceIn(0.dp, maxWidth - 14.dp)
-                )
-                .size(14.dp)
-                .clip(CircleShape)
-                .background(Color.White)
+                .offset(x = thumbOffsetX)
         )
     }
 }

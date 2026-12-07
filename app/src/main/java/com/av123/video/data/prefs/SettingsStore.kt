@@ -182,6 +182,14 @@ const val MIN_PAGE_CACHE_ENTRIES: Int = 20
 const val MAX_PAGE_CACHE_ENTRIES: Int = 5000
 const val DEFAULT_PAGE_CACHE_ENTRIES: Int = 300
 
+/** 全屏进度条女优头像圆点直径范围与默认值（dp） */
+const val MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP: Int = 16
+const val MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP: Int = 36
+const val DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP: Int = 22
+
+fun clampProgressBarActressAvatarSizeDp(dp: Int): Int =
+    dp.coerceIn(MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP, MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP)
+
 sealed interface CacheLimitParseResult<out T> {
     data class Valid<T>(val value: T) : CacheLimitParseResult<T>
     data object InvalidFormat : CacheLimitParseResult<Nothing>
@@ -288,6 +296,12 @@ data class AppSettings(
     val showTrackButton: Boolean = true,
     /** 倍速菜单中显示的可选倍速列表 */
     val speedOptions: List<Float> = DEFAULT_PLAYBACK_SPEEDS,
+    /** 全屏播放进度条圆点是否替换为当前影片女优头像 */
+    val progressBarActressAvatarEnabled: Boolean = true,
+    /** 全屏播放进度条女优头像圆点直径（dp，16..36） */
+    val progressBarActressAvatarSizeDp: Int = DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP,
+    /** 拖动全屏进度条时是否平滑放大女优头像圆点 */
+    val progressBarActressAvatarDragZoomEnabled: Boolean = true,
     /** 媒体分片（自动视频缓存）上限，单位字节（不含独立离线/锁定视频缓存池） */
     val mediaCacheLimitBytes: Long = DEFAULT_MEDIA_CACHE_BYTES,
     /** 图片缓存（封面与头像磁盘缓存）上限，单位 MB */
@@ -404,6 +418,13 @@ class SettingsStore(context: Context) {
             showEpisodeButton = prefs[KEY_SHOW_EPISODE_BUTTON] ?: true,
             showTrackButton = prefs[KEY_SHOW_TRACK_BUTTON] ?: true,
             speedOptions = parsePlaybackSpeedOptions(prefs[KEY_SPEED_OPTIONS]),
+            progressBarActressAvatarEnabled = prefs[KEY_PROGRESS_BAR_ACTRESS_AVATAR_ENABLED] ?: true,
+            progressBarActressAvatarSizeDp = clampProgressBarActressAvatarSizeDp(
+                prefs[KEY_PROGRESS_BAR_ACTRESS_AVATAR_SIZE_DP]
+                    ?: DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP
+            ),
+            progressBarActressAvatarDragZoomEnabled =
+                prefs[KEY_PROGRESS_BAR_ACTRESS_AVATAR_DRAG_ZOOM_ENABLED] ?: true,
             mediaCacheLimitBytes = resolveMediaCacheLimitBytes(prefs),
             imageCacheLimitMb = clampImageCacheLimitMb(
                 prefs[KEY_IMAGE_CACHE_LIMIT_MB] ?: DEFAULT_IMAGE_CACHE_MB
@@ -511,6 +532,19 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_SPEED_OPTIONS] = serializePlaybackSpeedOptions(speeds) }
     }
 
+    suspend fun setProgressBarActressAvatarEnabled(enabled: Boolean) {
+        store.edit { it[KEY_PROGRESS_BAR_ACTRESS_AVATAR_ENABLED] = enabled }
+    }
+
+    suspend fun setProgressBarActressAvatarSizeDp(sizeDp: Int) {
+        val clamped = clampProgressBarActressAvatarSizeDp(sizeDp)
+        store.edit { it[KEY_PROGRESS_BAR_ACTRESS_AVATAR_SIZE_DP] = clamped }
+    }
+
+    suspend fun setProgressBarActressAvatarDragZoomEnabled(enabled: Boolean) {
+        store.edit { it[KEY_PROGRESS_BAR_ACTRESS_AVATAR_DRAG_ZOOM_ENABLED] = enabled }
+    }
+
     suspend fun setMediaCacheLimitBytes(bytes: Long) {
         val clamped = clampMediaCacheLimitBytes(bytes)
         store.edit { it[KEY_MEDIA_CACHE_LIMIT_BYTES] = clamped }
@@ -573,6 +607,12 @@ class SettingsStore(context: Context) {
         val KEY_SHOW_EPISODE_BUTTON = booleanPreferencesKey("show_episode_button")
         val KEY_SHOW_TRACK_BUTTON = booleanPreferencesKey("show_track_button")
         val KEY_SPEED_OPTIONS = stringPreferencesKey("playback_speed_options")
+        val KEY_PROGRESS_BAR_ACTRESS_AVATAR_ENABLED =
+            booleanPreferencesKey("progress_bar_actress_avatar_enabled")
+        val KEY_PROGRESS_BAR_ACTRESS_AVATAR_SIZE_DP =
+            intPreferencesKey("progress_bar_actress_avatar_size_dp")
+        val KEY_PROGRESS_BAR_ACTRESS_AVATAR_DRAG_ZOOM_ENABLED =
+            booleanPreferencesKey("progress_bar_actress_avatar_drag_zoom_enabled")
         val KEY_CACHE_BUDGET_PRESET = stringPreferencesKey("cache_budget_preset")
         val KEY_MEDIA_CACHE_LIMIT_BYTES = longPreferencesKey("media_cache_limit_bytes")
         val KEY_IMAGE_CACHE_LIMIT_MB = intPreferencesKey("image_cache_limit_mb")

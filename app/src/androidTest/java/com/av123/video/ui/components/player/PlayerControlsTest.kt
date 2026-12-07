@@ -54,17 +54,20 @@ class PlayerControlsTest {
     fun settingsSheet_retainsCoreItemsAndInvokesCallbacks() {
         var autoPlayNextToggledTo: Boolean? = null
         var flipToExitToggledTo: Boolean? = null
+        var progressAvatarToggledTo: Boolean? = null
         var statsClicked = false
         composeRule.setContent {
             SettingsSheet(
                 uiConfig = PlayerUiConfig(
                     autoPlayNext = true,
                     flipToExitEnabled = false,
-                    showBufferHealth = false
+                    showBufferHealth = false,
+                    progressBarActressAvatarEnabled = true
                 ),
                 uiCallbacks = PlayerUiCallbacks(
                     onAutoPlayNextChange = { autoPlayNextToggledTo = it },
-                    onFlipToExitChange = { flipToExitToggledTo = it }
+                    onFlipToExitChange = { flipToExitToggledTo = it },
+                    onProgressBarActressAvatarChange = { progressAvatarToggledTo = it }
                 ),
                 onShowStats = { statsClicked = true },
                 onDismiss = {}
@@ -75,6 +78,8 @@ class PlayerControlsTest {
         assertEquals(false, autoPlayNextToggledTo)
         composeRule.onNodeWithText("翻转退出").assertIsDisplayed().performClick()
         assertEquals(true, flipToExitToggledTo)
+        composeRule.onNodeWithText("进度条女优头像").assertIsDisplayed().performClick()
+        assertEquals(false, progressAvatarToggledTo)
         composeRule.onNodeWithText("锁定已看缓存").assertDoesNotExist()
         composeRule.onNodeWithText("播放详情").assertIsDisplayed().performClick()
         assertEquals(true, statsClicked)

@@ -328,7 +328,11 @@ internal fun PlayerControls(
                 onSeek = controlsCallbacks.onSeek,
                 onDragStateChange = controlsCallbacks.onSeekDragStateChange,
                 abLoopState = abLoopState,
-                cachedSlots = uiConfig.cachedSlots
+                cachedSlots = uiConfig.cachedSlots,
+                useActressAvatar = isFullscreen && uiConfig.progressBarActressAvatarEnabled,
+                actressAvatarUrls = uiConfig.actressAvatarUrls,
+                avatarSizeDp = uiConfig.progressBarActressAvatarSizeDp,
+                avatarDragZoomEnabled = uiConfig.progressBarActressAvatarDragZoomEnabled
             )
 
             val bottomIconButtonSize = if (isFullscreen) 36.dp else 32.dp

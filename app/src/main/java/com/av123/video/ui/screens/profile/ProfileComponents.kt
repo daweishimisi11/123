@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -32,15 +33,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -51,16 +58,23 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.av123.video.R
+import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.data.prefs.AppLockTimeout
 import com.av123.video.data.prefs.AVAILABLE_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
+import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP
 import com.av123.video.data.prefs.DarkMode
+import com.av123.video.data.prefs.MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP
+import com.av123.video.data.prefs.MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP
 import com.av123.video.data.prefs.SeekGestureSensitivity
 import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
 import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.data.prefs.togglePlaybackSpeedOption
+import com.av123.video.ui.components.player.PlaybackProgressState
+import com.av123.video.ui.components.player.PlaybackTimeText
+import com.av123.video.ui.components.player.PlayerProgressSlider
 import com.av123.video.ui.components.videoBackBufferSizeDesc
 import com.av123.video.ui.components.videoBackBufferSizeLabel
 import com.av123.video.ui.components.videoBackBufferSizeTierLabel
@@ -853,13 +867,15 @@ private fun PlayerButtonToggleRow(
     title: String,
     desc: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true
 ) {
     val haptics = rememberAppHaptics()
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable {
+            .alpha(if (enabled) 1f else 0.45f)
+            .clickable(enabled = enabled) {
                 haptics.tick()
                 onCheckedChange(!checked)
             }
@@ -882,6 +898,7 @@ private fun PlayerButtonToggleRow(
         Spacer(Modifier.width(12.dp))
         Switch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = {
                 haptics.tick()
                 onCheckedChange(it)
@@ -987,6 +1004,231 @@ internal fun SpeedOptionsSheet(
                 }
                 Spacer(Modifier.height(8.dp))
             }
+        }
+    }
+}
+
+/** 全屏进度条女优头像圆点设置弹窗：支持开关、1dp 步进大小调节、拖动放大开关与可交互暗色播放器实时预览 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ProgressBarAvatarSheet(
+    enabled: Boolean,
+    avatarSizeDp: Int,
+    dragZoomEnabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    onAvatarSizeDpChange: (Int) -> Unit,
+    onDragZoomEnabledChange: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val haptics = rememberAppHaptics()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var localSizeDp by remember(avatarSizeDp) { mutableIntStateOf(avatarSizeDp) }
+    LaunchedEffect(avatarSizeDp) {
+        localSizeDp = avatarSizeDp
+    }
+    var previewPosMs by remember { mutableLongStateOf(1_134_000L) }
+    val previewDurationMs = 2_700_000L
+    val previewProgressState = remember {
+        PlaybackProgressState(
+            initialPositionMs = previewPosMs,
+            initialDurationMs = previewDurationMs,
+            initialBufferedPositionMs = 1_512_000L
+        )
+    }.apply {
+        positionMs = previewPosMs
+    }
+    val previewCachedSlots = remember {
+        List(24) { index ->
+            if (index <= 13 || index in 17..20) SegmentCacheState.AUTO_CACHED
+            else SegmentCacheState.UNCACHED
+        }
+    }
+    val isDefault = enabled &&
+        localSizeDp == DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP &&
+        dragZoomEnabled
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(R.string.profile_progress_avatar_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!isDefault) {
+                    TextButton(
+                        onClick = {
+                            haptics.tick()
+                            localSizeDp = DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP
+                            onEnabledChange(true)
+                            onAvatarSizeDpChange(DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP)
+                            onDragZoomEnabledChange(true)
+                        }
+                    ) {
+                        Text(stringResource(R.string.player_settings_reset_default))
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.profile_progress_avatar_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(14.dp))
+
+            // 模拟暗色全屏播放器底部条：可直接在弹窗里拖动圆点预览实际尺寸与放大效果
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(AppShapes.Large)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF231B1F), Color(0xFF141113))
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = Color.White.copy(alpha = 0.12f),
+                        shape = AppShapes.Large
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.profile_progress_avatar_preview_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.72f)
+                )
+                Spacer(Modifier.height(34.dp))
+                PlayerProgressSlider(
+                    progressState = previewProgressState,
+                    onSeek = { targetMs -> previewPosMs = targetMs },
+                    cachedSlots = previewCachedSlots,
+                    useActressAvatar = enabled,
+                    avatarSizeDp = localSizeDp,
+                    avatarDragZoomEnabled = dragZoomEnabled,
+                    previewAvatarContent = { modifier ->
+                        Box(
+                            modifier = modifier.background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(0xFFFF8DAA),
+                                        Color(0xFFD84374)
+                                    )
+                                )
+                            ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Person,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.fillMaxSize(0.76f)
+                            )
+                        }
+                    }
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    PlaybackTimeText(progressState = previewProgressState)
+                    Text(
+                        text = if (enabled) {
+                            stringResource(R.string.profile_progress_avatar_size_value, localSizeDp)
+                        } else {
+                            "14 dp"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.78f),
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            PlayerButtonToggleRow(
+                title = stringResource(R.string.profile_progress_avatar_toggle),
+                desc = stringResource(R.string.profile_progress_avatar_desc),
+                checked = enabled,
+                onCheckedChange = onEnabledChange
+            )
+            HorizontalDivider(
+                thickness = 0.8.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (enabled) 1f else 0.45f)
+                    .padding(top = 12.dp, bottom = 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.profile_progress_avatar_size),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.profile_progress_avatar_size_value,
+                            localSizeDp
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Slider(
+                    value = localSizeDp.toFloat(),
+                    onValueChange = { value ->
+                        val next = kotlin.math.round(value).toInt()
+                        if (next != localSizeDp) {
+                            haptics.tick()
+                            localSizeDp = next
+                        }
+                    },
+                    onValueChangeFinished = {
+                        onAvatarSizeDpChange(localSizeDp)
+                    },
+                    enabled = enabled,
+                    valueRange = MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP.toFloat()..
+                        MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP.toFloat(),
+                    steps = (MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP -
+                        MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP) - 1
+                )
+            }
+            HorizontalDivider(
+                thickness = 0.8.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+            PlayerButtonToggleRow(
+                title = stringResource(R.string.profile_progress_avatar_drag_zoom),
+                desc = stringResource(R.string.profile_progress_avatar_drag_zoom_desc),
+                checked = dragZoomEnabled,
+                onCheckedChange = onDragZoomEnabledChange,
+                enabled = enabled
+            )
         }
     }
 }

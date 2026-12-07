@@ -9,6 +9,16 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.5.4",
+        date = "2026-12-08 00:06",
+        highlights = listOf(
+            "全屏未呼出完整控制栏时，左右滑动调出的底部细进度条新增缓存分片位置与实时缓冲展示",
+            "统一普通缓存与离线缓存的进度条分片配色（移除离线缓存蓝绿色叠层），并适当加深缓存分片颜色以提升辨识度",
+            "全屏播放进度条（含完整控制栏进度条与底部横滑细进度条）默认支持将圆点替换为当前影片第一位有效女优头像；无女优数据、无头像、头像为占位符或加载失败时自动回退为原圆点",
+            "在「我的 → 播放」新增「全屏进度条女优头像」设置弹窗（支持开关、16–36dp 步进 1dp 大小调节、拖动平滑放大开关及可交互暗色进度条实时预览），并在全屏播放器右侧设置面板同步提供开关"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.5.3",
         date = "2026-12-07 20:22",
         highlights = listOf(

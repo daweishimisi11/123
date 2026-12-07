@@ -3,6 +3,7 @@ package com.av123.video.ui.components.player
 import androidx.compose.runtime.Immutable
 import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
+import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP
 import com.av123.video.data.prefs.SeekGestureSensitivity
 import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
@@ -24,6 +25,10 @@ data class PlayerUiConfig(
     val showEpisodeButton: Boolean = true,
     val showTrackButton: Boolean = true,
     val speedOptions: List<Float> = DEFAULT_PLAYBACK_SPEEDS,
+    val progressBarActressAvatarEnabled: Boolean = true,
+    val progressBarActressAvatarSizeDp: Int = DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP,
+    val progressBarActressAvatarDragZoomEnabled: Boolean = true,
+    val actressAvatarUrls: List<String> = emptyList(),
     val cachedSlots: List<SegmentCacheState> = emptyList(),
     val isCachePinned: Boolean = false
 )
@@ -51,6 +56,7 @@ data class PlayerUiCallbacks(
     val onShowEpisodeButtonChange: (Boolean) -> Unit = {},
     val onShowTrackButtonChange: (Boolean) -> Unit = {},
     val onSpeedOptionsChange: (List<Float>) -> Unit = {},
+    val onProgressBarActressAvatarChange: (Boolean) -> Unit = {},
     val onTogglePinCache: () -> Unit = {},
     val onAbLoopChanged: (AbLoopState) -> Unit = {}
 )

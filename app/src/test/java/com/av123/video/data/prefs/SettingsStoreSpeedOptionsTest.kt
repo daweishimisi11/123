@@ -39,4 +39,13 @@ class SettingsStoreSpeedOptionsTest {
         val single = listOf(1.5f)
         assertEquals(single, togglePlaybackSpeedOption(single, 1.5f))
     }
+
+    @Test
+    fun `clampProgressBarActressAvatarSizeDp clamps out of range sizes to 16 to 36`() {
+        assertEquals(MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP, clampProgressBarActressAvatarSizeDp(8))
+        assertEquals(16, clampProgressBarActressAvatarSizeDp(16))
+        assertEquals(22, clampProgressBarActressAvatarSizeDp(22))
+        assertEquals(36, clampProgressBarActressAvatarSizeDp(36))
+        assertEquals(MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP, clampProgressBarActressAvatarSizeDp(48))
+    }
 }
