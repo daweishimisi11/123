@@ -70,6 +70,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
+import com.av123.video.data.crosssite.CrossSiteCoverResolver
+import com.av123.video.data.model.Video
 import com.av123.video.data.playback.CachedVideoMedia
 import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
@@ -109,6 +111,7 @@ fun StorageDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val resumeTick = rememberResumeTick()
     val revision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()
+    val mappingRevision by container.crossSiteCoverResolver.mappingRevision.collectAsStateWithLifecycle()
     val appSettingsState by container.appSettingsState.collectAsStateWithLifecycle()
     val appSettings = appSettingsState.settings
     var breakdown by remember { mutableStateOf<CacheBreakdown?>(null) }
@@ -126,8 +129,9 @@ fun StorageDetailScreen(
     suspend fun refreshMediaDetails() {
         breakdown = runCatching { container.cacheManager.breakdown() }.getOrNull()
         if (kind == CacheKind.MEDIA) {
-            val items = runCatching { container.cacheManager.mediaVideos() }
+            val rawItems = runCatching { container.cacheManager.mediaVideos() }
                 .getOrDefault(emptyList())
+            val items = rawItems.withLocal123Covers(container.crossSiteCoverResolver)
             mediaVideos = items
             val records = runCatching { container.historyRepository.getAllRecords() }
                 .getOrDefault(emptyList())
@@ -162,7 +166,7 @@ fun StorageDetailScreen(
         }
     }
 
-    LaunchedEffect(resumeTick, kind, revision) {
+    LaunchedEffect(resumeTick, kind, revision, mappingRevision) {
         refreshMediaDetails()
     }
 
@@ -509,7 +513,9 @@ fun StorageDetailScreen(
             .joinToString(" · ")
         ZoomableCoverDialog(
             coverUrl = coverTarget.coverUrl,
-            codeOrId = coverTarget.code.ifBlank { coverTarget.videoId },
+            fallbackCoverUrl = coverTarget.fallbackCoverUrl,
+            codeOrId = coverTarget.code.ifBlank { coverTarget.rawVideoId },
+            isStandard123 = coverTarget.isStandard123Cover,
             caption = caption,
             onDismiss = { previewCoverVideo = null }
         )
@@ -827,11 +833,19 @@ internal fun CachedVideoMediaRow(
                 contentAlignment = Alignment.Center
             ) {
                 if (item.coverUrl.isNotBlank()) {
-                    val model = remember(item.coverUrl, item.code, item.videoId) {
+                    val model = remember(
+                        item.coverUrl,
+                        item.fallbackCoverUrl,
+                        item.code,
+                        item.rawVideoId,
+                        item.isStandard123Cover
+                    ) {
                         CoverCacheManager.buildCardImageRequest(
                             context = context,
                             rawCoverUrl = item.coverUrl,
-                            codeOrId = item.code.ifBlank { item.videoId }
+                            fallbackCoverUrl = item.fallbackCoverUrl,
+                            codeOrId = item.code.ifBlank { item.rawVideoId },
+                            isStandard123 = item.isStandard123Cover
                         )
                     }
                     AsyncImage(
@@ -986,5 +1000,47 @@ private fun StorageMetricRow(label: String, value: String) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
+    }
+}
+
+/** 零网络利用本地 `cover_mappings` / 离线仓库升级存储列表中的 LTX 封面 */
+internal suspend fun List<CachedVideoMedia>.withLocal123Covers(
+    resolver: CrossSiteCoverResolver
+): List<CachedVideoMedia> {
+    if (isEmpty()) return this
+    val probes = mapNotNull { item ->
+        if (!item.isKnownVideo || item.coverUrl.isBlank()) null
+        else Video(
+            id = item.rawVideoId,
+            title = item.title,
+            category = "",
+            code = item.code,
+            coverUrl = item.coverUrl,
+            fallbackCoverUrl = item.fallbackCoverUrl,
+            siteId = item.siteId,
+            isCoverResolvedFromPeer = item.isCoverResolvedFromPeer
+        )
+    }
+    if (probes.isEmpty()) return this
+    val upgraded = runCatching { resolver.applyCachedCovers(probes) }.getOrNull() ?: return this
+    val byKey = upgraded.associateBy { "${it.siteId}:${it.id}" }
+    return map { item ->
+        if (!item.isKnownVideo) item
+        else {
+            val match = byKey["${item.siteId}:${item.rawVideoId}"]
+            if (match != null &&
+                (match.coverUrl != item.coverUrl ||
+                    match.fallbackCoverUrl != item.fallbackCoverUrl ||
+                    match.isCoverResolvedFromPeer != item.isCoverResolvedFromPeer)
+            ) {
+                item.copy(
+                    coverUrl = match.coverUrl,
+                    fallbackCoverUrl = match.fallbackCoverUrl,
+                    isCoverResolvedFromPeer = match.isCoverResolvedFromPeer
+                )
+            } else {
+                item
+            }
+        }
     }
 }

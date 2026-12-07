@@ -180,9 +180,19 @@ class DetailViewModel(
     private var pendingDiskMetaUpdate = false
 
     init {
-        _video.value = videoRepository.getCachedVideo(videoId, normalizedSiteId)
-            ?: context?.let { MediaCache.getOfflineVideoSnapshot(it, storageVideoKey) }
-        _video.value?.let { preloadHighResCover(it) }
+        val listCached = videoRepository.getCachedVideo(videoId, normalizedSiteId)
+        val initialVideo = if (listCached == null) {
+            context?.let { MediaCache.getOfflineVideoSnapshot(it, storageVideoKey) }
+        } else {
+            val offline = context?.let { MediaCache.getOfflineVideoSnapshot(it, storageVideoKey) }
+            CoverUrlPolicy.mergePreferBetterCover(listCached, offline)
+        }
+        _video.value = initialVideo
+        initialVideo?.let { initial ->
+            if (CoverCacheManager.isStandard123Cover(initial)) {
+                preloadHighResCover(initial)
+            }
+        }
         context?.let { ctx ->
             MediaCache.getSavedEpisodeProgress(ctx, storageVideoKey).forEach { (epIdx, prog) ->
                 if (prog.durationMs > 0L) {
@@ -362,7 +372,11 @@ class DetailViewModel(
                 val fallback = result.cached
                     ?: context?.let { MediaCache.getOfflineVideoSnapshot(it, storageVideoKey) }
                 fallback?.let {
-                    _video.value = it
+                    val mergedFallback = mergePreserveEnrichedFields(it, _video.value)
+                    _video.value = mergedFallback
+                    if (CoverCacheManager.isStandard123Cover(mergedFallback)) {
+                        preloadHighResCover(mergedFallback)
+                    }
                     _loadError.value = null
                     _relatedLoading.value = false
                     if (pendingHistoryCommit) commitHistoryNow()
@@ -488,20 +502,26 @@ class DetailViewModel(
         if (previous == null || previous.id != incoming.id || previous.siteId != incoming.siteId) {
             return incoming
         }
-        val withAvatars = mergeAvatarFields(incoming, previous)
+        val withCover = CoverUrlPolicy.mergePreferBetterCover(incoming, previous)
+        val withAvatars = mergeAvatarFields(withCover, previous)
         val mergedSynopsis = withAvatars.synopsis.ifBlank { previous.synopsis }
-        return if (mergedSynopsis == withAvatars.synopsis) withAvatars
-        else withAvatars.copy(synopsis = mergedSynopsis)
+        val mergedVersions = withAvatars.alternateVersions.ifEmpty { previous.alternateVersions }
+        return if (mergedSynopsis == withAvatars.synopsis && mergedVersions == withAvatars.alternateVersions) {
+            withAvatars
+        } else {
+            withAvatars.copy(
+                synopsis = mergedSynopsis,
+                alternateVersions = mergedVersions
+            )
+        }
     }
 
     private fun mergeCrossSiteFields(current: Video, enriched: Video): Video {
         if (current.id != enriched.id || current.siteId != enriched.siteId) return current
-        return current.copy(
-            coverUrl = enriched.coverUrl.ifBlank { current.coverUrl },
-            fallbackCoverUrl = enriched.fallbackCoverUrl.ifBlank { current.fallbackCoverUrl },
-            isCoverResolvedFromPeer = current.isCoverResolvedFromPeer || enriched.isCoverResolvedFromPeer,
-            alternateVersions = enriched.alternateVersions.ifEmpty { current.alternateVersions },
-            synopsis = current.synopsis.ifBlank { enriched.synopsis }
+        val withCover = CoverUrlPolicy.mergePreferBetterCover(current, enriched)
+        return withCover.copy(
+            alternateVersions = enriched.alternateVersions.ifEmpty { withCover.alternateVersions },
+            synopsis = withCover.synopsis.ifBlank { enriched.synopsis }
         )
     }
 

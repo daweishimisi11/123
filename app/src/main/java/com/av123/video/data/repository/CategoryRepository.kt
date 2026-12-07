@@ -140,6 +140,50 @@ class CategoryRepository(
 
     /** 从冷启动缓存条目恢复各站分类/栏目第一页到内存状态 */
     fun hydrate(entries: List<PageCacheEntity>) {
+        val (decodedBySite, channelsByComposite) = decodeHydratedPages(entries)
+        publishHydratedPages(decodedBySite, channelsByComposite)
+    }
+
+    /** 冷启动异步水合：先用本地 `cover_mappings` 零网络升级 LTX 缓存封面，再发布列表状态 */
+    suspend fun hydrateWithLocalCovers(entries: List<PageCacheEntity>) {
+        val (decodedBySite, channelsByComposite) = decodeHydratedPages(entries)
+        val resolver = coverResolver
+        if (resolver != null) {
+            decodedBySite.forEach { (siteId, map) ->
+                if (siteId == LTXJAV_SITE_ID) {
+                    map.keys.toList().forEach { cat ->
+                        val state = map[cat] ?: return@forEach
+                        if (state.videos.isNotEmpty()) {
+                            val upgraded = runCatchingCancellable {
+                                resolver.applyCachedCovers(state.videos)
+                            }.getOrDefault(state.videos)
+                            if (upgraded != state.videos) {
+                                map[cat] = state.copy(videos = upgraded)
+                            }
+                        }
+                    }
+                }
+            }
+            channelsByComposite.keys.toList().forEach { key ->
+                if (key.startsWith("$LTXJAV_SITE_ID|")) {
+                    val state = channelsByComposite[key] ?: return@forEach
+                    if (state.videos.isNotEmpty()) {
+                        val upgraded = runCatchingCancellable {
+                            resolver.applyCachedCovers(state.videos)
+                        }.getOrDefault(state.videos)
+                        if (upgraded != state.videos) {
+                            channelsByComposite[key] = state.copy(videos = upgraded)
+                        }
+                    }
+                }
+            }
+        }
+        publishHydratedPages(decodedBySite, channelsByComposite)
+    }
+
+    private fun decodeHydratedPages(
+        entries: List<PageCacheEntity>
+    ): Pair<MutableMap<String, MutableMap<String, CategoryPageState>>, MutableMap<String, CategoryPageState>> {
         val decodedBySite = mutableMapOf<String, MutableMap<String, CategoryPageState>>()
         val channelsByComposite = mutableMapOf<String, CategoryPageState>()
 
@@ -180,6 +224,13 @@ class CategoryRepository(
                 }
             }
         }
+        return decodedBySite to channelsByComposite
+    }
+
+    private fun publishHydratedPages(
+        decodedBySite: MutableMap<String, MutableMap<String, CategoryPageState>>,
+        channelsByComposite: MutableMap<String, CategoryPageState>
+    ) {
 
         decodedBySite.forEach { (siteId, map) ->
             val existing = categoryPagesBySite.getOrPut(siteId) { ConcurrentHashMap() }

@@ -81,6 +81,43 @@ class FeedRepository(
 
     /** 从冷启动缓存条目恢复各站首页 feed，返回当前激活站点缓存落盘时间（无缓存返回 0） */
     fun hydrate(entries: List<PageCacheEntity>): Long {
+        decodeHydratedEntries(entries)
+        publishHydratedFeeds()
+        return cachedAtBySite[_activeSiteId.value] ?: 0L
+    }
+
+    /** 冷启动异步水合：先用本地 `cover_mappings` 零网络替换已缓存的 123av 封面，再发布首帧状态 */
+    suspend fun hydrateWithLocalCovers(entries: List<PageCacheEntity>): Long {
+        decodeHydratedEntries(entries)
+        val resolver = coverResolver
+        if (resolver != null) {
+            feedsBySite[LTXJAV_SITE_ID]?.let { ltxFeed ->
+                if (ltxFeed.extraSections.isNotEmpty()) {
+                    var changed = false
+                    val updatedSections = ltxFeed.extraSections.map { sec ->
+                        val resolved = runCatchingCancellable {
+                            resolver.applyCachedCovers(sec.videos)
+                        }.getOrDefault(sec.videos)
+                        if (resolved != sec.videos) {
+                            changed = true
+                            sec.copy(videos = resolved)
+                        } else {
+                            sec
+                        }
+                    }
+                    if (changed) {
+                        val upgraded = ltxFeed.copy(extraSections = updatedSections)
+                        feedsBySite[LTXJAV_SITE_ID] = upgraded
+                        runCatchingCancellable { pageCacheStore.putFeed(upgraded) }
+                    }
+                }
+            }
+        }
+        publishHydratedFeeds()
+        return cachedAtBySite[_activeSiteId.value] ?: 0L
+    }
+
+    private fun decodeHydratedEntries(entries: List<PageCacheEntity>) {
         entries.forEach { entity ->
             if (!PageCacheStore.isFeedKey(entity.cacheKey)) return@forEach
             val decoded = runCatching {
@@ -91,6 +128,9 @@ class FeedRepository(
             feedsBySite[resolvedSiteId] = normalizedFeed
             cachedAtBySite[resolvedSiteId] = entity.cachedAt
         }
+    }
+
+    private fun publishHydratedFeeds() {
         val current = _activeSiteId.value
         feedsBySite[LTXJAV_SITE_ID]?.let { ltxFeed ->
             if (current != LTXJAV_SITE_ID) {
@@ -109,9 +149,10 @@ class FeedRepository(
                     scheduleCoverEnrichmentIfNeeded(currentFeed)
                 }
                 scheduleTopIdolAvatarEnrichmentIfNeeded(currentFeed)
+            } else if (currentFeed.siteId == DEFAULT_SITE_ID) {
+                scheduleCoverEnrichmentIfNeeded(currentFeed)
             }
         }
-        return cachedAtBySite[current] ?: 0L
     }
 
     /** 切换当前首页激活站点；立即切换内存已缓存 Feed，缺省或过期时按需拉取 */

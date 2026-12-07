@@ -16,6 +16,7 @@ import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.net.AppError
 import com.av123.video.data.net.AppErrorKind
 import com.av123.video.data.net.ErrorReporter
+import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.SiteRegistry
@@ -113,20 +114,24 @@ class DetailRepository(
             } else {
                 cachedDetail.video
             }
-            val video = applyLocalCachedActressAvatars(baseVideo)
-            if (video != baseVideo) {
+            val avatarUpgraded = applyLocalCachedActressAvatars(baseVideo)
+            val video = applyLocalCachedCover(avatarUpgraded)
+            val related = coverResolver?.let { resolver ->
+                runCatchingCancellable { resolver.applyCachedCovers(cachedDetail.related) }.getOrNull()
+            } ?: cachedDetail.related
+            if (video != baseVideo || related != cachedDetail.related) {
                 runCatchingCancellable {
                     pageCacheStore.putDetail(
                         videoId = video.id,
                         video = video,
-                        related = cachedDetail.related,
+                        related = related,
                         siteId = targetSite
                     )
                 }
             }
             return DetailResult.Success(
                 video = video,
-                relatedStatic = cachedDetail.related,
+                relatedStatic = related,
                 staleFromDisk = stale
             )
         }
@@ -173,15 +178,17 @@ class DetailRepository(
         val withCover = coverDeferred.await()
         val resolvedVersions = versionsDeferred.await()
         val resolvedSynopsis = synopsisDeferred.await()
-        val enriched = withCover.copy(
-            alternateVersions = resolvedVersions ?: withCover.alternateVersions,
-            synopsis = withCover.synopsis.ifBlank { resolvedSynopsis.orEmpty() }
+        val mergedCover = CoverUrlPolicy.mergePreferBetterCover(withCover, normalized)
+        val enriched = mergedCover.copy(
+            alternateVersions = resolvedVersions?.ifEmpty { mergedCover.alternateVersions } ?: mergedCover.alternateVersions,
+            synopsis = mergedCover.synopsis.ifBlank { resolvedSynopsis.orEmpty() }
         )
         if (enriched != normalized) {
             runCatchingCancellable {
                 val latestCached = pageCacheStore.getDetail(enriched.id, enriched.siteId)?.first?.video
                 val toPersist = if (latestCached != null) {
-                    mergeChipAvatars(enriched, latestCached)
+                    val avatarMerged = mergeChipAvatars(enriched, latestCached)
+                    CoverUrlPolicy.mergePreferBetterCover(avatarMerged, latestCached)
                 } else {
                     enriched
                 }
@@ -836,25 +843,48 @@ class DetailRepository(
         } ?: parsed
     }
 
+    private suspend fun applyLocalCachedCover(video: Video): Video {
+        val resolver = coverResolver ?: return video
+        return runCatchingCancellable {
+            resolver.applyCachedCovers(listOf(video)).firstOrNull()
+        }.getOrNull() ?: video
+    }
+
     private suspend fun fetchDetailFromNetwork(
         videoId: String,
         siteId: String,
         reportFailureSnackbar: Boolean
     ): DetailResult {
-        val cached = cachedVideoProvider(siteId, videoId)
+        val memoryCached = cachedVideoProvider(siteId, videoId)
+        val diskCached = runCatchingCancellable {
+            pageCacheStore.getDetail(videoId, siteId)?.first?.video
+        }.getOrNull()
+        val cached = when {
+            memoryCached != null && diskCached != null ->
+                CoverUrlPolicy.mergePreferBetterCover(diskCached, memoryCached)
+            else -> memoryCached ?: diskCached
+        }
         val pendingKey = pendingKey(siteId, videoId)
         val pendingPath = pendingDetailPaths[pendingKey].orEmpty()
+        val reference = when {
+            pendingPath.isNotEmpty() -> (cached ?: Video(
+                id = videoId,
+                title = videoId,
+                category = "",
+                siteId = siteId
+            )).copy(detailPath = pendingPath)
+            cached != null -> cached
+            else -> Video(
+                id = videoId,
+                title = videoId,
+                category = "",
+                detailPath = pendingPath,
+                siteId = siteId
+            )
+        }
         val dataSource = siteProvider(siteId)
         val detail = try {
-            dataSource.fetchVideoDetail(
-                cached ?: Video(
-                    id = videoId,
-                    title = videoId,
-                    category = "",
-                    detailPath = pendingPath,
-                    siteId = siteId
-                )
-            )
+            dataSource.fetchVideoDetail(reference)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -876,12 +906,13 @@ class DetailRepository(
                 pendingDetailPaths.remove(pendingKey, pendingPath)
             }
             val avatarUpgraded = applyLocalCachedActressAvatars(merged)
-            val rawRelated = dedupRelated(detail.relatedStatic, avatarUpgraded.id, RELATED_MAX_POOL)
+            val coverUpgraded = applyLocalCachedCover(avatarUpgraded)
+            val rawRelated = dedupRelated(detail.relatedStatic, coverUpgraded.id, RELATED_MAX_POOL)
             val related = coverResolver?.let { resolver ->
                 runCatchingCancellable { resolver.applyCachedCovers(rawRelated) }.getOrNull()
             } ?: rawRelated
-            pageCacheStore.putDetail(avatarUpgraded.id, avatarUpgraded, related, avatarUpgraded.siteId)
-            DetailResult.Success(avatarUpgraded, related)
+            pageCacheStore.putDetail(coverUpgraded.id, coverUpgraded, related, coverUpgraded.siteId)
+            DetailResult.Success(coverUpgraded, related)
         } else {
             val error = AppError(AppErrorKind.PARSE, detailMessage = "详情页面结构未匹配到视频信息")
             DiagnosticsMetrics.recordLoadFailure(error, siteId = siteId, videoId = videoId)
@@ -890,17 +921,16 @@ class DetailRepository(
     }
 
     private fun mergeVideo(base: Video, detail: Video, siteId: String): Video {
-        val preferDetailCover = detail.coverUrl.isNotBlank() && !base.isCoverResolvedFromPeer
+        val resolvedSite = detail.siteId.ifBlank { base.siteId.ifBlank { siteId } }
+        val normalizedDetail = if (detail.siteId == resolvedSite) detail else detail.copy(siteId = resolvedSite)
+        val coverMerged = CoverUrlPolicy.mergePreferBetterCover(normalizedDetail, base)
         return base.copy(
             title = detail.title.ifBlank { base.title },
             code = detail.code.ifBlank { base.code },
             category = detail.category.ifBlank { base.category },
-            coverUrl = if (preferDetailCover) detail.coverUrl else base.coverUrl.ifBlank { detail.coverUrl },
-            fallbackCoverUrl = detail.fallbackCoverUrl.ifBlank {
-                if (base.isCoverResolvedFromPeer) detail.coverUrl.ifBlank { base.fallbackCoverUrl }
-                else base.fallbackCoverUrl
-            },
-            isCoverResolvedFromPeer = base.isCoverResolvedFromPeer || detail.isCoverResolvedFromPeer,
+            coverUrl = coverMerged.coverUrl,
+            fallbackCoverUrl = coverMerged.fallbackCoverUrl,
+            isCoverResolvedFromPeer = coverMerged.isCoverResolvedFromPeer,
             embedUrl = detail.embedUrl.ifBlank { base.embedUrl },
             synopsis = detail.synopsis.ifBlank { base.synopsis },
             infoRows = detail.infoRows.ifEmpty { base.infoRows },
@@ -913,8 +943,8 @@ class DetailRepository(
             publishedAgo = detail.publishedAgo.ifBlank { base.publishedAgo },
             sourcePageUrl = detail.sourcePageUrl.ifBlank { base.sourcePageUrl },
             detailPath = detail.detailPath.ifBlank { base.detailPath },
-            alternateVersions = detail.alternateVersions,
-            siteId = detail.siteId.ifBlank { base.siteId.ifBlank { siteId } }
+            alternateVersions = detail.alternateVersions.ifEmpty { base.alternateVersions },
+            siteId = resolvedSite
         )
     }
 

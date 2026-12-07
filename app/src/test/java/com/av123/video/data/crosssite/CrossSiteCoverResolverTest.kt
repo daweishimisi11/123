@@ -603,4 +603,91 @@ class CrossSiteCoverResolverTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `skips network probe when video already has peer 123 cover or offline local cover and never downgrades s800`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeCoverMappingDao()
+            val requestedUrls = mutableListOf<String>()
+            val offlineMap = mapOf("DEF-456" to "https://icdn.123av.me/img2/s800/16/def-456/cover.jpg")
+
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    requestedUrls += url
+                    error("should not hit network when local cover already satisfies: $url")
+                },
+                local123CoverLookup = { code -> offlineMap[code] }
+            )
+
+            // 1. 已有 isCoverResolvedFromPeer = true 的 LTX 视频，即使 cover_mappings 为空也不请求云端
+            val preResolvedLtx = Video(
+                id = "abc-123",
+                code = "ABC-123-L",
+                title = "ABC-123-L",
+                category = "",
+                coverUrl = "https://icdn.123av.me/img2/s800/16/abc-123/cover.jpg",
+                fallbackCoverUrl = "https://ltx.example/abc.webp",
+                siteId = LTXJAV_SITE_ID,
+                isCoverResolvedFromPeer = true
+            )
+            val resolved1 = resolver.resolveCover(preResolvedLtx, allowSearchFallback = true)
+            assertEquals("https://icdn.123av.me/img2/s800/16/abc-123/cover.jpg", resolved1.coverUrl)
+            assertEquals("https://icdn.123av.me/img2/s800/16/abc-123/cover.jpg", dao.get("ABC-123")?.coverUrl123av)
+
+            // 2. 列表传入同图 s480 时不得把 cover_mappings 中的 s800 降级为 s480
+            resolver.cacheKnown123AvCovers(
+                listOf(
+                    Video(
+                        id = "abc-123",
+                        code = "ABC-123",
+                        title = "ABC-123",
+                        category = "",
+                        coverUrl = "https://icdn.123av.me/img2/s480/16/abc-123/cover.jpg",
+                        siteId = DEFAULT_SITE_ID
+                    )
+                )
+            )
+            assertEquals("https://icdn.123av.me/img2/s800/16/abc-123/cover.jpg", dao.get("ABC-123")?.coverUrl123av)
+
+            // 3. 命中本地 OfflineCoverStore URL 时零网络升级
+            val offlineLtx = Video(
+                id = "def-456",
+                code = "DEF-456-L",
+                title = "DEF-456-L",
+                category = "",
+                coverUrl = "https://ltx.example/def.webp",
+                siteId = LTXJAV_SITE_ID
+            )
+            val resolved2 = resolver.resolveCover(offlineLtx, allowSearchFallback = true)
+            assertEquals("https://icdn.123av.me/img2/s800/16/def-456/cover.jpg", resolved2.coverUrl)
+            assertEquals("https://ltx.example/def.webp", resolved2.fallbackCoverUrl)
+            assertTrue(resolved2.isCoverResolvedFromPeer)
+            assertTrue(requestedUrls.isEmpty())
+            assertTrue(resolver.mappingRevision.value >= 2L)
+
+            // 4. cover_mappings 仅存 s480 而本地 OfflineCoverStore 已存 s800 时，resolveCover 零网络升级至 s800 并同步修订版本号
+            val revBeforeUpgrade = resolver.mappingRevision.value
+            dao.upsert(
+                CoverMappingEntity(
+                    normalizedCode = "DEF-456",
+                    canonicalSlug = "def-456",
+                    coverUrl123av = "https://icdn.123av.me/img2/s480/16/def-456/cover.jpg",
+                    isNegativeHit = false,
+                    expiresAt = Long.MAX_VALUE,
+                    updatedAt = 1L
+                )
+            )
+            val resolved3 = resolver.resolveCover(offlineLtx, allowSearchFallback = true)
+            assertEquals("https://icdn.123av.me/img2/s800/16/def-456/cover.jpg", resolved3.coverUrl)
+            assertEquals("https://icdn.123av.me/img2/s800/16/def-456/cover.jpg", dao.get("DEF-456")?.coverUrl123av)
+            assertTrue(resolver.mappingRevision.value > revBeforeUpgrade)
+            assertTrue(requestedUrls.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
 }

@@ -94,7 +94,12 @@ fun FavoritesScreen(
     onVideoClick: (siteId: String, videoId: String) -> Unit
 ) {
     val container = LocalAppContainer.current
-    val viewModel: FavoritesViewModel = viewModel { FavoritesViewModel(container.favoriteRepository) }
+    val viewModel: FavoritesViewModel = viewModel {
+        FavoritesViewModel(
+            favoriteRepository = container.favoriteRepository,
+            coverResolver = container.crossSiteCoverResolver
+        )
+    }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val appSettings by container.appSettingsState.collectAsStateWithLifecycle()
     val listLayout = appSettings.settings.videoLayout == VideoLayout.LIST

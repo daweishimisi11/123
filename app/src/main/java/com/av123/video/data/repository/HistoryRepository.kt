@@ -8,6 +8,7 @@ import com.av123.video.data.db.WatchDailyEntity
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.WatchRecord
+import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.source.VideoCodeNormalizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -37,11 +38,14 @@ class HistoryRepository(
         val siteId = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
         val normalizedVideo = if (video.siteId == siteId) video else video.copy(siteId = siteId)
         val existing = historyDao.get(siteId, normalizedVideo.id)
+        val persistedVideo = existing?.let {
+            CoverUrlPolicy.mergePreferBetterCover(normalizedVideo, it.toRecord().video)
+        } ?: normalizedVideo
         historyDao.upsert(
             HistoryEntity(
                 siteId = siteId,
-                videoId = normalizedVideo.id,
-                videoJson = normalizedVideo.toJson(),
+                videoId = persistedVideo.id,
+                videoJson = persistedVideo.toJson(),
                 positionMs = existing?.positionMs ?: positionMs.coerceAtLeast(0L),
                 durationMs = existing?.durationMs ?: durationMs.coerceAtLeast(0L),
                 watchedAt = System.currentTimeMillis(),
@@ -60,11 +64,14 @@ class HistoryRepository(
         val siteId = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
         val normalizedVideo = if (video.siteId == siteId) video else video.copy(siteId = siteId)
         val existing = historyDao.get(siteId, normalizedVideo.id)
+        val persistedVideo = existing?.let {
+            CoverUrlPolicy.mergePreferBetterCover(normalizedVideo, it.toRecord().video)
+        } ?: normalizedVideo
         historyDao.upsert(
             HistoryEntity(
                 siteId = siteId,
-                videoId = normalizedVideo.id,
-                videoJson = normalizedVideo.toJson(),
+                videoId = persistedVideo.id,
+                videoJson = persistedVideo.toJson(),
                 positionMs = positionMs.coerceAtLeast(0L),
                 durationMs = durationMs.coerceAtLeast(0L),
                 watchedAt = existing?.watchedAt ?: System.currentTimeMillis(),

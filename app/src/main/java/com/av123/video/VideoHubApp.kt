@@ -23,6 +23,7 @@ import com.av123.video.data.net.ErrorReporter
 import com.av123.video.data.net.HttpClient
 import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
+import com.av123.video.data.playback.OfflineCoverStore
 import com.av123.video.data.playback.OfflineDownloadManager
 import com.av123.video.data.prefs.AppSettings
 import com.av123.video.data.prefs.BYTES_PER_MB
@@ -98,7 +99,17 @@ class VideoHubApp : Application(), ImageLoaderFactory {
                 // 忽略 CDN 的 no-cache/no-store/max-age=0 头，确保断网时仍可直接读出本地已缓存封面
                 .respectCacheHeaders(false)
                 .components {
-                    add(CoverCacheManager.SmartCoverInterceptor(appContext))
+                    add(
+                        CoverCacheManager.SmartCoverInterceptor(
+                            appContext = appContext,
+                            peer123CoverLookup = { normCode ->
+                                VideoHubDatabase.get(appContext).coverMappingDao()
+                                    .get(normCode)
+                                    ?.takeIf { !it.isNegativeHit && it.coverUrl123av.isNotBlank() }
+                                    ?.coverUrl123av
+                            }
+                        )
+                    )
                     add(CoverCacheManager.OfflineCoverFallbackInterceptor(appContext))
                 }
                 .memoryCache {
@@ -195,7 +206,10 @@ class AppContainer(context: Context) {
     val crossSiteCoverResolver: CrossSiteCoverResolver = CrossSiteCoverResolver(
         siteRegistry = siteRegistry,
         coverMappingDao = database.coverMappingDao(),
-        rateLimiter = crossSiteRateLimiter
+        rateLimiter = crossSiteRateLimiter,
+        local123CoverLookup = { normCode ->
+            OfflineCoverStore.existingStandard123CoverUrl(appContext, normCode)
+        }
     )
     val crossSiteVersionResolver: CrossSiteVersionResolver = CrossSiteVersionResolver(
         siteRegistry = siteRegistry,

@@ -118,8 +118,8 @@ class VideoRepository(
     init {
         scope.launch {
             val cached = pageCacheStore.getForHydration()
-            val feedCachedAt = feedRepository.hydrate(cached)
-            categoryRepository.hydrate(cached)
+            val feedCachedAt = feedRepository.hydrateWithLocalCovers(cached)
+            categoryRepository.hydrateWithLocalCovers(cached)
             pageCacheStore.pruneToLimit()
             val cachedFeed = feedRepository.feed.value
             val stale = cachedFeed == null ||

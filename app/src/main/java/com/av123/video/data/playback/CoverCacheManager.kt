@@ -5,6 +5,7 @@ import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import coil.intercept.Interceptor
 import coil.memory.MemoryCache
+import coil.request.CachePolicy
 import coil.request.ErrorResult
 import coil.request.ImageRequest
 import coil.request.ImageResult
@@ -12,10 +13,12 @@ import coil.request.SuccessResult
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.VideoCodeNormalizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 封面图片请求构建与本地缓存治理：
@@ -67,19 +70,27 @@ object CoverCacheManager {
         rawCoverUrl: String,
         fallbackCoverUrl: String = "",
         codeOrId: String = "",
-        isStandard123: Boolean = true
+        isStandard123: Boolean = true,
+        localCacheOnly: Boolean = false
     ): ImageRequest {
         val appContext = context.applicationContext
         val displayUrl = resolveCardDisplayUrl(appContext, rawCoverUrl)
         val highResUrl = CoverUrlPolicy.toHighResolutionUrl(rawCoverUrl)
         val isAlreadyHighRes = displayUrl == highResUrl &&
             CoverUrlPolicy.extractCoverWidthPx(displayUrl) == CoverUrlPolicy.MAX_COVER_WIDTH_PX
-        val superseded = rawCoverUrl.trim().takeIf {
-            it.isNotBlank() && it != displayUrl && !CoverUrlPolicy.isResizableCoverUrl(it)
+        val trimmedRaw = rawCoverUrl.trim()
+        val rawWidth = CoverUrlPolicy.extractCoverWidthPx(trimmedRaw) ?: 0
+        val displayWidth = CoverUrlPolicy.extractCoverWidthPx(displayUrl) ?: 0
+        val superseded = trimmedRaw.takeIf {
+            it.isNotBlank() && it != displayUrl &&
+                (!CoverUrlPolicy.isResizableCoverUrl(it) || rawWidth < displayWidth)
         }.orEmpty()
         return ImageRequest.Builder(appContext)
             .data(displayUrl)
             .memoryCacheKey(MemoryCache.Key(displayUrl))
+            .apply {
+                if (localCacheOnly) networkCachePolicy(CachePolicy.DISABLED)
+            }
             .setParameter(PARAM_IS_CARD_REQUEST, !isAlreadyHighRes, memoryCacheKey = null)
             .setParameter(PARAM_CODE_OR_ID, codeOrId, memoryCacheKey = null)
             .setParameter(PARAM_FALLBACK_URL, fallbackCoverUrl.trim(), memoryCacheKey = null)
@@ -122,6 +133,13 @@ object CoverCacheManager {
             .build()
     }
 
+    fun hasMemoryCacheEntry(context: Context, url: String): Boolean {
+        if (url.isBlank()) return false
+        return runCatching {
+            context.applicationContext.imageLoader.memoryCache?.get(MemoryCache.Key(url)) != null
+        }.getOrDefault(false)
+    }
+
     @OptIn(ExperimentalCoilApi::class)
     fun hasDiskCacheEntry(context: Context, url: String): Boolean {
         if (url.isBlank()) return false
@@ -131,6 +149,9 @@ object CoverCacheManager {
             } == true
         }.getOrDefault(false)
     }
+
+    fun hasCoilCacheEntry(context: Context, url: String): Boolean =
+        hasMemoryCacheEntry(context, url) || hasDiskCacheEntry(context, url)
 
     /** 从 Coil 内存与磁盘缓存中删除已被替代的旧图片 URL（覆盖所有尺寸 extras key） */
     @OptIn(ExperimentalCoilApi::class)
@@ -181,39 +202,61 @@ object CoverCacheManager {
     ) {
         cleanupScope.launch {
             val toEvict = mutableListOf<String>()
-            val loadedWidth = CoverUrlPolicy.extractCoverWidthPx(loadedUrl)
-            if (loadedWidth == CoverUrlPolicy.MAX_COVER_WIDTH_PX) {
+            val loadedWidth = if (loadedUrl.isNotBlank()) {
+                CoverUrlPolicy.extractCoverWidthPx(loadedUrl) ?: 0
+            } else {
+                0
+            }
+            if (loadedUrl.isNotBlank() && loadedWidth == CoverUrlPolicy.MAX_COVER_WIDTH_PX) {
                 val cardUrl = CoverUrlPolicy.toCardResolutionUrl(loadedUrl)
                 if (cardUrl != loadedUrl) toEvict += cardUrl
-                if (supersededUrl.isNotBlank() && supersededUrl != loadedUrl) {
+            }
+            if (supersededUrl.isNotBlank() && supersededUrl != loadedUrl) {
+                val supersededWidth = CoverUrlPolicy.extractCoverWidthPx(supersededUrl) ?: 0
+                if (loadedWidth == CoverUrlPolicy.MAX_COVER_WIDTH_PX ||
+                    loadedWidth > supersededWidth ||
+                    !CoverUrlPolicy.isResizableCoverUrl(supersededUrl)
+                ) {
                     toEvict += supersededUrl
                 }
             }
             if (isStandard123 && fallbackUrl.isNotBlank() && fallbackUrl != loadedUrl) {
                 toEvict += fallbackUrl
+                if (CoverUrlPolicy.isResizableCoverUrl(fallbackUrl)) {
+                    val fallbackCard = CoverUrlPolicy.toCardResolutionUrl(fallbackUrl)
+                    if (fallbackCard != loadedUrl && fallbackCard != fallbackUrl) {
+                        toEvict += fallbackCard
+                    }
+                }
             }
             if (toEvict.isNotEmpty()) {
                 evictCoilEntries(appContext, *toEvict.toTypedArray())
             }
-            if (isStandard123) {
+            if (isStandard123 && loadedUrl.isNotBlank()) {
                 OfflineCoverStore.upgradeIfAlreadyCached(
                     context = appContext,
                     coverUrl = loadedUrl,
                     codeOrId = codeOrId,
                     isStandard123Cover = true,
-                    fallbackCoverUrl = fallbackUrl
+                    fallbackCoverUrl = fallbackUrl,
+                    onEvictReplacedUrl = { replacedUrl ->
+                        if (replacedUrl != loadedUrl) {
+                            evictCoilEntries(appContext, replacedUrl)
+                        }
+                    }
                 )
             }
         }
     }
 
     internal class SmartCoverInterceptor(
-        private val appContext: Context
+        private val appContext: Context,
+        private val peer123CoverLookup: (suspend (normalizedCode: String) -> String?)? = null
     ) : Interceptor {
         override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
             val request = chain.request
-            val rawUrl = request.data as? String
-            if (rawUrl.isNullOrBlank() ||
+            val rawUrl = (request.data as? String).orEmpty()
+            if (rawUrl.isBlank() ||
                 (!rawUrl.startsWith("http://", ignoreCase = true) &&
                     !rawUrl.startsWith("https://", ignoreCase = true))
             ) {
@@ -222,38 +265,128 @@ object CoverCacheManager {
 
             val isCardRequest = request.parameters.value<Boolean>(PARAM_IS_CARD_REQUEST) == true
             val codeOrId = request.parameters.value<String>(PARAM_CODE_OR_ID).orEmpty()
-            val fallbackUrl = request.parameters.value<String>(PARAM_FALLBACK_URL).orEmpty()
+            var fallbackUrl = request.parameters.value<String>(PARAM_FALLBACK_URL).orEmpty()
             val supersededUrl = request.parameters.value<String>(PARAM_SUPERSEDED_URL).orEmpty()
-            val isStandard123 = request.parameters.value<Boolean>(PARAM_IS_STANDARD_123) != false
+            var isStandard123 = request.parameters.value<Boolean>(PARAM_IS_STANDARD_123) != false
 
             var effectiveRequest = request
-            var logicalLoadedUrl = rawUrl
+            var logicalLoadedUrl: String = rawUrl
 
-            if (isCardRequest) {
-                val highResUrl = CoverUrlPolicy.toHighResolutionUrl(rawUrl)
-                if (highResUrl != rawUrl) {
-                    val hasHighResInCoil = runCatching {
-                        appContext.imageLoader.memoryCache?.get(MemoryCache.Key(highResUrl)) != null
-                    }.getOrDefault(false) || hasDiskCacheEntry(appContext, highResUrl)
+            // 快速内存命中直通：已为标准 123av 且命中内存缓存时无需切线程读盘/查表
+            val fastMemoryHit = isStandard123 && !isCardRequest && hasMemoryCacheEntry(appContext, rawUrl)
+            if (!fastMemoryHit) {
+                withContext(Dispatchers.IO) {
+                    var activeUrl = rawUrl
 
-                    if (hasHighResInCoil) {
-                        effectiveRequest = request.newBuilder()
-                            .data(highResUrl)
-                            .memoryCacheKey(MemoryCache.Key(highResUrl))
-                            .build()
-                        logicalLoadedUrl = highResUrl
-                    } else {
-                        val offlineHighRes = OfflineCoverStore.existingHighRes123CoverFile(
-                            context = appContext,
-                            coverUrl = highResUrl,
-                            codeOrId = codeOrId
-                        )
-                        if (offlineHighRes != null) {
-                            effectiveRequest = request.newBuilder()
-                                .data(offlineHighRes)
-                                .memoryCacheKey(MemoryCache.Key(highResUrl))
-                                .build()
-                            logicalLoadedUrl = highResUrl
+                    // 若当前请求仍是 LTX 封面，优先从离线仓库与 cover_mappings 零冗余切到 123av
+                    if (!isStandard123 && codeOrId.isNotBlank()) {
+                        val normCode = VideoCodeNormalizer.normalizeCode(codeOrId)
+                        if (normCode.isNotBlank()) {
+                            val offline123Url = OfflineCoverStore
+                                .existingStandard123CoverUrl(appContext, normCode)
+                                .trim()
+                            val db123Url = peer123CoverLookup?.let { lookup ->
+                                runCatching { lookup(normCode)?.trim().orEmpty() }.getOrDefault("")
+                            }.orEmpty()
+                            val best123Url = CoverUrlPolicy.selectHigherResolutionUrl(db123Url, offline123Url)
+                            if (best123Url.isNotBlank() && best123Url != rawUrl) {
+                                fallbackUrl = fallbackUrl.ifBlank { rawUrl }
+                                isStandard123 = true
+                                activeUrl = if (isCardRequest) {
+                                    CoverUrlPolicy.toCardResolutionUrl(best123Url)
+                                } else {
+                                    CoverUrlPolicy.toHighResolutionUrl(best123Url)
+                                }
+                                logicalLoadedUrl = activeUrl
+                                effectiveRequest = request.newBuilder()
+                                    .data(activeUrl)
+                                    .memoryCacheKey(MemoryCache.Key(activeUrl))
+                                    .setParameter(PARAM_FALLBACK_URL, fallbackUrl, memoryCacheKey = null)
+                                    .setParameter(PARAM_IS_STANDARD_123, true, memoryCacheKey = null)
+                                    .build()
+                            } else {
+                                val offline123 = OfflineCoverStore.existingSatisfyingCoverFile(
+                                    context = appContext,
+                                    coverUrl = rawUrl,
+                                    codeOrId = normCode,
+                                    minWidthPx = 0,
+                                    requireStandard123 = true
+                                )
+                                if (offline123 != null) {
+                                    effectiveRequest = request.newBuilder()
+                                        .data(offline123)
+                                        .memoryCacheKey(MemoryCache.Key("offline-cover://$normCode"))
+                                        .setParameter(PARAM_FALLBACK_URL, fallbackUrl.ifBlank { rawUrl }, memoryCacheKey = null)
+                                        .setParameter(PARAM_IS_STANDARD_123, true, memoryCacheKey = null)
+                                        .build()
+                                    logicalLoadedUrl = ""
+                                    fallbackUrl = fallbackUrl.ifBlank { rawUrl }
+                                    isStandard123 = true
+                                }
+                            }
+                        }
+                    }
+
+                    if (effectiveRequest.data is String) {
+                        if (isCardRequest) {
+                            val highResUrl = CoverUrlPolicy.toHighResolutionUrl(activeUrl)
+                            var redirectedToHighRes = false
+                            if (highResUrl != activeUrl) {
+                                if (hasCoilCacheEntry(appContext, highResUrl)) {
+                                    effectiveRequest = effectiveRequest.newBuilder()
+                                        .data(highResUrl)
+                                        .memoryCacheKey(MemoryCache.Key(highResUrl))
+                                        .build()
+                                    logicalLoadedUrl = highResUrl
+                                    redirectedToHighRes = true
+                                } else {
+                                    val offlineHighRes = OfflineCoverStore.existingHighRes123CoverFile(
+                                        context = appContext,
+                                        coverUrl = highResUrl,
+                                        codeOrId = codeOrId
+                                    )
+                                    if (offlineHighRes != null) {
+                                        effectiveRequest = effectiveRequest.newBuilder()
+                                            .data(offlineHighRes)
+                                            .memoryCacheKey(MemoryCache.Key(highResUrl))
+                                            .build()
+                                        logicalLoadedUrl = highResUrl
+                                        redirectedToHighRes = true
+                                    }
+                                }
+                            }
+                            if (!redirectedToHighRes && !hasCoilCacheEntry(appContext, activeUrl)) {
+                                val reqWidth = CoverUrlPolicy.extractCoverWidthPx(activeUrl) ?: 0
+                                val offlineSatisfying = OfflineCoverStore.existingSatisfyingCoverFile(
+                                    context = appContext,
+                                    coverUrl = activeUrl,
+                                    codeOrId = codeOrId,
+                                    minWidthPx = reqWidth,
+                                    requireStandard123 = isStandard123
+                                )
+                                if (offlineSatisfying != null) {
+                                    effectiveRequest = effectiveRequest.newBuilder()
+                                        .data(offlineSatisfying)
+                                        .memoryCacheKey(MemoryCache.Key(activeUrl))
+                                        .build()
+                                }
+                            }
+                        } else if (!hasCoilCacheEntry(appContext, activeUrl)) {
+                            // 详情页 / 大图请求：若 Coil 未命中且离线仓库已存有满足当前清晰度的文件，直接读本地，不打网络
+                            val reqWidth = CoverUrlPolicy.extractCoverWidthPx(activeUrl) ?: 0
+                            val offlineSatisfying = OfflineCoverStore.existingSatisfyingCoverFile(
+                                context = appContext,
+                                coverUrl = activeUrl,
+                                codeOrId = codeOrId,
+                                minWidthPx = reqWidth,
+                                requireStandard123 = isStandard123
+                            )
+                            if (offlineSatisfying != null) {
+                                effectiveRequest = effectiveRequest.newBuilder()
+                                    .data(offlineSatisfying)
+                                    .memoryCacheKey(MemoryCache.Key(activeUrl))
+                                    .build()
+                            }
                         }
                     }
                 }
@@ -261,23 +394,31 @@ object CoverCacheManager {
 
             val result = chain.proceed(effectiveRequest)
             if (result is SuccessResult) {
-                if (isRecentlyEvictedLtxAvatar(rawUrl)) {
-                    evictCoilEntries(appContext, rawUrl)
+                val fallbackUsed = result.request.data != effectiveRequest.data
+                if (!fallbackUsed) {
+                    if (isRecentlyEvictedLtxAvatar(rawUrl)) {
+                        evictCoilEntries(appContext, rawUrl)
+                    }
+                    onCoverLoadSucceeded(
+                        appContext = appContext,
+                        loadedUrl = logicalLoadedUrl,
+                        codeOrId = codeOrId,
+                        fallbackUrl = fallbackUrl,
+                        supersededUrl = supersededUrl,
+                        isStandard123 = isStandard123
+                    )
                 }
-                onCoverLoadSucceeded(
-                    appContext = appContext,
-                    loadedUrl = logicalLoadedUrl,
-                    codeOrId = codeOrId,
-                    fallbackUrl = fallbackUrl,
-                    supersededUrl = supersededUrl,
-                    isStandard123 = isStandard123
-                )
             }
             return result
         }
     }
 
-    /** 网络/Coil 磁盘缓存未命中时，回退读取锁定或离线下载持久化在 filesDir 的封面副本 */
+    /**
+     * 网络/Coil 磁盘缓存未命中时的纯本地兜底拦截器：
+     * 1. 若为 123av 请求，优先读取离线仓库中任意清晰的 123av 本地文件；
+     * 2. 若高分图（如 s800）网络失败，回退读取 Coil 本地已缓存的同图卡片图（如 s480），避免误退回 LTX；
+     * 3. 最后回退离线仓库任意兜底文件。
+     */
     internal class OfflineCoverFallbackInterceptor(
         private val appContext: Context
     ) : Interceptor {
@@ -290,7 +431,46 @@ object CoverCacheManager {
                     (url.startsWith("http://", ignoreCase = true) ||
                         url.startsWith("https://", ignoreCase = true))
                 ) {
+                    val isCardRequest = request.parameters.value<Boolean>(PARAM_IS_CARD_REQUEST) == true
                     val codeOrId = request.parameters.value<String>(PARAM_CODE_OR_ID).orEmpty()
+                    val isStandard123 = request.parameters.value<Boolean>(PARAM_IS_STANDARD_123) != false
+                    val supersededUrl = request.parameters.value<String>(PARAM_SUPERSEDED_URL).orEmpty()
+
+                    if (isStandard123) {
+                        val offline123 = OfflineCoverStore.existingSatisfyingCoverFile(
+                            context = appContext,
+                            coverUrl = url,
+                            codeOrId = codeOrId,
+                            minWidthPx = 0,
+                            requireStandard123 = true
+                        )
+                        if (offline123 != null) {
+                            val fallbackRequest = request.newBuilder()
+                                .data(offline123)
+                                .memoryCacheKey(request.memoryCacheKey ?: MemoryCache.Key(url))
+                                .build()
+                            return chain.proceed(fallbackRequest)
+                        }
+                    }
+
+                    if (!isCardRequest) {
+                        val localCardCandidates = buildList {
+                            val cardUrl = CoverUrlPolicy.toCardResolutionUrl(url)
+                            if (cardUrl.isNotBlank() && cardUrl != url) add(cardUrl)
+                            if (supersededUrl.isNotBlank() && supersededUrl != url) add(supersededUrl)
+                        }
+                        for (candidateUrl in localCardCandidates) {
+                            if (hasCoilCacheEntry(appContext, candidateUrl)) {
+                                val fallbackRequest = request.newBuilder()
+                                    .data(candidateUrl)
+                                    .memoryCacheKey(MemoryCache.Key(candidateUrl))
+                                    .networkCachePolicy(CachePolicy.DISABLED)
+                                    .build()
+                                return chain.proceed(fallbackRequest)
+                            }
+                        }
+                    }
+
                     val offlineFile = OfflineCoverStore.existingCoverFile(appContext, url, codeOrId)
                     if (offlineFile != null) {
                         val fallbackRequest = request.newBuilder()

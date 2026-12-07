@@ -12,6 +12,7 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.AppError
 import com.av123.video.data.repository.PlaybackSource
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -66,13 +67,18 @@ data class OfflineDownloadTask(
     val coverUrl: String = "",
     val episodeLabel: String = "",
     val episodeCount: Int = 1,
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val fallbackCoverUrl: String = "",
+    val isCoverResolvedFromPeer: Boolean = false
 ) {
     val progress: Float
         get() = if (totalSegments <= 0) 0f else (completedSegments.toFloat() / totalSegments).coerceIn(0f, 1f)
 
     val isActive: Boolean
         get() = status == OfflineDownloadStatus.DOWNLOADING
+
+    val isStandard123Cover: Boolean
+        get() = siteId.trim().ifBlank { DEFAULT_SITE_ID } != LTXJAV_SITE_ID || isCoverResolvedFromPeer
 }
 
 /**
@@ -142,7 +148,9 @@ class OfflineDownloadManager(
             code = video.code,
             coverUrl = video.coverUrl,
             episodeLabel = episodeLabel,
-            episodeCount = video.episodeCount.coerceAtLeast(1)
+            episodeCount = video.episodeCount.coerceAtLeast(1),
+            fallbackCoverUrl = video.fallbackCoverUrl,
+            isCoverResolvedFromPeer = video.isCoverResolvedFromPeer
         )
         jobParams[key] = DownloadJobParams(
             video = video,

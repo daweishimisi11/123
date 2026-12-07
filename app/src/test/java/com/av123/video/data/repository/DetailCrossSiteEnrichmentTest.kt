@@ -1,9 +1,12 @@
 package com.av123.video.data.repository
 
 import com.av123.video.data.crosssite.CrossSiteActressResolver
+import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.crosssite.CrossSiteRateLimiter
 import com.av123.video.data.db.ActressMappingDao
 import com.av123.video.data.db.ActressMappingEntity
+import com.av123.video.data.db.CoverMappingDao
+import com.av123.video.data.db.CoverMappingEntity
 import com.av123.video.data.db.FollowedActressDao
 import com.av123.video.data.db.FollowedActressEntity
 import com.av123.video.data.db.PageCacheDao
@@ -56,6 +59,24 @@ class DetailCrossSiteEnrichmentTest {
         }
         override suspend fun clear() {
             entries.clear()
+        }
+    }
+
+    private class InMemoryCoverMappingDao(
+        initial: List<CoverMappingEntity> = emptyList()
+    ) : CoverMappingDao {
+        val store = initial.associateByTo(linkedMapOf()) { it.normalizedCode }
+        override suspend fun get(normalizedCode: String): CoverMappingEntity? = store[normalizedCode]
+        override suspend fun getBatch(codes: List<String>): List<CoverMappingEntity> =
+            codes.mapNotNull { store[it] }
+        override suspend fun upsert(entity: CoverMappingEntity) {
+            store[entity.normalizedCode] = entity
+        }
+        override suspend fun deleteExpired(nowMs: Long) {
+            store.entries.removeIf { it.value.expiresAt in 1 until nowMs }
+        }
+        override suspend fun clear() {
+            store.clear()
         }
     }
 
@@ -571,6 +592,125 @@ class DetailCrossSiteEnrichmentTest {
             assertTrue("/idol/cached-one" !in fetchedPaths)
             assertTrue("/idol/kanna-seto" in fetchedPaths)
             assertTrue("https://ltx.example/avatars/kanna-seto.webp" in evictedUrls)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `ltx detail refresh and getVideo never revert 123av cover back to ltx cover`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val cacheDao = InMemoryPageCacheDao()
+            val pageCacheStore = PageCacheStore(cacheDao)
+            val coverDao = InMemoryCoverMappingDao()
+            val avSite = FakeVideoSite(siteId = DEFAULT_SITE_ID)
+            val ltxSite = FakeVideoSite(
+                siteId = LTXJAV_SITE_ID,
+                detailHandler = {
+                    VideoDetail(
+                        video = Video(
+                            id = "snos-461",
+                            code = "SNOS-461-L",
+                            title = "SNOS-461-L Detail",
+                            category = "LTX Restored",
+                            coverUrl = "https://ltx.example/snos-461.webp",
+                            synopsis = "",
+                            siteId = LTXJAV_SITE_ID
+                        ),
+                        relatedStatic = emptyList()
+                    )
+                }
+            )
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val coverResolver = CrossSiteCoverResolver(
+                siteRegistry = registry,
+                coverMappingDao = coverDao,
+                rateLimiter = rateLimiter,
+                httpFetcher = { error("no network probe expected") }
+            )
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                coverResolver = coverResolver,
+                siteRegistry = registry,
+                crossSiteRateLimiter = rateLimiter
+            )
+
+            // 场景 1：详情缓存中已有 123av 封面，后台静默刷新拉回 LTX 网页原图时（且列表缓存为 null），不得回退回 LTX 封面
+            pageCacheStore.putDetail(
+                videoId = "snos-461",
+                video = Video(
+                    id = "snos-461",
+                    code = "SNOS-461-L",
+                    title = "SNOS-461-L Cached",
+                    category = "LTX Restored",
+                    coverUrl = "https://icdn.123av.me/img2/s800/16/snos-461/cover.jpg",
+                    fallbackCoverUrl = "https://ltx.example/snos-461.webp",
+                    isCoverResolvedFromPeer = true,
+                    siteId = LTXJAV_SITE_ID
+                ),
+                related = emptyList(),
+                siteId = LTXJAV_SITE_ID
+            )
+
+            val refreshed = repo.refreshDetail("snos-461", siteId = LTXJAV_SITE_ID) as DetailResult.Success
+            assertEquals("https://icdn.123av.me/img2/s800/16/snos-461/cover.jpg", refreshed.video.coverUrl)
+            assertEquals("https://ltx.example/snos-461.webp", refreshed.video.fallbackCoverUrl)
+            assertTrue(refreshed.video.isCoverResolvedFromPeer)
+
+            // 场景 2：详情缓存存的是旧 LTX 封面（含相关推荐），但 cover_mappings 已有 123av 封面时，getVideo 零网络直接返回 123av 封面
+            pageCacheStore.putDetail(
+                videoId = "ipx-589",
+                video = Video(
+                    id = "ipx-589",
+                    code = "IPX-589-L",
+                    title = "IPX-589-L Old",
+                    category = "LTX Restored",
+                    coverUrl = "https://ltx.example/ipx-589.webp",
+                    siteId = LTXJAV_SITE_ID
+                ),
+                related = listOf(
+                    Video(
+                        id = "snos-461",
+                        code = "SNOS-461-L",
+                        title = "SNOS-461-L Related",
+                        category = "LTX Restored",
+                        coverUrl = "https://ltx.example/snos-rel.webp",
+                        siteId = LTXJAV_SITE_ID
+                    )
+                ),
+                siteId = LTXJAV_SITE_ID
+            )
+            coverDao.upsert(
+                CoverMappingEntity(
+                    normalizedCode = "IPX-589",
+                    canonicalSlug = "ipx-589",
+                    coverUrl123av = "https://icdn.123av.me/img2/s800/16/ipx-589/cover.jpg",
+                    isNegativeHit = false,
+                    expiresAt = Long.MAX_VALUE,
+                    updatedAt = 1L
+                )
+            )
+            coverDao.upsert(
+                CoverMappingEntity(
+                    normalizedCode = "SNOS-461",
+                    canonicalSlug = "snos-461",
+                    coverUrl123av = "https://icdn.123av.me/img2/s480/16/snos-461/cover.jpg",
+                    isNegativeHit = false,
+                    expiresAt = Long.MAX_VALUE,
+                    updatedAt = 1L
+                )
+            )
+            val cachedGet = repo.getVideo("ipx-589", LTXJAV_SITE_ID) as DetailResult.Success
+            assertEquals("https://icdn.123av.me/img2/s800/16/ipx-589/cover.jpg", cachedGet.video.coverUrl)
+            assertEquals("https://ltx.example/ipx-589.webp", cachedGet.video.fallbackCoverUrl)
+            assertTrue(cachedGet.video.isCoverResolvedFromPeer)
+            assertEquals("https://icdn.123av.me/img2/s480/16/snos-461/cover.jpg", cachedGet.relatedStatic.single().coverUrl)
+            assertTrue(cachedGet.relatedStatic.single().isCoverResolvedFromPeer)
         } finally {
             scope.cancel()
         }

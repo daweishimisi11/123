@@ -99,7 +99,8 @@ fun HistoryScreen(
         HistoryViewModel(
             historyRepository = container.historyRepository,
             cacheManager = container.cacheManager,
-            onCacheChanged = container.offlineDownloadManager::notifyCacheChanged
+            onCacheChanged = container.offlineDownloadManager::notifyCacheChanged,
+            coverResolver = container.crossSiteCoverResolver
         )
     }
     val records by viewModel.records.collectAsStateWithLifecycle()
@@ -628,7 +629,16 @@ private fun HistoryItem(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val context = LocalContext.current
-            var imageLoaded by remember(record.video.coverUrl) { mutableStateOf(false) }
+            var useFallbackCover by remember(record.video.coverUrl, record.video.fallbackCoverUrl) {
+                mutableStateOf(false)
+            }
+            val activeCoverUrl = when {
+                useFallbackCover && record.video.fallbackCoverUrl.isNotBlank() ->
+                    record.video.fallbackCoverUrl
+                record.video.coverUrl.isNotBlank() -> record.video.coverUrl
+                else -> record.video.fallbackCoverUrl
+            }
+            var imageLoaded by remember(activeCoverUrl) { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .width(124.dp)
@@ -636,21 +646,22 @@ private fun HistoryItem(
                     .clip(AppShapes.Compact)
                     .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
             ) {
-                if (record.video.coverUrl.isNotBlank()) {
+                if (activeCoverUrl.isNotBlank()) {
                     val model = remember(
-                        record.video.coverUrl,
+                        activeCoverUrl,
                         record.video.fallbackCoverUrl,
                         record.video.code,
                         record.video.id,
                         record.video.siteId,
-                        record.video.isCoverResolvedFromPeer
+                        record.video.isCoverResolvedFromPeer,
+                        useFallbackCover
                     ) {
                         CoverCacheManager.buildCardImageRequest(
                             context = context,
-                            rawCoverUrl = record.video.coverUrl,
-                            fallbackCoverUrl = record.video.fallbackCoverUrl,
+                            rawCoverUrl = activeCoverUrl,
+                            fallbackCoverUrl = if (useFallbackCover) "" else record.video.fallbackCoverUrl,
                             codeOrId = record.video.code.ifBlank { record.video.id },
-                            isStandard123 = CoverCacheManager.isStandard123Cover(record.video)
+                            isStandard123 = CoverCacheManager.isStandard123Cover(record.video) && !useFallbackCover
                         )
                     }
                     AsyncImage(
@@ -658,6 +669,14 @@ private fun HistoryItem(
                         contentDescription = record.video.title,
                         contentScale = ContentScale.Crop,
                         onSuccess = { imageLoaded = true },
+                        onError = {
+                            if (!useFallbackCover &&
+                                record.video.fallbackCoverUrl.isNotBlank() &&
+                                record.video.fallbackCoverUrl != activeCoverUrl
+                            ) {
+                                useFallbackCover = true
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 }

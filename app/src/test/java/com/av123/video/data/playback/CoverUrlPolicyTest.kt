@@ -1,5 +1,8 @@
 package com.av123.video.data.playback
 
+import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.model.Video
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -53,5 +56,58 @@ class CoverUrlPolicyTest {
         val legacy123Url = "https://icdn.123av.me/img/side-001/cover.jpg"
         assertFalse(CoverUrlPolicy.isResizableCoverUrl(legacy123Url))
         assertEquals(legacy123Url, CoverUrlPolicy.toHighResolutionUrl(legacy123Url))
+    }
+
+    @Test
+    fun `mergePreferBetterCover keeps 123av over LTX and larger width over smaller`() {
+        val ltxRaw = Video(
+            id = "snos-461",
+            title = "SNOS-461",
+            category = "",
+            coverUrl = "https://ltx.example/snos-461.webp",
+            siteId = LTXJAV_SITE_ID,
+            isCoverResolvedFromPeer = false
+        )
+        val ltxWith123Small = Video(
+            id = "snos-461",
+            title = "SNOS-461",
+            category = "",
+            coverUrl = "https://icdn.123av.me/img2/s477/16/snos-461/cover.jpg",
+            fallbackCoverUrl = "https://ltx.example/snos-461.webp",
+            siteId = LTXJAV_SITE_ID,
+            isCoverResolvedFromPeer = true
+        )
+        val ltxWith123Large = ltxWith123Small.copy(
+            coverUrl = "https://icdn.123av.me/img2/s800/16/snos-461/cover.jpg"
+        )
+
+        // 新拉取的 LTX 原图不能把已有 123av 封面覆写回 LTX
+        val kept123 = CoverUrlPolicy.mergePreferBetterCover(target = ltxRaw, candidate = ltxWith123Small)
+        assertEquals("https://icdn.123av.me/img2/s477/16/snos-461/cover.jpg", kept123.coverUrl)
+        assertEquals("https://ltx.example/snos-461.webp", kept123.fallbackCoverUrl)
+        assertTrue(kept123.isCoverResolvedFromPeer)
+
+        // LTX 现图被 123av 候选升级，且保留 LTX 为 fallback
+        val upgraded = CoverUrlPolicy.mergePreferBetterCover(target = ltxWith123Small, candidate = ltxRaw)
+        assertEquals("https://icdn.123av.me/img2/s477/16/snos-461/cover.jpg", upgraded.coverUrl)
+        assertEquals("https://ltx.example/snos-461.webp", upgraded.fallbackCoverUrl)
+        assertTrue(upgraded.isCoverResolvedFromPeer)
+
+        // 同图 s477 不得降级覆盖 s800，反之 s800 应升级 s477
+        val keepLarge = CoverUrlPolicy.mergePreferBetterCover(target = ltxWith123Small, candidate = ltxWith123Large)
+        assertEquals("https://icdn.123av.me/img2/s800/16/snos-461/cover.jpg", keepLarge.coverUrl)
+
+        val std123Large = Video(
+            id = "snos-461",
+            title = "SNOS-461",
+            category = "",
+            coverUrl = "https://icdn.123av.me/img2/s800/16/snos-461/cover.jpg",
+            siteId = DEFAULT_SITE_ID
+        )
+        val std123Small = std123Large.copy(
+            coverUrl = "https://icdn.123av.me/img2/s477/16/snos-461/cover.jpg"
+        )
+        val noDowngrade = CoverUrlPolicy.mergePreferBetterCover(target = std123Small, candidate = std123Large)
+        assertEquals("https://icdn.123av.me/img2/s800/16/snos-461/cover.jpg", noDowngrade.coverUrl)
     }
 }

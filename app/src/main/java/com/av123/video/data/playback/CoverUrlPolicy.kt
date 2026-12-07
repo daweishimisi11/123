@@ -1,6 +1,9 @@
 package com.av123.video.data.playback
 
 import android.content.Context
+import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.model.Video
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import kotlin.math.roundToInt
 
 /**
@@ -114,6 +117,87 @@ object CoverUrlPolicy {
         if (urlA.isBlank() || urlB.isBlank()) return false
         if (urlA == urlB) return true
         return canonicalCoverKey(urlA) == canonicalCoverKey(urlB)
+    }
+
+    /** 同一张可缩放封面时保留宽度更大者，否则返回 [incomingUrl]（空串不覆盖） */
+    fun selectHigherResolutionUrl(existingUrl: String, incomingUrl: String): String {
+        val existing = existingUrl.trim()
+        val incoming = incomingUrl.trim()
+        if (incoming.isBlank()) return existing
+        if (existing.isBlank()) return incoming
+        if (sameResizableCoverOrEqual(existing, incoming)) {
+            val existingW = extractCoverWidthPx(existing) ?: 0
+            val incomingW = extractCoverWidthPx(incoming) ?: 0
+            return if (existingW >= incomingW) existing else incoming
+        }
+        return incoming
+    }
+
+    /** 封面优先级（123av 标准/同源封面 > LTX 封面），同级且同图时保留更大分辨率 */
+    fun coverTier(video: Video): Int {
+        if (video.coverUrl.isBlank()) return 0
+        val site = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
+        return when {
+            video.isCoverResolvedFromPeer -> 3
+            site != LTXJAV_SITE_ID -> 2
+            else -> 1
+        }
+    }
+
+    /**
+     * 在 [target] 与 [candidate] 两份同影片快照间择优保留封面：
+     * - 有 123av 封面优先保留 123av（LTX 仅存放在 [Video.fallbackCoverUrl]）；
+     * - 同优先级同图时保留更大分辨率（如 `s800 > s480`）；
+     * - 返回基于 [target] 的合并结果（保留 [target] 的其余字段）。
+     */
+    fun mergePreferBetterCover(target: Video, candidate: Video?): Video {
+        if (candidate == null) return target
+        val targetTier = coverTier(target)
+        val candidateTier = coverTier(candidate)
+        val chosenCover: String
+        val chosenPeerFlag: Boolean
+        val secondaryCover: String
+
+        when {
+            candidateTier > targetTier -> {
+                chosenCover = candidate.coverUrl
+                chosenPeerFlag = candidate.isCoverResolvedFromPeer
+                secondaryCover = if (targetTier == 1) target.coverUrl else ""
+            }
+            targetTier > candidateTier -> {
+                chosenCover = target.coverUrl
+                chosenPeerFlag = target.isCoverResolvedFromPeer
+                secondaryCover = if (candidateTier == 1) candidate.coverUrl else ""
+            }
+            targetTier == 0 -> return target
+            else -> {
+                chosenCover = if (sameResizableCoverOrEqual(target.coverUrl, candidate.coverUrl)) {
+                    selectHigherResolutionUrl(target.coverUrl, candidate.coverUrl)
+                } else {
+                    target.coverUrl
+                }
+                chosenPeerFlag = target.isCoverResolvedFromPeer || candidate.isCoverResolvedFromPeer
+                secondaryCover = ""
+            }
+        }
+
+        val mergedFallback = target.fallbackCoverUrl
+            .ifBlank { candidate.fallbackCoverUrl }
+            .ifBlank { secondaryCover }
+            .takeIf { it.isNotBlank() && !sameResizableCoverOrEqual(it, chosenCover) }
+            .orEmpty()
+
+        if (chosenCover == target.coverUrl &&
+            mergedFallback == target.fallbackCoverUrl &&
+            chosenPeerFlag == target.isCoverResolvedFromPeer
+        ) {
+            return target
+        }
+        return target.copy(
+            coverUrl = chosenCover,
+            fallbackCoverUrl = mergedFallback,
+            isCoverResolvedFromPeer = chosenPeerFlag
+        )
     }
 
     private fun isHttpUrl(url: String): Boolean =

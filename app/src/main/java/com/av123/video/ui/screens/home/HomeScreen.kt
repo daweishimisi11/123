@@ -63,6 +63,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
@@ -122,14 +124,29 @@ fun HomeScreen(
     val appSettings by container.appSettingsState.collectAsStateWithLifecycle()
     val listLayout = appSettings.settings.videoLayout == VideoLayout.LIST
     val refreshTick by viewModel.refreshFinishTick.collectAsStateWithLifecycle()
-    // “继续观看”：已达到 5 秒写入门槛且未播完（<95%）的最近 10 条历史。
-    // map 必须 remember，否则每次重组都会新建 Flow，collect 反复重订阅
-    val continueWatchingFlow = remember(container.historyRepository) {
-        container.historyRepository.records.map { records ->
+    // “继续观看”：已达到 5 秒写入门槛且未播完（<95%）的最近 10 条历史（同步叠加本地 123av 封面）。
+    // combine + distinctUntilChanged 必须 remember，否则每次重组都会新建 Flow，collect 反复重订阅
+    val continueWatchingFlow = remember(container.historyRepository, container.crossSiteCoverResolver) {
+        combine(
+            container.historyRepository.records,
+            container.crossSiteCoverResolver.mappingRevision
+        ) { records, _ ->
             records
                 .filter { isContinueWatchingEligible(it.positionMs, it.durationMs, it.progress) }
                 .take(CONTINUE_WATCHING_MAX)
-        }
+        }.map { slice ->
+            if (slice.isEmpty()) slice
+            else {
+                val upgraded = runCatching {
+                    container.crossSiteCoverResolver.applyCachedCovers(slice.map { it.video })
+                }.getOrNull()
+                if (upgraded == null) slice
+                else slice.mapIndexed { idx, rec ->
+                    val nextVideo = upgraded.getOrElse(idx) { rec.video }
+                    if (nextVideo == rec.video) rec else rec.copy(video = nextVideo)
+                }
+            }
+        }.distinctUntilChanged()
     }
     val continueWatching by continueWatchingFlow
         .collectAsStateWithLifecycle(initialValue = emptyList())

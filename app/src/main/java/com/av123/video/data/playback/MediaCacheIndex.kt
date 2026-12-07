@@ -3,6 +3,7 @@ package com.av123.video.data.playback
 import com.av123.video.data.db.AppJson
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.VideoCodeNormalizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -80,10 +81,14 @@ data class CachedVideoMedia(
     val watchedPositionMs: Long = 0L,
     val watchedDurationMs: Long = 0L,
     val siteId: String = DEFAULT_SITE_ID,
-    val rawVideoId: String = videoId
+    val rawVideoId: String = videoId,
+    val fallbackCoverUrl: String = "",
+    val isCoverResolvedFromPeer: Boolean = false
 ) {
     val isKnownVideo: Boolean get() = videoId.isNotBlank()
     val cacheItemKey: String get() = if (videoId.isBlank()) "" else "$videoId#$episodeIndex"
+    val isStandard123Cover: Boolean
+        get() = siteId.trim().ifBlank { DEFAULT_SITE_ID } != LTXJAV_SITE_ID || isCoverResolvedFromPeer
     val coveragePercent: Int
         get() = if (totalSegments <= 0) 0 else (coverageFraction * 100f).toInt().coerceIn(0, 100)
 }
@@ -141,7 +146,11 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         )
         val resolvedTitle = normalizedProbe.title
         val resolvedCode = normalizedProbe.code
-        val resolvedCover = meta.coverUrl.ifBlank { existingEntry?.coverUrl.orEmpty() }
+        val resolvedCover = selectPreferredStoredCover(
+            storageId = meta.videoId,
+            incomingCoverUrl = meta.coverUrl,
+            existingEntry = existingEntry
+        )
         val sameKey = keyToVideo[cacheKey] == meta.videoId && keyToEpisode[cacheKey] == epIdx
         val sameMeta = existingEntry != null &&
             existingEntry.title == resolvedTitle &&
@@ -200,10 +209,15 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 siteId = siteId
             )
         )
+        val resolvedCover = selectPreferredStoredCover(
+            storageId = meta.videoId,
+            incomingCoverUrl = meta.coverUrl,
+            existingEntry = existing
+        )
         videos[meta.videoId] = (existing ?: StoredMediaVideoEntry(title = normalizedProbe.title)).copy(
             title = normalizedProbe.title,
             code = normalizedProbe.code,
-            coverUrl = meta.coverUrl.ifBlank { existing?.coverUrl.orEmpty() },
+            coverUrl = resolvedCover,
             updatedAt = nowMs,
             manifests = updatedManifests
         )
@@ -260,16 +274,25 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         val normalizedVideo = VideoCodeNormalizer.normalizeVideoPresentation(video)
         val storageId = MediaStorageKeys.storageKey(normalizedVideo.siteId, normalizedVideo.id)
         val existing = videos[storageId]
-        val encoded = runCatching { AppJson.encodeToString(Video.serializer(), normalizedVideo) }.getOrNull().orEmpty()
+        val existingDecoded = existing?.videoJson?.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching { AppJson.decodeFromString(Video.serializer(), raw) }.getOrNull()
+        }
+        val mergedVideo = CoverUrlPolicy.mergePreferBetterCover(normalizedVideo, existingDecoded)
+        val encoded = runCatching { AppJson.encodeToString(Video.serializer(), mergedVideo) }.getOrNull().orEmpty()
         val updatedPinnedEpisodes = when {
             !pinned -> existing?.pinnedEpisodes.orEmpty()
             episodeIndex != null -> existing?.pinnedEpisodes.orEmpty() + episodeIndex.coerceAtLeast(0)
             else -> existing?.pinnedEpisodes.orEmpty()
         }
-        videos[storageId] = (existing ?: StoredMediaVideoEntry(title = normalizedVideo.title)).copy(
-            title = normalizedVideo.title.ifBlank { existing?.title.orEmpty() },
-            code = normalizedVideo.code.ifBlank { existing?.code.orEmpty() },
-            coverUrl = normalizedVideo.coverUrl.ifBlank { existing?.coverUrl.orEmpty() },
+        val resolvedCover = selectPreferredStoredCover(
+            storageId = storageId,
+            incomingCoverUrl = mergedVideo.coverUrl,
+            existingEntry = existing
+        )
+        videos[storageId] = (existing ?: StoredMediaVideoEntry(title = mergedVideo.title)).copy(
+            title = mergedVideo.title.ifBlank { existing?.title.orEmpty() },
+            code = mergedVideo.code.ifBlank { existing?.code.orEmpty() },
+            coverUrl = resolvedCover,
             updatedAt = nowMs,
             pinned = existing?.pinned == true || pinned,
             pinnedEpisodes = updatedPinnedEpisodes,
@@ -645,6 +668,13 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 )
             )
 
+            val resolvedCover = when {
+                decodedVideo != null && decodedVideo.coverUrl.isNotBlank() &&
+                    (decodedVideo.isCoverResolvedFromPeer || resolvedSiteId != LTXJAV_SITE_ID || entry.coverUrl.isBlank()) ->
+                    CoverUrlPolicy.selectHigherResolutionUrl(entry.coverUrl, decodedVideo.coverUrl)
+                else -> entry.coverUrl.ifBlank { decodedVideo?.coverUrl.orEmpty() }
+            }
+
             CachedVideoMedia(
                 videoId = videoId,
                 episodeIndex = epIdx,
@@ -652,7 +682,7 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 episodeLabel = epLabel,
                 title = normalizedPresentation.title.ifBlank { parsedRawId },
                 code = normalizedPresentation.code,
-                coverUrl = entry.coverUrl,
+                coverUrl = resolvedCover,
                 bytes = totalBytes,
                 autoBytes = autoBytes,
                 offlineBytes = offlineBytes,
@@ -666,7 +696,9 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 watchedPositionMs = epProgress?.positionMs ?: 0L,
                 watchedDurationMs = epProgress?.durationMs ?: 0L,
                 siteId = resolvedSiteId,
-                rawVideoId = parsedRawId
+                rawVideoId = parsedRawId,
+                fallbackCoverUrl = decodedVideo?.fallbackCoverUrl.orEmpty(),
+                isCoverResolvedFromPeer = decodedVideo?.isCoverResolvedFromPeer == true
             )
         }.sortedWith(
             compareByDescending<CachedVideoMedia> { it.isPinned }
@@ -850,6 +882,46 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
             }
         }
         return 0
+    }
+
+    private fun selectPreferredStoredCover(
+        storageId: String,
+        incomingCoverUrl: String,
+        existingEntry: StoredMediaVideoEntry?
+    ): String {
+        val incoming = incomingCoverUrl.trim()
+        val existingUrl = existingEntry?.coverUrl?.trim().orEmpty()
+        if (incoming.isBlank()) return existingUrl
+        if (existingUrl.isBlank()) return incoming
+        val (siteId, rawId) = MediaStorageKeys.parseStorageKey(storageId)
+        val existingDecoded = existingEntry?.videoJson?.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching { AppJson.decodeFromString(Video.serializer(), raw) }.getOrNull()
+        }
+        if (existingDecoded?.isCoverResolvedFromPeer == true && siteId == LTXJAV_SITE_ID &&
+            !CoverUrlPolicy.isResizableCoverUrl(incoming)
+        ) {
+            return existingUrl
+        }
+        if (CoverUrlPolicy.sameResizableCoverOrEqual(existingUrl, incoming)) {
+            return CoverUrlPolicy.selectHigherResolutionUrl(existingUrl, incoming)
+        }
+        val incomingProbe = Video(
+            id = rawId,
+            title = "",
+            category = "",
+            coverUrl = incoming,
+            siteId = siteId,
+            isCoverResolvedFromPeer = CoverUrlPolicy.isResizableCoverUrl(incoming) && siteId == LTXJAV_SITE_ID
+        )
+        val existingProbe = existingDecoded ?: Video(
+            id = rawId,
+            title = "",
+            category = "",
+            coverUrl = existingUrl,
+            siteId = siteId,
+            isCoverResolvedFromPeer = CoverUrlPolicy.isResizableCoverUrl(existingUrl) && siteId == LTXJAV_SITE_ID
+        )
+        return CoverUrlPolicy.mergePreferBetterCover(incomingProbe, existingProbe).coverUrl
     }
 
     private fun ensureLoadedLocked() {

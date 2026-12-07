@@ -686,6 +686,9 @@ object MediaCache {
                     isStandard123Cover = false,
                     fallbackCoverUrl = fallbackCoverUrl
                 )
+                if (primaryCoverUrl.isNotBlank()) {
+                    CoverCacheManager.evictCoilEntries(appContext, primaryCoverUrl)
+                }
                 return
             }
         }
@@ -700,13 +703,18 @@ object MediaCache {
                 ?.coverUrl123av
                 .orEmpty()
             if (mapped123Url.isNotBlank()) {
-                val target123Url = selectPreferredOffline123Url(appContext, mapped123Url)
+                val target123Url = selectPreferredOffline123Url(appContext, mapped123Url, effectiveCode)
                 if (OfflineCoverStore.ensureCached(
                         context = appContext,
                         coverUrl = target123Url,
                         codeOrId = effectiveCode,
                         isStandard123Cover = true,
-                        fallbackCoverUrl = primaryCoverUrl
+                        fallbackCoverUrl = primaryCoverUrl,
+                        onEvictReplacedUrl = { replacedUrl ->
+                            if (replacedUrl != target123Url) {
+                                CoverCacheManager.evictCoilEntries(appContext, replacedUrl)
+                            }
+                        }
                     )
                 ) {
                     if (primaryCoverUrl.isNotBlank() && primaryCoverUrl != target123Url) {
@@ -718,28 +726,54 @@ object MediaCache {
         }
 
         val targetPrimaryUrl = if (isPrimary123 && primaryCoverUrl.isNotBlank()) {
-            selectPreferredOffline123Url(appContext, primaryCoverUrl)
+            selectPreferredOffline123Url(appContext, primaryCoverUrl, effectiveCode)
         } else {
             primaryCoverUrl
         }
-        val primaryCached = if (targetPrimaryUrl.isNotBlank()) {
+        var primaryCached = if (targetPrimaryUrl.isNotBlank()) {
             OfflineCoverStore.ensureCached(
                 context = appContext,
                 coverUrl = targetPrimaryUrl,
                 codeOrId = effectiveCode,
                 isStandard123Cover = isPrimary123,
-                fallbackCoverUrl = fallbackCoverUrl
+                fallbackCoverUrl = fallbackCoverUrl,
+                onEvictReplacedUrl = { replacedUrl ->
+                    if (replacedUrl != targetPrimaryUrl) {
+                        CoverCacheManager.evictCoilEntries(appContext, replacedUrl)
+                    }
+                }
             )
         } else {
             false
         }
+        var effectiveCachedUrl = targetPrimaryUrl
+        if (!primaryCached && isPrimary123 && primaryCoverUrl.isNotBlank()) {
+            val localCardUrl = CoverUrlPolicy.toCardResolutionUrl(primaryCoverUrl)
+            if (localCardUrl != targetPrimaryUrl &&
+                CoverCacheManager.hasCoilCacheEntry(appContext, localCardUrl)
+            ) {
+                primaryCached = OfflineCoverStore.ensureCached(
+                    context = appContext,
+                    coverUrl = localCardUrl,
+                    codeOrId = effectiveCode,
+                    isStandard123Cover = true,
+                    fallbackCoverUrl = fallbackCoverUrl,
+                    onEvictReplacedUrl = { replacedUrl ->
+                        if (replacedUrl != localCardUrl) {
+                            CoverCacheManager.evictCoilEntries(appContext, replacedUrl)
+                        }
+                    }
+                )
+                if (primaryCached) effectiveCachedUrl = localCardUrl
+            }
+        }
         if (primaryCached && isPrimary123) {
-            if (fallbackCoverUrl.isNotBlank() && fallbackCoverUrl != targetPrimaryUrl) {
+            if (fallbackCoverUrl.isNotBlank() && fallbackCoverUrl != effectiveCachedUrl) {
                 CoverCacheManager.evictCoilEntries(appContext, fallbackCoverUrl)
             }
-            if (CoverUrlPolicy.extractCoverWidthPx(targetPrimaryUrl) == CoverUrlPolicy.MAX_COVER_WIDTH_PX) {
-                val cardUrl = CoverUrlPolicy.toCardResolutionUrl(targetPrimaryUrl)
-                if (cardUrl != targetPrimaryUrl) {
+            if (CoverUrlPolicy.extractCoverWidthPx(effectiveCachedUrl) == CoverUrlPolicy.MAX_COVER_WIDTH_PX) {
+                val cardUrl = CoverUrlPolicy.toCardResolutionUrl(effectiveCachedUrl)
+                if (cardUrl != effectiveCachedUrl) {
                     CoverCacheManager.evictCoilEntries(appContext, cardUrl)
                 }
             }
@@ -757,12 +791,19 @@ object MediaCache {
 
     /**
      * 选择离线存储应优先落盘的 123av 封面分辨率：
-     * 1. 若原地址已是 `s800` 或 Coil 磁盘已缓存 `s800`，优先存 `s800`；
+     * 1. 若原地址已是 `s800` 或 Coil 磁盘/离线仓库已缓存 `s800`，优先存 `s800`；
      * 2. 否则退回卡片统一分辨率，零流量复用卡片缓存，待后续进入详情页加载 `s800` 时再原地升级。
      */
-    private fun selectPreferredOffline123Url(appContext: Context, rawUrl: String): String {
+    private fun selectPreferredOffline123Url(
+        appContext: Context,
+        rawUrl: String,
+        codeOrId: String = ""
+    ): String {
         val highResUrl = CoverUrlPolicy.toHighResolutionUrl(rawUrl)
-        if (highResUrl == rawUrl || CoverCacheManager.hasDiskCacheEntry(appContext, highResUrl)) {
+        if (highResUrl == rawUrl ||
+            CoverCacheManager.hasCoilCacheEntry(appContext, highResUrl) ||
+            OfflineCoverStore.existingHighRes123CoverFile(appContext, highResUrl, codeOrId) != null
+        ) {
             return highResUrl
         }
         return CoverUrlPolicy.toCardResolutionUrl(rawUrl)

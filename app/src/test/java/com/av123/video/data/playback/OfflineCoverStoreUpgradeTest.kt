@@ -97,4 +97,145 @@ class OfflineCoverStoreUpgradeTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `existingSatisfyingCoverFileInDir respects resolution and prefers 123av over ltx`() {
+        val dir = Files.createTempDirectory("offline-cover-satisfy").toFile()
+        try {
+            val ltxUrl = "https://ltx.example/thumbnail/abp-123/cover.webp"
+            val card123Url = "https://icdn.123av.me/img2/s477/16/abp-123/cover.jpg"
+            val high123Url = "https://icdn.123av.me/img2/s800/16/abp-123/cover.jpg"
+
+            // 1. 仅缓存 LTX 封面时：允许非 123av 请求复用，拒绝 123av 请求复用
+            assertTrue(
+                OfflineCoverStore.ensureCachedInDir(
+                    dir = dir,
+                    coverUrl = ltxUrl,
+                    codeOrId = "ABP-123-L",
+                    isStandard123Cover = false,
+                    byteFetcher = { "ltx".toByteArray() }
+                )
+            )
+            assertNotNull(
+                OfflineCoverStore.existingSatisfyingCoverFileInDir(
+                    dir = dir,
+                    coverUrl = ltxUrl,
+                    codeOrId = "ABP-123",
+                    requireStandard123 = false
+                )
+            )
+            assertNull(
+                OfflineCoverStore.existingSatisfyingCoverFileInDir(
+                    dir = dir,
+                    coverUrl = card123Url,
+                    codeOrId = "ABP-123",
+                    minWidthPx = 477,
+                    requireStandard123 = true
+                )
+            )
+
+            // 2. 升级为 s477 123av 后：满足 s477 与 LTX 请求，但不满足 s800 请求
+            assertTrue(
+                OfflineCoverStore.ensureCachedInDir(
+                    dir = dir,
+                    coverUrl = card123Url,
+                    codeOrId = "ABP-123",
+                    isStandard123Cover = true,
+                    fallbackCoverUrl = ltxUrl,
+                    byteFetcher = { "card".toByteArray() }
+                )
+            )
+            assertNotNull(
+                OfflineCoverStore.existingSatisfyingCoverFileInDir(
+                    dir = dir,
+                    coverUrl = card123Url,
+                    codeOrId = "ABP-123",
+                    minWidthPx = 477,
+                    requireStandard123 = true
+                )
+            )
+            assertNull(
+                OfflineCoverStore.existingSatisfyingCoverFileInDir(
+                    dir = dir,
+                    coverUrl = high123Url,
+                    codeOrId = "ABP-123",
+                    minWidthPx = 800,
+                    requireStandard123 = true
+                )
+            )
+            assertEquals(card123Url, OfflineCoverStore.existingStandard123CoverUrlInDir(dir, "ABP-123"))
+
+            // 3. 升级为 s800 后同时满足 s800 与 s477 与 LTX
+            assertTrue(
+                OfflineCoverStore.ensureCachedInDir(
+                    dir = dir,
+                    coverUrl = high123Url,
+                    codeOrId = "ABP-123",
+                    isStandard123Cover = true,
+                    byteFetcher = { "high".toByteArray() }
+                )
+            )
+            assertNotNull(
+                OfflineCoverStore.existingSatisfyingCoverFileInDir(
+                    dir = dir,
+                    coverUrl = high123Url,
+                    codeOrId = "ABP-123",
+                    minWidthPx = 800,
+                    requireStandard123 = true
+                )
+            )
+            assertEquals(high123Url, OfflineCoverStore.existingStandard123CoverUrlInDir(dir, "ABP-123"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `upgrade reports replaced ltx and smaller urls for Coil eviction`() {
+        val dir = Files.createTempDirectory("offline-cover-evict").toFile()
+        try {
+            val ltxUrl = "https://ltx.example/thumbnail/ssni-100/cover.webp"
+            val card123Url = "https://icdn.123av.me/img2/s480/16/ssni-100/cover.jpg"
+            val high123Url = "https://icdn.123av.me/img2/s800/16/ssni-100/cover.jpg"
+            val evicted = mutableListOf<String>()
+
+            assertTrue(
+                OfflineCoverStore.ensureCachedInDir(
+                    dir = dir,
+                    coverUrl = ltxUrl,
+                    codeOrId = "SSNI-100-L",
+                    isStandard123Cover = false,
+                    byteFetcher = { "ltx".toByteArray() },
+                    onEvictReplacedUrl = { evicted += it }
+                )
+            )
+            assertTrue(evicted.isEmpty())
+
+            assertTrue(
+                OfflineCoverStore.ensureCachedInDir(
+                    dir = dir,
+                    coverUrl = card123Url,
+                    codeOrId = "SSNI-100",
+                    isStandard123Cover = true,
+                    byteFetcher = { "card".toByteArray() },
+                    onEvictReplacedUrl = { evicted += it }
+                )
+            )
+            assertEquals(listOf(ltxUrl), evicted)
+
+            assertTrue(
+                OfflineCoverStore.upgradeIfAlreadyCachedInDir(
+                    dir = dir,
+                    coverUrl = high123Url,
+                    codeOrId = "SSNI-100",
+                    isStandard123Cover = true,
+                    byteFetcher = { "high".toByteArray() },
+                    onEvictReplacedUrl = { evicted += it }
+                )
+            )
+            assertEquals(listOf(ltxUrl, card123Url), evicted)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

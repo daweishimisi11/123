@@ -82,9 +82,11 @@ import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
+import com.av123.video.data.model.Video
 import com.av123.video.ui.screens.storage.CachedVideoMediaRow
 import com.av123.video.ui.screens.storage.extractCleanCacheTitle
 import com.av123.video.ui.screens.storage.formatCompactCacheCode
+import com.av123.video.ui.screens.storage.withLocal123Covers
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.formatDuration
@@ -114,8 +116,9 @@ fun DownloadsScreen(
 
     val tasksMap by container.offlineDownloadManager.tasks.collectAsStateWithLifecycle()
     val revision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()
+    val mappingRevision by container.crossSiteCoverResolver.mappingRevision.collectAsStateWithLifecycle()
 
-    val activeTasks = remember(tasksMap) {
+    val rawActiveTasks = remember(tasksMap) {
         tasksMap.values
             .filter {
                 it.status == OfflineDownloadStatus.DOWNLOADING ||
@@ -123,6 +126,47 @@ fun DownloadsScreen(
                     it.status == OfflineDownloadStatus.FAILED
             }
             .sortedByDescending { it.updatedAtMs }
+    }
+    var activeTasks by remember { mutableStateOf(rawActiveTasks) }
+    LaunchedEffect(rawActiveTasks, mappingRevision) {
+        if (rawActiveTasks.isEmpty()) {
+            activeTasks = emptyList()
+        } else {
+            val probes = rawActiveTasks.map { task ->
+                Video(
+                    id = task.rawVideoId,
+                    title = task.title,
+                    category = "",
+                    code = task.code,
+                    coverUrl = task.coverUrl,
+                    fallbackCoverUrl = task.fallbackCoverUrl,
+                    siteId = task.siteId,
+                    isCoverResolvedFromPeer = task.isCoverResolvedFromPeer
+                )
+            }
+            val upgraded = runCatching {
+                container.crossSiteCoverResolver.applyCachedCovers(probes)
+            }.getOrNull()
+            activeTasks = if (upgraded == null) {
+                rawActiveTasks
+            } else {
+                rawActiveTasks.mapIndexed { idx, task ->
+                    val next = upgraded.getOrElse(idx) { probes[idx] }
+                    if (next.coverUrl != task.coverUrl ||
+                        next.fallbackCoverUrl != task.fallbackCoverUrl ||
+                        next.isCoverResolvedFromPeer != task.isCoverResolvedFromPeer
+                    ) {
+                        task.copy(
+                            coverUrl = next.coverUrl,
+                            fallbackCoverUrl = next.fallbackCoverUrl,
+                            isCoverResolvedFromPeer = next.isCoverResolvedFromPeer
+                        )
+                    } else {
+                        task
+                    }
+                }
+            }
+        }
     }
 
     var offlineVideos by remember { mutableStateOf<List<CachedVideoMedia>>(emptyList()) }
@@ -134,9 +178,10 @@ fun DownloadsScreen(
     var previewTitleVideo by remember { mutableStateOf<CachedVideoMedia?>(null) }
 
     suspend fun refreshOfflineVideos() {
-        val items = runCatching { container.cacheManager.mediaVideos() }
+        val rawItems = runCatching { container.cacheManager.mediaVideos() }
             .getOrDefault(emptyList())
             .filter { it.isPinned || it.offlineBytes > 0L }
+        val items = rawItems.withLocal123Covers(container.crossSiteCoverResolver)
         offlineVideos = items
         val records = runCatching { container.historyRepository.getAllRecords() }
             .getOrDefault(emptyList())
@@ -165,7 +210,7 @@ fun DownloadsScreen(
         }
     }
 
-    LaunchedEffect(resumeTick, revision) {
+    LaunchedEffect(resumeTick, revision, mappingRevision) {
         refreshOfflineVideos()
     }
 
@@ -815,11 +860,19 @@ private fun ActiveDownloadTaskCard(
                     contentAlignment = Alignment.Center
                 ) {
                     if (task.coverUrl.isNotBlank()) {
-                        val model = remember(task.coverUrl, task.code, task.videoId) {
+                        val model = remember(
+                            task.coverUrl,
+                            task.fallbackCoverUrl,
+                            task.code,
+                            task.videoId,
+                            task.isStandard123Cover
+                        ) {
                             CoverCacheManager.buildCardImageRequest(
                                 context = context,
                                 rawCoverUrl = task.coverUrl,
-                                codeOrId = task.code.ifBlank { task.videoId }
+                                fallbackCoverUrl = task.fallbackCoverUrl,
+                                codeOrId = task.code.ifBlank { task.rawVideoId },
+                                isStandard123 = task.isStandard123Cover
                             )
                         }
                         AsyncImage(

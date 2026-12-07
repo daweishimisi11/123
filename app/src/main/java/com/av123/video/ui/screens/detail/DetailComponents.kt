@@ -751,6 +751,7 @@ internal fun PlayerArea(
         val highResUrl = remember(activeCoverUrl) { CoverUrlPolicy.toHighResolutionUrl(activeCoverUrl) }
         val needsUpgrade = activeCoverUrl.isNotBlank() && highResUrl != cardUrl
         var highResReady by remember(highResUrl) { mutableStateOf(!needsUpgrade) }
+        var cardLoaded by remember(cardUrl) { mutableStateOf(false) }
 
         Box(
             modifier = modifier
@@ -774,7 +775,7 @@ internal fun PlayerArea(
             contentAlignment = Alignment.Center
         ) {
             // 全屏换集只铺黑底，不铺封面——整屏封面会和上一集画面割裂
-            // 非全屏时直接以 Fit 居中显示原封面：先渲染卡片分辨率缓存图，s800 就绪后无缝替换
+            // 非全屏时直接以 Fit 居中显示原封面：先渲染本地已缓存的卡片分辨率图作无缝占位，s800 就绪后无缝替换
             if (!isFullscreen && activeCoverUrl.isNotBlank()) {
                 if (needsUpgrade && !highResReady) {
                     val cardModel = remember(cardUrl, codeOrId, isStd123, useFallbackCover) {
@@ -783,13 +784,15 @@ internal fun PlayerArea(
                             rawCoverUrl = cardUrl,
                             fallbackCoverUrl = if (useFallbackCover) "" else video.fallbackCoverUrl,
                             codeOrId = codeOrId,
-                            isStandard123 = isStd123
+                            isStandard123 = isStd123,
+                            localCacheOnly = true
                         )
                     }
                     AsyncImage(
                         model = cardModel,
                         contentDescription = video.title,
                         contentScale = ContentScale.Fit,
+                        onSuccess = { cardLoaded = true },
                         modifier = Modifier.matchParentSize()
                     )
                 }
@@ -810,7 +813,8 @@ internal fun PlayerArea(
                     contentScale = ContentScale.Fit,
                     onSuccess = { highResReady = true },
                     onError = {
-                        if (!useFallbackCover &&
+                        if (!cardLoaded &&
+                            !useFallbackCover &&
                             video.fallbackCoverUrl.isNotBlank() &&
                             video.fallbackCoverUrl != activeCoverUrl
                         ) {

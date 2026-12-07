@@ -6,6 +6,7 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.HttpClient
 import com.av123.video.data.net.HttpResponse
+import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.JsoupVideoDataSource
 import com.av123.video.data.source.LTXJAV_SITE_ID
@@ -17,6 +18,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.jsoup.Jsoup
@@ -34,8 +39,13 @@ class CrossSiteCoverResolver(
     private val coverMappingDao: CoverMappingDao,
     private val rateLimiter: CrossSiteRateLimiter = CrossSiteRateLimiter(),
     private val httpFetcher: suspend (String) -> HttpResponse = { url -> HttpClient.execute(url) },
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val local123CoverLookup: ((normalizedCode: String) -> String?)? = null
 ) {
+
+    private val _mappingRevision = MutableStateFlow(0L)
+    /** 正向 123av 封面映射变更递增版本号，供历史/收藏/下载/存储页即时同步 */
+    val mappingRevision: StateFlow<Long> = _mappingRevision.asStateFlow()
 
     suspend fun resolveCover(video: Video, allowSearchFallback: Boolean = false): Video {
         val siteId = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
@@ -55,16 +65,42 @@ class CrossSiteCoverResolver(
             !video.id.trim().equals(normalizedSlug, ignoreCase = true)
 
         val cached = coverMappingDao.get(normalizedCode)
-        if (cached != null) {
-            if (!cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) {
-                return applyPeerCover(video, cached.coverUrl123av)
+        if (cached != null && !cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) {
+            var preferred = if (video.isCoverResolvedFromPeer && video.coverUrl.isNotBlank()) {
+                CoverUrlPolicy.selectHigherResolutionUrl(cached.coverUrl123av, video.coverUrl)
+            } else {
+                cached.coverUrl123av
             }
-            if (cached.isNegativeHit &&
-                cached.expiresAt > now &&
-                (!shouldAllowSearch || cached.canonicalSlug.endsWith(SEARCHED_NEGATIVE_SUFFIX))
-            ) {
-                return video
+            if (CoverUrlPolicy.extractCoverWidthPx(preferred) != CoverUrlPolicy.MAX_COVER_WIDTH_PX) {
+                val offlineLocalUrl = local123CoverLookup?.invoke(normalizedCode)?.trim().orEmpty()
+                if (offlineLocalUrl.isNotBlank()) {
+                    preferred = CoverUrlPolicy.selectHigherResolutionUrl(preferred, offlineLocalUrl)
+                }
             }
+            if (preferred != cached.coverUrl123av) {
+                upsertPositiveMapping(normalizedCode, cached.canonicalSlug.ifBlank { normalizedSlug }, preferred, now)
+            }
+            return applyPeerCover(video, preferred)
+        }
+
+        // 已在本地持有 123av 标准封面（如来自离线/历史/收藏快照）时直接复用并补写映射，不再探测云端
+        if (video.isCoverResolvedFromPeer && video.coverUrl.isNotBlank()) {
+            upsertPositiveMapping(normalizedCode, normalizedSlug, video.coverUrl, now)
+            return video
+        }
+
+        val offlineLocalUrl = local123CoverLookup?.invoke(normalizedCode)?.trim().orEmpty()
+        if (offlineLocalUrl.isNotBlank()) {
+            upsertPositiveMapping(normalizedCode, normalizedSlug, offlineLocalUrl, now)
+            return applyPeerCover(video, offlineLocalUrl)
+        }
+
+        if (cached != null &&
+            cached.isNegativeHit &&
+            cached.expiresAt > now &&
+            (!shouldAllowSearch || cached.canonicalSlug.endsWith(SEARCHED_NEGATIVE_SUFFIX))
+        ) {
+            return video
         }
 
         val resolvedUrl = runCatchingCancellable {
@@ -82,7 +118,7 @@ class CrossSiteCoverResolver(
 
     /**
      * 零网络开销预热：将 `123av` 列表/首页/搜索结果中已获取的标准封面批量写入 `cover_mappings`，
-     * 供后续切换至 `ltxjav` 时直接复用。
+     * 供后续切换至 `ltxjav` 时直接复用；同封面只升不降（如保留已有 `s800`）。
      */
     suspend fun cacheKnown123AvCovers(videos: List<Video>) {
         if (videos.isEmpty() || !siteRegistry.hasSite(DEFAULT_SITE_ID)) return
@@ -101,17 +137,13 @@ class CrossSiteCoverResolver(
         val now = clockMs()
         for ((normCode, normSlug, coverUrl) in candidates) {
             val cached = existing[normCode]
-            if (cached == null || cached.isNegativeHit || cached.coverUrl123av != coverUrl) {
-                coverMappingDao.upsert(
-                    CoverMappingEntity(
-                        normalizedCode = normCode,
-                        canonicalSlug = normSlug,
-                        coverUrl123av = coverUrl,
-                        isNegativeHit = false,
-                        expiresAt = now + POSITIVE_CACHE_TTL_MS,
-                        updatedAt = now
-                    )
-                )
+            val preferred = if (cached != null && !cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) {
+                CoverUrlPolicy.selectHigherResolutionUrl(cached.coverUrl123av, coverUrl)
+            } else {
+                coverUrl
+            }
+            if (cached == null || cached.isNegativeHit || cached.coverUrl123av != preferred) {
+                upsertPositiveMapping(normCode, normSlug, preferred, now)
             }
         }
     }
@@ -243,15 +275,33 @@ class CrossSiteCoverResolver(
             if (siteId != LTXJAV_SITE_ID && (siteId != DEFAULT_SITE_ID || isStandard123)) continue
 
             val cached = existingMap[normCode]
-            if (cached != null) {
-                if (!cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) {
-                    val upgraded = applyPeerCover(video, cached.coverUrl123av)
-                    if (upgraded != video) {
-                        mutable[i] = upgraded
-                        changedInDbPass = true
-                    }
-                    continue
+            if (cached != null && !cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) {
+                val upgraded = applyPeerCover(video, cached.coverUrl123av)
+                if (upgraded != video) {
+                    mutable[i] = upgraded
+                    changedInDbPass = true
                 }
+                continue
+            }
+            if (video.isCoverResolvedFromPeer && video.coverUrl.isNotBlank()) {
+                if (maxCount > 0) {
+                    upsertPositiveMapping(normCode, normSlug, video.coverUrl, now)
+                }
+                continue
+            }
+            val offlineLocalUrl = local123CoverLookup?.invoke(normCode)?.trim().orEmpty()
+            if (offlineLocalUrl.isNotBlank()) {
+                if (maxCount > 0) {
+                    upsertPositiveMapping(normCode, normSlug, offlineLocalUrl, now)
+                }
+                val upgraded = applyPeerCover(video, offlineLocalUrl)
+                if (upgraded != video) {
+                    mutable[i] = upgraded
+                    changedInDbPass = true
+                }
+                continue
+            }
+            if (cached != null) {
                 val shouldAllowSearch = allowSearchFallback ||
                     !video.id.trim().equals(normSlug, ignoreCase = true)
                 if (cached.isNegativeHit &&
@@ -288,30 +338,54 @@ class CrossSiteCoverResolver(
         val isStandardSlug = video.id.trim().equals(normalizedSlug, ignoreCase = true)
         val cached = coverMappingDao.get(normalizedCode)
         if (isStandardSlug) {
-            if (video.coverUrl.isNotBlank() &&
-                (cached == null || cached.isNegativeHit || cached.coverUrl123av != video.coverUrl)
-            ) {
-                coverMappingDao.upsert(
-                    CoverMappingEntity(
-                        normalizedCode = normalizedCode,
-                        canonicalSlug = normalizedSlug,
-                        coverUrl123av = video.coverUrl,
-                        isNegativeHit = false,
-                        expiresAt = now + POSITIVE_CACHE_TTL_MS,
-                        updatedAt = now
-                    )
-                )
+            val preferred = if (cached != null && !cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) {
+                CoverUrlPolicy.selectHigherResolutionUrl(cached.coverUrl123av, video.coverUrl)
+            } else {
+                video.coverUrl
             }
-            return video
+            if (preferred.isNotBlank() &&
+                (cached == null || cached.isNegativeHit || cached.coverUrl123av != preferred)
+            ) {
+                upsertPositiveMapping(normalizedCode, normalizedSlug, preferred, now)
+            }
+            return if (preferred.isNotBlank() &&
+                preferred != video.coverUrl &&
+                CoverUrlPolicy.sameResizableCoverOrEqual(preferred, video.coverUrl)
+            ) {
+                video.copy(coverUrl = preferred)
+            } else {
+                video
+            }
         }
 
-        if (cached != null) {
-            if (!cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) {
-                return applyPeerCover(video, cached.coverUrl123av)
+        if (cached != null && !cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) {
+            var preferred = if (video.isCoverResolvedFromPeer && video.coverUrl.isNotBlank()) {
+                CoverUrlPolicy.selectHigherResolutionUrl(cached.coverUrl123av, video.coverUrl)
+            } else {
+                cached.coverUrl123av
             }
-            if (cached.isNegativeHit && cached.expiresAt > now) {
-                return video
+            if (CoverUrlPolicy.extractCoverWidthPx(preferred) != CoverUrlPolicy.MAX_COVER_WIDTH_PX) {
+                val offlineLocalUrl = local123CoverLookup?.invoke(normalizedCode)?.trim().orEmpty()
+                if (offlineLocalUrl.isNotBlank()) {
+                    preferred = CoverUrlPolicy.selectHigherResolutionUrl(preferred, offlineLocalUrl)
+                }
             }
+            if (preferred != cached.coverUrl123av) {
+                upsertPositiveMapping(normalizedCode, cached.canonicalSlug.ifBlank { normalizedSlug }, preferred, now)
+            }
+            return applyPeerCover(video, preferred)
+        }
+        if (video.isCoverResolvedFromPeer && video.coverUrl.isNotBlank()) {
+            upsertPositiveMapping(normalizedCode, normalizedSlug, video.coverUrl, now)
+            return video
+        }
+        val offlineLocalUrl = local123CoverLookup?.invoke(normalizedCode)?.trim().orEmpty()
+        if (offlineLocalUrl.isNotBlank()) {
+            upsertPositiveMapping(normalizedCode, normalizedSlug, offlineLocalUrl, now)
+            return applyPeerCover(video, offlineLocalUrl)
+        }
+        if (cached != null && cached.isNegativeHit && cached.expiresAt > now) {
+            return video
         }
 
         val resolvedUrl = runCatchingCancellable {
@@ -379,17 +453,7 @@ class CrossSiteCoverResolver(
                     val rawCover = parsed?.coverUrl?.trim().orEmpty()
                     val cover = if (rawCover.isNotBlank()) SiteUrls.resolve(baseUrl, rawCover) else ""
                     if (cover.isNotBlank()) {
-                        val checkedAt = clockMs()
-                        coverMappingDao.upsert(
-                            CoverMappingEntity(
-                                normalizedCode = normalizedCode,
-                                canonicalSlug = candidateSlug,
-                                coverUrl123av = cover,
-                                isNegativeHit = false,
-                                expiresAt = checkedAt + POSITIVE_CACHE_TTL_MS,
-                                updatedAt = checkedAt
-                            )
-                        )
+                        upsertPositiveMapping(normalizedCode, candidateSlug, cover)
                         return cover
                     }
                 }
@@ -399,16 +463,10 @@ class CrossSiteCoverResolver(
         }
 
         if (!sawTransientError && video.coverUrl.isNotBlank()) {
-            val checkedAt = clockMs()
-            coverMappingDao.upsert(
-                CoverMappingEntity(
-                    normalizedCode = normalizedCode,
-                    canonicalSlug = video.id.trim().lowercase().ifBlank { normalizedSlug },
-                    coverUrl123av = video.coverUrl,
-                    isNegativeHit = false,
-                    expiresAt = checkedAt + POSITIVE_CACHE_TTL_MS,
-                    updatedAt = checkedAt
-                )
+            upsertPositiveMapping(
+                normalizedCode = normalizedCode,
+                canonicalSlug = video.id.trim().lowercase().ifBlank { normalizedSlug },
+                coverUrl123av = video.coverUrl
             )
             return video.coverUrl
         }
@@ -475,17 +533,7 @@ class CrossSiteCoverResolver(
                     val rawCover = parsed?.coverUrl?.trim().orEmpty()
                     val cover = if (rawCover.isNotBlank()) SiteUrls.resolve(baseUrl, rawCover) else ""
                     if (cover.isNotBlank()) {
-                        val checkedAt = clockMs()
-                        coverMappingDao.upsert(
-                            CoverMappingEntity(
-                                normalizedCode = normalizedCode,
-                                canonicalSlug = candidateSlug,
-                                coverUrl123av = cover,
-                                isNegativeHit = false,
-                                expiresAt = checkedAt + POSITIVE_CACHE_TTL_MS,
-                                updatedAt = checkedAt
-                            )
-                        )
+                        upsertPositiveMapping(normalizedCode, candidateSlug, cover)
                         return cover
                     } else {
                         sawDefinitiveMiss = true
@@ -510,17 +558,7 @@ class CrossSiteCoverResolver(
             )
             when (searchCover) {
                 is SearchProbeResult.Hit -> {
-                    val checkedAt = clockMs()
-                    coverMappingDao.upsert(
-                        CoverMappingEntity(
-                            normalizedCode = normalizedCode,
-                            canonicalSlug = searchCover.videoId,
-                            coverUrl123av = searchCover.coverUrl,
-                            isNegativeHit = false,
-                            expiresAt = checkedAt + POSITIVE_CACHE_TTL_MS,
-                            updatedAt = checkedAt
-                        )
-                    )
+                    upsertPositiveMapping(normalizedCode, searchCover.videoId, searchCover.coverUrl)
                     return searchCover.coverUrl
                 }
                 SearchProbeResult.Miss -> {
@@ -592,11 +630,41 @@ class CrossSiteCoverResolver(
         return SearchProbeResult.Hit(videoId = matched.id, coverUrl = resolvedCover)
     }
 
+    private suspend fun upsertPositiveMapping(
+        normalizedCode: String,
+        canonicalSlug: String,
+        coverUrl123av: String,
+        now: Long = clockMs()
+    ) {
+        coverMappingDao.upsert(
+            CoverMappingEntity(
+                normalizedCode = normalizedCode,
+                canonicalSlug = canonicalSlug,
+                coverUrl123av = coverUrl123av,
+                isNegativeHit = false,
+                expiresAt = now + POSITIVE_CACHE_TTL_MS,
+                updatedAt = now
+            )
+        )
+        _mappingRevision.update { it + 1L }
+    }
+
     private fun applyPeerCover(video: Video, peerCoverUrl: String): Video {
-        if (peerCoverUrl.isBlank() || peerCoverUrl == video.coverUrl) return video
-        val fallback = video.fallbackCoverUrl.ifBlank { video.coverUrl }
+        if (peerCoverUrl.isBlank()) return video
+        val preferred = if (video.isCoverResolvedFromPeer &&
+            CoverUrlPolicy.sameResizableCoverOrEqual(video.coverUrl, peerCoverUrl)
+        ) {
+            CoverUrlPolicy.selectHigherResolutionUrl(video.coverUrl, peerCoverUrl)
+        } else {
+            peerCoverUrl
+        }
+        if (preferred == video.coverUrl && video.isCoverResolvedFromPeer) return video
+        val fallback = video.fallbackCoverUrl
+            .ifBlank { if (!video.isCoverResolvedFromPeer) video.coverUrl else "" }
+            .takeIf { it.isNotBlank() && !CoverUrlPolicy.sameResizableCoverOrEqual(it, preferred) }
+            .orEmpty()
         return video.copy(
-            coverUrl = peerCoverUrl,
+            coverUrl = preferred,
             fallbackCoverUrl = fallback,
             isCoverResolvedFromPeer = true
         )

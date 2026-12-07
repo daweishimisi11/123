@@ -51,6 +51,12 @@ object OfflineCoverStore {
             codeOrId = codeOrId
         )
 
+    fun existingStandard123CoverUrl(context: Context, codeOrId: String): String =
+        existingStandard123CoverUrlInDir(
+            dir = File(context.applicationContext.filesDir, DIR_NAME),
+            codeOrId = codeOrId
+        )
+
     /** 仅当本地离线仓库已持久化高分辨率（s800）123av 标准封面时返回该文件 */
     fun existingHighRes123CoverFile(
         context: Context,
@@ -62,6 +68,21 @@ object OfflineCoverStore {
         codeOrId = codeOrId
     )
 
+    /** 判断本地离线仓库是否已存有满足当前分辨率与来源要求的封面文件（命中即可免网络直读） */
+    fun existingSatisfyingCoverFile(
+        context: Context,
+        coverUrl: String,
+        codeOrId: String = "",
+        minWidthPx: Int = 0,
+        requireStandard123: Boolean = false
+    ): File? = existingSatisfyingCoverFileInDir(
+        dir = File(context.applicationContext.filesDir, DIR_NAME),
+        coverUrl = coverUrl,
+        codeOrId = codeOrId,
+        minWidthPx = minWidthPx,
+        requireStandard123 = requireStandard123
+    )
+
     /** 若该影片已存在离线封面且新地址更优（123av 替换 LTX，或更高分辨率替换低分辨率），则原地升级 */
     @OptIn(ExperimentalCoilApi::class)
     fun upgradeIfAlreadyCached(
@@ -69,7 +90,8 @@ object OfflineCoverStore {
         coverUrl: String,
         codeOrId: String = "",
         isStandard123Cover: Boolean = true,
-        fallbackCoverUrl: String = ""
+        fallbackCoverUrl: String = "",
+        onEvictReplacedUrl: (String) -> Unit = {}
     ): Boolean {
         if (coverUrl.isBlank()) return false
         val appContext = context.applicationContext
@@ -80,7 +102,8 @@ object OfflineCoverStore {
             codeOrId = codeOrId,
             isStandard123Cover = isStandard123Cover,
             fallbackCoverUrl = fallbackCoverUrl,
-            byteFetcher = { targetUrl -> fetchFromCoilOrHttp(appContext, targetUrl) }
+            byteFetcher = { targetUrl -> fetchFromCoilOrHttp(appContext, targetUrl) },
+            onEvictReplacedUrl = onEvictReplacedUrl
         )
     }
 
@@ -104,7 +127,8 @@ object OfflineCoverStore {
         coverUrl: String,
         codeOrId: String = "",
         isStandard123Cover: Boolean = true,
-        fallbackCoverUrl: String = ""
+        fallbackCoverUrl: String = "",
+        onEvictReplacedUrl: (String) -> Unit = {}
     ): Boolean {
         if (coverUrl.isBlank()) return false
         val appContext = context.applicationContext
@@ -117,7 +141,8 @@ object OfflineCoverStore {
             fallbackCoverUrl = fallbackCoverUrl,
             byteFetcher = { targetUrl ->
                 fetchFromCoilOrHttp(appContext, targetUrl)
-            }
+            },
+            onEvictReplacedUrl = onEvictReplacedUrl
         )
     }
 
@@ -152,12 +177,12 @@ object OfflineCoverStore {
             canonicalCoverFile(dir, mappedCode).takeIf { it.isFile && it.length() > 0L }?.let { return it }
         }
 
-        coverFileForUrl(dir, coverUrl).takeIf { it.isFile && it.length() > 0L }?.let { return it }
-
         val inferredCode = inferCodeFromCoverUrlPath(coverUrl)
         if (inferredCode.isNotBlank()) {
             canonicalCoverFile(dir, inferredCode).takeIf { it.isFile && it.length() > 0L }?.let { return it }
         }
+
+        coverFileForUrl(dir, coverUrl).takeIf { it.isFile && it.length() > 0L }?.let { return it }
         return null
     }
 
@@ -171,30 +196,71 @@ object OfflineCoverStore {
         }
     }
 
-    internal fun existingHighRes123CoverFileInDir(
+    internal fun existingStandard123CoverUrlInDir(dir: File, codeOrId: String): String {
+        val normCode = VideoCodeNormalizer.normalizeCode(codeOrId)
+        if (normCode.isBlank()) return ""
+        val canonical = canonicalCoverFile(dir, normCode)
+        if (!canonical.isFile || canonical.length() <= 0L) return ""
+        return synchronized(indexLock) {
+            val index = loadIndexLocked(dir)
+            if (index.codeIsStandard123[normCode] == true) index.codeToUrl[normCode].orEmpty() else ""
+        }
+    }
+
+    internal fun existingSatisfyingCoverFileInDir(
         dir: File,
         coverUrl: String,
-        codeOrId: String = ""
+        codeOrId: String = "",
+        minWidthPx: Int = 0,
+        requireStandard123: Boolean = false
     ): File? {
-        val normCode = VideoCodeNormalizer.normalizeCode(codeOrId).ifBlank {
-            synchronized(indexLock) {
+        val normCode = resolveNormCodeInDir(dir, coverUrl, codeOrId)
+        if (normCode.isNotBlank()) {
+            val canonical = canonicalCoverFile(dir, normCode)
+            if (canonical.isFile && canonical.length() > 0L) {
+                val satisfied = synchronized(indexLock) {
+                    val index = loadIndexLocked(dir)
+                    val is123 = index.codeIsStandard123[normCode] == true
+                    val recordedWidth = resolveRecordedWidthLocked(index, normCode)
+                    when {
+                        requireStandard123 && !is123 -> false
+                        !requireStandard123 && is123 -> true
+                        minWidthPx <= 0 -> true
+                        !CoverUrlPolicy.isResizableCoverUrl(coverUrl) && recordedWidth <= 0 -> true
+                        else -> recordedWidth >= minWidthPx
+                    }
+                }
+                if (satisfied) return canonical
+            }
+        }
+        if (!requireStandard123 && coverUrl.isNotBlank()) {
+            coverFileForUrl(dir, coverUrl).takeIf { it.isFile && it.length() > 0L }?.let { return it }
+        }
+        return null
+    }
+
+    private fun resolveNormCodeInDir(dir: File, coverUrl: String, codeOrId: String): String =
+        VideoCodeNormalizer.normalizeCode(codeOrId).ifBlank {
+            if (coverUrl.isBlank()) ""
+            else synchronized(indexLock) {
                 val index = loadIndexLocked(dir)
                 index.urlToCode[coverUrl] ?: findMappedCodeByCanonicalUrlLocked(index, coverUrl)
             }.orEmpty()
         }.ifBlank {
             inferCodeFromCoverUrlPath(coverUrl)
         }
-        if (normCode.isBlank()) return null
-        val canonical = canonicalCoverFile(dir, normCode)
-        if (!canonical.isFile || canonical.length() <= 0L) return null
-        val isHighRes123 = synchronized(indexLock) {
-            val index = loadIndexLocked(dir)
-            val is123 = index.codeIsStandard123[normCode] == true
-            val width = resolveRecordedWidthLocked(index, normCode)
-            is123 && width >= CoverUrlPolicy.MAX_COVER_WIDTH_PX
-        }
-        return if (isHighRes123) canonical else null
-    }
+
+    internal fun existingHighRes123CoverFileInDir(
+        dir: File,
+        coverUrl: String,
+        codeOrId: String = ""
+    ): File? = existingSatisfyingCoverFileInDir(
+        dir = dir,
+        coverUrl = coverUrl,
+        codeOrId = codeOrId,
+        minWidthPx = CoverUrlPolicy.MAX_COVER_WIDTH_PX,
+        requireStandard123 = true
+    )
 
     internal fun upgradeIfAlreadyCachedInDir(
         dir: File,
@@ -202,7 +268,8 @@ object OfflineCoverStore {
         codeOrId: String = "",
         isStandard123Cover: Boolean = true,
         fallbackCoverUrl: String = "",
-        byteFetcher: (String) -> ByteArray?
+        byteFetcher: (String) -> ByteArray?,
+        onEvictReplacedUrl: (String) -> Unit = {}
     ): Boolean {
         if (coverUrl.isBlank()) return false
         val normCode = VideoCodeNormalizer.normalizeCode(codeOrId).ifBlank {
@@ -222,7 +289,8 @@ object OfflineCoverStore {
             codeOrId = normCode,
             isStandard123Cover = isStandard123Cover,
             fallbackCoverUrl = fallbackCoverUrl,
-            byteFetcher = byteFetcher
+            byteFetcher = byteFetcher,
+            onEvictReplacedUrl = onEvictReplacedUrl
         )
     }
 
@@ -232,7 +300,8 @@ object OfflineCoverStore {
         codeOrId: String = "",
         isStandard123Cover: Boolean = true,
         fallbackCoverUrl: String = "",
-        byteFetcher: (String) -> ByteArray?
+        byteFetcher: (String) -> ByteArray?,
+        onEvictReplacedUrl: (String) -> Unit = {}
     ): Boolean {
         if (coverUrl.isBlank()) return false
         val incomingWidth = CoverUrlPolicy.extractCoverWidthPx(coverUrl) ?: 0
@@ -306,17 +375,23 @@ object OfflineCoverStore {
             return canonical.isFile && canonical.length() > 0L
         }
 
-        synchronized(indexLock) {
+        var replacedPreviousUrl = ""
+        val result = synchronized(indexLock) {
             dir.mkdirs()
             val written = runCatching {
                 writeAtomically(canonical) { it.write(bytes) }
             }.getOrDefault(false)
             if (!written) return false
             val index = loadIndexLocked(dir)
+            val previousUrl = index.codeToUrl[normCode].orEmpty()
             index.codeToUrl[normCode] = coverUrl
             index.codeIsStandard123[normCode] = isStandard123Cover
             index.codeCoverWidth[normCode] = incomingWidth
             index.urlToCode[coverUrl] = normCode
+            if (previousUrl.isNotBlank() && previousUrl != coverUrl) {
+                deleteLegacyFileIfDifferent(dir, previousUrl, canonical)
+                replacedPreviousUrl = previousUrl
+            }
             if (fallbackCoverUrl.isNotBlank()) {
                 index.urlToCode[fallbackCoverUrl] = normCode
                 if (isStandard123Cover) {
@@ -325,8 +400,12 @@ object OfflineCoverStore {
             }
             deleteLegacyFileIfDifferent(dir, coverUrl, canonical)
             saveIndexLocked(dir, index)
-            return true
+            true
         }
+        if (result && replacedPreviousUrl.isNotBlank()) {
+            onEvictReplacedUrl(replacedPreviousUrl)
+        }
+        return result
     }
 
     internal fun deleteCoverInDir(

@@ -3,15 +3,19 @@ package com.av123.video.ui.screens.favorites
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.model.FavoriteRecord
 import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.repository.FavoriteGroup
 import com.av123.video.data.repository.FavoriteGroupItem
 import com.av123.video.data.repository.FavoriteRepository
 import com.av123.video.data.repository.GroupEditResult
+import com.av123.video.data.runCatchingCancellable
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -87,14 +91,25 @@ data class FavoritesUiState(
 }
 
 class FavoritesViewModel(
-    private val favoriteRepository: FavoriteRepository
+    private val favoriteRepository: FavoriteRepository,
+    private val coverResolver: CrossSiteCoverResolver? = null
 ) : ViewModel() {
 
     val uiState: StateFlow<FavoritesUiState> = combine(
         favoriteRepository.favorites,
         favoriteRepository.groups,
-        favoriteRepository.groupItems
-    ) { records, groups, items ->
+        favoriteRepository.groupItems,
+        coverResolver?.mappingRevision ?: flowOf(0L)
+    ) { rawRecords, groups, items, _ ->
+        val records = coverResolver?.let { resolver ->
+            runCatchingCancellable {
+                val upgraded = resolver.applyCachedCovers(rawRecords.map { it.video })
+                rawRecords.mapIndexed { idx, record ->
+                    val nextVideo = upgraded.getOrElse(idx) { record.video }
+                    if (nextVideo == record.video) record else record.copy(video = nextVideo)
+                }
+            }.getOrNull()
+        } ?: rawRecords
         val memberships = items
             .groupBy { MediaStorageKeys.storageKey(it.siteId, it.videoId) }
             .mapValues { (_, groupItems) -> groupItems.map { it.groupId }.toSet() }
@@ -109,7 +124,9 @@ class FavoritesViewModel(
             groupItems = items,
             loaded = true
         )
-    }.stateIn(
+    }
+        .distinctUntilChanged()
+        .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = FavoritesUiState()

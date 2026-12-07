@@ -146,7 +146,12 @@ class FollowedViewModel(
                             val targetSite = actress?.let { preferredSiteAndPath(it).first }
                             val preferred = entries.firstOrNull { it.siteId == targetSite }
                                 ?: entries.maxByOrNull { it.updatedAt }
-                            if (preferred != null) put(path, preferred)
+                            if (preferred != null) {
+                                val upgradedVideos = coverResolver?.let { resolver ->
+                                    runCatchingCancellable { resolver.applyCachedCovers(preferred.videos) }.getOrNull()
+                                } ?: preferred.videos
+                                put(path, if (upgradedVideos == preferred.videos) preferred else preferred.copy(videos = upgradedVideos))
+                            }
                         }
                     }
 
