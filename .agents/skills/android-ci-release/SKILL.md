@@ -85,7 +85,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
    git tag --sort=-v:refname | Select-Object -First 5
    ```
 
-2. **更新应用内更新日志**：在 `app/src/main/java/com/av123/video/ui/screens/about/AboutScreen.kt` 顶部 `APP_CHANGELOG` 列表最前方新增一条 `ChangelogEntry`（简体中文）：
+2. **更新应用内更新日志与 README**：在 `app/src/main/java/com/av123/video/ui/screens/about/AppChangelog.kt` 顶部 `APP_CHANGELOG` 列表最前方新增一条 `ChangelogEntry`（简体中文），并同步更新 `README.md` 的版本徽章、功能清单及技术栈/结构说明（遵循 `AGENTS.md` 中的公开文档用语规范）：
 
    ```kotlin
    ChangelogEntry(

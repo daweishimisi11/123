@@ -5,6 +5,7 @@
 - 本仓库所有 `git commit` 提交信息（包括 Conventional Commits 的描述部分，例如 `ci(release): 新增 Telegram 频道发布与失败通知`）**必须使用简体中文**，禁止使用英文描述。
 - 本仓库的 GitHub Release 更新日志、Telegram 频道发版通知文案及手动编写的更新日志，均**必须使用简体中文**输出（代码标识符、版本号、命令或专有名词除外）。
 - 每次发布新版本前，应同步在 `app/src/main/java/com/av123/video/ui/screens/about/AppChangelog.kt` 的 `APP_CHANGELOG` 中补充对应版本的简体中文更新日志条目。
+- 每次发布新版本时，必须同步更新 `README.md`（包括顶部版本徽章、功能清单/特性说明、技术栈 Schema 版本及项目结构等与本版本相关的改动），并严格遵守下方「文档与提交用语规范」。
 
 ## 文档与提交用语规范
 
