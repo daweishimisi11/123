@@ -15,4 +15,11 @@
 ## Git 账号隔离与推送边界
 
 - 本仓库提交作者必须保持为 `daweishimisi11 <360553218+daweishimisi11@users.noreply.github.com>`，严禁混用全局其他账号。
-- 仅向 `origin`（`https://github.com/daweishimisi11/123.git`）推送分支或标签，禁止向 `upstream` 推送
+- 仅向 `origin`（`https://github.com/daweishimisi11/123.git`）推送分支或标签
+
+## 应用锁与弹窗层级开发规范
+
+- **统一使用受应用锁保护的弹窗/浮层组件**：业务代码中新增弹窗、对话框、底部抽屉、下拉菜单或悬浮层时，必须使用 `app/src/main/java/com/av123/video/ui/components/AppModalOverlays.kt` 提供的 `AppDialog`、`AppAlertDialog`、`AppModalBottomSheet`、`AppDropdownMenu`、`AppPopup`，禁止直接调用 `androidx.compose.ui.window.Dialog`、`androidx.compose.ui.window.Popup` 或 Material3 原生 `AlertDialog`、`ModalBottomSheet`、`DropdownMenu`。
+- **保持单 Activity 架构与可控渲染层**：业务界面统一承载在 `MainActivity` 根部 `AppLockGate` 内；禁止绕开 `AppLockGate` 新增独立业务 `Activity`，禁止将播放器改回带 `zOrderOnTop` 的 `SurfaceView`（须保持 `texture_view`），确保 `AppLockDialog` 锁屏窗口与 `FLAG_SECURE` 同步覆盖所有界面。
+- **独立媒体组件须联动 `LocalAppLockState`**：若组件内部持有独立 `ExoPlayer` 或画中画准入判断，必须读取 `LocalAppLockState.current`，在锁定或待重锁期间暂停播放并禁止进入画中画，解锁后再按需恢复。
+- **自查无裸调用残留**：新增或重构弹窗类 UI 后，运行 `git grep -n -E "(^|[^A-Za-z0-9_])(AlertDialog|ModalBottomSheet|DropdownMenu|ExposedDropdownMenu|TooltipBox|Dialog|Popup)\s*\(" app/src/main/java`，确认除 `AppLockGate.kt` 与 `AppModalOverlays.kt` 外无原生调用残留。
