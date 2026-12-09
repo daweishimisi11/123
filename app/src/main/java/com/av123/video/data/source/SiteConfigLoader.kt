@@ -40,7 +40,7 @@ object SiteConfigLoader {
         id = "123av",
         version = 3,
         displayName = "123av",
-        shortBadge = "123av",
+        shortBadge = "123",
         parserKind = "jsoup",
         sendSiteReferer = true,
         baseUrl = "https://123av.com/",

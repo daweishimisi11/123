@@ -6,11 +6,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -61,7 +66,7 @@ class ActressHeroCardTest {
     }
 
     @Test
-    fun actressHeroCard_appendsJapaneseNameAfterEnglishName() {
+    fun actressHeroCard_displaysEnglishAndNormalizedJapaneseNamesSeparately() {
         val profile = ActressProfile(
             name = "Miu Shiramine",
             japaneseName = "白峰ﾐｳ"
@@ -78,23 +83,27 @@ class ActressHeroCardTest {
             }
         }
 
-        composeRule.onNodeWithText("Miu Shiramine (白峰ミウ)").assertIsDisplayed()
+        composeRule.onNodeWithText("Miu Shiramine").assertIsDisplayed()
+        composeRule.onNodeWithText("白峰ミウ").assertIsDisplayed()
+        composeRule.onNodeWithText("Miu Shiramine (白峰ミウ)").assertDoesNotExist()
     }
 
     @Test
-    fun actressHeroCard_longBilingualNameUsesDetailTitleSizeWithoutEllipsis() {
+    fun actressHeroCard_usesCompact84dpAvatarAndEnlargedBilingualTypographyWithoutEllipsis() {
         val profile = ActressProfile(
             name = "Very Long Actress Name Example",
             japaneseName = "とても長い女優名サンプルテスト"
         )
-        var expectedFontSp = 0f
+        var expectedPrimaryFontSp = 0f
 
         composeRule.setContent {
             val configuration = LocalConfiguration.current
-            expectedFontSp = resolveDetailTextMetrics(
-                screenWidthDp = configuration.screenWidthDp,
-                isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-            ).videoTitleFontSp
+            expectedPrimaryFontSp = (
+                resolveDetailTextMetrics(
+                    screenWidthDp = configuration.screenWidthDp,
+                    isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+                ).videoTitleFontSp + 1f
+            ).coerceIn(16.5f, 17.5f)
             MaterialTheme {
                 Box(modifier = Modifier.width(320.dp)) {
                     ActressHeroCard(
@@ -107,15 +116,61 @@ class ActressHeroCardTest {
             }
         }
 
-        val node = composeRule.onNodeWithText("Very Long Actress Name Example (とても長い女優名サンプルテスト)")
-        node.assertIsDisplayed()
+        composeRule.onNodeWithTag("actress_hero_avatar")
+            .assertIsDisplayed()
+            .assertWidthIsEqualTo(84.dp)
+            .assertHeightIsEqualTo(84.dp)
 
-        val layouts = mutableListOf<TextLayoutResult>()
-        val getTextLayout = node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult]
-        assertTrue(getTextLayout.action?.invoke(layouts) == true)
-        assertEquals(1, layouts.size)
-        assertFalse(layouts.first().hasVisualOverflow)
-        assertEquals(expectedFontSp, layouts.first().layoutInput.style.fontSize.value, 0.01f)
+        val englishNode = composeRule.onNodeWithText("Very Long Actress Name Example")
+        englishNode.assertIsDisplayed()
+        val englishLayouts = mutableListOf<TextLayoutResult>()
+        val getEnglishLayout = englishNode.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult]
+        assertTrue(getEnglishLayout.action?.invoke(englishLayouts) == true)
+        assertEquals(1, englishLayouts.size)
+        assertFalse(englishLayouts.first().hasVisualOverflow)
+        val actualPrimaryFontSp = englishLayouts.first().layoutInput.style.fontSize.value
+        assertEquals(expectedPrimaryFontSp, actualPrimaryFontSp, 0.01f)
+        assertTrue(actualPrimaryFontSp in 16.5f..17.5f)
+
+        val japaneseNode = composeRule.onNodeWithText("とても長い女優名サンプルテスト")
+        japaneseNode.assertIsDisplayed()
+        val japaneseLayouts = mutableListOf<TextLayoutResult>()
+        val getJapaneseLayout = japaneseNode.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult]
+        assertTrue(getJapaneseLayout.action?.invoke(japaneseLayouts) == true)
+        assertEquals(1, japaneseLayouts.size)
+        assertFalse(japaneseLayouts.first().hasVisualOverflow)
+        assertEquals(16f, japaneseLayouts.first().layoutInput.style.fontSize.value, 0.01f)
+    }
+
+    @Test
+    fun actressHeroCard_longPressCopiesEnglishAndJapaneseIndependentlyWithoutDialog() {
+        val copied = mutableListOf<String>()
+        val profile = ActressProfile(
+            name = "Miu Shiramine",
+            japaneseName = "白峰ミウ"
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.width(320.dp)) {
+                    ActressHeroCard(
+                        profile = profile,
+                        isFollowed = false,
+                        followEnabled = false,
+                        onToggleFollow = {},
+                        onCopyName = { copied.add(it) }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Miu Shiramine").performTouchInput { longClick() }
+        assertEquals(listOf("Miu Shiramine"), copied)
+        composeRule.onNodeWithText("选择要复制的名称").assertDoesNotExist()
+
+        composeRule.onNodeWithText("白峰ミウ").performTouchInput { longClick() }
+        assertEquals(listOf("Miu Shiramine", "白峰ミウ"), copied)
+        composeRule.onNodeWithText("选择要复制的名称").assertDoesNotExist()
     }
 
     @Test

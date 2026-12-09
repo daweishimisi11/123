@@ -11,7 +11,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,7 +30,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -44,7 +42,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,8 +53,11 @@ import com.av123.video.ui.screens.followed.FollowGroupPickerSheet
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -217,7 +217,6 @@ internal fun ActressHeroCard(
 ) {
     val haptics = rememberAppHaptics()
     var menuExpanded by remember { mutableStateOf(false) }
-    var showCopyNameDialog by remember { mutableStateOf(false) }
     val showMoreMenu = onOpenCoverCrop != null ||
         onOpenCustomAvatar != null ||
         onOpenInBrowser != null ||
@@ -269,51 +268,38 @@ internal fun ActressHeroCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ActressAvatar(
                     url = profile.avatarUrl,
-                    modifier = Modifier.size(96.dp),
-                    iconSize = 40.dp
+                    modifier = Modifier
+                        .size(84.dp)
+                        .testTag("actress_hero_avatar"),
+                    iconSize = 36.dp
                 )
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(start = 16.dp)
-                        .clip(AppShapes.Small)
-                        .then(
-                            if (onCopyName != null && primaryDisplayName.isNotBlank()) {
-                                Modifier.combinedClickable(
-                                    onClick = {},
-                                    onLongClick = {
-                                        haptics.tick()
-                                        if (!secondaryJapaneseName.isNullOrBlank()) {
-                                            showCopyNameDialog = true
-                                        } else {
-                                            onCopyName(primaryDisplayName)
-                                        }
-                                    }
-                                )
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .padding(vertical = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                        .padding(start = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
+                    val primaryFontSp = (detailTextMetrics.videoTitleFontSp + 1f).coerceIn(16.5f, 17.5f)
+                    val primaryLineHeightSp = (detailTextMetrics.videoTitleLineHeightSp + 1f).coerceIn(22f, 24f)
+                    ActressCopyableNameLine(
                         text = primaryDisplayName,
                         style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = (detailTextMetrics.videoTitleFontSp - 1f).coerceAtLeast(14f).sp,
-                            lineHeight = (detailTextMetrics.videoTitleLineHeightSp - 2f).coerceAtLeast(19f).sp,
+                            fontSize = primaryFontSp.sp,
+                            lineHeight = primaryLineHeightSp.sp,
                             fontWeight = FontWeight.SemiBold
                         ),
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        onCopy = onCopyName
                     )
                     if (!secondaryJapaneseName.isNullOrBlank()) {
-                        Text(
+                        ActressCopyableNameLine(
                             text = secondaryJapaneseName,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 16.sp,
+                                lineHeight = 22.sp
                             ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            onCopy = onCopyName
                         )
                     }
                 }
@@ -583,70 +569,41 @@ internal fun ActressHeroCard(
             }
         }
     }
-
-    if (showCopyNameDialog && !secondaryJapaneseName.isNullOrBlank() && onCopyName != null) {
-        AlertDialog(
-            onDismissRequest = { showCopyNameDialog = false },
-            title = { Text(stringResource(R.string.actress_copy_name_title)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActressNameCopyOptionRow(
-                        label = stringResource(R.string.actress_copy_name_english),
-                        value = primaryDisplayName,
-                        onClick = {
-                            showCopyNameDialog = false
-                            onCopyName(primaryDisplayName)
-                        }
-                    )
-                    ActressNameCopyOptionRow(
-                        label = stringResource(R.string.actress_copy_name_japanese),
-                        value = secondaryJapaneseName,
-                        onClick = {
-                            showCopyNameDialog = false
-                            onCopyName(secondaryJapaneseName)
-                        }
-                    )
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showCopyNameDialog = false }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            }
-        )
-    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ActressNameCopyOptionRow(
-    label: String,
-    value: String,
-    onClick: () -> Unit
+private fun ActressCopyableNameLine(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    onCopy: ((String) -> Unit)?
 ) {
-    Surface(
-        shape = AppShapes.Medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    val haptics = rememberAppHaptics()
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(AppShapes.Medium)
-            .clickable(onClick = onClick)
+            .clip(AppShapes.Small)
+            .then(
+                if (onCopy != null && text.isNotBlank()) {
+                    Modifier.combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            haptics.tick()
+                            onCopy(text)
+                        }
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .padding(horizontal = 4.dp, vertical = 3.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
+        Text(
+            text = text,
+            style = style,
+            color = color
+        )
     }
 }
 

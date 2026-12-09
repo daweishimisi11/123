@@ -854,9 +854,6 @@
     <string name="actress_cover_crop_failed">封面加载失败，请重试或更换视频</string>
     <string name="actress_open_homepage_failed">未找到可用的浏览器应用</string>
 
-    <string name="actress_copy_name_title">选择要复制的名称</string>
-    <string name="actress_copy_name_english">英文名</string>
-    <string name="actress_copy_name_japanese">日文名</string>
     <string name="actress_copy_name_copied">已复制「%1$s」</string>
 
     <string name="detail_copy_code_copied">已复制标准番号 %1$s</string>

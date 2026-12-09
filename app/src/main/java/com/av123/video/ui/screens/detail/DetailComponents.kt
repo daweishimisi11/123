@@ -335,7 +335,8 @@ internal fun MetaChip(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(50))
+            .then(if (showAvatar) Modifier.height(38.dp) else Modifier)
+            .clip(CircleShape)
             .background(container)
             .clickable(
                 interactionSource = interaction,
@@ -346,10 +347,10 @@ internal fun MetaChip(
                 }
             )
             .padding(
-                start = if (showAvatar) 4.dp else 13.dp,
+                start = if (showAvatar) 2.dp else 13.dp,
                 end = if (showAvatar) 12.dp else 13.dp,
-                top = if (showAvatar) 4.dp else 5.dp,
-                bottom = if (showAvatar) 4.dp else 5.dp
+                top = if (showAvatar) 2.dp else 5.dp,
+                bottom = if (showAvatar) 2.dp else 5.dp
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -364,7 +365,7 @@ internal fun MetaChip(
                     contentScale = ContentScale.Crop,
                     onError = { avatarLoadFailed = true },
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 )

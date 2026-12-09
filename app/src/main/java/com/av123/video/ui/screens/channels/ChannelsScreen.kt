@@ -2,11 +2,10 @@ package com.av123.video.ui.screens.channels
 
 import com.av123.video.ui.icons.AppIcons
 
-import com.av123.video.ui.theme.AppShapes
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,6 +61,7 @@ import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.LoadingState
 import com.av123.video.ui.components.SiteSwitcherPill
 import com.av123.video.ui.components.appErrorText
+import com.av123.video.ui.components.siteHorizontalSwipe
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -108,7 +109,7 @@ class ChannelsViewModel(
 
 /**
  * “分栏”页：展示首页顶部导航解析出的全部栏目。
- * 支持顶栏双站切换 `[123av | LTX]`，点击栏目跳转对应站点的视频流/索引页。
+ * 支持顶栏双站切换 `[123 | LTX]` 及非边缘区域左右划动切站，点击栏目跳转对应站点的视频流/索引页。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -119,6 +120,7 @@ fun ChannelsScreen(
     val container = LocalAppContainer.current
     val viewModel: ChannelsViewModel = viewModel { ChannelsViewModel(container.videoRepository) }
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
+    val sites = container.siteRegistry.allConfigs()
 
     Scaffold(
         topBar = {
@@ -132,7 +134,7 @@ fun ChannelsScreen(
                 },
                 actions = {
                     SiteSwitcherPill(
-                        sites = container.siteRegistry.allConfigs(),
+                        sites = sites,
                         activeSiteId = ui.activeSiteId,
                         onSelectSite = container::switchActiveSite,
                         modifier = Modifier.padding(end = 12.dp)
@@ -146,49 +148,56 @@ fun ChannelsScreen(
         val modifier = Modifier
             .padding(padding)
             .fillMaxSize()
-
-        when {
-            ui.isLoading -> LoadingState(modifier)
-            ui.groups.isEmpty() && ui.error != null ->
-                ErrorState(
-                    message = appErrorText(ui.error!!),
-                    onRetry = viewModel::refresh,
-                    modifier = modifier,
-                    error = ui.error
-                )
-            ui.groups.isEmpty() -> EmptyState(
-                icon = AppIcons.CategoryOutline,
-                title = stringResource(R.string.channels_empty_title),
-                subtitle = stringResource(R.string.channels_empty_subtitle),
-                actionText = stringResource(R.string.common_retry),
-                onAction = viewModel::refresh,
-                modifier = modifier
+            .siteHorizontalSwipe(
+                sites = sites,
+                activeSiteId = ui.activeSiteId,
+                onSwitchSite = container::switchActiveSite
             )
-            else -> {
-                val listState = rememberLazyListState()
-                // 重复点击底部 Tab：回到顶部
-                ScrollToTopOnTickEffect(
-                    scrollToTopTick = scrollToTopTick,
-                    onScrollToTop = { listState.scrollToItem(0) }
+
+        Box(modifier = modifier) {
+            when {
+                ui.isLoading -> LoadingState(Modifier.fillMaxSize())
+                ui.groups.isEmpty() && ui.error != null ->
+                    ErrorState(
+                        message = appErrorText(ui.error!!),
+                        onRetry = viewModel::refresh,
+                        modifier = Modifier.fillMaxSize(),
+                        error = ui.error
+                    )
+                ui.groups.isEmpty() -> EmptyState(
+                    icon = AppIcons.CategoryOutline,
+                    title = stringResource(R.string.channels_empty_title),
+                    subtitle = stringResource(R.string.channels_empty_subtitle),
+                    actionText = stringResource(R.string.common_retry),
+                    onAction = viewModel::refresh,
+                    modifier = Modifier.fillMaxSize()
                 )
-                LazyColumn(
-                    state = listState,
-                    modifier = modifier,
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 16.dp,
-                        bottom = 16.dp + LocalBottomBarInset.current
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
-                    items(ui.groups, key = { "${ui.activeSiteId}_${it.title ?: "__quick__"}" }) { group ->
-                        ChannelGroupSection(
-                            group = group,
-                            onChannelClick = { title, path ->
-                                onChannelClick(ui.activeSiteId, title, path)
-                            }
-                        )
+                else -> {
+                    val listState = rememberLazyListState()
+                    // 重复点击底部 Tab：回到顶部
+                    ScrollToTopOnTickEffect(
+                        scrollToTopTick = scrollToTopTick,
+                        onScrollToTop = { listState.scrollToItem(0) }
+                    )
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 16.dp,
+                            bottom = 16.dp + LocalBottomBarInset.current
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        items(ui.groups, key = { "${ui.activeSiteId}_${it.title ?: "__quick__"}" }) { group ->
+                            ChannelGroupSection(
+                                group = group,
+                                onChannelClick = { title, path ->
+                                    onChannelClick(ui.activeSiteId, title, path)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -247,17 +256,18 @@ private fun ChannelChip(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .clip(if (renderAvatar) CircleShape else AppShapes.Medium)
+            .height(38.dp)
+            .clip(CircleShape)
             .background(
                 if (emphasized) colorScheme.primaryContainer
                 else colorScheme.surfaceContainerHigh
             )
             .clickable(onClick = onClick)
             .padding(
-                start = if (renderAvatar) 0.dp else 14.dp,
-                end = 14.dp,
-                top = if (renderAvatar) 0.dp else 9.dp,
-                bottom = if (renderAvatar) 0.dp else 9.dp
+                start = if (renderAvatar) 2.dp else 14.dp,
+                end = if (renderAvatar) 12.dp else 14.dp,
+                top = if (renderAvatar) 2.dp else 0.dp,
+                bottom = if (renderAvatar) 2.dp else 0.dp
             )
     ) {
         if (renderAvatar) {
@@ -267,7 +277,7 @@ private fun ChannelChip(
                 contentScale = ContentScale.Crop,
                 onError = { avatarFailed = true },
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
                     .background(colorScheme.surfaceContainerHighest)
             )

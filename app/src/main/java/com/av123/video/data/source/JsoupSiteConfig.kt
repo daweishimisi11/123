@@ -21,7 +21,7 @@ data class JsoupSiteConfig(
     /** 站点完整展示名称 */
     val displayName: String = "123av",
     /** 顶栏/胶囊等紧凑区域的站点短标 */
-    val shortBadge: String = "123av",
+    val shortBadge: String = "123",
     /** 解析器实现类型："jsoup" | "ltxjav" */
     val parserKind: String = "jsoup",
     /** 抓流与媒体请求是否携带主站 Referer/Origin */

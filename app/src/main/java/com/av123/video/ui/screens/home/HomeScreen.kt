@@ -99,12 +99,15 @@ import com.av123.video.ui.components.FeaturedCard
 import com.av123.video.ui.components.LoadingState
 import com.av123.video.ui.components.PaginationBar
 import com.av123.video.ui.components.SectionHeader
+import com.av123.video.ui.components.SiteSwipeGestureGuard
 import com.av123.video.ui.components.SiteSwitcherPill
 import com.av123.video.ui.components.VideoCompactCard
 import com.av123.video.ui.components.VideoGridCard
 import com.av123.video.ui.components.VideoLayoutToggle
 import com.av123.video.ui.components.VideoListRow
 import com.av123.video.ui.components.VideoPreviewDialog
+import com.av123.video.ui.components.excludeFromSiteSwipe
+import com.av123.video.ui.components.siteHorizontalSwipe
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.ScrollToTopOnChangeEffect
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
@@ -213,48 +216,59 @@ fun HomeScreen(
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { padding ->
-        val modifier = Modifier
+        val sites = container.siteRegistry.allConfigs()
+        val swipeGuard = remember { SiteSwipeGestureGuard() }
+        val bodyModifier = Modifier
             .padding(padding)
             .fillMaxSize()
+            .siteHorizontalSwipe(
+                sites = sites,
+                activeSiteId = ui.activeSiteId,
+                onSwitchSite = container::switchActiveSite,
+                guard = swipeGuard
+            )
 
-        when {
-            ui.isLoading -> LoadingState(modifier, listLayout = listLayout)
-            ui.error != null && ui.feed == null ->
-                ErrorState(
-                    message = appErrorText(ui.error!!),
-                    onRetry = viewModel::refresh,
-                    modifier = modifier,
-                    error = ui.error
-                )
-            else -> PullToRefreshBox(
-                isRefreshing = ui.isRefreshing,
-                onRefresh = {
-                    haptics.confirm()
-                    viewModel.refresh()
-                },
-                modifier = modifier
-            ) {
-                HomeContent(
-                    ui = ui,
-                    continueWatching = continueWatching,
-                    listLayout = listLayout,
-                    scrollToTopTick = scrollToTopTick,
-                    onSelectCategory = viewModel::selectCategory,
-                    onSelectPage = viewModel::selectPage,
-                    onVideoClick = onVideoClick,
-                    onVideoLongClick = {
-                        previewOpen.value = true
-                        previewVideo = it
+        Box(modifier = bodyModifier) {
+            when {
+                ui.isLoading -> LoadingState(Modifier.fillMaxSize(), listLayout = listLayout)
+                ui.error != null && ui.feed == null ->
+                    ErrorState(
+                        message = appErrorText(ui.error!!),
+                        onRetry = viewModel::refresh,
+                        modifier = Modifier.fillMaxSize(),
+                        error = ui.error
+                    )
+                else -> PullToRefreshBox(
+                    isRefreshing = ui.isRefreshing,
+                    onRefresh = {
+                        haptics.confirm()
+                        viewModel.refresh()
                     },
-                    onContinueLongClick = { record ->
-                        haptics.tick()
-                        pendingDeleteHistory = record
-                    },
-                    onSectionMore = onSectionMore,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = refreshAlpha.value }
-                )
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    HomeContent(
+                        ui = ui,
+                        continueWatching = continueWatching,
+                        listLayout = listLayout,
+                        scrollToTopTick = scrollToTopTick,
+                        swipeGuard = swipeGuard,
+                        onSelectCategory = viewModel::selectCategory,
+                        onSelectPage = viewModel::selectPage,
+                        onVideoClick = onVideoClick,
+                        onVideoLongClick = {
+                            previewOpen.value = true
+                            previewVideo = it
+                        },
+                        onContinueLongClick = { record ->
+                            haptics.tick()
+                            pendingDeleteHistory = record
+                        },
+                        onSectionMore = onSectionMore,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = refreshAlpha.value }
+                    )
+                }
             }
         }
     }
@@ -319,6 +333,7 @@ private fun HomeContent(
     continueWatching: List<WatchRecord>,
     listLayout: Boolean,
     scrollToTopTick: Int,
+    swipeGuard: SiteSwipeGestureGuard,
     onSelectCategory: (CategoryFilter) -> Unit,
     onSelectPage: (Int) -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
@@ -374,7 +389,8 @@ private fun HomeContent(
                 CategoryChips(
                     categories = ui.categories,
                     selected = ui.selectedCategory,
-                    onSelect = onSelectCategory
+                    onSelect = onSelectCategory,
+                    swipeGuard = swipeGuard
                 )
             }
 
@@ -384,7 +400,7 @@ private fun HomeContent(
                 // 精选轮播
                 if (feed != null && feed.featured.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        FeaturedPager(feed.featured, onVideoClick)
+                        FeaturedPager(feed.featured, onVideoClick, swipeGuard)
                     }
                 }
 
@@ -394,7 +410,8 @@ private fun HomeContent(
                         ContinueWatchingSection(
                             records = continueWatching,
                             onVideoClick = onVideoClick,
-                            onRecordLongClick = onContinueLongClick
+                            onRecordLongClick = onContinueLongClick,
+                            swipeGuard = swipeGuard
                         )
                     }
                 }
@@ -504,7 +521,8 @@ private fun HomeContent(
                             currentPage = pager.currentPage,
                             totalPages = pager.totalPages,
                             enabled = !pageState.isLoading,
-                            onPageSelected = onSelectPage
+                            onPageSelected = onSelectPage,
+                            modifier = Modifier.excludeFromSiteSwipe(swipeGuard)
                         )
                     }
                 }
@@ -564,9 +582,11 @@ private fun HomeVideoItem(
 private fun CategoryChips(
     categories: List<CategoryFilter>,
     selected: CategoryFilter,
-    onSelect: (CategoryFilter) -> Unit
+    onSelect: (CategoryFilter) -> Unit,
+    swipeGuard: SiteSwipeGestureGuard
 ) {
     LazyRow(
+        modifier = Modifier.excludeFromSiteSwipe(swipeGuard),
         contentPadding = PaddingValues(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -652,7 +672,8 @@ private fun CategoryPill(
 @Composable
 private fun FeaturedPager(
     featured: List<Video>,
-    onVideoClick: (siteId: String, videoId: String) -> Unit
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
+    swipeGuard: SiteSwipeGestureGuard
 ) {
     // 初始定位到中间页：聚焦式轮播居中展开，左右两侧同时有卡片探出
     // 无限循环分页：把起点放在 Int 中段并按页数对齐，
@@ -692,6 +713,7 @@ private fun FeaturedPager(
             beyondViewportPageCount = 1,
             modifier = Modifier
                 .fillMaxWidth()
+                .excludeFromSiteSwipe(swipeGuard)
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
@@ -764,11 +786,13 @@ private fun FeaturedPager(
 private fun ContinueWatchingSection(
     records: List<WatchRecord>,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
-    onRecordLongClick: (WatchRecord) -> Unit
+    onRecordLongClick: (WatchRecord) -> Unit,
+    swipeGuard: SiteSwipeGestureGuard
 ) {
     Column {
         SectionHeader(title = stringResource(R.string.home_continue_watching))
         LazyRow(
+            modifier = Modifier.excludeFromSiteSwipe(swipeGuard),
             contentPadding = PaddingValues(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
