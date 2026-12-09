@@ -42,6 +42,7 @@ internal object LtxJavParsers {
     private val jsTagsRegex = Regex("""(?:const|let|var)\s+tags\s*=\s*(\[[\s\S]*?\])\s*;""")
     private val jaAliasPrefixRegex = Regex("""^(?:also\s+known\s+as|別名|别名|aka)\s*[:：]\s*""", RegexOption.IGNORE_CASE)
     private val internalDotSeparatorRegex = Regex("""\s*[·・•]\s*""")
+    private val heightCmValueRegex = Regex("""\b(\d{2,3}(?:\.\d+)?)\s*cm\b""", RegexOption.IGNORE_CASE)
     private val debutMonthYearRegex = Regex("""^([A-Za-z]{3,9})\.?\s*,?\s*(\d{4})$""")
     private val debutMonthDayYearRegex = Regex("""^([A-Za-z]{3,9})\.?\s+(\d{1,2})\s*,\s*(\d{4})$""")
     private val debutDayMonthYearRegex = Regex("""^(\d{1,2})\s+([A-Za-z]{3,9})\.?\s*,?\s*(\d{4})$""")
@@ -397,10 +398,11 @@ internal object LtxJavParsers {
 
         var debutStat = ""
         val metaParts = doc.select(".prop-row .prop-group").mapNotNull { group ->
-            val label = group.selectFirst("span.text-on-surface-faint")?.text()?.trim().orEmpty()
+            val labelEl = group.selectFirst("span.text-on-surface-faint")
+            val label = labelEl?.text()?.trim().orEmpty()
                 .removeSuffix(":").trim()
             val rawValues = group.children()
-                .filter { !it.hasClass("text-on-surface-faint") }
+                .filter { it !== labelEl }
                 .mapNotNull { it.text().trim().takeIf(String::isNotBlank) }
                 .joinToString(" ")
             if (label.isBlank() || rawValues.isBlank()) return@mapNotNull null
@@ -419,11 +421,16 @@ internal object LtxJavParsers {
                 return@mapNotNull null
             }
 
-            // 单条属性内的中点（如 Measurements: B87 · W58 · H85）需归一，避免后续按 '·' 拆成多张卡
-            val normalizedValues = if (label.equals("Measurements", ignoreCase = true)) {
-                rawValues.replace(internalDotSeparatorRegex, "-")
-            } else {
-                rawValues.replace(internalDotSeparatorRegex, " / ")
+            // 单条属性内的中点（如 Measurements: B87 · W58 · H85）需归一，避免后续按 '·' 拆成多张卡；
+            // 身高若包含具体 cm 数值，则仅保留数值（如 "159 cm"），省略 "Average Height" 等定性前缀
+            val normalizedValues = when {
+                label.equals("Measurements", ignoreCase = true) ->
+                    rawValues.replace(internalDotSeparatorRegex, "-")
+                label.equals("Height", ignoreCase = true) ->
+                    heightCmValueRegex.find(rawValues)?.let { "${it.groupValues[1]} cm" }
+                        ?: rawValues.replace(internalDotSeparatorRegex, " / ")
+                else ->
+                    rawValues.replace(internalDotSeparatorRegex, " / ")
             }.trim()
             "$label: $normalizedValues"
         }

@@ -138,7 +138,7 @@ class LtxJavParsersTest {
         assertEquals("18.3K", detailPage.actressProfile?.views)
         assertEquals("", detailPage.actressProfile?.followers)
         assertEquals(
-            "Height: Average Height 159 cm · Cup Size: G · Measurements: B85-W57-H88 · Blood Type: A · Birthplace: Aichi",
+            "Height: 159 cm · Cup Size: G · Measurements: B85-W57-H88 · Blood Type: A · Birthplace: Aichi",
             detailPage.actressProfile?.meta
         )
         assertEquals(2, detailPage.pagination?.totalPages)
@@ -490,7 +490,8 @@ class LtxJavParsersTest {
                   <div class="prop-row">
                     <div class="prop-group">
                       <span class="text-on-surface-faint">Height:</span>
-                      <span>160 cm</span>
+                      <a href="/idols?height=average">Average Height</a>
+                      <span class="text-on-surface-faint">160 cm</span>
                     </div>
                     <div class="prop-group">
                       <span class="text-on-surface-faint">Measurements:</span>
@@ -520,6 +521,22 @@ class LtxJavParsersTest {
         assertEquals("Height: 160 cm · Measurements: B87-W58-H85", profile.meta)
         val tokens = profile.meta.split('·', '・', '•').map { it.trim() }.filter { it.isNotBlank() }
         assertEquals(listOf("Height: 160 cm", "Measurements: B87-W58-H85"), tokens)
+
+        // 无具体 cm 数值时回退保留定性身高文本
+        val qualitativeOnlyHtml = html.replace(
+            """<span class="text-on-surface-faint">160 cm</span>""",
+            ""
+        )
+        val qualitativePage = LtxJavParsers.parseIdolDetailHtml(
+            html = qualitativeOnlyHtml,
+            baseUrl = baseUrl,
+            page = 1,
+            requestPathAndQuery = "/idol/remu-suzumori"
+        )
+        assertEquals(
+            "Height: Average Height · Measurements: B87-W58-H85",
+            qualitativePage.actressProfile?.meta
+        )
 
         assertEquals("2020-01", LtxJavParsers.formatIdolDebutDate("Jan 2020"))
         assertEquals("2021-09", LtxJavParsers.formatIdolDebutDate("Sep 2021"))
