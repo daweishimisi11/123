@@ -53,4 +53,25 @@ class SiteNavigationComponentsTest {
             resolveDirectionalSwipeSiteId(twoSites, DEFAULT_SITE_ID, deltaX = -71f, thresholdPx = 72f)
         )
     }
+
+    @Test
+    fun computeSitePageVisualState_interpolatesScaleAndAlphaWithinRange() {
+        val center = computeSitePageVisualState(0f)
+        assertEquals(1f, center.scale, 1e-4f)
+        assertEquals(1f, center.alpha, 1e-4f)
+
+        val half = computeSitePageVisualState(0.5f)
+        assertEquals(0.9825f, half.scale, 1e-4f)
+        assertEquals(0.89f, half.alpha, 1e-4f)
+
+        val edgeLeft = computeSitePageVisualState(-1f)
+        val edgeRight = computeSitePageVisualState(1f)
+        assertEquals(0.965f, edgeLeft.scale, 1e-4f)
+        assertEquals(0.78f, edgeLeft.alpha, 1e-4f)
+        assertEquals(edgeLeft, edgeRight)
+
+        // 超出 [-1, 1] 时钳位
+        val clamped = computeSitePageVisualState(2.5f)
+        assertEquals(edgeRight, clamped)
+    }
 }

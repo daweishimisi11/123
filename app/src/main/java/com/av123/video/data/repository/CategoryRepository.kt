@@ -111,6 +111,11 @@ class CategoryRepository(
     /** 按 siteId -> (category -> CategoryPageState) 隔离保存各站分类状态 */
     private val categoryPagesBySite = ConcurrentHashMap<String, MutableMap<String, CategoryPageState>>()
 
+    private val _categoryPagesBySite =
+        MutableStateFlow<Map<String, Map<String, CategoryPageState>>>(emptyMap())
+    val categoryPagesBySiteFlow: StateFlow<Map<String, Map<String, CategoryPageState>>> =
+        _categoryPagesBySite.asStateFlow()
+
     /** 当前激活站点的分类列表页状态 */
     private val _categoryPages = MutableStateFlow<Map<String, CategoryPageState>>(emptyMap())
     val categoryPages: StateFlow<Map<String, CategoryPageState>> = _categoryPages.asStateFlow()
@@ -274,6 +279,7 @@ class CategoryRepository(
             map.forEach { (k, v) -> existing.putIfAbsent(k, v) }
         }
         val activeSite = _activeSiteId.value
+        _categoryPagesBySite.value = categoryPagesBySite.mapValues { (_, map) -> map.toMap() }
         _categoryPages.value = categoryPagesBySite[activeSite]?.toMap().orEmpty()
 
         if (channelsByComposite.isNotEmpty()) {
@@ -1178,8 +1184,10 @@ class CategoryRepository(
         val siteMap = categoryPagesBySite.getOrPut(siteId) { ConcurrentHashMap() }
         val updated = transform(siteMap[category]) ?: return
         siteMap[category] = updated
+        val snapshot = siteMap.toMap()
+        _categoryPagesBySite.update { states -> states + (siteId to snapshot) }
         if (siteId == _activeSiteId.value) {
-            _categoryPages.value = siteMap.toMap()
+            _categoryPages.value = snapshot
         }
     }
 

@@ -2,12 +2,25 @@ package com.av123.video.ui.components
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.systemGestures
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
@@ -15,7 +28,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.av123.video.data.source.JsoupSiteConfig
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlin.math.abs
 
@@ -29,15 +45,220 @@ internal class SiteSwipeGestureGuard {
 
 /**
  * 标记子级横向滚动组件：在 Initial 阶段记录命中的指针 ID，
- * 让父级 [siteHorizontalSwipe] 在 Main 阶段直接放行整次手势。
+ * 让父级 [siteHorizontalSwipe] 或 [SiteHorizontalPager] 在 Main 阶段放行整次手势。
  */
 internal fun Modifier.excludeFromSiteSwipe(guard: SiteSwipeGestureGuard): Modifier =
     pointerInput(guard) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             guard.blockedPointerId = down.id
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id }
+                if (change == null || !change.pressed) {
+                    if (guard.blockedPointerId == down.id) {
+                        guard.blockedPointerId = null
+                    }
+                    break
+                }
+            }
         }
     }
+
+/** 翻页过渡中的缩放与透明度插值参数（供 `HorizontalPager` 页间柔和过渡与单元测试复用） */
+@Immutable
+internal data class SitePageVisualState(
+    val scale: Float,
+    val alpha: Float
+)
+
+/** 根据相对当前焦点的页偏移 [-1f, 1f] 计算柔和景深缩放与淡出透明度 */
+internal fun computeSitePageVisualState(pageOffset: Float): SitePageVisualState {
+    val absOffset = abs(pageOffset).coerceIn(0f, 1f)
+    return SitePageVisualState(
+        scale = 1f - 0.035f * absOffset,
+        alpha = 1f - 0.22f * absOffset
+    )
+}
+
+/** 创建并同步站点总数与初始页的 [PagerState] */
+@Composable
+internal fun rememberSitePagerState(
+    sites: List<JsoupSiteConfig>,
+    activeSiteId: String
+): PagerState {
+    val pageCount = sites.size.coerceAtLeast(1)
+    val initialIndex = sites.indexOfFirst { it.id == activeSiteId }
+        .coerceIn(0, pageCount - 1)
+    return rememberPagerState(
+        initialPage = initialIndex,
+        pageCount = { pageCount }
+    )
+}
+
+/** 计算供 [SiteSwitcherPill] 实时插值使用的连续站点进度；单站时返回 null */
+internal fun sitePagerSelectionFraction(
+    pagerState: PagerState,
+    siteCount: Int
+): Float? {
+    if (siteCount <= 1) return null
+    val maxIndex = (siteCount - 1).toFloat()
+    return (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, maxIndex)
+}
+
+/**
+ * 拦截落在屏幕左右系统手势边缘或 [excludeFromSiteSwipe] 子区域内的水平拖拽，
+ * 在 Main 阶段提前消费位移，避免父级 [HorizontalPager] 抢占手势或与系统返回手势冲突。
+ */
+@Composable
+internal fun Modifier.guardParentPagerSwipe(
+    guard: SiteSwipeGestureGuard?,
+    edgeGuardDp: Dp = 36.dp
+): Modifier {
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val systemGestures = WindowInsets.systemGestures
+    val leftSystemGuardPx = systemGestures.getLeft(density, layoutDirection).toFloat()
+    val rightSystemGuardPx = systemGestures.getRight(density, layoutDirection).toFloat()
+    val currentLeftGuardPx by rememberUpdatedState(
+        maxOf(with(density) { edgeGuardDp.toPx() }, leftSystemGuardPx)
+    )
+    val currentRightGuardPx by rememberUpdatedState(
+        maxOf(with(density) { edgeGuardDp.toPx() }, rightSystemGuardPx)
+    )
+
+    return pointerInput(guard) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+            val width = size.width.toFloat()
+            val edgeBlocked = width > currentLeftGuardPx + currentRightGuardPx &&
+                (down.position.x < currentLeftGuardPx || down.position.x > width - currentRightGuardPx)
+            val childBlocked = guard?.blockedPointerId == down.id
+            if (!edgeBlocked && !childBlocked) return@awaitEachGesture
+
+            val touchSlop = viewConfiguration.touchSlop
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Main)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                if (!change.pressed) return@awaitEachGesture
+                if (!change.isConsumed) {
+                    val dx = change.position.x - down.position.x
+                    val dy = change.position.y - down.position.y
+                    if (abs(dx) > touchSlop * 0.5f && abs(dx) > abs(dy)) {
+                        change.consume()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 站点平滑左右切换容器：
+ * - 基于 [HorizontalPager] 提供跟手实时位移、页间间距（12dp）与柔和景深缩放/淡入淡出过渡
+ * - 点击顶栏胶囊改变 [activeSiteId] 时平滑滚动过去，拖动进度通过 [pagerState] 双向同步
+ * - 自动保护左右系统手势边缘与 [excludeFromSiteSwipe] 标记的横向子组件
+ */
+@Composable
+internal fun SiteHorizontalPager(
+    sites: List<JsoupSiteConfig>,
+    activeSiteId: String,
+    onSwitchSite: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    pagerState: PagerState = rememberSitePagerState(sites, activeSiteId),
+    swipeGuard: SiteSwipeGestureGuard = remember { SiteSwipeGestureGuard() },
+    edgeGuardDp: Dp = 36.dp,
+    pageContent: @Composable (site: JsoupSiteConfig, swipeGuard: SiteSwipeGestureGuard) -> Unit
+) {
+    if (sites.isEmpty()) return
+    if (sites.size == 1) {
+        Box(modifier = modifier.fillMaxSize()) {
+            pageContent(sites.first(), swipeGuard)
+        }
+        return
+    }
+
+    val haptics = rememberAppHaptics()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentSites by rememberUpdatedState(sites)
+    val currentActiveSiteId by rememberUpdatedState(activeSiteId)
+    val currentOnSwitchSite by rememberUpdatedState(onSwitchSite)
+    val targetIndex = sites.indexOfFirst { it.id == activeSiteId }.coerceIn(0, sites.lastIndex)
+    var hasSyncedInitial by remember { mutableStateOf(false) }
+
+    // 外部（胶囊点击或跨页切站）变更 activeSiteId 时，将 Pager 同步至目标页
+    LaunchedEffect(targetIndex, pagerState) {
+        val shouldSnapWithoutAnimation = !hasSyncedInitial ||
+            !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        hasSyncedInitial = true
+        if (shouldSnapWithoutAnimation) {
+            if (pagerState.currentPage != targetIndex) {
+                pagerState.scrollToPage(targetIndex)
+            }
+            return@LaunchedEffect
+        }
+        if (pagerState.targetPage != targetIndex ||
+            (!pagerState.isScrollInProgress && pagerState.currentPage != targetIndex)
+        ) {
+            pagerState.animateScrollToPage(
+                page = targetIndex,
+                animationSpec = Motion.SitePageSnap
+            )
+        }
+    }
+
+    // 手势拖动并落定到新站点后，触发触感反馈并通知上层切换激活站点
+    LaunchedEffect(pagerState) {
+        snapshotFlow {
+            Triple(
+                pagerState.isScrollInProgress,
+                pagerState.settledPage,
+                pagerState.currentPage
+            )
+        }.collect { (scrolling, settled, current) ->
+            if (!scrolling && settled == current) {
+                val settledSiteId = currentSites.getOrNull(settled)?.id ?: return@collect
+                if (settledSiteId != currentActiveSiteId) {
+                    haptics.tick()
+                    currentOnSwitchSite(settledSiteId)
+                }
+            }
+        }
+    }
+
+    HorizontalPager(
+        state = pagerState,
+        modifier = modifier.fillMaxSize(),
+        beyondViewportPageCount = 1,
+        pageSpacing = 12.dp,
+        flingBehavior = PagerDefaults.flingBehavior(
+            state = pagerState,
+            snapPositionalThreshold = 0.35f,
+            snapAnimationSpec = Motion.SitePageSnap
+        ),
+        key = { index -> sites.getOrNull(index)?.id ?: index }
+    ) { pageIndex ->
+        val site = sites.getOrNull(pageIndex) ?: return@HorizontalPager
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val pageOffset = ((pagerState.currentPage - pageIndex) +
+                        pagerState.currentPageOffsetFraction).coerceIn(-1f, 1f)
+                    val visual = computeSitePageVisualState(pageOffset)
+                    scaleX = visual.scale
+                    scaleY = visual.scale
+                    alpha = visual.alpha
+                }
+                .guardParentPagerSwipe(
+                    guard = swipeGuard,
+                    edgeGuardDp = edgeGuardDp
+                )
+        ) {
+            pageContent(site, swipeGuard)
+        }
+    }
+}
 
 /**
  * 根据顶栏胶囊左右顺序计算定向切站目标（不循环）：

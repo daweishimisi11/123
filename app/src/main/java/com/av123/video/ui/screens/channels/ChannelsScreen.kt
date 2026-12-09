@@ -2,6 +2,7 @@ package com.av123.video.ui.screens.channels
 
 import com.av123.video.ui.icons.AppIcons
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -55,13 +56,17 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.NavChannelGroup
 import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.net.AppError
+import com.av123.video.data.repository.SiteFeedState
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.LoadingState
+import com.av123.video.ui.components.SiteHorizontalPager
 import com.av123.video.ui.components.SiteSwitcherPill
 import com.av123.video.ui.components.appErrorText
-import com.av123.video.ui.components.siteHorizontalSwipe
+import com.av123.video.ui.components.rememberSitePagerState
+import com.av123.video.ui.components.sitePagerSelectionFraction
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -80,36 +85,67 @@ class ChannelsViewModel(
     private val repository: VideoRepository
 ) : ViewModel() {
 
-    val uiState: StateFlow<ChannelsUiState> = combine(
+    val activeSiteId: StateFlow<String> = repository.activeSiteId
+
+    val siteUiStates: StateFlow<Map<String, ChannelsUiState>> = combine(
         repository.activeSiteId,
-        repository.feed,
-        repository.isRefreshing,
-        repository.error
-    ) { siteId, feed, refreshing, error ->
-        ChannelsUiState(
-            activeSiteId = siteId,
-            isLoading = refreshing && feed == null,
-            error = error,
-            groups = feed?.navGroups.orEmpty()
-        )
+        repository.siteFeedStates
+    ) { activeSite, feedStates ->
+        val allSiteIds = (feedStates.keys + activeSite)
+        allSiteIds.associateWith { siteId ->
+            buildSiteUiState(siteId = siteId, feedState = feedStates[siteId])
+        }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = ChannelsUiState(
-            activeSiteId = repository.activeSiteId.value,
-            isLoading = repository.feed.value == null,
-            groups = repository.feed.value?.navGroups.orEmpty()
+        initialValue = mapOf(
+            repository.activeSiteId.value to buildSiteUiState(
+                siteId = repository.activeSiteId.value,
+                feedState = repository.siteFeedStates.value[repository.activeSiteId.value]
+                    ?: SiteFeedState(
+                        feed = repository.feed.value,
+                        isRefreshing = repository.isRefreshing.value,
+                        error = repository.error.value
+                    )
+            )
         )
     )
 
-    fun refresh() {
-        repository.refresh(force = true, siteId = repository.activeSiteId.value)
+    val uiState: StateFlow<ChannelsUiState> = combine(
+        repository.activeSiteId,
+        siteUiStates
+    ) { activeSite, states ->
+        states[activeSite] ?: ChannelsUiState(activeSiteId = activeSite, isLoading = true)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = siteUiStates.value[repository.activeSiteId.value]
+            ?: ChannelsUiState(activeSiteId = repository.activeSiteId.value, isLoading = true)
+    )
+
+    fun refresh(siteId: String = repository.activeSiteId.value) {
+        repository.refresh(force = true, siteId = siteId)
+    }
+
+    private fun buildSiteUiState(
+        siteId: String,
+        feedState: SiteFeedState?
+    ): ChannelsUiState {
+        val feed = feedState?.feed
+        return ChannelsUiState(
+            activeSiteId = siteId,
+            isLoading = feed == null && feedState?.error == null,
+            error = feedState?.error,
+            groups = feed?.navGroups.orEmpty()
+        )
     }
 }
 
+private enum class ChannelsSurface { Loading, Error, Empty, Content }
+
 /**
  * “分栏”页：展示首页顶部导航解析出的全部栏目。
- * 支持顶栏双站切换 `[123 | LTX]` 及非边缘区域左右划动切站，点击栏目跳转对应站点的视频流/索引页。
+ * 支持顶栏双站切换 `[123 | LTX]` 及非边缘区域左右平滑滑动切站，点击栏目跳转对应站点的视频流/索引页。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -119,8 +155,10 @@ fun ChannelsScreen(
 ) {
     val container = LocalAppContainer.current
     val viewModel: ChannelsViewModel = viewModel { ChannelsViewModel(container.videoRepository) }
-    val ui by viewModel.uiState.collectAsStateWithLifecycle()
+    val activeSiteId by viewModel.activeSiteId.collectAsStateWithLifecycle()
+    val siteUiStates by viewModel.siteUiStates.collectAsStateWithLifecycle()
     val sites = container.siteRegistry.allConfigs()
+    val pagerState = rememberSitePagerState(sites = sites, activeSiteId = activeSiteId)
 
     Scaffold(
         topBar = {
@@ -135,8 +173,9 @@ fun ChannelsScreen(
                 actions = {
                     SiteSwitcherPill(
                         sites = sites,
-                        activeSiteId = ui.activeSiteId,
+                        activeSiteId = activeSiteId,
                         onSelectSite = container::switchActiveSite,
+                        selectionFraction = sitePagerSelectionFraction(pagerState, sites.size),
                         modifier = Modifier.padding(end = 12.dp)
                     )
                 },
@@ -145,58 +184,72 @@ fun ChannelsScreen(
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { padding ->
-        val modifier = Modifier
-            .padding(padding)
-            .fillMaxSize()
-            .siteHorizontalSwipe(
-                sites = sites,
-                activeSiteId = ui.activeSiteId,
-                onSwitchSite = container::switchActiveSite
-            )
-
-        Box(modifier = modifier) {
-            when {
-                ui.isLoading -> LoadingState(Modifier.fillMaxSize())
-                ui.groups.isEmpty() && ui.error != null ->
-                    ErrorState(
-                        message = appErrorText(ui.error!!),
-                        onRetry = viewModel::refresh,
-                        modifier = Modifier.fillMaxSize(),
-                        error = ui.error
+        SiteHorizontalPager(
+            sites = sites,
+            activeSiteId = activeSiteId,
+            onSwitchSite = container::switchActiveSite,
+            pagerState = pagerState,
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+        ) { site, _ ->
+            val pageUi = siteUiStates[site.id]
+                ?: ChannelsUiState(activeSiteId = site.id, isLoading = true)
+            val surface = when {
+                pageUi.isLoading -> ChannelsSurface.Loading
+                pageUi.groups.isEmpty() && pageUi.error != null -> ChannelsSurface.Error
+                pageUi.groups.isEmpty() -> ChannelsSurface.Empty
+                else -> ChannelsSurface.Content
+            }
+            Crossfade(
+                targetState = surface,
+                animationSpec = Motion.FadeThrough,
+                label = "channelsSurface_${site.id}"
+            ) { state ->
+                when (state) {
+                    ChannelsSurface.Loading -> LoadingState(Modifier.fillMaxSize())
+                    ChannelsSurface.Error ->
+                        ErrorState(
+                            message = pageUi.error?.let { appErrorText(it) }.orEmpty(),
+                            onRetry = { viewModel.refresh(site.id) },
+                            modifier = Modifier.fillMaxSize(),
+                            error = pageUi.error
+                        )
+                    ChannelsSurface.Empty -> EmptyState(
+                        icon = AppIcons.CategoryOutline,
+                        title = stringResource(R.string.channels_empty_title),
+                        subtitle = stringResource(R.string.channels_empty_subtitle),
+                        actionText = stringResource(R.string.common_retry),
+                        onAction = { viewModel.refresh(site.id) },
+                        modifier = Modifier.fillMaxSize()
                     )
-                ui.groups.isEmpty() -> EmptyState(
-                    icon = AppIcons.CategoryOutline,
-                    title = stringResource(R.string.channels_empty_title),
-                    subtitle = stringResource(R.string.channels_empty_subtitle),
-                    actionText = stringResource(R.string.common_retry),
-                    onAction = viewModel::refresh,
-                    modifier = Modifier.fillMaxSize()
-                )
-                else -> {
-                    val listState = rememberLazyListState()
-                    // 重复点击底部 Tab：回到顶部
-                    ScrollToTopOnTickEffect(
-                        scrollToTopTick = scrollToTopTick,
-                        onScrollToTop = { listState.scrollToItem(0) }
-                    )
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 16.dp,
-                            bottom = 16.dp + LocalBottomBarInset.current
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(20.dp)
-                    ) {
-                        items(ui.groups, key = { "${ui.activeSiteId}_${it.title ?: "__quick__"}" }) { group ->
-                            ChannelGroupSection(
-                                group = group,
-                                onChannelClick = { title, path ->
-                                    onChannelClick(ui.activeSiteId, title, path)
-                                }
-                            )
+                    ChannelsSurface.Content -> {
+                        val listState = rememberLazyListState()
+                        // 重复点击底部 Tab：回到顶部（仅当前激活站点且 tick 递增时触发）
+                        ScrollToTopOnTickEffect(
+                            scrollToTopTick = scrollToTopTick,
+                            enabled = site.id == activeSiteId,
+                            onScrollToTop = { listState.scrollToItem(0) }
+                        )
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 16.dp,
+                                bottom = 16.dp + LocalBottomBarInset.current
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(20.dp)
+                        ) {
+                            items(pageUi.groups, key = { "${site.id}_${it.title ?: "__quick__"}" }) { group ->
+                                ChannelGroupSection(
+                                    group = group,
+                                    onChannelClick = { title, path ->
+                                        onChannelClick(site.id, title, path)
+                                    }
+                                )
+                            }
                         }
                     }
                 }

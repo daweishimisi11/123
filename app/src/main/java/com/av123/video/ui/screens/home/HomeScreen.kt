@@ -99,6 +99,7 @@ import com.av123.video.ui.components.FeaturedCard
 import com.av123.video.ui.components.LoadingState
 import com.av123.video.ui.components.PaginationBar
 import com.av123.video.ui.components.SectionHeader
+import com.av123.video.ui.components.SiteHorizontalPager
 import com.av123.video.ui.components.SiteSwipeGestureGuard
 import com.av123.video.ui.components.SiteSwitcherPill
 import com.av123.video.ui.components.VideoCompactCard
@@ -107,7 +108,8 @@ import com.av123.video.ui.components.VideoLayoutToggle
 import com.av123.video.ui.components.VideoListRow
 import com.av123.video.ui.components.VideoPreviewDialog
 import com.av123.video.ui.components.excludeFromSiteSwipe
-import com.av123.video.ui.components.siteHorizontalSwipe
+import com.av123.video.ui.components.rememberSitePagerState
+import com.av123.video.ui.components.sitePagerSelectionFraction
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.ScrollToTopOnChangeEffect
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
@@ -123,10 +125,13 @@ fun HomeScreen(
 ) {
     val container = LocalAppContainer.current
     val viewModel: HomeViewModel = viewModel { HomeViewModel(container.videoRepository) }
-    val ui by viewModel.uiState.collectAsStateWithLifecycle()
+    val activeSiteId by viewModel.activeSiteId.collectAsStateWithLifecycle()
+    val siteUiStates by viewModel.siteUiStates.collectAsStateWithLifecycle()
     val appSettings by container.appSettingsState.collectAsStateWithLifecycle()
     val listLayout = appSettings.settings.videoLayout == VideoLayout.LIST
-    val refreshTick by viewModel.refreshFinishTick.collectAsStateWithLifecycle()
+    val refreshTicksBySite by viewModel.refreshFinishTicksBySite.collectAsStateWithLifecycle()
+    val sites = container.siteRegistry.allConfigs()
+    val pagerState = rememberSitePagerState(sites = sites, activeSiteId = activeSiteId)
     // “继续观看”：已达到 5 秒写入门槛且未播完（<95%）的最近 10 条历史（同步叠加本地 123av 封面）。
     // combine + distinctUntilChanged 必须 remember，否则每次重组都会新建 Flow，collect 反复重订阅
     val continueWatchingFlow = remember(container.historyRepository, container.crossSiteCoverResolver) {
@@ -154,19 +159,6 @@ fun HomeScreen(
     val continueWatching by continueWatchingFlow
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
-    // 下拉刷新完成后的瞬间反馈：内容快速压暗再淡入（约 380ms），
-    // 即使网页数据没变化（如精选页），也能明确感知“刷新过了”
-    val refreshAlpha = remember { Animatable(1f) }
-    LaunchedEffect(refreshTick) {
-        if (refreshTick > 0L) {
-            refreshAlpha.snapTo(Motion.REFRESH_DIM)
-            refreshAlpha.animateTo(
-                targetValue = 1f,
-                animationSpec = Motion.Refresh
-            )
-        }
-    }
-
     // 长按封面弹出的预览视频；null 表示弹窗关闭
     var previewVideo by remember { mutableStateOf<Video?>(null) }
     // 长按「继续观看」卡片弹出的删除确认记录
@@ -189,9 +181,10 @@ fun HomeScreen(
                         BrandLogo()
                         Spacer(Modifier.width(10.dp))
                         SiteSwitcherPill(
-                            sites = container.siteRegistry.allConfigs(),
-                            activeSiteId = ui.activeSiteId,
-                            onSelectSite = container::switchActiveSite
+                            sites = sites,
+                            activeSiteId = activeSiteId,
+                            onSelectSite = container::switchActiveSite,
+                            selectionFraction = sitePagerSelectionFraction(pagerState, sites.size)
                         )
                     }
                 },
@@ -216,58 +209,79 @@ fun HomeScreen(
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { padding ->
-        val sites = container.siteRegistry.allConfigs()
-        val swipeGuard = remember { SiteSwipeGestureGuard() }
-        val bodyModifier = Modifier
-            .padding(padding)
-            .fillMaxSize()
-            .siteHorizontalSwipe(
-                sites = sites,
-                activeSiteId = ui.activeSiteId,
-                onSwitchSite = container::switchActiveSite,
-                guard = swipeGuard
-            )
-
-        Box(modifier = bodyModifier) {
-            when {
-                ui.isLoading -> LoadingState(Modifier.fillMaxSize(), listLayout = listLayout)
-                ui.error != null && ui.feed == null ->
-                    ErrorState(
-                        message = appErrorText(ui.error!!),
-                        onRetry = viewModel::refresh,
-                        modifier = Modifier.fillMaxSize(),
-                        error = ui.error
+        SiteHorizontalPager(
+            sites = sites,
+            activeSiteId = activeSiteId,
+            onSwitchSite = container::switchActiveSite,
+            pagerState = pagerState,
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+        ) { site, swipeGuard ->
+            val pageUi = siteUiStates[site.id] ?: HomeUiState(activeSiteId = site.id, isLoading = true)
+            val pageRefreshTick = refreshTicksBySite[site.id] ?: 0L
+            // 下拉刷新完成后的瞬间反馈：内容快速压暗再淡入，即使网页数据没变化也能明确感知刷新完成
+            val refreshAlpha = remember(site.id) { Animatable(1f) }
+            LaunchedEffect(pageRefreshTick) {
+                if (pageRefreshTick > 0L) {
+                    refreshAlpha.snapTo(Motion.REFRESH_DIM)
+                    refreshAlpha.animateTo(
+                        targetValue = 1f,
+                        animationSpec = Motion.Refresh
                     )
-                else -> PullToRefreshBox(
-                    isRefreshing = ui.isRefreshing,
-                    onRefresh = {
-                        haptics.confirm()
-                        viewModel.refresh()
-                    },
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    HomeContent(
-                        ui = ui,
-                        continueWatching = continueWatching,
-                        listLayout = listLayout,
-                        scrollToTopTick = scrollToTopTick,
-                        swipeGuard = swipeGuard,
-                        onSelectCategory = viewModel::selectCategory,
-                        onSelectPage = viewModel::selectPage,
-                        onVideoClick = onVideoClick,
-                        onVideoLongClick = {
-                            previewOpen.value = true
-                            previewVideo = it
+                }
+            }
+            val surface = when {
+                pageUi.isLoading -> HomeSurface.Loading
+                pageUi.error != null && pageUi.feed == null -> HomeSurface.Error
+                else -> HomeSurface.Content
+            }
+            Crossfade(
+                targetState = surface,
+                animationSpec = Motion.FadeThrough,
+                label = "homeSurface_${site.id}"
+            ) { state ->
+                when (state) {
+                    HomeSurface.Loading -> LoadingState(Modifier.fillMaxSize(), listLayout = listLayout)
+                    HomeSurface.Error ->
+                        ErrorState(
+                            message = pageUi.error?.let { appErrorText(it) }.orEmpty(),
+                            onRetry = { viewModel.refresh(site.id) },
+                            modifier = Modifier.fillMaxSize(),
+                            error = pageUi.error
+                        )
+                    HomeSurface.Content -> PullToRefreshBox(
+                        isRefreshing = pageUi.isRefreshing,
+                        onRefresh = {
+                            haptics.confirm()
+                            viewModel.refresh(site.id)
                         },
-                        onContinueLongClick = { record ->
-                            haptics.tick()
-                            pendingDeleteHistory = record
-                        },
-                        onSectionMore = onSectionMore,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = refreshAlpha.value }
-                    )
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        HomeContent(
+                            ui = pageUi,
+                            continueWatching = continueWatching,
+                            listLayout = listLayout,
+                            scrollToTopTick = scrollToTopTick,
+                            isActiveSite = site.id == activeSiteId,
+                            swipeGuard = swipeGuard,
+                            onSelectCategory = { viewModel.selectCategory(it, site.id) },
+                            onSelectPage = { viewModel.selectPage(it, site.id) },
+                            onVideoClick = onVideoClick,
+                            onVideoLongClick = {
+                                previewOpen.value = true
+                                previewVideo = it
+                            },
+                            onContinueLongClick = { record ->
+                                haptics.tick()
+                                pendingDeleteHistory = record
+                            },
+                            onSectionMore = onSectionMore,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = refreshAlpha.value }
+                        )
+                    }
                 }
             }
         }
@@ -327,12 +341,15 @@ fun HomeScreen(
     }
 }
 
+private enum class HomeSurface { Loading, Error, Content }
+
 @Composable
 private fun HomeContent(
     ui: HomeUiState,
     continueWatching: List<WatchRecord>,
     listLayout: Boolean,
     scrollToTopTick: Int,
+    isActiveSite: Boolean,
     swipeGuard: SiteSwipeGestureGuard,
     onSelectCategory: (CategoryFilter) -> Unit,
     onSelectPage: (Int) -> Unit,
@@ -362,9 +379,10 @@ private fun HomeContent(
             stateKey = "${ui.activeSiteId}|${pageState?.page}",
             onScrollToTop = { if (pageState?.page != null) gridState.scrollToItem(0) }
         )
-        // 重复点击底部 Tab：回到顶部（仅 tick 真正递增时触发）
+        // 重复点击底部 Tab：回到顶部（仅当前激活站点且 tick 真正递增时触发）
         ScrollToTopOnTickEffect(
             scrollToTopTick = scrollToTopTick,
+            enabled = isActiveSite,
             onScrollToTop = { gridState.scrollToItem(0) }
         )
         // 区块"查看全部"文案（LazyGridScope 内不可直接调 stringResource，提前取出）

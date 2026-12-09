@@ -114,7 +114,10 @@ class VideoRepository(
     val feed: StateFlow<HomeFeed?> = feedRepository.feed
     val isRefreshing: StateFlow<Boolean> = feedRepository.isRefreshing
     val error: StateFlow<AppError?> = feedRepository.error
+    val siteFeedStates: StateFlow<Map<String, SiteFeedState>> = feedRepository.siteStates
     val categoryPages: StateFlow<Map<String, CategoryPageState>> = categoryRepository.categoryPages
+    val categoryPagesBySite: StateFlow<Map<String, Map<String, CategoryPageState>>> =
+        categoryRepository.categoryPagesBySiteFlow
     val channelPages: StateFlow<Map<String, CategoryPageState>> = categoryRepository.channelPages
     val channelPagesBySite: StateFlow<Map<String, CategoryPageState>> =
         categoryRepository.channelPagesBySite

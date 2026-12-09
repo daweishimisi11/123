@@ -44,6 +44,9 @@ object Motion {
     val MorphSpring: SpringSpec<Float> = spring(dampingRatio = 0.9f, stiffness = 500f)
     val MorphColorSpring: SpringSpec<Color> = spring(dampingRatio = 0.9f, stiffness = 500f)
 
+    /** 站点横向翻页吸附：近临界阻尼、轻快跟手落定 */
+    val SitePageSnap: SpringSpec<Float> = spring(dampingRatio = 0.92f, stiffness = 500f)
+
     /** 图标“弹一下”的反馈（收藏/关注）：保留一次明显回弹 */
     val PopSpring: SpringSpec<Float> = spring(
         dampingRatio = 0.55f,

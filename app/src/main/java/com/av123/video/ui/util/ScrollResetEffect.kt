@@ -33,13 +33,14 @@ internal fun ScrollToTopOnChangeEffect(
 @Composable
 internal fun ScrollToTopOnTickEffect(
     scrollToTopTick: Int,
+    enabled: Boolean = true,
     onScrollToTop: suspend () -> Unit
 ) {
     var handledTick by rememberSaveable { mutableIntStateOf(scrollToTopTick) }
     LaunchedEffect(scrollToTopTick) {
         if (scrollToTopTick > handledTick) {
             handledTick = scrollToTopTick
-            onScrollToTop()
+            if (enabled) onScrollToTop()
         } else if (scrollToTopTick < handledTick) {
             handledTick = scrollToTopTick
         }

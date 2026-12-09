@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -27,6 +28,7 @@ import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.ui.theme.AppTypeScale
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** 站点切换胶囊文案：将主站旧短标 `123av` 统一展示为 `123` */
@@ -41,23 +43,26 @@ internal fun siteSwitcherLabel(site: JsoupSiteConfig): String {
 
 /**
  * 紧凑双站切换胶囊 `[123 | LTX]`，用于首页顶栏、分栏页与搜索页就地切站。
- * 选项等宽排布，选中背景使用滑块平滑位移动画。
+ * 选项等宽排布，选中背景使用滑块平滑位移动画；传入 [selectionFraction] 时与页面滑动进度实时联动。
  */
 @Composable
 fun SiteSwitcherPill(
     sites: List<JsoupSiteConfig>,
     activeSiteId: String,
     onSelectSite: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selectionFraction: Float? = null
 ) {
     if (sites.size <= 1) return
     val haptics = rememberAppHaptics()
     val selectedIndex = sites.indexOfFirst { it.id == activeSiteId }.coerceAtLeast(0)
+    val clampedFraction = selectionFraction?.coerceIn(0f, (sites.size - 1).coerceAtLeast(0).toFloat())
     val animatedIndex by animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
         animationSpec = Motion.morphSpring(),
         label = "siteSwitcherIndicatorIndex"
     )
+    val indicatorIndex = clampedFraction ?: animatedIndex
 
     Surface(
         modifier = modifier,
@@ -73,17 +78,32 @@ fun SiteSwitcherPill(
                         .clip(RoundedCornerShape(50))
                         .background(MaterialTheme.colorScheme.primary)
                 )
-                sites.forEach { site ->
+                sites.forEachIndexed { index, site ->
                     val isSelected = site.id == activeSiteId
-                    val fg by animateColorAsState(
-                        targetValue = if (isSelected) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        animationSpec = Motion.MorphColorSpring,
-                        label = "siteSwitcherTextColor"
-                    )
+                    val fg = if (clampedFraction != null) {
+                        val activeWeight = (1f - abs(clampedFraction - index)).coerceIn(0f, 1f)
+                        lerp(
+                            MaterialTheme.colorScheme.onSurfaceVariant,
+                            MaterialTheme.colorScheme.onPrimary,
+                            activeWeight
+                        )
+                    } else {
+                        val animatedFg by animateColorAsState(
+                            targetValue = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            animationSpec = Motion.MorphColorSpring,
+                            label = "siteSwitcherTextColor"
+                        )
+                        animatedFg
+                    }
+                    val visuallySelected = if (clampedFraction != null) {
+                        (1f - abs(clampedFraction - index)) >= 0.5f
+                    } else {
+                        isSelected
+                    }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
@@ -99,7 +119,7 @@ fun SiteSwitcherPill(
                             text = siteSwitcherLabel(site),
                             color = fg,
                             fontSize = AppTypeScale.Caption,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = if (visuallySelected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -143,7 +163,7 @@ fun SiteSwitcherPill(
 
             layout(totalWidth, slotHeight) {
                 val stepPx = slotWidth + gapPx
-                val indicatorX = (animatedIndex * stepPx).roundToInt()
+                val indicatorX = (indicatorIndex * stepPx).roundToInt()
                 indicatorPlaceable.placeRelative(x = indicatorX, y = 0, zIndex = 0f)
                 optionPlaceables.forEachIndexed { index, placeable ->
                     placeable.placeRelative(

@@ -7,6 +7,7 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.net.AppError
 import com.av123.video.data.repository.CategoryPageState
+import com.av123.video.data.repository.SiteFeedState
 import com.av123.video.data.repository.VideoRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 @Immutable
@@ -42,98 +44,120 @@ class HomeViewModel(
     private val repository: VideoRepository
 ) : ViewModel() {
 
-    private val selectedCategory = MutableStateFlow<CategoryFilter>(CategoryFilter.All)
-    private val _isPullRefreshing = MutableStateFlow(false)
-    private val _refreshFinishTick = MutableStateFlow(0L)
-    val refreshFinishTick: StateFlow<Long> = _refreshFinishTick
+    private val selectedCategoryBySite = MutableStateFlow<Map<String, CategoryFilter>>(emptyMap())
+    private val pullRefreshingSites = MutableStateFlow<Set<String>>(emptySet())
+    private val _refreshFinishTicksBySite = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val refreshFinishTicksBySite: StateFlow<Map<String, Long>> = _refreshFinishTicksBySite
 
-    init {
-        viewModelScope.launch {
-            var lastSite = repository.activeSiteId.value
-            repository.activeSiteId.collect { site ->
-                if (site != lastSite) {
-                    lastSite = site
-                    selectedCategory.value = CategoryFilter.All
-                }
-            }
-        }
-    }
+    val activeSiteId: StateFlow<String> = repository.activeSiteId
 
-    val uiState: StateFlow<HomeUiState> = combine(
+    val siteUiStates: StateFlow<Map<String, HomeUiState>> = combine(
         repository.activeSiteId,
-        repository.feed,
-        repository.isRefreshing,
-        repository.error,
-        selectedCategory,
-        repository.categoryPages
-    ) { values ->
-        val siteId = values[0] as String
-        val feed = values[1] as HomeFeed?
-        val refreshing = values[2] as Boolean
-        val error = values[3] as AppError?
-        val category = values[4] as CategoryFilter
-        @Suppress("UNCHECKED_CAST")
-        val categoryPages = values[5] as Map<String, CategoryPageState>
-        val filters = feed.toCategoryFilters()
-        val effectiveCategory = if (category in filters) category else CategoryFilter.All
-        HomeUiState(
-            activeSiteId = siteId,
-            isLoading = refreshing && feed == null,
-            error = error,
-            categories = filters,
-            selectedCategory = effectiveCategory,
-            feed = feed,
-            categoryPages = categoryPages
-        )
-    }.combine(_isPullRefreshing) { state, pulling ->
-        state.copy(isRefreshing = pulling)
+        repository.siteFeedStates,
+        repository.categoryPagesBySite,
+        selectedCategoryBySite,
+        pullRefreshingSites
+    ) { activeSite, feedStates, categoryPagesMap, selectedCategories, pullingSites ->
+        val allSiteIds = linkedSetOf<String>().apply {
+            add(activeSite)
+            addAll(feedStates.keys)
+            addAll(categoryPagesMap.keys)
+            addAll(selectedCategories.keys)
+            addAll(pullingSites)
+        }
+        allSiteIds.associateWith { siteId ->
+            buildSiteUiState(
+                siteId = siteId,
+                feedState = feedStates[siteId],
+                categoryPages = categoryPagesMap[siteId].orEmpty(),
+                selectedCategory = selectedCategories[siteId] ?: CategoryFilter.All,
+                isPullRefreshing = siteId in pullingSites
+            )
+        }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = HomeUiState(
-            activeSiteId = repository.activeSiteId.value,
-            isLoading = repository.feed.value == null,
-            categories = repository.feed.value.toCategoryFilters(),
-            feed = repository.feed.value,
-            categoryPages = repository.categoryPages.value
+        initialValue = mapOf(
+            repository.activeSiteId.value to buildSiteUiState(
+                siteId = repository.activeSiteId.value,
+                feedState = repository.siteFeedStates.value[repository.activeSiteId.value]
+                    ?: SiteFeedState(
+                        feed = repository.feed.value,
+                        isRefreshing = repository.isRefreshing.value,
+                        error = repository.error.value
+                    ),
+                categoryPages = repository.categoryPages.value,
+                selectedCategory = CategoryFilter.All,
+                isPullRefreshing = false
+            )
         )
     )
 
-    fun selectCategory(category: CategoryFilter) {
-        if (selectedCategory.value == category) return
-        selectedCategory.value = category
-        val siteId = repository.activeSiteId.value
+    val uiState: StateFlow<HomeUiState> = combine(
+        repository.activeSiteId,
+        siteUiStates
+    ) { activeSite, states ->
+        states[activeSite] ?: HomeUiState(activeSiteId = activeSite, isLoading = true)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = siteUiStates.value[repository.activeSiteId.value]
+            ?: HomeUiState(activeSiteId = repository.activeSiteId.value, isLoading = true)
+    )
+
+    val refreshFinishTick: StateFlow<Long> = combine(
+        repository.activeSiteId,
+        _refreshFinishTicksBySite
+    ) { activeSite, ticks ->
+        ticks[activeSite] ?: 0L
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = 0L
+    )
+
+    fun selectCategory(
+        category: CategoryFilter,
+        siteId: String = repository.activeSiteId.value
+    ) {
+        val current = selectedCategoryBySite.value[siteId] ?: CategoryFilter.All
+        if (current == category) return
+        selectedCategoryBySite.update { it + (siteId to category) }
         category.categoryKey?.let { repository.ensureCategoryLoaded(it, siteId) }
     }
 
-    /** 跳转到当前分类的指定页 */
-    fun selectPage(page: Int) {
-        val category = selectedCategory.value.categoryKey ?: return
-        val siteId = repository.activeSiteId.value
-        val state = repository.categoryPages.value[category]
+    /** 跳转到指定站点当前分类的指定页 */
+    fun selectPage(
+        page: Int,
+        siteId: String = repository.activeSiteId.value
+    ) {
+        val category = (selectedCategoryBySite.value[siteId] ?: CategoryFilter.All)
+            .categoryKey ?: return
+        val sitePages = repository.categoryPagesBySite.value[siteId].orEmpty()
+        val state = sitePages[category]
         val total = state?.pagination?.totalPages ?: return
         if (page in 1..total && page != state.page) {
             repository.loadCategoryPage(category, page, siteId)
         }
     }
 
-    fun refresh() {
-        if (_isPullRefreshing.value) return
-        val siteId = repository.activeSiteId.value
-        val category = selectedCategory.value.categoryKey
-        val pageState = category?.let { repository.categoryPages.value[it] }
+    fun refresh(siteId: String = repository.activeSiteId.value) {
+        if (siteId in pullRefreshingSites.value) return
+        val category = (selectedCategoryBySite.value[siteId] ?: CategoryFilter.All).categoryKey
+        val pageState = category?.let { repository.categoryPagesBySite.value[siteId]?.get(it) }
         val loadCategoryPage = category != null && pageState != null &&
             (pageState.videos.isNotEmpty() ||
                 pageState.pagination != null ||
                 pageState.error != null)
-        if (!loadCategoryPage && repository.isRefreshing.value) return
+        val siteFeedRefreshing = repository.siteFeedStates.value[siteId]?.isRefreshing == true
+        if (!loadCategoryPage && siteFeedRefreshing) return
 
         viewModelScope.launch {
-            _isPullRefreshing.value = true
+            pullRefreshingSites.update { it + siteId }
             val start = System.currentTimeMillis()
             try {
                 if (loadCategoryPage) {
-                    repository.loadCategoryPage(category, pageState!!.page, siteId).join()
+                    repository.loadCategoryPage(category, pageState.page, siteId).join()
                 } else {
                     repository.refresh(force = true, siteId = siteId)?.join()
                 }
@@ -142,10 +166,34 @@ class HomeViewModel(
                 if (elapsed < MIN_REFRESH_INDICATOR_MS) {
                     delay(MIN_REFRESH_INDICATOR_MS - elapsed)
                 }
-                _isPullRefreshing.value = false
-                _refreshFinishTick.value++
+                pullRefreshingSites.update { it - siteId }
+                _refreshFinishTicksBySite.update { ticks ->
+                    ticks + (siteId to ((ticks[siteId] ?: 0L) + 1L))
+                }
             }
         }
+    }
+
+    private fun buildSiteUiState(
+        siteId: String,
+        feedState: SiteFeedState?,
+        categoryPages: Map<String, CategoryPageState>,
+        selectedCategory: CategoryFilter,
+        isPullRefreshing: Boolean
+    ): HomeUiState {
+        val feed = feedState?.feed
+        val filters = feed.toCategoryFilters()
+        val effectiveCategory = if (selectedCategory in filters) selectedCategory else CategoryFilter.All
+        return HomeUiState(
+            activeSiteId = siteId,
+            isLoading = feed == null && feedState?.error == null,
+            isRefreshing = isPullRefreshing,
+            error = feedState?.error,
+            categories = filters,
+            selectedCategory = effectiveCategory,
+            feed = feed,
+            categoryPages = categoryPages
+        )
     }
 
     private companion object {

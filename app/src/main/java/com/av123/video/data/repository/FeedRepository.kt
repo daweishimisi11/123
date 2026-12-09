@@ -1,5 +1,6 @@
 package com.av123.video.data.repository
 
+import androidx.compose.runtime.Immutable
 import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.db.AppJson
@@ -29,10 +30,19 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.ConcurrentHashMap
+
+/** 单个站点的首页聚合状态快照（供多站横向滑页同步渲染各站内容） */
+@Immutable
+data class SiteFeedState(
+    val feed: HomeFeed? = null,
+    val isRefreshing: Boolean = false,
+    val error: AppError? = null
+)
 
 /** 首页聚合数据职责：多站点 feed 状态、下拉刷新、跨站封面增强与整屏错误；VideoRepository 只做兼容转发。 */
 class FeedRepository(
@@ -72,6 +82,9 @@ class FeedRepository(
 
     private val _error = MutableStateFlow<AppError?>(null)
     val error: StateFlow<AppError?> = _error.asStateFlow()
+
+    private val _siteStates = MutableStateFlow<Map<String, SiteFeedState>>(emptyMap())
+    val siteStates: StateFlow<Map<String, SiteFeedState>> = _siteStates.asStateFlow()
 
     private val feedsBySite = ConcurrentHashMap<String, HomeFeed>()
     private val cachedAtBySite = ConcurrentHashMap<String, Long>()
@@ -145,6 +158,7 @@ class FeedRepository(
                 }
             }
         }
+        feedsBySite.keys.toList().forEach(::publishSiteState)
         feedsBySite[current]?.let { currentFeed ->
             _feed.value = currentFeed
             if (currentFeed.siteId == LTXJAV_SITE_ID) {
@@ -169,9 +183,11 @@ class FeedRepository(
         _error.value = errorsBySite[targetSite]
         if (cached == null) {
             _isRefreshing.value = refreshingSites[targetSite] == true || refreshJobs[targetSite]?.isActive != true
+            publishSiteState(targetSite)
             return refresh(force = false, siteId = targetSite)
         }
         _isRefreshing.value = refreshingSites[targetSite] == true
+        publishSiteState(targetSite)
         if (cached.siteId == LTXJAV_SITE_ID) {
             if (cached.extraSections.any { sec -> sec.videos.any { !it.isCoverResolvedFromPeer } } &&
                 coverJobs[targetSite]?.isActive != true
@@ -218,6 +234,7 @@ class FeedRepository(
             _isRefreshing.value = true
             _error.value = null
         }
+        publishSiteState(targetSite)
 
         runCatchingCancellable { siteProvider(targetSite).fetchHomeFeed() }
             .onSuccess { rawFeed ->
@@ -268,6 +285,7 @@ class FeedRepository(
         if (_activeSiteId.value == targetSite) {
             _isRefreshing.value = false
         }
+        publishSiteState(targetSite)
     }
 
     private fun scheduleCoverEnrichmentIfNeeded(feed: HomeFeed) {
@@ -297,6 +315,7 @@ class FeedRepository(
                     if (_activeSiteId.value == currentFeed.siteId) {
                         _feed.value = currentFeed
                     }
+                    publishSiteState(currentFeed.siteId)
                 }
                 if (resolvedVideos != section.videos) {
                     anyChanged = true
@@ -309,6 +328,7 @@ class FeedRepository(
                 if (_activeSiteId.value == currentFeed.siteId) {
                     _feed.value = currentFeed
                 }
+                publishSiteState(currentFeed.siteId)
                 pageCacheStore.putFeed(currentFeed)
             }
         }
@@ -556,7 +576,19 @@ class FeedRepository(
         if (_activeSiteId.value == mergedFeed.siteId) {
             _feed.value = mergedFeed
         }
+        publishSiteState(mergedFeed.siteId)
         runCatchingCancellable { pageCacheStore.putFeed(mergedFeed) }
+    }
+
+    private fun publishSiteState(siteId: String) {
+        val snapshot = SiteFeedState(
+            feed = feedsBySite[siteId],
+            isRefreshing = refreshingSites[siteId] == true,
+            error = errorsBySite[siteId]
+        )
+        _siteStates.update { current ->
+            if (current[siteId] == snapshot) current else current + (siteId to snapshot)
+        }
     }
 
     private suspend fun upgradeFollowedAvatarIf123(
