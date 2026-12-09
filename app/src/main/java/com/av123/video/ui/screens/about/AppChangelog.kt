@@ -9,6 +9,15 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.7.1",
+        date = "2026-12-10 01:25",
+        highlights = listOf(
+            "升级首页与分栏左右划切换为跟手平滑翻页：基于 `HorizontalPager` 实现拖动实时位移与点击胶囊平滑滚页，加入 `12dp` 页间留白、轻柔景深缩放/淡入淡出过渡与近临界阻尼吸附曲线（`35%` 位移即触发翻页）",
+            "顶栏站点胶囊 `[123 | LTX]` 支持帧同步实时联动：拖动与翻页过程中滑块位置与文字高亮色彩按进度连续插值过渡",
+            "多站点首页与分栏状态独立保持：各站各自保留当前分类筛选、下拉刷新状态与列表滚动位置（划走再划回仍停留在原位），已缓存站点拖动即现，未缓存站点切站落定后按需拉取，并保留屏幕左右系统手势边缘及轮播/胶囊/继续观看/分页条区域的防误触保护"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.7.0",
         date = "2026-12-09 21:30",
         highlights = listOf(
