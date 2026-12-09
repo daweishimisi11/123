@@ -841,7 +841,7 @@
 
     <string name="actress_more_actions">更多操作</string>
     <string name="actress_menu_crop_cover_avatar">从封面截取头像</string>
-    <string name="actress_menu_custom_avatar">自定义链接 / 截取头像</string>
+    <string name="actress_menu_custom_avatar">从链接截取头像</string>
     <string name="actress_menu_restore_avatar">恢复默认头像</string>
     <string name="actress_menu_manual_japanese_name">手动输入日文名</string>
     <string name="actress_menu_edit_japanese_name">修改日文名</string>
