@@ -9,10 +9,13 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.av123.video.data.db.AppJson
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToLong
@@ -76,6 +79,44 @@ enum class DarkMode { SYSTEM, LIGHT, DARK }
 
 /** 视频条目布局：双列网格 / 单列一行一条 */
 enum class VideoLayout { GRID, LIST }
+
+/** 「我的关注」各筛选视图独立的优先显示站源偏好 */
+enum class FollowedSitePreference {
+    FOLLOW_CURRENT,
+    PREFER_123,
+    PREFER_LTX
+}
+
+private val FollowedSitePrefsSerializer = MapSerializer(String.serializer(), String.serializer())
+
+fun parseFollowedViewSitePreferences(raw: String?): Map<String, FollowedSitePreference> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    val decoded = runCatching {
+        AppJson.decodeFromString(FollowedSitePrefsSerializer, raw)
+    }.getOrNull() ?: return emptyMap()
+    return buildMap {
+        decoded.forEach { (key, value) ->
+            val cleanKey = key.trim()
+            if (cleanKey.isBlank()) return@forEach
+            val pref = runCatching { FollowedSitePreference.valueOf(value) }.getOrNull() ?: return@forEach
+            if (pref != FollowedSitePreference.FOLLOW_CURRENT) {
+                put(cleanKey, pref)
+            }
+        }
+    }
+}
+
+fun serializeFollowedViewSitePreferences(prefs: Map<String, FollowedSitePreference>): String {
+    val cleaned = buildMap {
+        prefs.forEach { (key, pref) ->
+            val cleanKey = key.trim()
+            if (cleanKey.isNotBlank() && pref != FollowedSitePreference.FOLLOW_CURRENT) {
+                put(cleanKey, pref.name)
+            }
+        }
+    }
+    return if (cleaned.isEmpty()) "" else AppJson.encodeToString(FollowedSitePrefsSerializer, cleaned)
+}
 
 /** 应用锁离开后多久重新验证 */
 enum class AppLockTimeout(val millis: Long) {
@@ -332,7 +373,9 @@ data class AppSettings(
     /** 是否启用 TPDB 创作者资料补全高级功能（默认关闭） */
     val tpdbEnrichmentEnabled: Boolean = false,
     /** 用户自备的 TPDB Bearer API Token（仅存本地 DataStore，不随备份导出） */
-    val tpdbApiToken: String = ""
+    val tpdbApiToken: String = "",
+    /** 「我的关注」各筛选视图独立的优先显示站源（key = "all" / "ungrouped" / "group:<id>"） */
+    val followedViewSitePreferences: Map<String, FollowedSitePreference> = emptyMap()
 ) {
     val imageCacheLimitBytes: Long
         get() = imageMbToBytes(imageCacheLimitMb)
@@ -459,7 +502,8 @@ class SettingsStore(context: Context) {
             memoryOnlySegmentCache = prefs[KEY_MEMORY_ONLY_SEGMENT_CACHE] ?: false,
             activeSiteId = prefs[KEY_ACTIVE_SITE_ID]?.trim()?.ifBlank { DEFAULT_SITE_ID } ?: DEFAULT_SITE_ID,
             tpdbEnrichmentEnabled = prefs[KEY_TPDB_ENRICHMENT_ENABLED] ?: false,
-            tpdbApiToken = prefs[KEY_TPDB_API_TOKEN]?.trim().orEmpty()
+            tpdbApiToken = prefs[KEY_TPDB_API_TOKEN]?.trim().orEmpty(),
+            followedViewSitePreferences = parseFollowedViewSitePreferences(prefs[KEY_FOLLOWED_VIEW_SITE_PREFS])
         )
     }.onEach { writeStartupMirror(it) }
 
@@ -615,6 +659,29 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_TPDB_API_TOKEN] = token.trim() }
     }
 
+    suspend fun setFollowedViewSitePreference(viewKey: String, preference: FollowedSitePreference) {
+        val cleanKey = viewKey.trim()
+        if (cleanKey.isBlank()) return
+        store.edit { prefs ->
+            val current = parseFollowedViewSitePreferences(prefs[KEY_FOLLOWED_VIEW_SITE_PREFS]).toMutableMap()
+            if (preference == FollowedSitePreference.FOLLOW_CURRENT) {
+                current.remove(cleanKey)
+            } else {
+                current[cleanKey] = preference
+            }
+            val serialized = serializeFollowedViewSitePreferences(current)
+            if (serialized.isBlank()) {
+                prefs.remove(KEY_FOLLOWED_VIEW_SITE_PREFS)
+            } else {
+                prefs[KEY_FOLLOWED_VIEW_SITE_PREFS] = serialized
+            }
+        }
+    }
+
+    suspend fun removeFollowedViewSitePreference(viewKey: String) {
+        setFollowedViewSitePreference(viewKey, FollowedSitePreference.FOLLOW_CURRENT)
+    }
+
     private companion object {
         const val STARTUP_PREFS = "startup_settings"
         const val STARTUP_KEY_DARK_MODE = "dark_mode"
@@ -660,5 +727,6 @@ class SettingsStore(context: Context) {
         val KEY_ACTIVE_SITE_ID = stringPreferencesKey("active_site_id")
         val KEY_TPDB_ENRICHMENT_ENABLED = booleanPreferencesKey("tpdb_enrichment_enabled")
         val KEY_TPDB_API_TOKEN = stringPreferencesKey("tpdb_api_token")
+        val KEY_FOLLOWED_VIEW_SITE_PREFS = stringPreferencesKey("followed_view_site_prefs")
     }
 }

@@ -15,16 +15,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -60,13 +57,13 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import coil.compose.AsyncImage
 import coil.imageLoader
+import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.av123.video.R
 import com.av123.video.data.model.Video
@@ -78,9 +75,9 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * 选定视频封面后手动截取 125×125 JPG 创作者头像的完整流程：
- * 1) 底部弹窗展示当前页视频封面供选择；
- * 2) 选中后进入带圆形遮罩预览的 1:1 自由缩放拖拽裁剪弹窗。
+ * 选定视频封面或自定义图片链接后手动截取高分辨率 1:1 JPG 创作者头像的完整流程：
+ * 1) 封面选择器直接展示大图（无番号与标题文字干扰）；
+ * 2) 选中封面或传入图片链接后进入带圆形遮罩预览的 1:1 自由缩放拖拽裁剪弹窗。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -124,18 +121,20 @@ internal fun ActressCoverPickerSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 420.dp),
+                        .heightIn(max = 460.dp),
                     contentPadding = PaddingValues(vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(coverVideos, key = { "${it.siteId}|${it.id}|${it.coverUrl}" }) { video ->
-                        val imageReq = remember(video.coverUrl, video.fallbackCoverUrl, video.id) {
-                            CoverCacheManager.buildCardImageRequest(
+                        val rawUrl = video.coverUrl.ifBlank { video.fallbackCoverUrl }
+                        val imageReq = remember(rawUrl, video.fallbackCoverUrl, video.id) {
+                            CoverCacheManager.buildHighResImageRequest(
                                 context = context,
-                                rawCoverUrl = video.coverUrl.ifBlank { video.fallbackCoverUrl },
+                                rawCoverUrl = rawUrl,
                                 fallbackCoverUrl = video.fallbackCoverUrl,
                                 codeOrId = video.code.ifBlank { video.id },
-                                isStandard123 = CoverCacheManager.isStandard123Cover(video)
+                                isStandard123 = CoverCacheManager.isStandard123Cover(video),
+                                placeholderCardUrl = CoverCacheManager.resolveCardDisplayUrl(context, rawUrl)
                             )
                         }
                         Surface(
@@ -146,44 +145,15 @@ internal fun ActressCoverPickerSheet(
                                 .clip(AppShapes.Medium)
                                 .clickable { onSelectVideo(video) }
                         ) {
-                            Row(
-                                modifier = Modifier.padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AsyncImage(
-                                    model = imageReq,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .width(108.dp)
-                                        .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
-                                        .clip(AppShapes.Small)
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    if (video.code.isNotBlank()) {
-                                        Text(
-                                            text = video.code,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Text(
-                                        text = video.title,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
+                            AsyncImage(
+                                model = imageReq,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            )
                         }
                     }
                 }
@@ -194,52 +164,70 @@ internal fun ActressCoverPickerSheet(
 
 @Composable
 internal fun ActressAvatarCropDialog(
-    video: Video,
-    onReselectCover: () -> Unit,
+    video: Video? = null,
+    imageUrl: String? = null,
+    reselectLabel: String = stringResource(R.string.actress_cover_crop_reselect),
+    onReselect: () -> Unit,
     onDismiss: () -> Unit,
     onConfirmBitmap: (Bitmap) -> Unit
 ) {
     val context = LocalContext.current
-    var loadedBitmap by remember(video) { mutableStateOf<Bitmap?>(null) }
-    var isLoading by remember(video) { mutableStateOf(true) }
-    var loadFailed by remember(video) { mutableStateOf(false) }
+    val sourceKey: Any? = video ?: imageUrl?.trim()
+    var loadedBitmap by remember(sourceKey) { mutableStateOf<Bitmap?>(null) }
+    var isLoading by remember(sourceKey) { mutableStateOf(true) }
+    var loadFailed by remember(sourceKey) { mutableStateOf(false) }
 
     var cropBoxPx by remember { mutableFloatStateOf(0f) }
-    var zoom by remember(video) { mutableFloatStateOf(1f) }
-    var offsetX by remember(video) { mutableFloatStateOf(0f) }
-    var offsetY by remember(video) { mutableFloatStateOf(0f) }
+    var zoom by remember(sourceKey) { mutableFloatStateOf(1f) }
+    var offsetX by remember(sourceKey) { mutableFloatStateOf(0f) }
+    var offsetY by remember(sourceKey) { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(video) {
+    LaunchedEffect(sourceKey) {
         isLoading = true
         loadFailed = false
         loadedBitmap = null
         val loader = context.imageLoader
-        val primaryUrl = video.coverUrl.ifBlank { video.fallbackCoverUrl }
-        val primaryReq = CoverCacheManager.buildHighResImageRequest(
-            context = context,
-            rawCoverUrl = primaryUrl,
-            fallbackCoverUrl = video.fallbackCoverUrl,
-            codeOrId = video.code.ifBlank { video.id },
-            isStandard123 = CoverCacheManager.isStandard123Cover(video),
-            crossfadeMs = 0
-        ).newBuilder()
-            .allowHardware(false)
-            .build()
-        var result = loader.execute(primaryReq)
-        if (result !is SuccessResult &&
-            video.fallbackCoverUrl.isNotBlank() &&
-            video.fallbackCoverUrl != primaryUrl
-        ) {
-            val fallbackReq = CoverCacheManager.buildHighResImageRequest(
+        var result = if (video != null) {
+            val primaryUrl = video.coverUrl.ifBlank { video.fallbackCoverUrl }
+            val primaryReq = CoverCacheManager.buildHighResImageRequest(
                 context = context,
-                rawCoverUrl = video.fallbackCoverUrl,
+                rawCoverUrl = primaryUrl,
+                fallbackCoverUrl = video.fallbackCoverUrl,
                 codeOrId = video.code.ifBlank { video.id },
-                isStandard123 = false,
+                isStandard123 = CoverCacheManager.isStandard123Cover(video),
                 crossfadeMs = 0
             ).newBuilder()
                 .allowHardware(false)
                 .build()
-            result = loader.execute(fallbackReq)
+            var res = loader.execute(primaryReq)
+            if (res !is SuccessResult &&
+                video.fallbackCoverUrl.isNotBlank() &&
+                video.fallbackCoverUrl != primaryUrl
+            ) {
+                val fallbackReq = CoverCacheManager.buildHighResImageRequest(
+                    context = context,
+                    rawCoverUrl = video.fallbackCoverUrl,
+                    codeOrId = video.code.ifBlank { video.id },
+                    isStandard123 = false,
+                    crossfadeMs = 0
+                ).newBuilder()
+                    .allowHardware(false)
+                    .build()
+                res = loader.execute(fallbackReq)
+            }
+            res
+        } else {
+            val cleanUrl = imageUrl.orEmpty().trim()
+            if (cleanUrl.isBlank()) {
+                null
+            } else {
+                val directReq = ImageRequest.Builder(context.applicationContext)
+                    .data(cleanUrl)
+                    .crossfade(0)
+                    .allowHardware(false)
+                    .build()
+                loader.execute(directReq)
+            }
         }
         val bmp = (result as? SuccessResult)?.drawable?.let { drawable ->
             (drawable as? BitmapDrawable)?.bitmap ?: drawable.toBitmap()
@@ -372,8 +360,8 @@ internal fun ActressAvatarCropDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    TextButton(onClick = onReselectCover) {
-                        Text(stringResource(R.string.actress_cover_crop_reselect))
+                    TextButton(onClick = onReselect) {
+                        Text(reselectLabel)
                     }
                     if (loadedBitmap != null) {
                         TextButton(
@@ -399,8 +387,7 @@ internal fun ActressAvatarCropDialog(
                         cropBoxPx = cropBoxPx,
                         zoom = zoom,
                         offsetX = offsetX,
-                        offsetY = offsetY,
-                        outputSizePx = ActressAvatarStore.AVATAR_SIZE_PX
+                        offsetY = offsetY
                     )
                     onConfirmBitmap(cropped)
                 }
@@ -422,7 +409,7 @@ internal fun cropSquareAvatarBitmap(
     zoom: Float,
     offsetX: Float,
     offsetY: Float,
-    outputSizePx: Int = ActressAvatarStore.AVATAR_SIZE_PX
+    outputSizePx: Int? = null
 ): Bitmap {
     val safeBox = cropBoxPx.coerceAtLeast(1f)
     val baseScale = max(safeBox / source.width.toFloat(), safeBox / source.height.toFloat())
@@ -443,9 +430,13 @@ internal fun cropSquareAvatarBitmap(
         srcRight.roundToInt().coerceIn(1, source.width),
         srcBottom.roundToInt().coerceIn(1, source.height)
     )
-    val out = Bitmap.createBitmap(outputSizePx, outputSizePx, Bitmap.Config.ARGB_8888)
+    val resolvedSize = (outputSizePx ?: ActressAvatarStore.resolveCropOutputSizePx(
+        srcRect.width(),
+        srcRect.height()
+    )).coerceIn(1, ActressAvatarStore.MAX_AVATAR_SIZE_PX)
+    val out = Bitmap.createBitmap(resolvedSize, resolvedSize, Bitmap.Config.ARGB_8888)
     val canvas = AndroidCanvas(out)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    canvas.drawBitmap(source, srcRect, RectF(0f, 0f, outputSizePx.toFloat(), outputSizePx.toFloat()), paint)
+    canvas.drawBitmap(source, srcRect, RectF(0f, 0f, resolvedSize.toFloat(), resolvedSize.toFloat()), paint)
     return out
 }

@@ -40,7 +40,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(8, sqlite.version)
+        assertEquals(9, sqlite.version)
 
         // v1 的历史/收藏/搜索词/列表缓存必须原样保留，并默认补齐 siteId = '123av'
         sqlite.query(
@@ -109,7 +109,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(8, sqlite.version)
+        assertEquals(9, sqlite.version)
         assertTrue(sqlite.hasTable("cover_mappings"))
         assertTrue(sqlite.hasTable("actress_mappings"))
         assertTrue(sqlite.hasTable("actress_overrides"))
@@ -151,7 +151,7 @@ class VideoHubDatabaseMigrationTest {
         val firstOpen = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = firstOpen.openHelper.writableDatabase
 
-        assertEquals(8, sqlite.version)
+        assertEquals(9, sqlite.version)
         sqlite.execSQL("INSERT INTO followed_actress_groups(groupId, name, createdAt) VALUES(1, '常看', 100)")
         sqlite.execSQL("INSERT INTO followed_actress_group_items(groupId, actressPath, addedAt) VALUES(1, '/cn/actresses/a1', 101)")
         sqlite.execSQL("INSERT INTO followed_actress_feeds(actressPath, siteId, videosJson, updatedAt) VALUES('/cn/actresses/a1', '123av', '[]', 102)")
@@ -255,7 +255,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(8, sqlite.version)
+        assertEquals(9, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT matchKey, normalizedJapaneseName, normalizedEnglishKey, site123avPath FROM actress_mappings").use { c ->
@@ -365,7 +365,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(8, sqlite.version)
+        assertEquals(9, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT isManualBinding FROM actress_mappings WHERE matchKey = 'en:aika'").use { c ->
@@ -473,7 +473,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(8, sqlite.version)
+        assertEquals(9, sqlite.version)
 
         sqlite.query("SELECT COUNT(*) FROM actress_mappings WHERE matchKey = 'en:alice miyuki'").use { c ->
             assertTrue(c.moveToFirst())
@@ -490,6 +490,136 @@ class VideoHubDatabaseMigrationTest {
         sqlite.query("SELECT customAvatarUrl FROM actress_overrides WHERE overrideKey = 'path:/cn/actresses/aika'").use { c ->
             assertTrue(c.moveToFirst())
             assertEquals("https://cdn.example/custom.jpg", c.getString(0))
+        }
+    }
+
+    @Test
+    fun migrateFromV8_addsUnreadUpdateAndCustomJapaneseNameColumns() {
+        val v8Raw = context.openOrCreateDatabase(TEST_DB, Context.MODE_PRIVATE, null)
+        try {
+            createV3SchemaIn(v8Raw)
+            v8Raw.execSQL("ALTER TABLE `watch_history` ADD COLUMN `siteId` TEXT NOT NULL DEFAULT '123av'")
+            v8Raw.execSQL("ALTER TABLE `favorites` ADD COLUMN `siteId` TEXT NOT NULL DEFAULT '123av'")
+            v8Raw.execSQL("ALTER TABLE `favorite_group_items` ADD COLUMN `siteId` TEXT NOT NULL DEFAULT '123av'")
+            v8Raw.execSQL("ALTER TABLE `followed_actresses` ADD COLUMN `primarySiteId` TEXT NOT NULL DEFAULT '123av'")
+            v8Raw.execSQL("ALTER TABLE `followed_actresses` ADD COLUMN `japaneseName` TEXT NOT NULL DEFAULT ''")
+            v8Raw.execSQL("ALTER TABLE `followed_actresses` ADD COLUMN `sitePathsJson` TEXT NOT NULL DEFAULT '{}'")
+            v8Raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `cover_mappings` (
+                    `normalizedCode` TEXT NOT NULL,
+                    `canonicalSlug` TEXT NOT NULL,
+                    `coverUrl123av` TEXT NOT NULL,
+                    `isNegativeHit` INTEGER NOT NULL,
+                    `expiresAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`normalizedCode`)
+                )
+                """.trimIndent()
+            )
+            v8Raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `followed_actress_groups` (
+                    `groupId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            v8Raw.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_followed_actress_groups_name` " +
+                    "ON `followed_actress_groups` (`name`)"
+            )
+            v8Raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `followed_actress_group_items` (
+                    `groupId` INTEGER NOT NULL,
+                    `actressPath` TEXT NOT NULL,
+                    `addedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`groupId`, `actressPath`),
+                    FOREIGN KEY(`groupId`) REFERENCES `followed_actress_groups`(`groupId`) ON DELETE CASCADE,
+                    FOREIGN KEY(`actressPath`) REFERENCES `followed_actresses`(`path`) ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            v8Raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `followed_actress_feeds` (
+                    `actressPath` TEXT NOT NULL,
+                    `siteId` TEXT NOT NULL,
+                    `videosJson` TEXT NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`actressPath`, `siteId`),
+                    FOREIGN KEY(`actressPath`) REFERENCES `followed_actresses`(`path`) ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            v8Raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `actress_mappings` (
+                    `matchKey` TEXT NOT NULL,
+                    `normalizedJapaneseName` TEXT NOT NULL,
+                    `normalizedEnglishKey` TEXT NOT NULL,
+                    `site123avPath` TEXT NOT NULL,
+                    `siteLtxPath` TEXT NOT NULL,
+                    `displayName` TEXT NOT NULL,
+                    `avatarUrl` TEXT NOT NULL,
+                    `isNegativeHit` INTEGER NOT NULL,
+                    `isManualBinding` INTEGER NOT NULL DEFAULT 0,
+                    `expiresAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`matchKey`)
+                )
+                """.trimIndent()
+            )
+            v8Raw.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `actress_overrides` (
+                    `overrideKey` TEXT NOT NULL,
+                    `site123avPath` TEXT NOT NULL,
+                    `siteLtxPath` TEXT NOT NULL,
+                    `normalizedJapaneseName` TEXT NOT NULL,
+                    `normalizedEnglishKey` TEXT NOT NULL,
+                    `customAvatarUrl` TEXT NOT NULL,
+                    `tpdbPerformerId` TEXT NOT NULL,
+                    `tpdbName` TEXT NOT NULL,
+                    `tpdbJapaneseName` TEXT NOT NULL,
+                    `tpdbAvatarUrl` TEXT NOT NULL,
+                    `forceUseTpdbAvatar` INTEGER NOT NULL,
+                    `tpdbAge` TEXT NOT NULL,
+                    `tpdbHeight` TEXT NOT NULL,
+                    `tpdbMeasurements` TEXT NOT NULL,
+                    `tpdbCup` TEXT NOT NULL,
+                    `tpdbDebut` TEXT NOT NULL,
+                    `tpdbAliasesJson` TEXT NOT NULL,
+                    `tpdbBio` TEXT NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`overrideKey`)
+                )
+                """.trimIndent()
+            )
+            v8Raw.execSQL(
+                "INSERT INTO `followed_actresses` VALUES('/cn/actresses/a1', 'A1', '', '', 100, '123av', '', '{}')"
+            )
+            v8Raw.execSQL(
+                "INSERT INTO `actress_overrides` VALUES('path:/cn/actresses/a1', '/cn/actresses/a1', '', '', 'a1', 'https://cdn.example/a1.jpg', '', '', '', '', 0, '', '', '', '', '', '', '', 200)"
+            )
+            v8Raw.version = 8
+        } finally {
+            v8Raw.close()
+        }
+
+        val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val sqlite = db.openHelper.writableDatabase
+        assertEquals(9, sqlite.version)
+
+        sqlite.query("SELECT hasUnreadUpdate FROM followed_actresses WHERE path = '/cn/actresses/a1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(0, c.getInt(0))
+        }
+        sqlite.query("SELECT customJapaneseName FROM actress_overrides WHERE overrideKey = 'path:/cn/actresses/a1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("", c.getString(0))
         }
     }
 

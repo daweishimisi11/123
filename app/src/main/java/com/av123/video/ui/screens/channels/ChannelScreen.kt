@@ -55,6 +55,7 @@ import com.av123.video.data.crosssite.CrossSiteActressMatch
 import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
+import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.prefs.SettingsStore
 import com.av123.video.data.prefs.VideoLayout
 import com.av123.video.data.repository.ActressAvatarStore
@@ -89,8 +90,14 @@ import com.av123.video.ui.screens.detail.rememberDetailTextMetrics
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -171,6 +178,8 @@ class ChannelViewModel(
     private var lastTpdbQueryKey = ""
     private var lastTpdbQueryTimeMs = 0L
     private var lastManualUnbindAtMs = 0L
+    private var manualBindJob: Job? = null
+    private var manualBindAvatarEnrichJob: Job? = null
 
     init {
         if (autoRefresh) {
@@ -209,6 +218,11 @@ class ChannelViewModel(
                     }
                     .collectLatest { profile ->
                         val profileSite = profile.siteId.ifBlank { siteId }
+                        followedActressRepository?.clearUnreadUpdate(
+                            path = cleanPath,
+                            japaneseName = profile.japaneseName,
+                            name = profile.name
+                        )
                         if (profileSite == DEFAULT_SITE_ID && profile.avatarUrl.isNotBlank()) {
                             crossSiteActressResolver.upgradeKnownMappingAvatar(
                                 sitePath = cleanPath,
@@ -234,19 +248,28 @@ class ChannelViewModel(
                             _peerActress.value = match
                         }
                         if (match != null) {
-                            if (profileSite == DEFAULT_SITE_ID &&
-                                profile.japaneseName.isBlank() &&
-                                match.japaneseName.isNotBlank() &&
-                                hasJapaneseScript(match.japaneseName)
-                            ) {
-                                repository.upgradeChannelActressJapaneseName(profileSite, path, match.japaneseName)
+                            var resolvedJa = profile.japaneseName.trim().takeIf { hasJapaneseScript(it) }.orEmpty()
+                            if (resolvedJa.isBlank()) {
+                                val peerJa = match.japaneseName.trim().takeIf { hasJapaneseScript(it) }
+                                    ?: crossSiteActressResolver.resolveMissingJapaneseNameFromPeer(
+                                        sourceSiteId = profileSite,
+                                        sourcePath = cleanPath,
+                                        peerSiteId = match.siteId,
+                                        peerPath = match.path,
+                                        actressName = profile.name
+                                    ).takeIf { hasJapaneseScript(it) }
+                                    .orEmpty()
+                                if (peerJa.isNotBlank()) {
+                                    resolvedJa = peerJa
+                                    repository.upgradeChannelActressJapaneseName(profileSite, path, peerJa)
+                                }
                             }
                             followedActressRepository?.linkSitePath(
                                 path = cleanPath,
-                                japaneseName = profile.japaneseName,
+                                japaneseName = resolvedJa.ifBlank { profile.japaneseName },
                                 targetSiteId = match.siteId,
                                 targetPath = match.path,
-                                targetJapaneseName = match.japaneseName,
+                                targetJapaneseName = resolvedJa.ifBlank { match.japaneseName },
                                 name = profile.name
                             )
                             if (match.avatarUrl.isNotBlank()) {
@@ -255,7 +278,7 @@ class ChannelViewModel(
                                 }
                                 followedActressRepository?.upgradeAvatarTo123(
                                     path = cleanPath,
-                                    japaneseName = profile.japaneseName.ifBlank { match.japaneseName },
+                                    japaneseName = resolvedJa.ifBlank { match.japaneseName },
                                     avatarUrl123 = match.avatarUrl,
                                     name = profile.name
                                 )
@@ -425,6 +448,51 @@ class ChannelViewModel(
                 _snackbarEvents.tryEmit("已恢复默认头像" to SnackbarTone.Neutral)
             }.onFailure { e ->
                 _snackbarEvents.tryEmit((e.message ?: "恢复头像失败") to SnackbarTone.Error)
+            }
+        }
+    }
+
+    fun saveManualJapaneseName(japaneseName: String) {
+        val overrideRepo = actressOverrideRepository ?: return
+        val baseProfile = repository.rawChannelActressProfile(siteId, path)
+            ?: state.value.actressProfile
+            ?: return
+        viewModelScope.launch {
+            runCatchingCancellable {
+                overrideRepo.saveManualJapaneseName(
+                    siteId = siteId,
+                    sitePath = path,
+                    baseProfile = baseProfile,
+                    peerMatch = _peerActress.value,
+                    japaneseName = japaneseName
+                )
+                repository.reapplyChannelActressOverride(siteId, path)
+            }.onSuccess {
+                _snackbarEvents.tryEmit("已保存日文名" to SnackbarTone.Success)
+            }.onFailure { e ->
+                _snackbarEvents.tryEmit((e.message ?: "保存日文名失败") to SnackbarTone.Error)
+            }
+        }
+    }
+
+    fun clearManualJapaneseName() {
+        val overrideRepo = actressOverrideRepository ?: return
+        val baseProfile = repository.rawChannelActressProfile(siteId, path)
+            ?: state.value.actressProfile
+            ?: return
+        viewModelScope.launch {
+            runCatchingCancellable {
+                overrideRepo.clearManualJapaneseName(
+                    siteId = siteId,
+                    sitePath = path,
+                    baseProfile = baseProfile,
+                    peerMatch = _peerActress.value
+                )
+                repository.reapplyChannelActressOverride(siteId, path)
+            }.onSuccess {
+                _snackbarEvents.tryEmit("已清除手动日文名" to SnackbarTone.Neutral)
+            }.onFailure { e ->
+                _snackbarEvents.tryEmit((e.message ?: "清除日文名失败") to SnackbarTone.Error)
             }
         }
     }
@@ -631,39 +699,36 @@ class ChannelViewModel(
     }
 
     fun openManualBindSheet(targetPeerSiteId: String) {
-        val profile = state.value.actressProfile ?: return
-        val resolver = crossSiteActressResolver ?: return
-        val initialQuery = profile.japaneseName.ifBlank { profile.name }
+        if (crossSiteActressResolver == null) return
+        manualBindJob?.cancel()
+        manualBindAvatarEnrichJob?.cancel()
+        val firstCodeVideo = extractDeduplicatedPageCodeVideos(state.value.videos).firstOrNull()
+        if (firstCodeVideo == null) {
+            _manualBindSheetState.value = ManualBindSheetState(
+                query = "",
+                selectedCode = null,
+                isLoading = false,
+                candidates = emptyList(),
+                errorMessage = null,
+                hasSearched = false
+            )
+            return
+        }
+        val (firstCode, firstVideo) = firstCodeVideo
         _manualBindSheetState.value = ManualBindSheetState(
-            query = initialQuery,
+            query = "",
+            selectedCode = firstCode,
             isLoading = true,
+            candidates = emptyList(),
+            errorMessage = null,
             hasSearched = true
         )
-        viewModelScope.launch {
-            runCatchingCancellable {
-                val queries = resolver.buildDefaultPeerSearchQueries(profile.name, profile.japaneseName)
-                val collected = mutableListOf<CrossSiteActressMatch>()
-                val seenPaths = LinkedHashSet<String>()
-                for (q in queries.take(4)) {
-                    val batch = resolver.searchPeerActressesManual(targetPeerSiteId, q)
-                    batch.forEach { item ->
-                        if (seenPaths.add(item.path.substringBefore('?'))) {
-                            collected += item
-                        }
-                    }
-                    if (collected.size >= 8) break
-                }
-                collected.toList()
-            }.onSuccess { list ->
-                _manualBindSheetState.update {
-                    it.copy(isLoading = false, candidates = list, errorMessage = null)
-                }
-            }.onFailure { e ->
-                _manualBindSheetState.update {
-                    it.copy(isLoading = false, errorMessage = e.message ?: "检索失败")
-                }
-            }
-        }
+        lookupManualBindByVideoInternal(targetPeerSiteId, firstCode, firstVideo)
+    }
+
+    fun dismissManualBindSheet() {
+        manualBindJob?.cancel()
+        manualBindAvatarEnrichJob?.cancel()
     }
 
     fun updateManualBindQuery(query: String) {
@@ -674,16 +739,25 @@ class ChannelViewModel(
         val resolver = crossSiteActressResolver ?: return
         val cleanQuery = rawQuery.trim()
         if (cleanQuery.isBlank()) return
-        viewModelScope.launch {
+        manualBindJob?.cancel()
+        manualBindAvatarEnrichJob?.cancel()
+        manualBindJob = viewModelScope.launch {
             _manualBindSheetState.update {
-                it.copy(isLoading = true, errorMessage = null, hasSearched = true)
+                it.copy(
+                    isLoading = true,
+                    selectedCode = null,
+                    errorMessage = null,
+                    hasSearched = true
+                )
             }
             runCatchingCancellable {
-                resolver.searchPeerActressesManual(targetPeerSiteId, cleanQuery)
+                val raw = resolver.searchPeerActressesManualOrCode(targetPeerSiteId, cleanQuery)
+                enrichBindCandidatesFromLocalCache(raw)
             }.onSuccess { list ->
                 _manualBindSheetState.update {
                     it.copy(isLoading = false, candidates = list, errorMessage = null)
                 }
+                scheduleManualBindAvatarEnrichment(list)
             }.onFailure { e ->
                 _manualBindSheetState.update {
                     it.copy(isLoading = false, errorMessage = e.message ?: "搜索失败")
@@ -692,22 +766,171 @@ class ChannelViewModel(
         }
     }
 
-    fun lookupManualBindByVideo(targetPeerSiteId: String, video: Video) {
+    fun lookupManualBindByVideo(targetPeerSiteId: String, displayCode: String, video: Video) {
+        if (crossSiteActressResolver == null) return
+        manualBindJob?.cancel()
+        manualBindAvatarEnrichJob?.cancel()
+        _manualBindSheetState.update {
+            it.copy(
+                isLoading = true,
+                selectedCode = displayCode,
+                errorMessage = null,
+                hasSearched = true
+            )
+        }
+        lookupManualBindByVideoInternal(targetPeerSiteId, displayCode, video)
+    }
+
+    private fun lookupManualBindByVideoInternal(
+        targetPeerSiteId: String,
+        displayCode: String,
+        video: Video
+    ) {
         val resolver = crossSiteActressResolver ?: return
-        viewModelScope.launch {
-            _manualBindSheetState.update {
-                it.copy(isLoading = true, errorMessage = null, hasSearched = true)
-            }
+        manualBindJob = viewModelScope.launch {
             runCatchingCancellable {
-                resolver.lookupPeerActressesByVideoCode(targetPeerSiteId, video)
+                val raw = resolver.lookupPeerActressesByVideoCode(targetPeerSiteId, video)
+                enrichBindCandidatesFromLocalCache(raw)
             }.onSuccess { list ->
                 _manualBindSheetState.update {
-                    it.copy(isLoading = false, candidates = list, errorMessage = null)
+                    it.copy(
+                        isLoading = false,
+                        selectedCode = displayCode,
+                        candidates = list,
+                        errorMessage = null
+                    )
                 }
+                scheduleManualBindAvatarEnrichment(list)
             }.onFailure { e ->
                 _manualBindSheetState.update {
                     it.copy(isLoading = false, errorMessage = e.message ?: "编号反查失败")
                 }
+            }
+        }
+    }
+
+    private suspend fun enrichBindCandidatesFromLocalCache(
+        candidates: List<CrossSiteActressMatch>
+    ): List<CrossSiteActressMatch> {
+        if (candidates.isEmpty()) return candidates
+        val resolver = crossSiteActressResolver
+        val overrideRepo = actressOverrideRepository
+        val allFollowed = followedActressRepository?.let { repo ->
+            runCatchingCancellable { repo.actresses.first() }.getOrDefault(emptyList())
+        }.orEmpty()
+        val ltxBase = resolver?.ltxBaseUrl().orEmpty()
+
+        return candidates.map { candidate ->
+            val cleanPath = candidate.path.substringBefore('?').trim()
+            val mapping = resolver?.let {
+                runCatchingCancellable {
+                    it.findCachedMapping(cleanPath, candidate.japaneseName, candidate.name)
+                }.getOrNull()
+            }
+            val followedMatch = allFollowed.firstOrNull {
+                it.matches(cleanPath, candidate.japaneseName, candidate.name)
+            }
+            val resolvedJa = candidate.japaneseName.ifBlank {
+                followedMatch?.japaneseName?.takeIf { hasJapaneseScript(it) }.orEmpty()
+                    .ifBlank { mapping?.normalizedJapaneseName?.takeIf { hasJapaneseScript(it) }.orEmpty() }
+            }
+            val baseAvatar = buildList {
+                if (isUsableAvatarUrl(candidate.avatarUrl)) add(candidate.avatarUrl)
+                mapping?.avatarUrl?.takeIf { isUsableAvatarUrl(it) }?.let(::add)
+                followedMatch?.avatarUrl?.takeIf { isUsableAvatarUrl(it) }?.let(::add)
+            }.let { pool ->
+                pool.firstOrNull { isPreferred123ActressAvatarUrl(it, ltxBase) }
+                    ?: pool.firstOrNull().orEmpty()
+            }
+            val finalAvatar = overrideRepo?.let { repo ->
+                runCatchingCancellable {
+                    repo.resolvePreferredAvatar(
+                        siteId = candidate.siteId,
+                        sitePath = cleanPath,
+                        name = candidate.name,
+                        japaneseName = resolvedJa,
+                        baseAvatarUrl = baseAvatar
+                    )
+                }.getOrNull()
+            } ?: baseAvatar
+
+            if (finalAvatar == candidate.avatarUrl && resolvedJa == candidate.japaneseName) {
+                candidate
+            } else {
+                candidate.copy(avatarUrl = finalAvatar, japaneseName = resolvedJa)
+            }
+        }
+    }
+
+    private fun scheduleManualBindAvatarEnrichment(candidates: List<CrossSiteActressMatch>) {
+        val resolver = crossSiteActressResolver ?: return
+        val pending = candidates.filter { !isUsableAvatarUrl(it.avatarUrl) }
+        if (pending.isEmpty()) return
+        val overrideRepo = actressOverrideRepository
+        val ltxBase = resolver.ltxBaseUrl()
+        manualBindAvatarEnrichJob = viewModelScope.launch {
+            val allFollowed = followedActressRepository?.let { repo ->
+                runCatchingCancellable { repo.actresses.first() }.getOrDefault(emptyList())
+            }.orEmpty()
+            val semaphore = Semaphore(2)
+            coroutineScope {
+                pending.map { candidate ->
+                    async {
+                        semaphore.withPermit {
+                            val cleanPath = candidate.path.substringBefore('?').trim()
+                            val profile = resolver.fetchPeerActressProfile(
+                                siteId = candidate.siteId,
+                                path = cleanPath,
+                                fallbackName = candidate.name
+                            ) ?: return@withPermit
+                            val discoveredJa = candidate.japaneseName.ifBlank {
+                                profile.japaneseName.takeIf { hasJapaneseScript(it) }.orEmpty()
+                            }
+                            val mapping = runCatchingCancellable {
+                                resolver.findCachedMapping(cleanPath, discoveredJa, profile.name.ifBlank { candidate.name })
+                            }.getOrNull()
+                            val followedMatch = allFollowed.firstOrNull {
+                                it.matches(cleanPath, discoveredJa, profile.name.ifBlank { candidate.name })
+                            }
+                            val basePool = buildList {
+                                if (isUsableAvatarUrl(profile.avatarUrl)) add(profile.avatarUrl)
+                                mapping?.avatarUrl?.takeIf { isUsableAvatarUrl(it) }?.let(::add)
+                                followedMatch?.avatarUrl?.takeIf { isUsableAvatarUrl(it) }?.let(::add)
+                            }
+                            val bestBase = basePool.firstOrNull { isPreferred123ActressAvatarUrl(it, ltxBase) }
+                                ?: basePool.firstOrNull().orEmpty()
+                            val finalAvatar = overrideRepo?.let { repo ->
+                                runCatchingCancellable {
+                                    repo.resolvePreferredAvatar(
+                                        siteId = candidate.siteId,
+                                        sitePath = cleanPath,
+                                        name = profile.name.ifBlank { candidate.name },
+                                        japaneseName = discoveredJa,
+                                        baseAvatarUrl = bestBase
+                                    )
+                                }.getOrNull()
+                            } ?: bestBase
+
+                            if (isUsableAvatarUrl(finalAvatar) || discoveredJa != candidate.japaneseName) {
+                                _manualBindSheetState.update { state ->
+                                    val updatedList = state.candidates.map { item ->
+                                        if (item.siteId == candidate.siteId &&
+                                            item.path.substringBefore('?').trim() == cleanPath
+                                        ) {
+                                            item.copy(
+                                                avatarUrl = if (isUsableAvatarUrl(finalAvatar)) finalAvatar else item.avatarUrl,
+                                                japaneseName = discoveredJa.ifBlank { item.japaneseName }
+                                            )
+                                        } else {
+                                            item
+                                        }
+                                    }
+                                    state.copy(candidates = updatedList)
+                                }
+                            }
+                        }
+                    }
+                }.awaitAll()
             }
         }
     }
@@ -720,6 +943,8 @@ class ChannelViewModel(
         val profile = state.value.actressProfile ?: return
         val cleanPath = path.substringBefore('?').trim()
         val sourceSite = profile.siteId.ifBlank { siteId }
+        manualBindJob?.cancel()
+        manualBindAvatarEnrichJob?.cancel()
         viewModelScope.launch {
             runCatchingCancellable {
                 val bound = resolver.bindManualPeerActress(
@@ -732,11 +957,25 @@ class ChannelViewModel(
                 )
                 val path123 = if (sourceSite == DEFAULT_SITE_ID) cleanPath else bound.path
                 val pathLtx = if (sourceSite == LTXJAV_SITE_ID) cleanPath else bound.path
+                var resolvedJa = profile.japaneseName.trim().takeIf { hasJapaneseScript(it) }.orEmpty()
+                if (resolvedJa.isBlank()) {
+                    resolvedJa = bound.japaneseName.trim().takeIf { hasJapaneseScript(it) }
+                        ?: resolver.resolveMissingJapaneseNameFromPeer(
+                            sourceSiteId = sourceSite,
+                            sourcePath = cleanPath,
+                            peerSiteId = bound.siteId,
+                            peerPath = bound.path,
+                            actressName = profile.name
+                        ).takeIf { hasJapaneseScript(it) }.orEmpty()
+                    if (resolvedJa.isNotBlank()) {
+                        repository.upgradeChannelActressJapaneseName(sourceSite, path, resolvedJa)
+                    }
+                }
                 actressOverrideRepository?.mergeOverridesForBinding(
                     path123av = path123,
                     pathLtx = pathLtx,
                     name = profile.name,
-                    japaneseName = profile.japaneseName.ifBlank { bound.japaneseName }
+                    japaneseName = resolvedJa.ifBlank { bound.japaneseName }
                 )
                 repository.reapplyChannelActressOverride(sourceSite, path)
                 val latestProfile = repository.channelPagesBySite.value[stateKey]?.actressProfile ?: profile
@@ -751,7 +990,7 @@ class ChannelViewModel(
                     japaneseName = latestProfile.japaneseName,
                     targetSiteId = bound.siteId,
                     targetPath = bound.path,
-                    targetJapaneseName = bound.japaneseName,
+                    targetJapaneseName = resolvedJa.ifBlank { bound.japaneseName },
                     name = latestProfile.name
                 )
                 bound
@@ -850,6 +1089,9 @@ fun ChannelScreen(
     }
 
     var showCustomAvatarDialog by remember { mutableStateOf(false) }
+    var customAvatarDraftUrl by remember { mutableStateOf("") }
+    var cropCustomImageUrl by remember { mutableStateOf<String?>(null) }
+    var showManualJapaneseNameDialog by remember { mutableStateOf(false) }
     var showCoverPickerSheet by remember { mutableStateOf(false) }
     var cropTargetVideo by remember { mutableStateOf<Video?>(null) }
     var showTpdbMatchSheet by remember { mutableStateOf(false) }
@@ -890,11 +1132,7 @@ fun ChannelScreen(
     val tpdbSheetState by viewModel.tpdbSheetState.collectAsStateWithLifecycle()
     val manualBindSheetState by viewModel.manualBindSheetState.collectAsStateWithLifecycle()
     val pageCodeVideos = remember(state.videos) {
-        val seen = LinkedHashSet<String>()
-        state.videos.mapNotNull { video ->
-            val code = VideoCodeNormalizer.normalizeCode(video.code.ifBlank { video.id })
-            if (code.isBlank() || !seen.add(code)) null else code to video
-        }.take(5)
+        extractDeduplicatedPageCodeVideos(state.videos)
     }
     val haptics = rememberAppHaptics()
     val filterSelections by viewModel.filterSelections.collectAsStateWithLifecycle()
@@ -1139,9 +1377,16 @@ fun ChannelScreen(
                             filterSelections = filterSelections,
                             tpdbEnabled = tpdbEnabled,
                             targetPeerSiteLabel = targetPeerSiteLabel,
-                            onOpenCustomAvatar = { showCustomAvatarDialog = true },
+                            onOpenCustomAvatar = {
+                                val currentProfile = state.actressProfile
+                                customAvatarDraftUrl = currentProfile?.takeIf {
+                                    it.hasCustomAvatar && !ActressAvatarStore.isLocalFileAvatarUrl(it.avatarUrl)
+                                }?.avatarUrl.orEmpty()
+                                showCustomAvatarDialog = true
+                            },
                             onOpenCoverCrop = { showCoverPickerSheet = true },
                             onRestoreDefaultAvatar = { viewModel.clearCustomAvatar() },
+                            onOpenManualJapaneseName = { showManualJapaneseNameDialog = true },
                             onOpenInBrowser = onOpenActressHomepage,
                             onCopyName = onCopyActressName,
                             onOpenBindPeer = if (targetPeerSiteLabel.isNotBlank()) {
@@ -1204,9 +1449,16 @@ fun ChannelScreen(
                     filterSelections = filterSelections,
                     tpdbEnabled = tpdbEnabled,
                     targetPeerSiteLabel = targetPeerSiteLabel,
-                    onOpenCustomAvatar = { showCustomAvatarDialog = true },
+                    onOpenCustomAvatar = {
+                        val currentProfile = state.actressProfile
+                        customAvatarDraftUrl = currentProfile?.takeIf {
+                            it.hasCustomAvatar && !ActressAvatarStore.isLocalFileAvatarUrl(it.avatarUrl)
+                        }?.avatarUrl.orEmpty()
+                        showCustomAvatarDialog = true
+                    },
                     onOpenCoverCrop = { showCoverPickerSheet = true },
                     onRestoreDefaultAvatar = { viewModel.clearCustomAvatar() },
+                    onOpenManualJapaneseName = { showManualJapaneseNameDialog = true },
                     onOpenInBrowser = onOpenActressHomepage,
                     onCopyName = onCopyActressName,
                     onOpenBindPeer = if (targetPeerSiteLabel.isNotBlank()) {
@@ -1245,20 +1497,43 @@ fun ChannelScreen(
 
     if (showCustomAvatarDialog) {
         val currentProfile = state.actressProfile
-        val initialRemoteUrl = currentProfile?.takeIf {
-            it.hasCustomAvatar && !ActressAvatarStore.isLocalFileAvatarUrl(it.avatarUrl)
-        }?.avatarUrl.orEmpty()
         CustomAvatarDialog(
-            initialUrl = initialRemoteUrl,
+            initialUrl = customAvatarDraftUrl,
             hasCustomAvatar = currentProfile?.hasCustomAvatar == true,
             onDismiss = { showCustomAvatarDialog = false },
             onConfirm = { newUrl ->
                 showCustomAvatarDialog = false
                 viewModel.saveCustomAvatar(newUrl)
             },
+            onCropFromUrl = { urlToCrop ->
+                customAvatarDraftUrl = urlToCrop
+                showCustomAvatarDialog = false
+                cropCustomImageUrl = urlToCrop
+            },
             onRestoreDefault = {
                 showCustomAvatarDialog = false
                 viewModel.clearCustomAvatar()
+            }
+        )
+    }
+
+    if (showManualJapaneseNameDialog) {
+        val currentProfile = state.actressProfile
+        ManualJapaneseNameDialog(
+            initialJapaneseName = if (currentProfile?.hasCustomJapaneseName == true) {
+                currentProfile.japaneseName
+            } else {
+                ""
+            },
+            hasCustomJapaneseName = currentProfile?.hasCustomJapaneseName == true,
+            onDismiss = { showManualJapaneseNameDialog = false },
+            onConfirm = { jaName ->
+                showManualJapaneseNameDialog = false
+                viewModel.saveManualJapaneseName(jaName)
+            },
+            onClearCustom = {
+                showManualJapaneseNameDialog = false
+                viewModel.clearManualJapaneseName()
             }
         )
     }
@@ -1277,13 +1552,31 @@ fun ChannelScreen(
     cropTargetVideo?.let { targetVideo ->
         ActressAvatarCropDialog(
             video = targetVideo,
-            onReselectCover = {
+            reselectLabel = stringResource(R.string.actress_cover_crop_reselect),
+            onReselect = {
                 cropTargetVideo = null
                 showCoverPickerSheet = true
             },
             onDismiss = { cropTargetVideo = null },
             onConfirmBitmap = { cropped ->
                 cropTargetVideo = null
+                viewModel.saveCroppedAvatar(context.applicationContext, cropped)
+            }
+        )
+    }
+
+    cropCustomImageUrl?.let { targetUrl ->
+        ActressAvatarCropDialog(
+            imageUrl = targetUrl,
+            reselectLabel = stringResource(R.string.actress_custom_avatar_reedit_url),
+            onReselect = {
+                customAvatarDraftUrl = targetUrl
+                cropCustomImageUrl = null
+                showCustomAvatarDialog = true
+            },
+            onDismiss = { cropCustomImageUrl = null },
+            onConfirmBitmap = { cropped ->
+                cropCustomImageUrl = null
                 viewModel.saveCroppedAvatar(context.applicationContext, cropped)
             }
         )
@@ -1315,14 +1608,28 @@ fun ChannelScreen(
             codeVideos = pageCodeVideos,
             onQueryChange = viewModel::updateManualBindQuery,
             onSearch = { q -> viewModel.searchManualBindPeer(targetPeerSiteId, q) },
-            onLookupByVideo = { video -> viewModel.lookupManualBindByVideo(targetPeerSiteId, video) },
+            onLookupByVideo = { code, video ->
+                viewModel.lookupManualBindByVideo(targetPeerSiteId, code, video)
+            },
             onSelectCandidate = { candidate ->
+                viewModel.dismissManualBindSheet()
                 showManualBindSheet = false
                 viewModel.bindManualPeerActress(candidate, targetPeerSiteLabel)
             },
-            onDismiss = { showManualBindSheet = false }
+            onDismiss = {
+                viewModel.dismissManualBindSheet()
+                showManualBindSheet = false
+            }
         )
     }
+}
+
+private fun extractDeduplicatedPageCodeVideos(videos: List<Video>): List<Pair<String, Video>> {
+    val seen = LinkedHashSet<String>()
+    return videos.mapNotNull { video ->
+        val code = VideoCodeNormalizer.normalizeCode(video.code.ifBlank { video.id })
+        if (code.isBlank() || !seen.add(code)) null else code to video
+    }.take(6)
 }
 
 /** 列表空态时仍保留底部分页条（如多页筛选或末页空态），避免用户无法翻回上一页或首页 */

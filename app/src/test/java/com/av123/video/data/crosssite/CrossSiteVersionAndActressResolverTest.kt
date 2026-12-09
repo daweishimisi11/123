@@ -24,6 +24,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -53,6 +55,8 @@ class CrossSiteVersionAndActressResolverTest {
 
         override suspend fun findAllBySitePath(path: String): List<ActressMappingEntity> =
             store.values.filter { it.site123avPath == path || it.siteLtxPath == path }
+
+        override fun observeAll(): Flow<List<ActressMappingEntity>> = MutableStateFlow(store.values.toList())
 
         override suspend fun getAll(): List<ActressMappingEntity> = store.values.toList()
 
@@ -1127,6 +1131,118 @@ class CrossSiteVersionAndActressResolverTest {
             )
             assertEquals("/cn/actresses/miyuki-alice", avMatch?.path)
             assertEquals("https://img.123av.example/miyuki-alice.jpg", avMatch?.avatarUrl)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `searchPeerActressesManualOrCode handles both video codes and names and resolves missing jaName from 123av`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeActressMappingDao()
+            val bundle = testBundle()
+            val registry = SiteRegistry(
+                bundleProvider = { bundle },
+                customSiteFactory = { cfg ->
+                    if (cfg.id == DEFAULT_SITE_ID) {
+                        object : VideoSite by FakeVideoSite(config = cfg) {
+                            override suspend fun fetchVideoDetail(reference: Video): VideoDetail {
+                                return if (reference.id == "ssis-001") {
+                                    VideoDetail(
+                                        video = Video(
+                                            id = "ssis-001",
+                                            code = "SSIS-001",
+                                            title = "SSIS-001",
+                                            category = "",
+                                            infoRows = listOf(
+                                                VideoInfoRow(
+                                                    label = "女优",
+                                                    value = "Yua Mikami",
+                                                    chips = listOf(
+                                                        InfoChip(
+                                                            text = "Yua Mikami",
+                                                            path = "/cn/actresses/yua-mikami"
+                                                        )
+                                                    )
+                                                )
+                                            ),
+                                            siteId = DEFAULT_SITE_ID
+                                        ),
+                                        relatedStatic = emptyList()
+                                    )
+                                } else {
+                                    VideoDetail(null, emptyList())
+                                }
+                            }
+
+                            override suspend fun fetchByPath(
+                                path: String,
+                                label: String,
+                                page: Int,
+                                params: Map<String, String>
+                            ): CategoryPage {
+                                val q = params["q"].orEmpty()
+                                return when {
+                                    path == "/ja/actresses/yua-mikami" -> CategoryPage(
+                                        videos = emptyList(),
+                                        actressProfile = ActressProfile(
+                                            name = "Yua Mikami",
+                                            japaneseName = "三上悠亜",
+                                            avatarUrl = "https://img.123av.example/yua.jpg",
+                                            siteId = DEFAULT_SITE_ID
+                                        ),
+                                        siteId = DEFAULT_SITE_ID
+                                    )
+                                    path.endsWith("/actresses") && q == "三上悠亜" -> CategoryPage(
+                                        videos = emptyList(),
+                                        entries = listOf(
+                                            IndexEntry(
+                                                name = "Yua Mikami",
+                                                path = "/cn/actresses/yua-mikami",
+                                                japaneseName = "三上悠亜",
+                                                avatarUrl = "https://img.123av.example/yua.jpg",
+                                                siteId = DEFAULT_SITE_ID
+                                            )
+                                        ),
+                                        isIndex = true,
+                                        siteId = DEFAULT_SITE_ID
+                                    )
+                                    else -> CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
+                                }
+                            }
+                        }
+                    } else {
+                        FakeVideoSite(config = cfg)
+                    }
+                }
+            )
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            )
+
+            // 1. Compact video code without hyphen resolves to peer video's actress chips
+            val byCode = resolver.searchPeerActressesManualOrCode(DEFAULT_SITE_ID, "ssis001")
+            assertEquals(1, byCode.size)
+            assertEquals("/cn/actresses/yua-mikami", byCode.single().path)
+
+            // 2. Name search works through same entry point
+            val byName = resolver.searchPeerActressesManualOrCode(DEFAULT_SITE_ID, "三上悠亜")
+            assertEquals(1, byName.size)
+            assertEquals("/cn/actresses/yua-mikami", byName.single().path)
+
+            // 3. LTX missing Japanese name pulls Japanese name from 123av /ja profile and writes mapping
+            val resolvedJa = resolver.resolveMissingJapaneseNameFromPeer(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/yua-mikami",
+                peerSiteId = DEFAULT_SITE_ID,
+                peerPath = "/cn/actresses/yua-mikami",
+                actressName = "Yua Mikami"
+            )
+            assertEquals("三上悠亜", resolvedJa)
+            assertEquals("三上悠亜", dao.findBySitePath("/idol/yua-mikami")?.normalizedJapaneseName)
         } finally {
             scope.cancel()
         }

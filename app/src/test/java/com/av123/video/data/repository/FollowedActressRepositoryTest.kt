@@ -42,6 +42,11 @@ class FollowedActressRepositoryTest {
             val paths = entities.map { it.path }.toSet()
             state.value = entities + state.value.filterNot { it.path in paths }
         }
+        override suspend fun updateUnreadFlag(path: String, hasUnreadUpdate: Boolean) {
+            state.value = state.value.map {
+                if (it.path == path) it.copy(hasUnreadUpdate = hasUnreadUpdate) else it
+            }
+        }
         override suspend fun delete(path: String) {
             state.value = state.value.filterNot { it.path == path }
         }
@@ -98,6 +103,8 @@ class FollowedActressRepositoryTest {
         override fun observeAll(): Flow<List<FollowedActressFeedEntity>> = state
         override suspend fun getByActress(actressPath: String): List<FollowedActressFeedEntity> =
             state.value.filter { it.actressPath == actressPath }
+        override suspend fun getByActressAndSite(actressPath: String, siteId: String): FollowedActressFeedEntity? =
+            state.value.firstOrNull { it.actressPath == actressPath && it.siteId == siteId }
         override suspend fun upsert(entity: FollowedActressFeedEntity) {
             state.value = state.value.filterNot {
                 it.actressPath == entity.actressPath && it.siteId == entity.siteId
@@ -216,5 +223,25 @@ class FollowedActressRepositoryTest {
         // 4. Unfollow from peer site removes unified record
         repo.unfollow("/idol/riri-nanatsumori", "", "Riri Nanatsumori")
         assertTrue(repo.actresses.first().isEmpty())
+    }
+
+    @Test
+    fun `unread update flag persists and clears cleanly without touching feed`() = runBlocking {
+        val repo = FollowedActressRepository(
+            dao = FakeFollowedActressDao(),
+            feedDao = FakeFollowedActressFeedDao()
+        )
+        val actress = FollowedActress(path = "/cn/actresses/a1", name = "A1")
+        repo.follow(actress)
+        repo.saveFeed(actress.path, DEFAULT_SITE_ID, listOf(Video(id = "v1", title = "V1", category = "")))
+
+        assertEquals(1, repo.getFeed(actress.path, DEFAULT_SITE_ID)?.videos?.size)
+        assertFalse(repo.actresses.first().single().hasUnreadUpdate)
+
+        repo.markUnreadUpdate(actress.path, hasUpdate = true)
+        assertTrue(repo.actresses.first().single().hasUnreadUpdate)
+
+        repo.clearUnreadUpdate(actress.path)
+        assertFalse(repo.actresses.first().single().hasUnreadUpdate)
     }
 }

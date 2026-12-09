@@ -11,7 +11,7 @@ import java.security.MessageDigest
 import java.util.Base64
 
 /**
- * 本地裁剪创作者头像的私有文件存储（125×125 JPG）。
+ * 本地裁剪创作者头像的私有文件存储（高分辨率 1:1 JPG，默认最高 640×640）。
  *
  * 仅在手动裁剪与跨设备备份导入/导出时读写磁盘：
  * - 日常仅在 `ActressOverrideEntity.customAvatarUrl` 中保存 `file://...` URI，不存储 Base64；
@@ -19,10 +19,15 @@ import java.util.Base64
  */
 object ActressAvatarStore {
 
-    const val AVATAR_SIZE_PX = 125
+    const val MIN_AVATAR_SIZE_PX = 125
+    const val AVATAR_SIZE_PX = 512
+    const val MAX_AVATAR_SIZE_PX = 640
     private const val JPEG_QUALITY = 92
     private const val DIR_NAME = "actress-avatars"
-    private const val MAX_BACKUP_DECODED_BYTES = 512 * 1024
+    private const val MAX_BACKUP_DECODED_BYTES = 1024 * 1024
+
+    fun resolveCropOutputSizePx(cropWidthPx: Int, cropHeightPx: Int): Int =
+        maxOf(cropWidthPx, cropHeightPx).coerceIn(MIN_AVATAR_SIZE_PX, MAX_AVATAR_SIZE_PX)
 
     fun isLocalFileAvatarUrl(raw: String): Boolean {
         val trimmed = raw.trim()
@@ -48,7 +53,7 @@ object ActressAvatarStore {
     fun avatarDir(context: Context): File =
         File(context.applicationContext.filesDir, DIR_NAME)
 
-    /** 将位图缩放/保存为 125×125 JPG 文件并返回 `file://` URI。 */
+    /** 将位图保存为高分辨率 1:1 JPG 文件（不主动缩小合理原图）并返回 `file://` URI。 */
     fun saveCroppedAvatar(
         context: Context,
         keyHint: String,
@@ -58,10 +63,15 @@ object ActressAvatarStore {
         val dir = avatarDir(context)
         if (!dir.exists()) dir.mkdirs()
 
-        val scaled = if (bitmap.width == AVATAR_SIZE_PX && bitmap.height == AVATAR_SIZE_PX) {
+        val scaled = if (
+            bitmap.width == bitmap.height &&
+            bitmap.width in 1..MAX_AVATAR_SIZE_PX
+        ) {
             bitmap
         } else {
-            Bitmap.createScaledBitmap(bitmap, AVATAR_SIZE_PX, AVATAR_SIZE_PX, true)
+            val targetSide = maxOf(bitmap.width, bitmap.height)
+                .coerceIn(1, MAX_AVATAR_SIZE_PX)
+            Bitmap.createScaledBitmap(bitmap, targetSide, targetSide, true)
         }
         val outFile = File(dir, buildAvatarFileName(keyHint, nowMs))
         val tmpFile = File(dir, "${outFile.name}.tmp")
@@ -106,7 +116,7 @@ object ActressAvatarStore {
         return Base64.getEncoder().encodeToString(bytes)
     }
 
-    /** 备份导入时将 Base64 还原为应用私有 125×125 JPG 文件并返回新 `file://` URI。 */
+    /** 备份导入时将 Base64 还原为应用私有 JPG 文件并返回新 `file://` URI（兼容旧版 125px 与新版高分辨率备份）。 */
     fun decodeBackupAvatarToLocalFile(
         context: Context,
         keyHint: String,

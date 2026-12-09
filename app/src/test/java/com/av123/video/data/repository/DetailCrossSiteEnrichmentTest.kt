@@ -102,6 +102,12 @@ class DetailCrossSiteEnrichmentTest {
             entities.forEach { store[it.path] = it }
             flow.value = store.values.toList()
         }
+        override suspend fun updateUnreadFlag(path: String, hasUnreadUpdate: Boolean) {
+            store[path]?.let {
+                store[path] = it.copy(hasUnreadUpdate = hasUnreadUpdate)
+                flow.value = store.values.toList()
+            }
+        }
         override suspend fun delete(path: String) {
             store.remove(path)
             flow.value = store.values.toList()
@@ -129,6 +135,7 @@ class DetailCrossSiteEnrichmentTest {
             store.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
         override suspend fun findAllBySitePath(path: String): List<ActressMappingEntity> =
             store.values.filter { it.site123avPath == path || it.siteLtxPath == path }
+        override fun observeAll(): Flow<List<ActressMappingEntity>> = MutableStateFlow(store.values.toList())
         override suspend fun getAll(): List<ActressMappingEntity> = store.values.toList()
         override suspend fun getManualBindings(): List<ActressMappingEntity> =
             store.values.filter { it.isManualBinding }

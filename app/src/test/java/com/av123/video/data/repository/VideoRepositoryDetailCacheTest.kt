@@ -440,6 +440,10 @@ class VideoRepositoryDetailCacheTest {
             override suspend fun upsertAll(entities: List<FollowedActressEntity>) {
                 entities.forEach { upsert(it) }
             }
+            override suspend fun updateUnreadFlag(path: String, hasUnreadUpdate: Boolean) {
+                val idx = followedList.indexOfFirst { it.path == path }
+                if (idx >= 0) followedList[idx] = followedList[idx].copy(hasUnreadUpdate = hasUnreadUpdate)
+            }
             override suspend fun delete(path: String) {
                 followedList.removeAll { it.path == path }
             }

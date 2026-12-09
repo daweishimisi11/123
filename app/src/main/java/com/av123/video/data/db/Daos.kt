@@ -305,6 +305,9 @@ interface FollowedActressDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(entities: List<FollowedActressEntity>)
 
+    @Query("UPDATE followed_actresses SET hasUnreadUpdate = :hasUnreadUpdate WHERE path = :path")
+    suspend fun updateUnreadFlag(path: String, hasUnreadUpdate: Boolean)
+
     @Query("DELETE FROM followed_actresses WHERE path = :path")
     suspend fun delete(path: String)
 
@@ -378,6 +381,9 @@ interface FollowedActressFeedDao {
     @Query("SELECT * FROM followed_actress_feeds WHERE actressPath = :actressPath")
     suspend fun getByActress(actressPath: String): List<FollowedActressFeedEntity>
 
+    @Query("SELECT * FROM followed_actress_feeds WHERE actressPath = :actressPath AND siteId = :siteId LIMIT 1")
+    suspend fun getByActressAndSite(actressPath: String, siteId: String): FollowedActressFeedEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: FollowedActressFeedEntity)
 
@@ -436,6 +442,9 @@ interface ActressMappingDao {
 
     @Query("SELECT * FROM actress_mappings WHERE site123avPath = :path OR siteLtxPath = :path")
     suspend fun findAllBySitePath(path: String): List<ActressMappingEntity>
+
+    @Query("SELECT * FROM actress_mappings")
+    fun observeAll(): Flow<List<ActressMappingEntity>>
 
     @Query("SELECT * FROM actress_mappings")
     suspend fun getAll(): List<ActressMappingEntity>

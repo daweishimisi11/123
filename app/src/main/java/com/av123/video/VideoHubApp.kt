@@ -309,6 +309,21 @@ class AppContainer(context: Context) {
         .catch { emit(AppSettingsState(loaded = true)) }
         .stateIn(appScope, SharingStarted.Eagerly, AppSettingsState())
 
+    val followedViewSitePreferencesState: StateFlow<Map<String, com.av123.video.data.prefs.FollowedSitePreference>> =
+        appSettingsState
+            .map { it.settings.followedViewSitePreferences }
+            .distinctUntilChanged()
+            .stateIn(appScope, SharingStarted.Eagerly, emptyMap())
+
+    fun setFollowedViewSitePreference(
+        viewKey: String,
+        preference: com.av123.video.data.prefs.FollowedSitePreference
+    ) {
+        appScope.launch {
+            settingsStore.setFollowedViewSitePreference(viewKey, preference)
+        }
+    }
+
     init {
         appScope.launch {
             // 旧 DataStore 历史/收藏/搜索词一次性迁入 Room（幂等）

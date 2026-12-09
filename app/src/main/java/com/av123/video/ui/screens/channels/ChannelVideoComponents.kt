@@ -106,6 +106,7 @@ internal fun ActressHero(
     onOpenCustomAvatar: (() -> Unit)? = null,
     onOpenCoverCrop: (() -> Unit)? = null,
     onRestoreDefaultAvatar: (() -> Unit)? = null,
+    onOpenManualJapaneseName: (() -> Unit)? = null,
     onOpenInBrowser: (() -> Unit)? = null,
     onCopyName: ((String) -> Unit)? = null,
     onOpenBindPeer: (() -> Unit)? = null,
@@ -125,6 +126,11 @@ internal fun ActressHero(
     val peerSiteLabel = peerActress?.let { container.siteRegistry.shortBadge(it.siteId) }
     var showGroupPicker by remember { mutableStateOf(false) }
     var pickerInitialGroups by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val canEditManualJapaneseName = onOpenManualJapaneseName != null && (
+        profile.hasCustomJapaneseName ||
+            (!hasJapaneseScript(profile.japaneseName) &&
+                !hasJapaneseScript(peerActress?.japaneseName.orEmpty()))
+        )
 
     ActressHeroCard(
         profile = profile,
@@ -145,9 +151,11 @@ internal fun ActressHero(
         tpdbEnabled = tpdbEnabled,
         isManualPeerBinding = peerActress?.isManualBinding == true,
         targetPeerSiteLabel = targetPeerSiteLabel.ifBlank { peerSiteLabel.orEmpty() },
+        canEditManualJapaneseName = canEditManualJapaneseName,
         onOpenCustomAvatar = onOpenCustomAvatar,
         onOpenCoverCrop = onOpenCoverCrop,
         onRestoreDefaultAvatar = onRestoreDefaultAvatar,
+        onOpenManualJapaneseName = onOpenManualJapaneseName,
         onOpenInBrowser = onOpenInBrowser,
         onCopyName = onCopyName,
         onOpenBindPeer = onOpenBindPeer,
@@ -205,9 +213,11 @@ internal fun ActressHeroCard(
     tpdbEnabled: Boolean = false,
     isManualPeerBinding: Boolean = false,
     targetPeerSiteLabel: String = "",
+    canEditManualJapaneseName: Boolean = false,
     onOpenCustomAvatar: (() -> Unit)? = null,
     onOpenCoverCrop: (() -> Unit)? = null,
     onRestoreDefaultAvatar: (() -> Unit)? = null,
+    onOpenManualJapaneseName: (() -> Unit)? = null,
     onOpenInBrowser: (() -> Unit)? = null,
     onCopyName: ((String) -> Unit)? = null,
     onOpenBindPeer: (() -> Unit)? = null,
@@ -219,6 +229,7 @@ internal fun ActressHeroCard(
     var menuExpanded by remember { mutableStateOf(false) }
     val showMoreMenu = onOpenCoverCrop != null ||
         onOpenCustomAvatar != null ||
+        (canEditManualJapaneseName && onOpenManualJapaneseName != null) ||
         onOpenInBrowser != null ||
         onOpenBindPeer != null ||
         (tpdbEnabled && onOpenTpdbMatch != null)
@@ -345,6 +356,22 @@ internal fun ActressHeroCard(
                                     onClick = {
                                         menuExpanded = false
                                         onRestoreDefaultAvatar()
+                                    }
+                                )
+                            }
+                            if (canEditManualJapaneseName && onOpenManualJapaneseName != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                if (profile.hasCustomJapaneseName) R.string.actress_menu_edit_japanese_name
+                                                else R.string.actress_menu_manual_japanese_name
+                                            )
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onOpenManualJapaneseName()
                                     }
                                 )
                             }
@@ -646,6 +673,7 @@ internal fun VideosGrid(
     onOpenCustomAvatar: (() -> Unit)? = null,
     onOpenCoverCrop: (() -> Unit)? = null,
     onRestoreDefaultAvatar: (() -> Unit)? = null,
+    onOpenManualJapaneseName: (() -> Unit)? = null,
     onOpenInBrowser: (() -> Unit)? = null,
     onCopyName: ((String) -> Unit)? = null,
     onOpenBindPeer: (() -> Unit)? = null,
@@ -680,6 +708,7 @@ internal fun VideosGrid(
                     onOpenCustomAvatar = onOpenCustomAvatar,
                     onOpenCoverCrop = onOpenCoverCrop,
                     onRestoreDefaultAvatar = onRestoreDefaultAvatar,
+                    onOpenManualJapaneseName = onOpenManualJapaneseName,
                     onOpenInBrowser = onOpenInBrowser,
                     onCopyName = onCopyName,
                     onOpenBindPeer = onOpenBindPeer,

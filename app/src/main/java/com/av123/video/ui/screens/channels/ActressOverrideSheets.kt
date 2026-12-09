@@ -54,6 +54,7 @@ import com.av123.video.data.crosssite.CrossSiteActressMatch
 import com.av123.video.data.model.Video
 import com.av123.video.data.repository.isValidCustomAvatarUrl
 import com.av123.video.data.source.formatActressBilingualName
+import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.tpdb.TpdbPerformerCandidate
 import com.av123.video.ui.components.ActressAvatar
 import com.av123.video.ui.icons.AppIcons
@@ -65,6 +66,7 @@ internal fun CustomAvatarDialog(
     hasCustomAvatar: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
+    onCropFromUrl: (String) -> Unit,
     onRestoreDefault: () -> Unit
 ) {
     var draft by remember(initialUrl) { mutableStateOf(initialUrl) }
@@ -108,6 +110,87 @@ internal fun CustomAvatarDialog(
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
+                FilledTonalButton(
+                    onClick = { onCropFromUrl(trimmed) },
+                    enabled = isValid,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(R.string.actress_custom_avatar_crop_action))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(trimmed) },
+                enabled = isValid
+            ) {
+                Text(stringResource(R.string.actress_custom_avatar_save_direct))
+            }
+        },
+        dismissButton = {
+            Row {
+                if (hasCustomAvatar) {
+                    TextButton(onClick = onRestoreDefault) {
+                        Text(stringResource(R.string.actress_menu_restore_avatar))
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            }
+        }
+    )
+}
+
+@Composable
+internal fun ManualJapaneseNameDialog(
+    initialJapaneseName: String,
+    hasCustomJapaneseName: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+    onClearCustom: () -> Unit
+) {
+    var draft by remember(initialJapaneseName) { mutableStateOf(initialJapaneseName) }
+    val trimmed = draft.trim()
+    val isValid = trimmed.isNotBlank() && hasJapaneseScript(trimmed)
+    val showFormatError = trimmed.isNotBlank() && !isValid
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.actress_manual_ja_dialog_title)) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.actress_manual_ja_dialog_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.actress_manual_ja_label)) },
+                    placeholder = { Text(stringResource(R.string.actress_manual_ja_placeholder)) },
+                    isError = showFormatError,
+                    supportingText = if (showFormatError) {
+                        { Text(stringResource(R.string.actress_manual_ja_invalid)) }
+                    } else {
+                        null
+                    },
+                    trailingIcon = if (draft.isNotBlank()) {
+                        {
+                            IconButton(onClick = { draft = "" }) {
+                                Icon(AppIcons.Close, contentDescription = null)
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
@@ -120,9 +203,9 @@ internal fun CustomAvatarDialog(
         },
         dismissButton = {
             Row {
-                if (hasCustomAvatar) {
-                    TextButton(onClick = onRestoreDefault) {
-                        Text(stringResource(R.string.actress_menu_restore_avatar))
+                if (hasCustomJapaneseName) {
+                    TextButton(onClick = onClearCustom) {
+                        Text(stringResource(R.string.common_clear))
                     }
                 }
                 TextButton(onClick = onDismiss) {
@@ -424,6 +507,7 @@ private fun TpdbCandidateRow(
 internal data class ManualBindSheetState(
     val isLoading: Boolean = false,
     val query: String = "",
+    val selectedCode: String? = null,
     val candidates: List<CrossSiteActressMatch> = emptyList(),
     val errorMessage: String? = null,
     val hasSearched: Boolean = false
@@ -437,7 +521,7 @@ internal fun ManualCrossSiteBindSheet(
     codeVideos: List<Pair<String, Video>>,
     onQueryChange: (String) -> Unit,
     onSearch: (String) -> Unit,
-    onLookupByVideo: (Video) -> Unit,
+    onLookupByVideo: (String, Video) -> Unit,
     onSelectCandidate: (CrossSiteActressMatch) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -461,6 +545,29 @@ internal fun ManualCrossSiteBindSheet(
                 fontWeight = FontWeight.SemiBold
             )
 
+            if (codeVideos.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.actress_bind_code_lookup_title),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        codeVideos.forEach { (displayCode, video) ->
+                            FilterChip(
+                                selected = state.selectedCode == displayCode,
+                                enabled = !state.isLoading,
+                                onClick = { onLookupByVideo(displayCode, video) },
+                                label = { Text(displayCode) }
+                            )
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -480,29 +587,6 @@ internal fun ManualCrossSiteBindSheet(
                     enabled = !state.isLoading && state.query.isNotBlank()
                 ) {
                     Icon(AppIcons.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                }
-            }
-
-            if (codeVideos.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = stringResource(R.string.actress_bind_code_lookup_title),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        codeVideos.forEach { (displayCode, video) ->
-                            FilterChip(
-                                selected = false,
-                                enabled = !state.isLoading,
-                                onClick = { onLookupByVideo(video) },
-                                label = { Text(displayCode) }
-                            )
-                        }
-                    }
                 }
             }
 

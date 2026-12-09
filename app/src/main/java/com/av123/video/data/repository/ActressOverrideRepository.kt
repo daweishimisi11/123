@@ -72,7 +72,7 @@ internal fun ActressOverrideEntity.hasTpdbData(): Boolean =
         tpdbBio.isNotBlank()
 
 internal fun ActressOverrideEntity.isEmptyOverride(): Boolean =
-    customAvatarUrl.isBlank() && !hasTpdbData()
+    customAvatarUrl.isBlank() && customJapaneseName.isBlank() && !hasTpdbData()
 
 /**
  * 按统一优先级解析创作者最终展示头像：
@@ -113,10 +113,20 @@ fun mergeActressProfileWithOverride(
     val hasTpdb = override.hasTpdbData()
     val resolvedAvatar = resolveOverrideAvatarUrl(profile.avatarUrl, override, ltxBaseUrl)
 
-    val resolvedJapaneseName = profile.japaneseName.ifBlank {
-        override.tpdbJapaneseName.trim().takeIf { it.isNotBlank() && hasJapaneseScript(it) }
-            ?.let(::normalizeJapaneseKana)
-            .orEmpty()
+    val resolvedJapaneseName = override.customJapaneseName.trim()
+        .takeIf { it.isNotBlank() && hasJapaneseScript(it) }
+        ?.let(::normalizeJapaneseKana)
+        .orEmpty()
+        .ifBlank {
+            profile.japaneseName.ifBlank {
+                override.tpdbJapaneseName.trim()
+                    .takeIf { it.isNotBlank() && hasJapaneseScript(it) }
+                    ?.let(::normalizeJapaneseKana)
+                    .orEmpty()
+            }
+        }
+    val hasCustomJapaneseName = override.customJapaneseName.trim().let {
+        it.isNotBlank() && hasJapaneseScript(it)
     }
 
     val existingMetaTokens = profile.meta.split('·', '・', '•')
@@ -171,7 +181,8 @@ fun mergeActressProfileWithOverride(
         aliases = resolvedAliases,
         bio = resolvedBio,
         hasCustomAvatar = hasCustomAvatar,
-        hasTpdbEnrichment = hasTpdb
+        hasTpdbEnrichment = hasTpdb,
+        hasCustomJapaneseName = hasCustomJapaneseName
     )
 }
 
@@ -389,6 +400,71 @@ class ActressOverrideRepository(
         return resultProfile
     }
 
+    suspend fun saveManualJapaneseName(
+        siteId: String,
+        sitePath: String,
+        baseProfile: ActressProfile,
+        peerMatch: CrossSiteActressMatch?,
+        japaneseName: String
+    ): ActressProfile {
+        val cleanJa = normalizeJapaneseKana(japaneseName.trim())
+        require(cleanJa.isNotBlank() && hasJapaneseScript(cleanJa)) { "请输入包含日文字符的名称" }
+        val jaKey = extractJapaneseActressKeys(cleanJa).firstOrNull().orEmpty()
+        val now = clockMs()
+        val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
+        val merged = buildBaseEntity(
+            existing = existing,
+            siteId = siteId,
+            sitePath = sitePath,
+            name = baseProfile.name,
+            japaneseName = cleanJa,
+            peerMatch = peerMatch,
+            now = now
+        ).copy(
+            customJapaneseName = cleanJa,
+            normalizedJapaneseName = jaKey.ifBlank { existing?.normalizedJapaneseName.orEmpty() },
+            updatedAt = now
+        )
+        overrideDao.upsert(merged)
+        runCatchingCancellable {
+            crossSiteActressResolver.upsertMappingJapaneseName(
+                siteId = siteId,
+                sitePath = sitePath,
+                name = baseProfile.name,
+                japaneseName = cleanJa,
+                peerSiteId = peerMatch?.siteId.orEmpty(),
+                peerPath = peerMatch?.path.orEmpty()
+            )
+        }
+        val resultProfile = mergeActressProfileWithOverride(baseProfile, merged, ltxBaseUrlProvider())
+        syncFollowedActressIfPresent(siteId, sitePath, resultProfile, peerMatch)
+        return resultProfile
+    }
+
+    suspend fun clearManualJapaneseName(
+        siteId: String,
+        sitePath: String,
+        baseProfile: ActressProfile,
+        peerMatch: CrossSiteActressMatch?
+    ): ActressProfile {
+        val now = clockMs()
+        val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
+            ?: return baseProfile
+        val updated = existing.copy(customJapaneseName = "", updatedAt = now)
+        if (updated.isEmptyOverride()) {
+            overrideDao.deleteByKey(existing.overrideKey)
+        } else {
+            overrideDao.upsert(updated)
+        }
+        val resultProfile = mergeActressProfileWithOverride(
+            baseProfile,
+            updated.takeUnless { it.isEmptyOverride() },
+            ltxBaseUrlProvider()
+        )
+        syncFollowedActressIfPresent(siteId, sitePath, resultProfile, peerMatch)
+        return resultProfile
+    }
+
     suspend fun applyTpdbCandidate(
         siteId: String,
         sitePath: String,
@@ -514,6 +590,7 @@ class ActressOverrideRepository(
             normalizedJapaneseName = sorted.firstNotNullOfOrNull { it.normalizedJapaneseName.ifBlank { null } }.orEmpty(),
             normalizedEnglishKey = sorted.firstNotNullOfOrNull { it.normalizedEnglishKey.ifBlank { null } }.orEmpty(),
             customAvatarUrl = sorted.firstNotNullOfOrNull { it.customAvatarUrl.ifBlank { null } }.orEmpty(),
+            customJapaneseName = sorted.firstNotNullOfOrNull { it.customJapaneseName.ifBlank { null } }.orEmpty(),
             updatedAt = now
         )
         val tpdbDonor = sorted.firstOrNull { it.hasTpdbData() }

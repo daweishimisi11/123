@@ -10,6 +10,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,7 +30,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +42,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -53,20 +58,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
 import com.av123.video.data.playback.CoverUrlPolicy
+import com.av123.video.data.prefs.FollowedSitePreference
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.repository.FollowedActressGroup
+import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.ui.components.ActressAvatar
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.EmptyState
@@ -135,13 +144,18 @@ fun FollowedScreen(
             siteRegistry = container.siteRegistry,
             preferredSiteId = activeSiteId,
             coverResolver = container.crossSiteCoverResolver,
-            crossSiteActressResolver = container.crossSiteActressResolver
+            crossSiteActressResolver = container.crossSiteActressResolver,
+            actressOverrideDao = container.database.actressOverrideDao(),
+            actressMappingDao = container.database.actressMappingDao(),
+            sitePreferencesFlow = container.followedViewSitePreferencesState,
+            onSaveSitePreference = container::setFollowedViewSitePreference
         )
     }
     val actresses by viewModel.actresses.collectAsStateWithLifecycle()
     val groups by viewModel.groups.collectAsStateWithLifecycle()
     val memberships by viewModel.memberships.collectAsStateWithLifecycle()
     val feeds by viewModel.feeds.collectAsStateWithLifecycle()
+    val viewSitePreferences by viewModel.viewSitePreferences.collectAsStateWithLifecycle()
     val isPullRefreshing by viewModel.isPullRefreshing.collectAsStateWithLifecycle()
     val refreshTick by viewModel.refreshFinishTick.collectAsStateWithLifecycle()
     val haptics = rememberAppHaptics()
@@ -162,6 +176,10 @@ fun FollowedScreen(
         groups.firstOrNull { it.id == filter.groupId }
     }
 
+    LaunchedEffect(contentFilter) {
+        viewModel.setActiveFilter(contentFilter ?: FollowedFilter.All)
+    }
+
     LaunchedEffect(groups, contentFilter) {
         if (contentFilter is FollowedFilter.Group && groups.none { it.id == contentFilter.groupId }) {
             destination = FollowedDestination.Overview
@@ -175,6 +193,12 @@ fun FollowedScreen(
     val visibleActresses = remember(contentFilter, actresses, memberships) {
         if (contentFilter == null) emptyList()
         else viewModel.filterActresses(contentFilter, actresses, memberships)
+    }
+
+    fun openActressDetail(actress: FollowedActress, filter: FollowedFilter) {
+        viewModel.clearUnreadUpdate(actress)
+        val (targetSite, targetPath) = viewModel.preferredSiteAndPath(actress, filter)
+        onOpenChannel(targetSite, actress.name, targetPath)
     }
 
     fun performUnfollow(actress: FollowedActress) {
@@ -247,23 +271,35 @@ fun FollowedScreen(
                     }
                 },
                 actions = {
-                    if (contentFilter != null && visibleActresses.isNotEmpty()) {
-                        IconButton(
-                            onClick = {
-                                haptics.confirm()
-                                viewModel.refresh(visibleActresses)
+                    if (contentFilter != null) {
+                        val activePref = viewSitePreferences[followedFilterViewKey(contentFilter)]
+                            ?: FollowedSitePreference.FOLLOW_CURRENT
+                        FollowedSitePreferenceToggle(
+                            current = activePref,
+                            activeSiteBadge = container.siteRegistry.shortBadge(activeSiteId),
+                            onSelect = { pref ->
+                                haptics.tick()
+                                viewModel.setSitePreference(contentFilter, pref)
                             }
-                        ) {
-                            Icon(
-                                AppIcons.Refresh,
-                                contentDescription = stringResource(R.string.followed_refresh)
-                            )
+                        )
+                        if (visibleActresses.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    haptics.confirm()
+                                    viewModel.refresh(visibleActresses, filter = contentFilter)
+                                }
+                            ) {
+                                Icon(
+                                    AppIcons.Refresh,
+                                    contentDescription = stringResource(R.string.followed_refresh)
+                                )
+                            }
                         }
-                    } else if (contentFilter == null && actresses.isNotEmpty()) {
+                    } else if (actresses.isNotEmpty()) {
                         IconButton(
                             onClick = {
                                 haptics.confirm()
-                                viewModel.refresh(actresses)
+                                viewModel.refresh(actresses, filter = FollowedFilter.All)
                             }
                         ) {
                             Icon(
@@ -301,9 +337,11 @@ fun FollowedScreen(
                     actresses = actresses,
                     groups = groups,
                     memberships = memberships,
+                    sortActresses = viewModel::filterActresses,
                     onOpenFilter = { filter ->
                         destination = FollowedDestination.Content(filter)
                     },
+                    onOpenActress = ::openActressDetail,
                     onNewGroup = { groupEditor = FollowGroupEditorState(null, "") },
                     onGroupActions = { group -> groupActionsFor = group }
                 )
@@ -324,11 +362,10 @@ fun FollowedScreen(
                             stringResource(R.string.followed_empty_group_title)
                         },
                         emptySubtitle = emptySubtitle,
-                        preferredSiteAndPath = viewModel::preferredSiteAndPath,
-                        onRefresh = { viewModel.refresh(visibleActresses) },
-                        onOpenChannel = onOpenChannel,
+                        onRefresh = { viewModel.refresh(visibleActresses, filter = currentDest.filter) },
+                        onOpenActress = { actress -> openActressDetail(actress, currentDest.filter) },
                         onManageActress = { actress -> editingActressGroups = actress },
-                        onRetry = { viewModel.retry(it) },
+                        onRetry = { path -> viewModel.retry(path, filter = currentDest.filter) },
                         onVideoClick = onVideoClick,
                         contentAlpha = refreshAlpha.value
                     )
@@ -391,6 +428,94 @@ fun FollowedScreen(
     }
 }
 
+@Composable
+private fun FollowedSitePreferenceToggle(
+    current: FollowedSitePreference,
+    activeSiteBadge: String,
+    onSelect: (FollowedSitePreference) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val chipLabel = when (current) {
+        FollowedSitePreference.FOLLOW_CURRENT -> stringResource(R.string.followed_site_pref_follow_short)
+        FollowedSitePreference.PREFER_123 -> stringResource(R.string.followed_site_pref_123_short)
+        FollowedSitePreference.PREFER_LTX -> stringResource(R.string.followed_site_pref_ltx_short)
+    }
+
+    Box(modifier = Modifier.padding(end = 4.dp)) {
+        Surface(
+            shape = CircleShape,
+            color = if (current == FollowedSitePreference.FOLLOW_CURRENT) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.primaryContainer
+            },
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable { expanded = true }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = chipLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = if (current == FollowedSitePreference.FOLLOW_CURRENT) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    }
+                )
+                Icon(
+                    imageVector = AppIcons.KeyboardArrowDown,
+                    contentDescription = stringResource(R.string.followed_site_pref_cd),
+                    tint = if (current == FollowedSitePreference.FOLLOW_CURRENT) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    },
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            listOf(
+                FollowedSitePreference.FOLLOW_CURRENT to stringResource(
+                    R.string.followed_site_pref_follow_option,
+                    activeSiteBadge
+                ),
+                FollowedSitePreference.PREFER_123 to stringResource(R.string.followed_site_pref_123_option),
+                FollowedSitePreference.PREFER_LTX to stringResource(R.string.followed_site_pref_ltx_option)
+            ).forEach { (pref, label) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    trailingIcon = if (pref == current) {
+                        {
+                            Icon(
+                                imageVector = AppIcons.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(pref)
+                    }
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FollowedContent(
@@ -399,9 +524,8 @@ private fun FollowedContent(
     isPullRefreshing: Boolean,
     emptyTitle: String,
     emptySubtitle: String,
-    preferredSiteAndPath: (FollowedActress) -> Pair<String, String>,
     onRefresh: () -> Unit,
-    onOpenChannel: (siteId: String, title: String, path: String) -> Unit,
+    onOpenActress: (FollowedActress) -> Unit,
     onManageActress: (FollowedActress) -> Unit,
     onRetry: (String) -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
@@ -447,14 +571,13 @@ private fun FollowedContent(
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(actresses, key = { it.path }) { actress ->
-                        val (targetSite, targetPath) = preferredSiteAndPath(actress)
                         FollowedActressChip(
                             actress = actress,
                             dimmed = feeds[actress.path].isLoadedEmpty(),
-                            onClick = { onOpenChannel(targetSite, actress.name, targetPath) },
+                            onClick = { onOpenActress(actress) },
                             onLongClick = {
                                 haptics.confirm()
                                 onManageActress(actress)
@@ -480,11 +603,10 @@ private fun FollowedContent(
             }
 
             items(sections, key = { "section-${it.path}" }) { actress ->
-                val (targetSite, targetPath) = preferredSiteAndPath(actress)
                 ActressFeedSection(
                     actress = actress,
                     feed = feeds[actress.path],
-                    onOpenChannel = { onOpenChannel(targetSite, actress.name, targetPath) },
+                    onOpenChannel = { onOpenActress(actress) },
                     onManage = { onManageActress(actress) },
                     onRetry = {
                         haptics.tick()
@@ -508,26 +630,71 @@ private fun FollowedActressChip(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
+    val jaName = remember(actress.japaneseName) {
+        actress.japaneseName.trim().takeIf { hasJapaneseScript(it) }.orEmpty()
+    }
+    val enName = actress.name.trim()
+    val showSecondaryEn = jaName.isNotBlank() &&
+        enName.isNotBlank() &&
+        !enName.equals(jaName, ignoreCase = true) &&
+        !enName.contains(jaName)
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(64.dp)
+            .width(74.dp)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         ActressAvatar(
             url = actress.avatarUrl,
-            modifier = Modifier
-                .size(56.dp)
-                .alpha(if (dimmed) 0.42f else 1f),
-            iconSize = 24.dp
+            modifier = Modifier.size(56.dp),
+            iconSize = 24.dp,
+            showUpdateBadge = actress.hasUnreadUpdate,
+            badgeSize = 11.dp,
+            avatarAlpha = if (dimmed) 0.42f else 1f
         )
         Spacer(Modifier.height(6.dp))
-        Text(
-            text = actress.name,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        if (jaName.isNotBlank()) {
+            Text(
+                text = jaName,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (showSecondaryEn) {
+                Text(
+                    text = enName,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 1.dp)
+                )
+            }
+        } else {
+            Text(
+                text = enName,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -542,6 +709,15 @@ private fun ActressFeedSection(
     onVideoClick: (siteId: String, videoId: String) -> Unit
 ) {
     val haptics = rememberAppHaptics()
+    val jaName = remember(actress.japaneseName) {
+        actress.japaneseName.trim().takeIf { hasJapaneseScript(it) }.orEmpty()
+    }
+    val enName = actress.name.trim()
+    val showSecondaryEn = jaName.isNotBlank() &&
+        enName.isNotBlank() &&
+        !enName.equals(jaName, ignoreCase = true) &&
+        !enName.contains(jaName)
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -558,17 +734,29 @@ private fun ActressFeedSection(
         ) {
             ActressAvatar(
                 url = actress.avatarUrl,
-                modifier = Modifier.size(32.dp),
-                iconSize = 16.dp
+                modifier = Modifier.size(34.dp),
+                iconSize = 16.dp,
+                showUpdateBadge = actress.hasUnreadUpdate,
+                badgeSize = 9.dp
             )
             Spacer(Modifier.width(10.dp))
-            Text(
-                text = actress.name,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = jaName.ifBlank { enName },
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (showSecondaryEn) {
+                    Text(
+                        text = enName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             if (!feed?.videos.isNullOrEmpty()) {
                 Text(
                     text = "${feed.videos.size}+  ",

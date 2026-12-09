@@ -29,7 +29,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActressMappingEntity::class,
         ActressOverrideEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = true
 )
 abstract class VideoHubDatabase : RoomDatabase() {
@@ -505,6 +505,22 @@ abstract class VideoHubDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v8 -> v9：
+         * 1. `followed_actresses` 新增 `hasUnreadUpdate` 列（手动更新后置顶与小红点角标持久化）；
+         * 2. `actress_overrides` 新增 `customJapaneseName` 列（双站均缺日文名时的手动输入日文名持久化）。
+         */
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `followed_actresses` ADD COLUMN `hasUnreadUpdate` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE `actress_overrides` ADD COLUMN `customJapaneseName` TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         private const val DATABASE_NAME = "videohub.db"
 
         /**
@@ -524,7 +540,8 @@ abstract class VideoHubDatabase : RoomDatabase() {
                     MIGRATION_4_5,
                     MIGRATION_5_6,
                     MIGRATION_6_7,
-                    MIGRATION_7_8
+                    MIGRATION_7_8,
+                    MIGRATION_8_9
                 )
                 .build()
 

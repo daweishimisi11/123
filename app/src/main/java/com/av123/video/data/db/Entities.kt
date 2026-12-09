@@ -109,7 +109,8 @@ data class FollowedActressEntity(
     val followedAt: Long,
     val primarySiteId: String = DEFAULT_SITE_ID,
     val japaneseName: String = "",
-    val sitePathsJson: String = "{}"
+    val sitePathsJson: String = "{}",
+    val hasUnreadUpdate: Boolean = false
 )
 
 /**
@@ -279,6 +280,7 @@ data class ActressOverrideEntity(
     val normalizedJapaneseName: String = "",
     val normalizedEnglishKey: String = "",
     val customAvatarUrl: String = "",
+    val customJapaneseName: String = "",
     val tpdbPerformerId: String = "",
     val tpdbName: String = "",
     val tpdbJapaneseName: String = "",

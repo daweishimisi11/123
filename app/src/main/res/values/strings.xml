@@ -189,6 +189,13 @@
     <string name="followed_empty_group_subtitle">在创作者页面点击关注按钮可将其加入分组</string>
     <string name="followed_empty_ungrouped_subtitle">当前所有已关注的创作者都已分配到分组中</string>
     <string name="followed_manage_group_action">调整分组 / 取关</string>
+    <string name="followed_site_pref_cd">切换优先显示站源</string>
+    <string name="followed_site_pref_follow_short">跟随</string>
+    <string name="followed_site_pref_123_short">123</string>
+    <string name="followed_site_pref_ltx_short">LTX</string>
+    <string name="followed_site_pref_follow_option">跟随当前站（%1$s）</string>
+    <string name="followed_site_pref_123_option">123 优先</string>
+    <string name="followed_site_pref_ltx_option">LTX 优先</string>
 
     <!-- 我的 -->
     <string name="profile_title">我的</string>
@@ -834,8 +841,10 @@
 
     <string name="actress_more_actions">更多操作</string>
     <string name="actress_menu_crop_cover_avatar">从封面截取头像</string>
-    <string name="actress_menu_custom_avatar">替换头像链接</string>
+    <string name="actress_menu_custom_avatar">自定义链接 / 截取头像</string>
     <string name="actress_menu_restore_avatar">恢复默认头像</string>
+    <string name="actress_menu_manual_japanese_name">手动输入日文名</string>
+    <string name="actress_menu_edit_japanese_name">修改日文名</string>
     <string name="actress_menu_open_homepage">访问演员主页</string>
     <string name="actress_menu_bind_peer">关联 %1$s 主页</string>
     <string name="actress_menu_rebind_peer">更改 %1$s 关联</string>
@@ -869,8 +878,17 @@
     <string name="actress_custom_avatar_title">自定义头像链接</string>
     <string name="actress_custom_avatar_label">图片链接（http:// 或 https://）</string>
     <string name="actress_custom_avatar_invalid">请输入有效的 http:// 或 https:// 图片链接</string>
+    <string name="actress_custom_avatar_crop_action">载入并截取头像</string>
+    <string name="actress_custom_avatar_save_direct">保存链接</string>
+    <string name="actress_custom_avatar_reedit_url">修改链接</string>
     <string name="actress_custom_avatar_saved">已更新自定义头像</string>
     <string name="actress_custom_avatar_restored">已恢复默认头像</string>
+
+    <string name="actress_manual_ja_dialog_title">手动输入日文名</string>
+    <string name="actress_manual_ja_dialog_desc">当两站均缺少日文原名时，可手动补充并同步到本地关注与跨站缓存。</string>
+    <string name="actress_manual_ja_label">日文原名</string>
+    <string name="actress_manual_ja_placeholder">例如：三上悠亜</string>
+    <string name="actress_manual_ja_invalid">请输入包含日文字符（汉字或假名）的名称</string>
 
     <string name="actress_tpdb_sheet_title">从 TPDB 补全资料</string>
     <string name="actress_tpdb_token_missing_title">尚未配置 TPDB API Token</string>
@@ -886,9 +904,9 @@
     <string name="actress_tpdb_cleared">已清除 TPDB 资料</string>
 
     <string name="actress_bind_sheet_title">关联 %1$s 主页</string>
-    <string name="actress_bind_search_hint">搜索对方站点创作者名称</string>
-    <string name="actress_bind_code_lookup_title">用当前页编号反查</string>
-    <string name="actress_bind_empty">暂未搜到对应创作者，可更换关键词或点选当前页作品编号反查</string>
+    <string name="actress_bind_search_hint">输入编号或创作者名称搜索</string>
+    <string name="actress_bind_code_lookup_title">按当前页编号匹配</string>
+    <string name="actress_bind_empty">暂未找到对应创作者，可切换上方编号或手动输入编号/名称搜索</string>
     <string name="actress_bind_saved">已手动关联 %1$s 主页</string>
     <string name="actress_bind_removed">已解除手动跨站关联</string>
 

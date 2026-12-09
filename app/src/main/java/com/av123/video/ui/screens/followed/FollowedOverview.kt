@@ -61,7 +61,9 @@ internal fun FollowedOverview(
     actresses: List<FollowedActress>,
     groups: List<FollowedActressGroup>,
     memberships: Map<String, Set<Long>>,
+    sortActresses: (FollowedFilter, List<FollowedActress>, Map<String, Set<Long>>) -> List<FollowedActress>,
     onOpenFilter: (FollowedFilter) -> Unit,
+    onOpenActress: (FollowedActress, FollowedFilter) -> Unit,
     onNewGroup: () -> Unit,
     onGroupActions: (FollowedActressGroup) -> Unit,
     modifier: Modifier = Modifier
@@ -76,12 +78,15 @@ internal fun FollowedOverview(
         return
     }
 
+    val allActresses = remember(actresses, memberships) {
+        sortActresses(FollowedFilter.All, actresses, memberships)
+    }
     val ungroupedActresses = remember(actresses, memberships) {
-        actresses.filter { memberships[it.path].isNullOrEmpty() }
+        sortActresses(FollowedFilter.Ungrouped, actresses, memberships)
     }
     val actressesByGroup = remember(actresses, memberships, groups) {
         groups.associate { group ->
-            group.id to actresses.filter { group.id in memberships[it.path].orEmpty() }
+            group.id to sortActresses(FollowedFilter.Group(group.id), actresses, memberships)
         }
     }
 
@@ -95,9 +100,11 @@ internal fun FollowedOverview(
         item(span = { GridItemSpan(maxLineSpan) }) {
             ActressPreviewCard(
                 title = stringResource(R.string.followed_all_actresses),
-                count = actresses.size,
-                previews = actresses,
-                onClick = { onOpenFilter(FollowedFilter.All) }
+                count = allActresses.size,
+                previews = allActresses,
+                maxRows = null,
+                onHeaderClick = { onOpenFilter(FollowedFilter.All) },
+                onAvatarClick = { actress -> onOpenActress(actress, FollowedFilter.All) }
             )
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -105,7 +112,9 @@ internal fun FollowedOverview(
                 title = stringResource(R.string.followed_ungrouped_label),
                 count = ungroupedActresses.size,
                 previews = ungroupedActresses,
-                onClick = { onOpenFilter(FollowedFilter.Ungrouped) }
+                maxRows = 3,
+                onHeaderClick = { onOpenFilter(FollowedFilter.Ungrouped) },
+                onAvatarClick = { actress -> onOpenActress(actress, FollowedFilter.Ungrouped) }
             )
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -148,14 +157,18 @@ internal fun FollowedOverview(
 
 /**
  * 顶部「全部关注」/「未分组」预览大卡：
- * 顶部一行标题与总数，下方自适应多行正圆头像（最多 3 行）；为空时自动收起为紧凑单行。
+ * - 点击标题栏进入对应视频流；
+ * - 点击任意头像直达该创作者详情页（遵循该视图独立的优先站源设置）；
+ * - 「全部关注」[maxRows] = null 全量展开，「未分组」最多 3 行且空时收起为紧凑单行。
  */
 @Composable
 private fun ActressPreviewCard(
     title: String,
     count: Int,
     previews: List<FollowedActress>,
-    onClick: () -> Unit
+    maxRows: Int?,
+    onHeaderClick: () -> Unit,
+    onAvatarClick: (FollowedActress) -> Unit
 ) {
     val haptics = rememberAppHaptics()
     Column(
@@ -163,14 +176,17 @@ private fun ActressPreviewCard(
             .fillMaxWidth()
             .clip(if (previews.isEmpty()) AppShapes.Medium else AppShapes.Large)
             .background(appCardContainerColor())
-            .clickable {
-                haptics.tick()
-                onClick()
-            }
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(AppShapes.Small)
+                .clickable {
+                    haptics.tick()
+                    onHeaderClick()
+                }
+                .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -195,7 +211,8 @@ private fun ActressPreviewCard(
             Spacer(Modifier.height(10.dp))
             AdaptiveActressAvatarGrid(
                 actresses = previews,
-                maxRows = 3
+                maxRows = maxRows,
+                onAvatarClick = onAvatarClick
             )
         }
     }
@@ -204,7 +221,8 @@ private fun ActressPreviewCard(
 @Composable
 private fun AdaptiveActressAvatarGrid(
     actresses: List<FollowedActress>,
-    maxRows: Int
+    maxRows: Int?,
+    onAvatarClick: (FollowedActress) -> Unit
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val columns = remember(maxWidth) {
@@ -214,7 +232,8 @@ private fun AdaptiveActressAvatarGrid(
                 .coerceIn(5, 8)
         }
         val rows = remember(actresses, columns, maxRows) {
-            actresses.take(columns * maxRows).chunked(columns)
+            val limited = if (maxRows != null) actresses.take(columns * maxRows) else actresses
+            limited.chunked(columns)
         }
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -223,7 +242,8 @@ private fun AdaptiveActressAvatarGrid(
             rows.forEach { rowItems ->
                 AvatarGridRow(
                     actresses = rowItems,
-                    columns = columns
+                    columns = columns,
+                    onAvatarClick = onAvatarClick
                 )
             }
         }
@@ -352,8 +372,11 @@ private fun NewFollowGroupCard(enabled: Boolean, onClick: () -> Unit) {
 @Composable
 private fun AvatarGridRow(
     actresses: List<FollowedActress>,
-    columns: Int
+    columns: Int,
+    onAvatarClick: ((FollowedActress) -> Unit)? = null
 ) {
+    val haptics = rememberAppHaptics()
+    val cardBg = appCardContainerColor()
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(OVERVIEW_AVATAR_GAP)
@@ -363,14 +386,29 @@ private fun AvatarGridRow(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(OVERVIEW_AVATAR_SIZE),
+                    .height(OVERVIEW_AVATAR_SIZE)
+                    .then(
+                        if (actress != null && onAvatarClick != null) {
+                            Modifier
+                                .clip(AppShapes.Medium)
+                                .clickable {
+                                    haptics.tick()
+                                    onAvatarClick(actress)
+                                }
+                        } else {
+                            Modifier
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 if (actress != null) {
                     ActressAvatar(
                         url = actress.avatarUrl,
                         modifier = Modifier.size(OVERVIEW_AVATAR_SIZE),
-                        iconSize = OVERVIEW_AVATAR_ICON_SIZE
+                        iconSize = OVERVIEW_AVATAR_ICON_SIZE,
+                        showUpdateBadge = actress.hasUnreadUpdate,
+                        badgeSize = 9.dp,
+                        badgeBorderColor = cardBg
                     )
                 }
             }

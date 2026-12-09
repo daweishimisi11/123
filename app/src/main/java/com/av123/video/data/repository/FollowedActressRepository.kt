@@ -66,7 +66,8 @@ data class FollowedActress(
     val followedAt: Long = 0L,
     val primarySiteId: String = DEFAULT_SITE_ID,
     val japaneseName: String = "",
-    val sitePaths: Map<String, String> = emptyMap()
+    val sitePaths: Map<String, String> = emptyMap(),
+    val hasUnreadUpdate: Boolean = false
 ) {
     fun pathForSite(siteId: String): String? =
         sitePaths[siteId]?.takeIf { it.isNotBlank() }
@@ -197,7 +198,8 @@ class FollowedActressRepository(
                 followedAt = existing?.followedAt ?: System.currentTimeMillis(),
                 primarySiteId = existing?.primarySiteId?.ifBlank { sourceSite } ?: sourceSite,
                 japaneseName = normalizedJa.ifBlank { existing?.japaneseName.orEmpty() },
-                sitePathsJson = encodeSitePaths(mergedPaths)
+                sitePathsJson = encodeSitePaths(mergedPaths),
+                hasUnreadUpdate = existing?.hasUnreadUpdate ?: actress.hasUnreadUpdate
             )
         )
         return targetPkPath
@@ -347,6 +349,45 @@ class FollowedActressRepository(
         }
     }
 
+    suspend fun getFeed(actressPath: String, siteId: String): FollowedActressFeed? {
+        val fDao = feedDao ?: return null
+        if (actressPath.isBlank()) return null
+        val normalizedSite = siteId.trim().ifBlank { DEFAULT_SITE_ID }
+        val entity = fDao.getByActressAndSite(actressPath, normalizedSite) ?: return null
+        val decoded = runCatching {
+            AppJson.decodeFromString(VideosSerializer, entity.videosJson)
+        }.getOrDefault(emptyList())
+        return FollowedActressFeed(
+            actressPath = entity.actressPath,
+            siteId = entity.siteId.ifBlank { DEFAULT_SITE_ID },
+            videos = decoded,
+            updatedAt = entity.updatedAt
+        )
+    }
+
+    suspend fun markUnreadUpdate(
+        path: String,
+        hasUpdate: Boolean = true,
+        japaneseName: String = "",
+        name: String = ""
+    ) {
+        val existing = findExisting(path, japaneseName, name) ?: return
+        if (existing.hasUnreadUpdate != hasUpdate) {
+            dao.updateUnreadFlag(existing.path, hasUpdate)
+        }
+    }
+
+    suspend fun clearUnreadUpdate(
+        path: String,
+        japaneseName: String = "",
+        name: String = ""
+    ) {
+        val existing = findExisting(path, japaneseName, name) ?: return
+        if (existing.hasUnreadUpdate) {
+            dao.updateUnreadFlag(existing.path, false)
+        }
+    }
+
     suspend fun saveFeed(actressPath: String, siteId: String, videos: List<Video>) {
         val fDao = feedDao ?: return
         if (actressPath.isBlank()) return
@@ -429,6 +470,7 @@ internal fun FollowedActressEntity.toModel(): FollowedActress {
         followedAt = followedAt,
         primarySiteId = primary,
         japaneseName = japaneseName,
-        sitePaths = decodedPaths
+        sitePaths = decodedPaths,
+        hasUnreadUpdate = hasUnreadUpdate
     )
 }

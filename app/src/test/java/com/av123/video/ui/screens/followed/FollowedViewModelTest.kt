@@ -4,6 +4,8 @@ import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteRateLimiter
 import com.av123.video.data.db.ActressMappingDao
 import com.av123.video.data.db.ActressMappingEntity
+import com.av123.video.data.db.ActressOverrideDao
+import com.av123.video.data.db.ActressOverrideEntity
 import com.av123.video.data.db.FollowedActressDao
 import com.av123.video.data.db.FollowedActressEntity
 import com.av123.video.data.db.FollowedActressFeedDao
@@ -17,6 +19,7 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Video
+import com.av123.video.data.prefs.FollowedSitePreference
 import com.av123.video.data.repository.FollowGroupEditResult
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.repository.FollowedActressRepository
@@ -59,6 +62,11 @@ class FollowedViewModelTest {
         override suspend fun upsertAll(entities: List<FollowedActressEntity>) {
             val paths = entities.map { it.path }.toSet()
             state.value = entities + state.value.filterNot { it.path in paths }
+        }
+        override suspend fun updateUnreadFlag(path: String, hasUnreadUpdate: Boolean) {
+            state.value = state.value.map {
+                if (it.path == path) it.copy(hasUnreadUpdate = hasUnreadUpdate) else it
+            }
         }
         override suspend fun delete(path: String) {
             state.value = state.value.filterNot { it.path == path }
@@ -111,6 +119,8 @@ class FollowedViewModelTest {
         override fun observeAll(): Flow<List<FollowedActressFeedEntity>> = state
         override suspend fun getByActress(actressPath: String): List<FollowedActressFeedEntity> =
             state.value.filter { it.actressPath == actressPath }
+        override suspend fun getByActressAndSite(actressPath: String, siteId: String): FollowedActressFeedEntity? =
+            state.value.firstOrNull { it.actressPath == actressPath && it.siteId == siteId }
         override suspend fun upsert(entity: FollowedActressFeedEntity) {
             state.value = state.value.filterNot {
                 it.actressPath == entity.actressPath && it.siteId == entity.siteId
@@ -247,6 +257,7 @@ class FollowedViewModelTest {
                     map.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
                 override suspend fun findAllBySitePath(path: String): List<ActressMappingEntity> =
                     map.values.filter { it.site123avPath == path || it.siteLtxPath == path }
+                override fun observeAll(): Flow<List<ActressMappingEntity>> = MutableStateFlow(map.values.toList())
                 override suspend fun getAll(): List<ActressMappingEntity> = map.values.toList()
                 override suspend fun getManualBindings(): List<ActressMappingEntity> =
                     map.values.filter { it.isManualBinding }
@@ -331,6 +342,202 @@ class FollowedViewModelTest {
             assertEquals("https://cdn.123av.example/yua.jpg", upgraded.single().avatarUrl)
             assertEquals(listOf("https://ltx.example/avatars/yua-mikami.webp"), evicted)
             assertEquals(0, networkCalls)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `cache-only jaName enrichment, ungrouped ASC order, per-filter site pref, and manual refresh unread dot`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val actressDao = InMemoryActressDao()
+            val groupDao = InMemoryGroupDao()
+            val feedDao = InMemoryFeedDao()
+            val repo = FollowedActressRepository(dao = actressDao, groupDao = groupDao, feedDao = feedDao)
+
+            val overrideState = MutableStateFlow(
+                listOf(
+                    ActressOverrideEntity(
+                        overrideKey = "path:/cn/actresses/early",
+                        site123avPath = "/cn/actresses/early",
+                        customJapaneseName = "早川早",
+                        updatedAt = 10L
+                    )
+                )
+            )
+            val overrideDao = object : ActressOverrideDao {
+                override fun observeAll(): Flow<List<ActressOverrideEntity>> = overrideState
+                override suspend fun getAll(): List<ActressOverrideEntity> = overrideState.value
+                override suspend fun getByKey(overrideKey: String): ActressOverrideEntity? = null
+                override suspend fun findBySitePath(path: String): ActressOverrideEntity? = null
+                override suspend fun findAllBySitePath(path: String): List<ActressOverrideEntity> = emptyList()
+                override suspend fun findByJapaneseName(normalizedJapaneseName: String): ActressOverrideEntity? = null
+                override suspend fun findByEnglishKey(normalizedEnglishKey: String): ActressOverrideEntity? = null
+                override suspend fun upsert(entity: ActressOverrideEntity) {}
+                override suspend fun upsertAll(entities: List<ActressOverrideEntity>) {}
+                override suspend fun clearCustomAvatar(overrideKey: String, updatedAt: Long) {}
+                override suspend fun clearTpdbFields(overrideKey: String, updatedAt: Long) {}
+                override suspend fun deleteByKey(overrideKey: String) {}
+                override suspend fun clear() {}
+            }
+            val mappingState = MutableStateFlow(
+                listOf(
+                    ActressMappingEntity(
+                        matchKey = "ja:佐藤新",
+                        normalizedJapaneseName = "佐藤新",
+                        normalizedEnglishKey = "sato shin",
+                        site123avPath = "/cn/actresses/late",
+                        siteLtxPath = "/idol/late",
+                        displayName = "佐藤新",
+                        avatarUrl = "https://123av.example/late.jpg",
+                        isNegativeHit = false,
+                        expiresAt = Long.MAX_VALUE,
+                        updatedAt = 20L
+                    )
+                )
+            )
+            val mappingDao = object : ActressMappingDao {
+                override fun observeAll(): Flow<List<ActressMappingEntity>> = mappingState
+                override suspend fun getByMatchKey(matchKey: String): ActressMappingEntity? = null
+                override suspend fun get(normalizedJapaneseName: String): ActressMappingEntity? = null
+                override suspend fun findByEnglishKey(normalizedEnglishKey: String): ActressMappingEntity? = null
+                override suspend fun findBySitePath(path: String): ActressMappingEntity? = null
+                override suspend fun findAllBySitePath(path: String): List<ActressMappingEntity> = emptyList()
+                override suspend fun getAll(): List<ActressMappingEntity> = mappingState.value
+                override suspend fun getManualBindings(): List<ActressMappingEntity> = emptyList()
+                override suspend fun upsert(entity: ActressMappingEntity) {}
+                override suspend fun upsertAll(entities: List<ActressMappingEntity>) {}
+                override suspend fun deleteByMatchKey(matchKey: String) {}
+                override suspend fun clear() {}
+            }
+
+            actressDao.upsertAll(
+                listOf(
+                    FollowedActressEntity(
+                        path = "/cn/actresses/early",
+                        name = "Early Girl",
+                        avatarUrl = "https://123av.example/early.jpg",
+                        meta = "",
+                        followedAt = 100L,
+                        primarySiteId = DEFAULT_SITE_ID,
+                        japaneseName = ""
+                    ),
+                    FollowedActressEntity(
+                        path = "/cn/actresses/late",
+                        name = "Late Girl",
+                        avatarUrl = "https://123av.example/late.jpg",
+                        meta = "",
+                        followedAt = 200L,
+                        primarySiteId = DEFAULT_SITE_ID,
+                        japaneseName = ""
+                    )
+                )
+            )
+            repo.saveFeed("/cn/actresses/early", DEFAULT_SITE_ID, listOf(Video(id = "e1", code = "E-1", title = "E1", category = "")))
+            repo.saveFeed("/cn/actresses/late", DEFAULT_SITE_ID, listOf(Video(id = "l1", code = "L-1", title = "L1", category = "")))
+            repo.saveFeed("/cn/actresses/late", LTXJAV_SITE_ID, listOf(Video(id = "ltx-1", code = "L-1", title = "L1 LTX", category = "", siteId = LTXJAV_SITE_ID)))
+
+            var refreshSeq = 0
+            val site123 = object : VideoSite {
+                override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = throw NotImplementedError()
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+                override suspend fun fetchByPath(path: String, label: String, page: Int, params: Map<String, String>): CategoryPage {
+                    refreshSeq += 1
+                    return if (path.endsWith("late")) {
+                        CategoryPage(
+                            videos = listOf(
+                                Video(id = "l-new-$refreshSeq", code = "L-NEW-$refreshSeq", title = "New", category = ""),
+                                Video(id = "l1", code = "L-1", title = "L1", category = "")
+                            ),
+                            siteId = DEFAULT_SITE_ID
+                        )
+                    } else {
+                        CategoryPage(
+                            videos = listOf(Video(id = "e1", code = "E-1", title = "E1", category = "")),
+                            siteId = DEFAULT_SITE_ID
+                        )
+                    }
+                }
+            }
+            val siteLtx = object : VideoSite {
+                override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = throw NotImplementedError()
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+                override suspend fun fetchByPath(path: String, label: String, page: Int, params: Map<String, String>): CategoryPage =
+                    CategoryPage(videos = emptyList(), siteId = LTXJAV_SITE_ID)
+            }
+            val registry = SiteRegistry(
+                bundleProvider = {
+                    SiteConfigBundle(
+                        sites = listOf(
+                            JsoupSiteConfig(id = DEFAULT_SITE_ID, baseUrl = "https://123av.example", localePath = "cn"),
+                            JsoupSiteConfig(id = LTXJAV_SITE_ID, baseUrl = "https://ltx.example")
+                        )
+                    )
+                },
+                customSiteFactory = { cfg -> if (cfg.id == LTXJAV_SITE_ID) siteLtx else site123 }
+            )
+            val sitePrefs = MutableStateFlow<Map<String, FollowedSitePreference>>(emptyMap())
+
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = registry,
+                preferredSiteId = DEFAULT_SITE_ID,
+                coverResolver = null,
+                injectedScope = scope,
+                crossSiteActressResolver = null,
+                actressOverrideDao = overrideDao,
+                actressMappingDao = mappingDao,
+                sitePreferencesFlow = sitePrefs,
+                onSaveSitePreference = { k, v -> sitePrefs.value = sitePrefs.value + (k to v) }
+            )
+
+            val enriched = vm.actresses.first { it.size == 2 }
+            assertEquals("早川早", enriched.first { it.path == "/cn/actresses/early" }.japaneseName)
+            assertEquals("佐藤新", enriched.first { it.path == "/cn/actresses/late" }.japaneseName)
+
+            // 1. Ungrouped sorts earliest followedAt first; All sorts latest followedAt first
+            assertEquals(
+                listOf("/cn/actresses/early", "/cn/actresses/late"),
+                vm.filterActresses(FollowedFilter.Ungrouped).map { it.path }
+            )
+            assertEquals(
+                listOf("/cn/actresses/late", "/cn/actresses/early"),
+                vm.filterActresses(FollowedFilter.All).map { it.path }
+            )
+
+            // 2. Per-filter site preference switches preferredSiteAndPath and feeds independently
+            vm.setSitePreference(FollowedFilter.Ungrouped, FollowedSitePreference.PREFER_LTX)
+            vm.setActiveFilter(FollowedFilter.Ungrouped)
+            val lateActress = enriched.first { it.path == "/cn/actresses/late" }
+            assertEquals(LTXJAV_SITE_ID to "/idol/late", vm.preferredSiteAndPath(lateActress, FollowedFilter.Ungrouped))
+            assertEquals(DEFAULT_SITE_ID to "/cn/actresses/late", vm.preferredSiteAndPath(lateActress, FollowedFilter.All))
+            assertEquals("ltx-1", vm.feeds.value.getValue("/cn/actresses/late").videos.single().id)
+
+            // 3. Manual refresh detects new video on All filter and pins updated actress to top of Ungrouped too
+            vm.setActiveFilter(FollowedFilter.All)
+            vm.refresh(vm.actresses.value, filter = FollowedFilter.All)
+            val afterRefresh = vm.actresses.first { list -> list.any { it.hasUnreadUpdate } }
+            assertEquals(
+                listOf("/cn/actresses/late", "/cn/actresses/early"),
+                vm.filterActresses(FollowedFilter.Ungrouped, afterRefresh, emptyMap()).map { it.path }
+            )
+            assertEquals(true, afterRefresh.first { it.path == "/cn/actresses/late" }.hasUnreadUpdate)
+            assertEquals(false, afterRefresh.first { it.path == "/cn/actresses/early" }.hasUnreadUpdate)
+
+            // 4. Entering actress detail clears unread update and restores Ungrouped ASC order
+            vm.clearUnreadUpdate(afterRefresh.first { it.path == "/cn/actresses/late" })
+            val afterClear = vm.actresses.first { list -> list.none { it.hasUnreadUpdate } }
+            assertEquals(
+                listOf("/cn/actresses/early", "/cn/actresses/late"),
+                vm.filterActresses(FollowedFilter.Ungrouped, afterClear, emptyMap()).map { it.path }
+            )
         } finally {
             scope.cancel()
         }

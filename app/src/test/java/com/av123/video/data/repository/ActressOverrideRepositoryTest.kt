@@ -97,6 +97,12 @@ class ActressOverrideRepositoryTest {
             entities.forEach { store[it.path] = it }
             flow.value = store.values.toList()
         }
+        override suspend fun updateUnreadFlag(path: String, hasUnreadUpdate: Boolean) {
+            store[path]?.let {
+                store[path] = it.copy(hasUnreadUpdate = hasUnreadUpdate)
+                flow.value = store.values.toList()
+            }
+        }
         override suspend fun delete(path: String) {
             store.remove(path)
             flow.value = store.values.toList()
@@ -118,6 +124,7 @@ class ActressOverrideRepositoryTest {
             store.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
         override suspend fun findAllBySitePath(path: String): List<ActressMappingEntity> =
             store.values.filter { it.site123avPath == path || it.siteLtxPath == path }
+        override fun observeAll(): Flow<List<ActressMappingEntity>> = MutableStateFlow(store.values.toList())
         override suspend fun getAll(): List<ActressMappingEntity> = store.values.toList()
         override suspend fun getManualBindings(): List<ActressMappingEntity> = store.values.filter { it.isManualBinding }
         override suspend fun upsert(entity: ActressMappingEntity) { store[entity.matchKey] = entity }
@@ -344,6 +351,85 @@ class ActressOverrideRepositoryTest {
             assertFalse(cleared.hasCustomAvatar)
             assertTrue(crop2 in evicted)
             assertTrue(crop2 in deletedLocal)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun manualJapaneseName_savesToOverridesSyncsFollowedAndMappingsAndSurvivesTpdbClear() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val overrideDao = FakeOverrideDao()
+            val followedDao = FakeFollowedDao()
+            val mappingDao = FakeMappingDao()
+            val registry = SiteRegistry(
+                bundleProvider = {
+                    SiteConfigBundle(
+                        sites = listOf(
+                            JsoupSiteConfig(id = DEFAULT_SITE_ID, baseUrl = "https://123av.example", localePath = "cn"),
+                            JsoupSiteConfig(id = LTXJAV_SITE_ID, baseUrl = "https://ltxjav.example")
+                        )
+                    )
+                }
+            )
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = mappingDao,
+                rateLimiter = CrossSiteRateLimiter(scope = scope)
+            )
+            val repo = ActressOverrideRepository(
+                overrideDao = overrideDao,
+                followedActressDao = followedDao,
+                crossSiteActressResolver = resolver
+            )
+
+            followedDao.upsert(
+                FollowedActressEntity(
+                    path = "/cn/actresses/no-ja-girl",
+                    name = "No Ja Girl",
+                    avatarUrl = "https://123av.example/a.jpg",
+                    meta = "",
+                    followedAt = 1L,
+                    primarySiteId = DEFAULT_SITE_ID,
+                    japaneseName = ""
+                )
+            )
+            val base = ActressProfile(
+                name = "No Ja Girl",
+                avatarUrl = "https://123av.example/a.jpg",
+                japaneseName = "",
+                siteId = DEFAULT_SITE_ID
+            )
+            val peer = CrossSiteActressMatch(
+                siteId = LTXJAV_SITE_ID,
+                path = "/idol/no-ja-girl",
+                name = "No Ja Girl",
+                japaneseName = ""
+            )
+
+            val saved = repo.saveManualJapaneseName(
+                siteId = DEFAULT_SITE_ID,
+                sitePath = "/cn/actresses/no-ja-girl",
+                baseProfile = base,
+                peerMatch = peer,
+                japaneseName = "ﾉｰｼﾞｬ\u3000ｶﾞｰﾙ"
+            )
+            assertEquals("ノージャ\u3000ガール", saved.japaneseName)
+            assertTrue(saved.hasCustomJapaneseName)
+            assertFalse(saved.hasTpdbEnrichment)
+            assertEquals("ノージャ\u3000ガール", followedDao.get("/cn/actresses/no-ja-girl")?.japaneseName)
+            assertEquals("のーじゃがーる", mappingDao.findBySitePath("/cn/actresses/no-ja-girl")?.normalizedJapaneseName)
+
+            val clearedTpdb = repo.clearTpdbEnrichment(DEFAULT_SITE_ID, "/cn/actresses/no-ja-girl", base, peer)
+            assertEquals("ノージャ\u3000ガール", clearedTpdb.japaneseName)
+            assertTrue(clearedTpdb.hasCustomJapaneseName)
+
+            val clearedManual = repo.clearManualJapaneseName(DEFAULT_SITE_ID, "/cn/actresses/no-ja-girl", base, peer)
+            assertEquals("", clearedManual.japaneseName)
+            assertFalse(clearedManual.hasCustomJapaneseName)
+            assertEquals("", followedDao.get("/cn/actresses/no-ja-girl")?.japaneseName)
+            assertNull(overrideDao.findBySitePath("/cn/actresses/no-ja-girl"))
         } finally {
             scope.cancel()
         }

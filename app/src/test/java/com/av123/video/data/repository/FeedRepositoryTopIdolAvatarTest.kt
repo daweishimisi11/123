@@ -73,6 +73,7 @@ class FeedRepositoryTopIdolAvatarTest {
                     mappingStore.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
                 override suspend fun findAllBySitePath(path: String): List<ActressMappingEntity> =
                     mappingStore.values.filter { it.site123avPath == path || it.siteLtxPath == path }
+                override fun observeAll() = kotlinx.coroutines.flow.flowOf(mappingStore.values.toList())
                 override suspend fun getAll(): List<ActressMappingEntity> = mappingStore.values.toList()
                 override suspend fun getManualBindings(): List<ActressMappingEntity> =
                     mappingStore.values.filter { it.isManualBinding }
@@ -246,6 +247,7 @@ class FeedRepositoryTopIdolAvatarTest {
                     mappingStore.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
                 override suspend fun findAllBySitePath(path: String): List<ActressMappingEntity> =
                     mappingStore.values.filter { it.site123avPath == path || it.siteLtxPath == path }
+                override fun observeAll() = kotlinx.coroutines.flow.flowOf(mappingStore.values.toList())
                 override suspend fun getAll(): List<ActressMappingEntity> = mappingStore.values.toList()
                 override suspend fun getManualBindings(): List<ActressMappingEntity> =
                     mappingStore.values.filter { it.isManualBinding }

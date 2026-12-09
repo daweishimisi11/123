@@ -3,6 +3,7 @@ package com.av123.video.data.crosssite
 import androidx.compose.runtime.Immutable
 import com.av123.video.data.db.ActressMappingDao
 import com.av123.video.data.db.ActressMappingEntity
+import com.av123.video.data.model.ActressProfile
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Video
@@ -296,7 +297,7 @@ class CrossSiteActressResolver(
                     siteId = peerSiteId,
                     path = cachedPeerPath,
                     name = existing.displayName.ifBlank { actressName },
-                    japaneseName = normalizedJaDisplay.ifBlank { existing.normalizedJapaneseName },
+                    japaneseName = normalizedJaDisplay.ifBlank { resolveCachedDisplayJapaneseName(existing) },
                     avatarUrl = preferredAvatar,
                     isManualBinding = existing.isManualBinding
                 )
@@ -382,7 +383,9 @@ class CrossSiteActressResolver(
                 siteId = peerSiteId,
                 path = cachedPeerPath,
                 name = existing?.displayName?.ifBlank { actressName } ?: actressName,
-                japaneseName = normalizedJaDisplay.ifBlank { existing?.normalizedJapaneseName.orEmpty() },
+                japaneseName = normalizedJaDisplay.ifBlank {
+                    existing?.let(::resolveCachedDisplayJapaneseName).orEmpty()
+                },
                 avatarUrl = preferredAvatar,
                 isManualBinding = existing?.isManualBinding == true
             )
@@ -974,6 +977,205 @@ class CrossSiteActressResolver(
         return queries.toList()
     }
 
+    private fun resolveCachedDisplayJapaneseName(entity: ActressMappingEntity): String {
+        val display = entity.displayName.trim()
+        val normJa = entity.normalizedJapaneseName.trim()
+        if (display.isNotBlank() && hasJapaneseScript(display)) {
+            val folded = normalizeActressMatchKey(display)
+            if (normJa.isBlank() || folded == normJa) {
+                return normalizeJapaneseKana(display)
+            }
+        }
+        return normJa
+    }
+
+    /** 拉取指定站点演员详情页资料（123av 优先尝试 `/ja/actresses/<slug>` 以同步拿头像与日文原名）。 */
+    suspend fun fetchPeerActressProfile(
+        siteId: String,
+        path: String,
+        fallbackName: String = ""
+    ): ActressProfile? {
+        val cleanSiteId = siteRegistry.normalizeSiteId(siteId)
+        val cleanPath = path.substringBefore('?').trim()
+        if (cleanPath.isBlank() || !siteRegistry.hasSite(cleanSiteId)) return null
+        val site = siteRegistry.siteFor(cleanSiteId)
+        val slug = extractActressSlugFromPath(cleanPath)
+        val candidatePaths = if (cleanSiteId == DEFAULT_SITE_ID && !slug.isNullOrBlank()) {
+            listOf("/ja/actresses/$slug", cleanPath).distinct()
+        } else {
+            listOf(cleanPath)
+        }
+        for (target in candidatePaths) {
+            val page = runCatchingCancellable {
+                try {
+                    site.fetchByPath(path = target, label = fallbackName, page = 1)
+                } catch (e: HttpStatusException) {
+                    if (e.code == 404 || e.code == 410) null else throw e
+                }
+            }.getOrNull()
+            val profile = page?.actressProfile
+            if (profile != null) return profile
+        }
+        return null
+    }
+
+    /**
+     * 当一侧缺失日文名而已知对端站点演员路径时，拉取对端演员详情页补齐日文原名并写回映射缓存。
+     */
+    suspend fun resolveMissingJapaneseNameFromPeer(
+        sourceSiteId: String,
+        sourcePath: String,
+        peerSiteId: String,
+        peerPath: String,
+        actressName: String = ""
+    ): String {
+        val cleanPeerSite = siteRegistry.normalizeSiteId(peerSiteId)
+        val cleanPeerPath = peerPath.substringBefore('?').trim()
+        if (cleanPeerPath.isBlank()) return ""
+        val profile = fetchPeerActressProfile(
+            siteId = cleanPeerSite,
+            path = cleanPeerPath,
+            fallbackName = actressName
+        ) ?: return ""
+        val candidateJa = profile.japaneseName.trim().takeIf { hasJapaneseScript(it) }
+            ?: if (cleanPeerSite == DEFAULT_SITE_ID) {
+                profile.name.trim().takeIf { hasJapaneseScript(it) }
+            } else {
+                null
+            }
+        val cleanJa = candidateJa?.let(::normalizeJapaneseKana)?.takeIf { hasJapaneseScript(it) }.orEmpty()
+        if (cleanJa.isBlank()) return ""
+        upsertMappingJapaneseName(
+            siteId = sourceSiteId,
+            sitePath = sourcePath,
+            name = actressName.ifBlank { profile.name },
+            japaneseName = cleanJa,
+            peerSiteId = cleanPeerSite,
+            peerPath = cleanPeerPath
+        )
+        return cleanJa
+    }
+
+    /** 将已知或手动输入的日文原名同步写入 `actress_mappings`（若原为自动负缓存则解除以便重匹配）。 */
+    suspend fun upsertMappingJapaneseName(
+        siteId: String,
+        sitePath: String,
+        name: String,
+        japaneseName: String,
+        peerSiteId: String = "",
+        peerPath: String = ""
+    ) {
+        val cleanJa = normalizeJapaneseKana(japaneseName.trim())
+        if (!hasJapaneseScript(cleanJa)) return
+        val jaKey = extractJapaneseActressKeys(cleanJa).firstOrNull().orEmpty()
+        if (jaKey.isBlank()) return
+
+        val cleanSourceSite = siteRegistry.normalizeSiteId(siteId)
+        val cleanSourcePath = sitePath.substringBefore('?').trim()
+        val cleanPeerSite = peerSiteId.trim()
+        val cleanPeerPath = peerPath.substringBefore('?').trim()
+
+        val existing = findCachedMapping(sitePath = cleanSourcePath, japaneseName = cleanJa, name = name)
+            ?: cleanPeerPath.takeIf { it.isNotBlank() }?.let {
+                findCachedMapping(sitePath = it, japaneseName = cleanJa, name = name)
+            }
+        val now = clockMs()
+        if (existing != null) {
+            val next123 = existing.site123avPath.ifBlank {
+                when {
+                    cleanSourceSite == DEFAULT_SITE_ID && cleanSourcePath.isNotBlank() -> cleanSourcePath
+                    cleanPeerSite == DEFAULT_SITE_ID && cleanPeerPath.isNotBlank() -> cleanPeerPath
+                    else -> ""
+                }
+            }
+            val nextLtx = existing.siteLtxPath.ifBlank {
+                when {
+                    cleanSourceSite == LTXJAV_SITE_ID && cleanSourcePath.isNotBlank() -> cleanSourcePath
+                    cleanPeerSite == LTXJAV_SITE_ID && cleanPeerPath.isNotBlank() -> cleanPeerPath
+                    else -> ""
+                }
+            }
+            val resetNegative = !existing.isManualBinding && existing.isNegativeHit
+            actressMappingDao.upsert(
+                existing.copy(
+                    normalizedJapaneseName = jaKey,
+                    site123avPath = next123,
+                    siteLtxPath = nextLtx,
+                    displayName = existing.displayName.ifBlank { name.ifBlank { cleanJa } },
+                    isNegativeHit = if (resetNegative) false else existing.isNegativeHit,
+                    expiresAt = if (resetNegative) 0L else existing.expiresAt,
+                    updatedAt = now
+                )
+            )
+            return
+        }
+
+        val path123 = when {
+            cleanSourceSite == DEFAULT_SITE_ID -> cleanSourcePath
+            cleanPeerSite == DEFAULT_SITE_ID -> cleanPeerPath
+            else -> ""
+        }
+        val pathLtx = when {
+            cleanSourceSite == LTXJAV_SITE_ID -> cleanSourcePath
+            cleanPeerSite == LTXJAV_SITE_ID -> cleanPeerPath
+            else -> ""
+        }
+        val enKey = normalizeEnglishActressKey(name)
+        actressMappingDao.upsert(
+            ActressMappingEntity(
+                matchKey = "ja:$jaKey",
+                normalizedJapaneseName = jaKey,
+                normalizedEnglishKey = enKey,
+                site123avPath = path123,
+                siteLtxPath = pathLtx,
+                displayName = name.ifBlank { cleanJa },
+                avatarUrl = "",
+                isNegativeHit = false,
+                expiresAt = 0L,
+                updatedAt = now,
+                isManualBinding = false
+            )
+        )
+    }
+
+    /** 兼容编号与名称输入的手动检索：识别为番号时优先反查对端同片参演创作者，无结果再退回姓名搜索。 */
+    suspend fun searchPeerActressesManualOrCode(
+        peerSiteId: String,
+        rawQuery: String
+    ): List<CrossSiteActressMatch> {
+        val cleanQuery = rawQuery.trim()
+        if (cleanQuery.isBlank()) return emptyList()
+        if (looksLikeVideoCodeQuery(cleanQuery)) {
+            val compactMatch = COMPACT_VIDEO_CODE_REGEX.matchEntire(cleanQuery)
+            val normalizedCode = if (compactMatch != null) {
+                "${compactMatch.groupValues[1].uppercase()}-${compactMatch.groupValues[2]}"
+            } else {
+                VideoCodeNormalizer.normalizeCode(cleanQuery)
+            }
+            if (normalizedCode.isNotBlank()) {
+                val slug = VideoCodeNormalizer.normalizeSlug(normalizedCode)
+                    .ifBlank { cleanQuery.lowercase() }
+                val syntheticVideo = Video(
+                    id = slug,
+                    title = normalizedCode,
+                    category = "",
+                    code = normalizedCode,
+                    siteId = peerSiteId
+                )
+                val byCode = runCatchingCancellable {
+                    lookupPeerActressesByVideoCode(peerSiteId, syntheticVideo)
+                }.getOrDefault(emptyList())
+                if (byCode.isNotEmpty()) return byCode
+            }
+        }
+        return searchPeerActressesManual(peerSiteId, cleanQuery)
+    }
+
+    private fun looksLikeVideoCodeQuery(query: String): Boolean {
+        if (!query.any { it.isDigit() }) return false
+        return VIDEO_CODE_QUERY_REGEX.matches(query.trim())
+    }
+
     /** 手动在对方站点检索创作者候选（不自动落库，供用户点选确认） */
     suspend fun searchPeerActressesManual(
         peerSiteId: String,
@@ -1099,5 +1301,9 @@ class CrossSiteActressResolver(
     companion object {
         const val NEGATIVE_CACHE_TTL_MS = 12L * 60L * 60L * 1000L
         const val POSITIVE_CACHE_TTL_MS = 30L * 24L * 60L * 60L * 1000L
+        private val COMPACT_VIDEO_CODE_REGEX = Regex("""^([A-Za-z]{2,10})(\d{2,7})$""")
+        private val VIDEO_CODE_QUERY_REGEX = Regex(
+            """^(?:[A-Za-z0-9]+[-_ ])+[A-Za-z0-9]+$|^[A-Za-z]{2,10}\d{2,7}(?:-[A-Za-z]+)?$|^\d{4,8}[-_]\d{2,6}$"""
+        )
     }
 }
