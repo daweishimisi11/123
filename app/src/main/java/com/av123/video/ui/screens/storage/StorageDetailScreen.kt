@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -64,8 +63,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
@@ -84,6 +81,7 @@ import com.av123.video.data.repository.CacheBreakdown
 import com.av123.video.data.repository.CacheKind
 import com.av123.video.data.repository.formatCacheSize
 import com.av123.video.data.repository.selectCompletedClearableVideos
+import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.ZoomableCoverDialog
@@ -354,7 +352,7 @@ fun StorageDetailScreen(
 
     if (showCleanFinishedConfirm && completedClearable.isNotEmpty()) {
         val totalFreed = completedClearable.sumOf { it.bytes }
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showCleanFinishedConfirm = false },
             title = { Text(stringResource(R.string.storage_media_clean_finished_title)) },
             text = {
@@ -402,7 +400,7 @@ fun StorageDetailScreen(
         } else {
             stringResource(R.string.storage_media_unattributed_title)
         }
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { pendingDeleteVideo = null },
             title = { Text(stringResource(R.string.storage_media_video_confirm_title)) },
             text = {
@@ -443,7 +441,7 @@ fun StorageDetailScreen(
             if (titleTarget.isKnownVideo) titleTarget.videoId
             else stringResource(R.string.storage_media_unattributed_title)
         }
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { previewTitleVideo = null },
             title = {
                 Text(

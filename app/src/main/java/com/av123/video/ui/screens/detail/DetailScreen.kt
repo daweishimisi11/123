@@ -32,7 +32,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -87,6 +86,7 @@ import com.av123.video.data.playback.OfflineDownloadMode
 import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
 import com.av123.video.data.source.VideoCodeNormalizer
+import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.LoadingSkeleton
@@ -978,7 +978,7 @@ fun DetailScreen(
 
     val pendingDownload = pendingCellularDownload
     if (pendingDownload != null) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { pendingCellularDownload = null },
             title = { Text(stringResource(R.string.detail_offline_wifi_warn_title)) },
             text = { Text(stringResource(R.string.detail_offline_wifi_warn_body)) },
@@ -1357,7 +1357,7 @@ private fun DetailCopyTitleDialog(
     val isLoading = loadingLocale == selectedLocale
     val fallbackTitle = video.title.trim()
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.detail_copy_title_dialog_title)) },
         text = {

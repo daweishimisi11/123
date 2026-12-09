@@ -39,7 +39,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -91,6 +90,7 @@ import com.av123.video.data.model.WatchRecord
 import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.playback.isContinueWatchingEligible
 import com.av123.video.data.prefs.VideoLayout
+import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.BrandLogo
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
@@ -292,7 +292,7 @@ fun HomeScreen(
 
     pendingDeleteHistory?.let { record ->
         val displayTitle = record.video.code.ifBlank { record.video.title }.ifBlank { record.video.id }
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { pendingDeleteHistory = null },
             title = { Text(stringResource(R.string.home_continue_delete_title)) },
             text = {

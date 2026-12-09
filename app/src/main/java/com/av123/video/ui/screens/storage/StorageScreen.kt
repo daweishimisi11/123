@@ -21,14 +21,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -80,6 +78,8 @@ import com.av123.video.data.prefs.parsePageCacheEntriesInput
 import com.av123.video.data.repository.CacheBreakdown
 import com.av123.video.data.repository.CacheKind
 import com.av123.video.data.repository.formatCacheSize
+import com.av123.video.ui.components.AppAlertDialog
+import com.av123.video.ui.components.AppModalBottomSheet
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.showAppSnackbar
@@ -293,7 +293,7 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
             val detail = chosen.joinToString(" · ") { kind ->
                 "${titles.getValue(kind)} ${formatCacheSize(current.bytesOf(kind))}"
             }
-            AlertDialog(
+            AppAlertDialog(
                 onDismissRequest = { showConfirm = false },
                 title = {
                     Text(
@@ -659,7 +659,7 @@ private fun CacheLimitPickerSheet(
         CacheLimitCategory.PAGE -> stringResource(R.string.storage_limit_page_value, settings.pageCacheMaxEntries)
     }
 
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
     ) {
@@ -867,7 +867,7 @@ private fun CustomCacheLimitDialog(
         }
     }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(titleRes)) },
         text = {

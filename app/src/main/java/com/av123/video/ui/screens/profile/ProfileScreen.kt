@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +57,7 @@ import com.av123.video.data.prefs.DarkMode
 import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.data.repository.BackupImportResult
 import com.av123.video.data.repository.formatCacheSize
+import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.showAppSnackbar
@@ -1039,7 +1039,7 @@ fun ProfileScreen(
     }
 
     if (showImportConfirm) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showImportConfirm = false },
             title = { Text(stringResource(R.string.profile_import_confirm_title)) },
             text = { Text(stringResource(R.string.profile_import_confirm_msg)) },
@@ -1066,7 +1066,7 @@ fun ProfileScreen(
     }
 
     if (showAboutDialog) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showAboutDialog = false },
             title = { Text(stringResource(R.string.about_disclaimer)) },
             text = {
@@ -1110,7 +1110,7 @@ fun ProfileScreen(
 
     // 设备没有任何锁屏/生物凭据时开启应用锁：弹说明并保持关闭
     if (showLockUnavailableDialog) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showLockUnavailableDialog = false },
             title = { Text(stringResource(R.string.app_lock_no_credential)) },
             text = {
@@ -1166,7 +1166,7 @@ private fun TpdbTokenDialog(
     var draft by remember(initialToken) { mutableStateOf(initialToken) }
     var visible by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.profile_tpdb_token)) },
         text = {

@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -69,6 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
+import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.data.playback.CachedVideoMedia
 import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
@@ -412,7 +412,7 @@ fun DownloadsScreen(
         } else {
             stringResource(R.string.storage_media_unattributed_title)
         }
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { pendingDeleteVideo = null },
             title = { Text(stringResource(R.string.storage_media_video_confirm_title)) },
             text = {
@@ -454,7 +454,7 @@ fun DownloadsScreen(
             titleTarget.videoId
         )
         val fullTitle = titleTarget.title.ifBlank { titleTarget.videoId }
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { previewTitleVideo = null },
             title = {
                 Text(

@@ -13,14 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -40,6 +38,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.av123.video.R
+import com.av123.video.ui.components.AppAlertDialog
+import com.av123.video.ui.components.AppModalBottomSheet
 import com.av123.video.data.repository.FollowGroupEditResult
 import com.av123.video.data.repository.FollowedActressGroup
 import com.av123.video.data.repository.MAX_FOLLOW_GROUPS
@@ -78,7 +78,7 @@ internal fun FollowGroupPickerSheet(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
     ) {
@@ -304,7 +304,7 @@ internal fun FollowGroupActionsSheet(
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    AppModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -370,7 +370,7 @@ internal fun FollowGroupNameDialog(
     val scope = rememberCoroutineScope()
     val duplicateText = stringResource(R.string.followed_group_duplicate)
     val limitText = stringResource(R.string.followed_group_limit_reached, MAX_FOLLOW_GROUPS)
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -423,7 +423,7 @@ internal fun DeleteFollowGroupDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.followed_delete_group)) },
         text = { Text(stringResource(R.string.followed_delete_group_confirm, group.name)) },

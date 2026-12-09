@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,7 +29,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -57,6 +55,8 @@ import com.av123.video.data.source.formatActressBilingualName
 import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.tpdb.TpdbPerformerCandidate
 import com.av123.video.ui.components.ActressAvatar
+import com.av123.video.ui.components.AppAlertDialog
+import com.av123.video.ui.components.AppModalBottomSheet
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 
@@ -74,7 +74,7 @@ internal fun CustomAvatarDialog(
     val isValid = isValidCustomAvatarUrl(trimmed)
     val showFormatError = trimmed.isNotBlank() && !isValid
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.actress_custom_avatar_title)) },
         text = {
@@ -155,7 +155,7 @@ internal fun ManualJapaneseNameDialog(
     val isValid = trimmed.isNotBlank() && hasJapaneseScript(trimmed)
     val showFormatError = trimmed.isNotBlank() && !isValid
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.actress_manual_ja_dialog_title)) },
         text = {
@@ -248,7 +248,7 @@ internal fun TpdbMatchSheet(
             ?: state.candidates.firstOrNull()
     }
 
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
     ) {
@@ -527,7 +527,7 @@ internal fun ManualCrossSiteBindSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
     ) {

@@ -17,6 +17,9 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.biometric.BiometricManager
@@ -54,15 +57,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -71,6 +80,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.av123.video.MainActivity
 import com.av123.video.R
 import com.av123.video.ui.components.BrandLogo
 import com.av123.video.ui.util.findActivity
@@ -223,6 +233,77 @@ private fun applyAppLockWindowState(
     }
 }
 
+/** 沿 View 父链查找所属独立弹窗的 [Window]（兼容 Dialog / AlertDialog / ModalBottomSheet） */
+internal fun View.findDialogWindow(): Window? {
+    var current: Any? = this
+    while (current != null) {
+        if (current is DialogWindowProvider) return current.window
+        current = (current as? View)?.parent
+    }
+    return null
+}
+
+/**
+ * 同步独立锁屏弹窗窗口的全屏尺寸、无动画切换、防截屏标志、系统栏外观与刘海策略：
+ * 保证锁屏窗口瞬间铺满屏幕且位于所有 Dialog / BottomSheet / Popup 之上。
+ */
+@Suppress("DEPRECATION")
+private fun applyAppLockDialogWindowState(
+    dialogWindow: Window,
+    hostWindow: Window?,
+    isDarkTheme: Boolean,
+    backgroundColorArgb: Int,
+    preserveLandscapeFullscreen: Boolean
+) {
+    dialogWindow.setLayout(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT
+    )
+    dialogWindow.setWindowAnimations(0)
+    dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    dialogWindow.setDimAmount(0f)
+    dialogWindow.setBackgroundDrawable(ColorDrawable(backgroundColorArgb))
+
+    val hostSecure = hostWindow != null &&
+        (hostWindow.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+    if (hostSecure) {
+        dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    } else {
+        dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    dialogWindow.statusBarColor = android.graphics.Color.TRANSPARENT
+    dialogWindow.navigationBarColor = android.graphics.Color.TRANSPARENT
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        dialogWindow.isStatusBarContrastEnforced = false
+        dialogWindow.isNavigationBarContrastEnforced = false
+    }
+    WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
+    val controller = WindowCompat.getInsetsController(dialogWindow, dialogWindow.decorView)
+    controller.isAppearanceLightStatusBars = !isDarkTheme
+    controller.isAppearanceLightNavigationBars = !isDarkTheme
+
+    if (preserveLandscapeFullscreen) {
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            dialogWindow.attributes = dialogWindow.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+    } else {
+        controller.show(WindowInsetsCompat.Type.systemBars())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            dialogWindow.attributes = dialogWindow.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+        }
+    }
+}
+
 /** 进程内应用锁状态；供播放器等子组件感知锁定态并暂停恢复，避免锁屏下误续播 */
 internal val LocalAppLockState = staticCompositionLocalOf<AppLockState?> { null }
 
@@ -328,9 +409,18 @@ fun AppLockGate(
     }
 
     val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() as? FragmentActivity }
+    val hostActivity = remember(context) { context.findActivity() }
+    val activity = hostActivity as? FragmentActivity
+    val isInPipMode = (hostActivity as? MainActivity)?.isInPipMode
+        ?: (hostActivity?.isInPictureInPictureMode == true)
     val lifecycleOwner = LocalLifecycleOwner.current
-    val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+    val isHostWindowFocused = LocalWindowInfo.current.isWindowFocused
+    var isDialogWindowFocused by remember { mutableStateOf(false) }
+    val isWindowFocused = if (!lockState.unlocked && !isInPipMode) {
+        isDialogWindowFocused
+    } else {
+        isHostWindowFocused
+    }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // 认证触发计数：进入即 1（首次 ON_RESUME 可能已过），之后每次需要验证/解锁屏时 +1
     var promptTick by remember { mutableIntStateOf(1) }
@@ -539,24 +629,130 @@ fun AppLockGate(
                 }
             }
             if (!lockState.unlocked) {
-                // 超时重锁后拦截系统返回键，避免误把底层导航栈弹出
-                BackHandler(enabled = lockState.hasUnlockedOnce) {
-                    activity?.moveTaskToBack(true)
+                val handleBack: () -> Unit = {
+                    if (lockState.hasUnlockedOnce) {
+                        hostActivity?.moveTaskToBack(true)
+                    } else {
+                        hostActivity?.finish()
+                    }
                 }
-                AppLockOverlay(
-                    onUnlockClick = { launchPrompt(true) },
-                    modifier = Modifier.pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                // Main 阶段发生在子按钮之后，只消费未被按钮处理的触控事件，防止穿透到底层页面
-                                val event = awaitPointerEvent(PointerEventPass.Main)
-                                event.changes.forEach { it.consume() }
-                            }
+                val blockTouchModifier = Modifier.pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            // Main 阶段发生在子按钮之后，只消费未被按钮处理的触控事件，防止穿透到底层页面
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            event.changes.forEach { it.consume() }
                         }
                     }
-                )
+                }
+                if (isInPipMode) {
+                    // 画中画缩窗下保持宿主内直接渲染，避免在小窗外再弹独立 Dialog
+                    BackHandler(enabled = true, onBack = handleBack)
+                    AppLockOverlay(
+                        onUnlockClick = { launchPrompt(true) },
+                        modifier = blockTouchModifier
+                    )
+                } else {
+                    // 宿主窗口首帧即铺满不透明遮罩并吞掉触控，随后由独立全屏 Dialog 窗口压在所有 Dialog / Sheet / Popup 之上
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                            .then(blockTouchModifier)
+                    )
+                    AppLockDialog(
+                        hostWindow = hostActivity?.window,
+                        preserveLandscapeFullscreen = lockState.isFullscreenContentActive,
+                        onWindowFocusChanged = { isDialogWindowFocused = it },
+                        onBack = handleBack,
+                        onUnlockClick = { launchPrompt(true) }
+                    )
+                }
             }
         }
+    }
+}
+
+/**
+ * 独立全屏应用锁弹窗窗口：
+ * - 位于宿主 Activity 与所有已有 Dialog / ModalBottomSheet / DropdownMenu / Popup 之上；
+ * - 禁掉弹窗默认入退场动画与暗角 dim，锁定瞬间无缝遮蔽，同时从窗口内部上报焦点状态以触发系统验证。
+ */
+@Composable
+private fun AppLockDialog(
+    hostWindow: Window?,
+    preserveLandscapeFullscreen: Boolean,
+    onWindowFocusChanged: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    onUnlockClick: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        )
+    ) {
+        val dialogView = LocalView.current
+        val dialogWindow = remember(dialogView) { dialogView.findDialogWindow() }
+        val backgroundColor = MaterialTheme.colorScheme.background
+        val backgroundArgb = backgroundColor.toArgb()
+        val isDarkTheme = backgroundColor.luminance() < 0.5f
+        val dialogFocused = LocalWindowInfo.current.isWindowFocused
+
+        SideEffect {
+            onWindowFocusChanged(dialogFocused)
+            if (dialogWindow != null && hostWindow != null) {
+                val hostSecure =
+                    (hostWindow.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+                val dialogSecure =
+                    (dialogWindow.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+                if (hostSecure != dialogSecure) {
+                    if (hostSecure) {
+                        dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    } else {
+                        dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                }
+            }
+        }
+        DisposableEffect(Unit) {
+            onDispose { onWindowFocusChanged(false) }
+        }
+        DisposableEffect(
+            dialogWindow,
+            hostWindow,
+            isDarkTheme,
+            backgroundArgb,
+            preserveLandscapeFullscreen
+        ) {
+            dialogWindow?.let { win ->
+                applyAppLockDialogWindowState(
+                    dialogWindow = win,
+                    hostWindow = hostWindow,
+                    isDarkTheme = isDarkTheme,
+                    backgroundColorArgb = backgroundArgb,
+                    preserveLandscapeFullscreen = preserveLandscapeFullscreen
+                )
+            }
+            onDispose {}
+        }
+
+        BackHandler(enabled = true, onBack = onBack)
+
+        AppLockOverlay(
+            onUnlockClick = onUnlockClick,
+            modifier = Modifier.pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }
+        )
     }
 }
 

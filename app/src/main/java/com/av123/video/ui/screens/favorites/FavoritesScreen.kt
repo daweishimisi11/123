@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -38,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.av123.video.LocalAppContainer
+import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
 import com.av123.video.data.playback.MediaStorageKeys
@@ -376,7 +376,7 @@ fun FavoritesScreen(
     }
 
     if (showClearDialog) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text(stringResource(R.string.favorites_clear)) },
             text = { Text(stringResource(R.string.favorites_clear_confirm)) },
@@ -435,7 +435,7 @@ fun FavoritesScreen(
 
     // 删除收藏夹确认
     pendingDeleteGroup?.let { group ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { pendingDeleteGroup = null },
             title = { Text(stringResource(R.string.favorites_delete_group)) },
             text = { Text(stringResource(R.string.favorites_delete_group_confirm, group.name)) },

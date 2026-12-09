@@ -17,13 +17,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +40,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.av123.video.R
+import com.av123.video.ui.components.AppAlertDialog
+import com.av123.video.ui.components.AppModalBottomSheet
 import com.av123.video.data.repository.FavoriteGroup
 import com.av123.video.data.repository.MAX_FAVORITE_GROUPS
 import com.av123.video.data.repository.MAX_FAVORITE_GROUP_NAME_LENGTH
@@ -80,7 +80,7 @@ internal fun FolderPickerSheet(
     )
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
     ) {
@@ -258,7 +258,7 @@ internal fun FolderActionsSheet(
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    AppModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -328,7 +328,7 @@ internal fun GroupNameDialog(
         R.string.favorites_group_limit_reached,
         MAX_FAVORITE_GROUPS
     )
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {

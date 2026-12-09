@@ -32,7 +32,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -77,6 +76,7 @@ import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.repository.FollowedActressGroup
 import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.ui.components.ActressAvatar
+import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.SnackbarTone
@@ -480,7 +480,7 @@ private fun FollowedSitePreferenceToggle(
                 )
             }
         }
-        DropdownMenu(
+        AppDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false }
         ) {

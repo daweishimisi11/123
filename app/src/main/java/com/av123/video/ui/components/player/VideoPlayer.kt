@@ -386,6 +386,7 @@ fun VideoPlayer(
     val currentPlaybackState by rememberUpdatedState(playbackState)
     val currentIsPlaying by rememberUpdatedState(isPlaying)
     val currentVideoAspectRatio by rememberUpdatedState(videoAspectRatio)
+    val currentIsAppLocked by rememberUpdatedState(isAppLocked)
 
     // 播放/暂停；已播放结束（末集播完）时改为从头重播
     fun togglePlayOrReplay() {
@@ -413,7 +414,8 @@ fun VideoPlayer(
             val eligible = currentPipEnabled &&
                 currentFullscreen &&
                 !currentHasError &&
-                currentPlaybackState != Player.STATE_ENDED
+                currentPlaybackState != Player.STATE_ENDED &&
+                !currentIsAppLocked
             hostActivity.updatePipParams(eligible)
         }
     }
@@ -431,7 +433,8 @@ fun VideoPlayer(
             }
             mainActivity.pipEligibilityProvider = {
                 currentPipEnabled && currentFullscreen && !currentHasError &&
-                    currentPlaybackState != Player.STATE_ENDED
+                    currentPlaybackState != Player.STATE_ENDED &&
+                    appLockState?.isLockedOrPendingRelock() != true
             }
             mainActivity.pipAspectRatioProvider = { currentVideoAspectRatio }
             mainActivity.pipIsPlayingProvider = { currentIsPlaying }
@@ -471,8 +474,16 @@ fun VideoPlayer(
         }
     }
 
-    // 全屏播放态/视频尺寸/开关/播放状态变化时同步 PiP 参数与播放/暂停图标（含 PiP 内切换）
-    LaunchedEffect(isFullscreen, error, playbackState, uiConfig.pipEnabled, videoAspectRatio, isPlaying) {
+    // 全屏播放态/视频尺寸/开关/播放状态/应用锁变化时同步 PiP 参数与播放/暂停图标（含 PiP 内切换）
+    LaunchedEffect(
+        isFullscreen,
+        error,
+        playbackState,
+        uiConfig.pipEnabled,
+        videoAspectRatio,
+        isPlaying,
+        isAppLocked
+    ) {
         syncPipParams()
     }
 

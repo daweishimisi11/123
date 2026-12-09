@@ -21,7 +21,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,9 +44,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
 import com.av123.video.R
 import com.av123.video.data.net.UpdateChecker
+import com.av123.video.ui.components.AppDialog
+import com.av123.video.ui.components.AppModalBottomSheet
 import com.av123.video.ui.components.BrandLogo
 import com.av123.video.ui.icons.AppIconSize
 import com.av123.video.ui.icons.AppIcons
@@ -117,7 +117,7 @@ fun AboutSheet(onDismiss: () -> Unit) {
     }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
     ) {
@@ -142,7 +142,7 @@ fun AboutSheet(onDismiss: () -> Unit) {
 
     dialog?.let { current ->
         // 自己排的紧凑弹窗：AlertDialog 的标题/按钮下内边距对一句结论来说太空
-        Dialog(onDismissRequest = { dialog = null }) {
+        AppDialog(onDismissRequest = { dialog = null }) {
             Surface(
                 shape = AppShapes.ExtraLarge,
                 color = MaterialTheme.colorScheme.surface,
@@ -208,7 +208,7 @@ internal fun ChangelogDialog(
     onOpenReleases: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    Dialog(onDismissRequest = onDismiss) {
+    AppDialog(onDismissRequest = onDismiss) {
         Surface(
             shape = AppShapes.ExtraLarge,
             color = MaterialTheme.colorScheme.surface,

@@ -32,7 +32,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -73,6 +72,7 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.prefs.VideoLayout
 import com.av123.video.data.repository.SearchState
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.PaginationBar
@@ -368,7 +368,7 @@ fun SearchScreen(
 
     // 清空搜索历史确认弹窗（与收藏页清空同一套交互）
     if (showClearHistoryDialog) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showClearHistoryDialog = false },
             title = { Text(stringResource(R.string.search_history_clear_all)) },
             text = { Text(stringResource(R.string.search_history_clear_confirm)) },

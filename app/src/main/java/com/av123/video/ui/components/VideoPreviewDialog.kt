@@ -51,9 +51,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -76,6 +74,8 @@ import coil.compose.AsyncImage
 import com.av123.video.R
 import com.av123.video.data.model.Video
 import com.av123.video.data.playback.CoverCacheManager
+import com.av123.video.ui.lock.LocalAppLockState
+import com.av123.video.ui.lock.findDialogWindow
 import com.av123.video.ui.theme.Motion
 
 /** 弹窗是独立窗口：系统栏底色交给自己的遮罩，别让窗口再染一层 */
@@ -110,6 +110,8 @@ fun VideoPreviewDialog(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val appLockState = LocalAppLockState.current
+    val isAppLocked = appLockState?.unlocked == false
 
     val player = remember(video.previewUrl) {
         ExoPlayer.Builder(context.applicationContext).build().apply {
@@ -122,16 +124,27 @@ fun VideoPreviewDialog(
             volume = 0f // 预览静音自动播放
             repeatMode = Player.REPEAT_MODE_ALL
             prepare()
-            playWhenReady = true
+            playWhenReady = !isAppLocked
         }
     }
 
-    // 生命周期联动：切后台暂停，回前台恢复；关闭弹窗时释放播放器
-    DisposableEffect(lifecycleOwner, player) {
+    // 生命周期与锁屏联动：切后台/锁屏暂停，仅未锁定回前台或解锁后恢复；关闭弹窗时释放播放器
+    var wasPlayingBeforePause by remember(player) { mutableStateOf(false) }
+    DisposableEffect(lifecycleOwner, player, appLockState) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> player.playWhenReady = false
-                Lifecycle.Event.ON_RESUME -> player.playWhenReady = true
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (!isAppLocked) {
+                        wasPlayingBeforePause = player.playWhenReady
+                    }
+                    player.playWhenReady = false
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (wasPlayingBeforePause && appLockState?.isLockedOrPendingRelock() != true) {
+                        player.playWhenReady = true
+                        wasPlayingBeforePause = false
+                    }
+                }
                 else -> Unit
             }
         }
@@ -139,6 +152,17 @@ fun VideoPreviewDialog(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             player.release()
+        }
+    }
+    LaunchedEffect(isAppLocked, player) {
+        if (isAppLocked) {
+            if (player.playWhenReady) {
+                wasPlayingBeforePause = true
+                player.playWhenReady = false
+            }
+        } else if (wasPlayingBeforePause) {
+            player.playWhenReady = true
+            wasPlayingBeforePause = false
         }
     }
 
@@ -170,7 +194,6 @@ fun VideoPreviewDialog(
 
     // 弹窗是独立窗口，跨窗口采不到页面内容：磨砂由外壳在弹窗期间整体模糊页面完成；
     // 这里只把本窗口的系统栏透明化，并同步状态栏图标明暗
-    val view = LocalView.current
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     // 入场：160ms 缩放淡入，避免弹窗和整屏模糊同时硬切
@@ -196,21 +219,8 @@ fun VideoPreviewDialog(
         animationSpec = Motion.Overlay,
         label = "previewScrim"
     )
-    DisposableEffect(view, isDarkTheme) {
-        val window = (view.parent as? DialogWindowProvider)?.window
-        // 去掉窗口自带的 dim，避免和遮罩叠加把背景压死
-        window?.setDimAmount(0f)
-        if (window != null) {
-            transparentSystemBars(window)
-            WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !isDarkTheme
-                isAppearanceLightNavigationBars = !isDarkTheme
-            }
-        }
-        onDispose { }
-    }
 
-    Dialog(
+    AppDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
@@ -218,6 +228,20 @@ fun VideoPreviewDialog(
             decorFitsSystemWindows = false
         )
     ) {
+        val dialogView = LocalView.current
+        DisposableEffect(dialogView, isDarkTheme) {
+            val window = dialogView.findDialogWindow()
+            // 去掉窗口自带的 dim，避免和遮罩叠加把背景压死
+            window?.setDimAmount(0f)
+            if (window != null) {
+                transparentSystemBars(window)
+                WindowCompat.getInsetsController(window, dialogView).apply {
+                    isAppearanceLightStatusBars = !isDarkTheme
+                    isAppearanceLightNavigationBars = !isDarkTheme
+                }
+            }
+            onDispose { }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
