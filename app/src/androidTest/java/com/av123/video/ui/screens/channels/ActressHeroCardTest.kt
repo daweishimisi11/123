@@ -20,6 +20,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.av123.video.data.model.ActressProfile
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.ui.screens.detail.resolveDetailTextMetrics
 import android.content.res.Configuration
 import org.junit.Assert.assertEquals
@@ -239,5 +240,36 @@ class ActressHeroCardTest {
         composeRule.onNodeWithText("从 TPDB 拉取资料").assertIsDisplayed().performClick()
         assertTrue(tpdbClicked)
         assertFalse(customAvatarClicked)
+    }
+
+    @Test
+    fun actressHeroCard_hidesFollowersColumnForLtxWhenBlankAndShowsWhenPresent() {
+        val ltxWithoutFollowers = ActressProfile(
+            name = "Remu Suzumori",
+            meta = "Height: 160 cm · Measurements: B87-W58-H85",
+            videos = "142",
+            views = "98.4K",
+            followers = "",
+            debut = "2019-04",
+            siteId = LTXJAV_SITE_ID
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                ActressHeroCard(
+                    profile = ltxWithoutFollowers,
+                    isFollowed = false,
+                    followEnabled = true,
+                    onToggleFollow = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Measurements: B87-W58-H85").assertIsDisplayed()
+        composeRule.onNodeWithText("2019-04").assertIsDisplayed()
+        composeRule.onNodeWithText("视频").assertIsDisplayed()
+        composeRule.onNodeWithText("观看").assertIsDisplayed()
+        composeRule.onNodeWithText("出道").assertIsDisplayed()
+        composeRule.onNodeWithText("关注者").assertDoesNotExist()
     }
 }

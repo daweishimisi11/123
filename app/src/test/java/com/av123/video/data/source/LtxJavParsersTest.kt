@@ -134,6 +134,13 @@ class LtxJavParsersTest {
         assertEquals("Yua Mikami", detailPage.actressProfile?.name)
         assertEquals("三上悠亜", detailPage.actressProfile?.japaneseName)
         assertEquals("Yua Mikami (三上悠亜)", detailPage.actressProfile?.displayName())
+        assertEquals("55", detailPage.actressProfile?.videos)
+        assertEquals("18.3K", detailPage.actressProfile?.views)
+        assertEquals("", detailPage.actressProfile?.followers)
+        assertEquals(
+            "Height: Average Height 159 cm · Cup Size: G · Measurements: B85-W57-H88 · Blood Type: A · Birthplace: Aichi",
+            detailPage.actressProfile?.meta
+        )
         assertEquals(2, detailPage.pagination?.totalPages)
         assertEquals("tek-071", detailPage.videos.single().id)
     }
@@ -461,5 +468,61 @@ class LtxJavParsersTest {
         assertEquals("三上悠亜", extractLtxAliasJapaneseName("Yua Mikami (三上悠亜)"))
         assertEquals("瀬戸環奈", extractLtxAliasJapaneseName("瀬戸環奈"))
         assertEquals("", extractLtxAliasJapaneseName("Yua Mikami"))
+    }
+
+    @Test
+    fun parseIdolDetailHtml_normalizesMeasurementsDropsCountryJapanAndParsesDebutDate() {
+        val html = """
+            <div>
+              <h1 class="idol-name">Remu Suzumori</h1>
+              <div class="mt-4">
+                <div class="flex">
+                  <div><strong>142</strong> videos</div>
+                  <div><strong>98.4K</strong> views</div>
+                </div>
+                <div class="prop-row">
+                  <div class="prop-group">
+                    <span class="text-on-surface-faint">Country:</span>
+                    <a href="/idols?country=japan">Japan</a>
+                  </div>
+                </div>
+                <div class="idol-info-detail">
+                  <div class="prop-row">
+                    <div class="prop-group">
+                      <span class="text-on-surface-faint">Height:</span>
+                      <span>160 cm</span>
+                    </div>
+                    <div class="prop-group">
+                      <span class="text-on-surface-faint">Measurements:</span>
+                      <span>B87 · W58 · H85</span>
+                    </div>
+                    <div class="prop-group">
+                      <span class="text-on-surface-faint">Debut:</span>
+                      <span>Apr 2019</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+        """.trimIndent()
+
+        val page = LtxJavParsers.parseIdolDetailHtml(
+            html = html,
+            baseUrl = baseUrl,
+            page = 1,
+            requestPathAndQuery = "/idol/remu-suzumori"
+        )
+        val profile = page.actressProfile
+        assertNotNull(profile)
+        profile!!
+        assertEquals("2019-04", profile.debut)
+        assertEquals("", profile.followers)
+        assertEquals("Height: 160 cm · Measurements: B87-W58-H85", profile.meta)
+        val tokens = profile.meta.split('·', '・', '•').map { it.trim() }.filter { it.isNotBlank() }
+        assertEquals(listOf("Height: 160 cm", "Measurements: B87-W58-H85"), tokens)
+
+        assertEquals("2020-01", LtxJavParsers.formatIdolDebutDate("Jan 2020"))
+        assertEquals("2021-09", LtxJavParsers.formatIdolDebutDate("Sep 2021"))
+        assertEquals("2018-12", LtxJavParsers.formatIdolDebutDate("Dec 2018"))
     }
 }

@@ -72,6 +72,7 @@ import com.av123.video.ui.theme.Motion
 import com.av123.video.data.model.ActressProfile
 import com.av123.video.data.model.Video
 import com.av123.video.data.repository.CategoryPageState
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.normalizeJapaneseKana
 import com.av123.video.ui.components.ActressAvatar
@@ -491,13 +492,16 @@ internal fun ActressHeroCard(
                 }
             }
 
-            // 视频 / 观看 / 关注者 / 出道：等宽四列，某项网页缺失则只留出空位
-            val stats = listOf(
-                profile.videos to stringResource(R.string.actress_stat_videos),
-                profile.views to stringResource(R.string.actress_stat_views),
-                profile.followers to stringResource(R.string.actress_stat_followers),
-                profile.debut to stringResource(R.string.actress_stat_debut)
-            )
+            // 视频 / 观看 / 关注者 / 出道：123av 等宽四列；LTX 无关注人数且 followers 为空时隐藏“关注者”一栏，保留字段与渲染接口
+            val showFollowersStat = profile.followers.isNotBlank() || profile.siteId != LTXJAV_SITE_ID
+            val stats = buildList {
+                add(profile.videos to stringResource(R.string.actress_stat_videos))
+                add(profile.views to stringResource(R.string.actress_stat_views))
+                if (showFollowersStat) {
+                    add(profile.followers to stringResource(R.string.actress_stat_followers))
+                }
+                add(profile.debut to stringResource(R.string.actress_stat_debut))
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

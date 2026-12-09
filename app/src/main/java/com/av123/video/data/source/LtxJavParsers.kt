@@ -41,6 +41,25 @@ internal object LtxJavParsers {
     private val jsStudiosRegex = Regex("""(?:const|let|var)\s+studios\s*=\s*(\[[\s\S]*?\])\s*;""")
     private val jsTagsRegex = Regex("""(?:const|let|var)\s+tags\s*=\s*(\[[\s\S]*?\])\s*;""")
     private val jaAliasPrefixRegex = Regex("""^(?:also\s+known\s+as|別名|别名|aka)\s*[:：]\s*""", RegexOption.IGNORE_CASE)
+    private val internalDotSeparatorRegex = Regex("""\s*[·・•]\s*""")
+    private val debutMonthYearRegex = Regex("""^([A-Za-z]{3,9})\.?\s*,?\s*(\d{4})$""")
+    private val debutMonthDayYearRegex = Regex("""^([A-Za-z]{3,9})\.?\s+(\d{1,2})\s*,\s*(\d{4})$""")
+    private val debutDayMonthYearRegex = Regex("""^(\d{1,2})\s+([A-Za-z]{3,9})\.?\s*,?\s*(\d{4})$""")
+    private val debutNumericYmRegex = Regex("""^(\d{4})[-/](\d{1,2})$""")
+    private val monthNameToNumber = mapOf(
+        "jan" to "01", "january" to "01",
+        "feb" to "02", "february" to "02",
+        "mar" to "03", "march" to "03",
+        "apr" to "04", "april" to "04",
+        "may" to "05",
+        "jun" to "06", "june" to "06",
+        "jul" to "07", "july" to "07",
+        "aug" to "08", "august" to "08",
+        "sep" to "09", "sept" to "09", "september" to "09",
+        "oct" to "10", "october" to "10",
+        "nov" to "11", "november" to "11",
+        "dec" to "12", "december" to "12"
+    )
 
     fun parseTopChipMap(html: String): Map<String, String> {
         val doc = Jsoup.parse(html)
@@ -365,23 +384,48 @@ internal object LtxJavParsers {
 
         var videosStat = ""
         var viewsStat = ""
+        var followersStat = ""
         doc.select("div.mt-4 > div.flex strong").forEach { strong ->
             val parentText = strong.parent()?.text()?.trim()?.lowercase(Locale.ROOT).orEmpty()
             val value = strong.text().trim()
             when {
                 parentText.contains("video") -> videosStat = value
                 parentText.contains("view") -> viewsStat = value
+                parentText.contains("follow") -> followersStat = value
             }
         }
 
+        var debutStat = ""
         val metaParts = doc.select(".prop-row .prop-group").mapNotNull { group ->
             val label = group.selectFirst("span.text-on-surface-faint")?.text()?.trim().orEmpty()
                 .removeSuffix(":").trim()
-            val values = group.children()
+            val rawValues = group.children()
                 .filter { !it.hasClass("text-on-surface-faint") }
                 .mapNotNull { it.text().trim().takeIf(String::isNotBlank) }
                 .joinToString(" ")
-            if (label.isBlank() || values.isBlank()) null else "$label: $values"
+            if (label.isBlank() || rawValues.isBlank()) return@mapNotNull null
+
+            // LTX 固定为日本地区创作者，Country: Japan 冗余不展示
+            if (label.equals("Country", ignoreCase = true) &&
+                (rawValues.equals("Japan", ignoreCase = true) || rawValues == "日本")
+            ) {
+                return@mapNotNull null
+            }
+            // Debut 字段单独提取至统计栏「出道」，并转为 YYYY-MM 数字格式
+            if (label.equals("Debut", ignoreCase = true)) {
+                if (debutStat.isBlank()) {
+                    debutStat = formatIdolDebutDate(rawValues)
+                }
+                return@mapNotNull null
+            }
+
+            // 单条属性内的中点（如 Measurements: B87 · W58 · H85）需归一，避免后续按 '·' 拆成多张卡
+            val normalizedValues = if (label.equals("Measurements", ignoreCase = true)) {
+                rawValues.replace(internalDotSeparatorRegex, "-")
+            } else {
+                rawValues.replace(internalDotSeparatorRegex, " / ")
+            }.trim()
+            "$label: $normalizedValues"
         }
 
         val profile = if (englishName.isNotBlank() || japaneseName.isNotBlank()) {
@@ -391,6 +435,9 @@ internal object LtxJavParsers {
                 meta = metaParts.joinToString(" · "),
                 videos = videosStat,
                 views = viewsStat,
+                followers = followersStat,
+                debut = debutStat,
+                followersLabel = followersStat,
                 japaneseName = japaneseName,
                 siteId = LTXJAV_SITE_ID
             )
@@ -971,6 +1018,35 @@ internal object LtxJavParsers {
     private fun extractLeadingNumber(text: String): Int? {
         val match = Regex("""[\d,]+""").find(text) ?: return null
         return match.value.replace(",", "").toIntOrNull()
+    }
+
+    internal fun formatIdolDebutDate(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+
+        debutMonthYearRegex.matchEntire(trimmed)?.let { match ->
+            val month = monthNameToNumber[match.groupValues[1].lowercase(Locale.ROOT)]
+            val year = match.groupValues[2]
+            if (month != null) return "$year-$month"
+        }
+        debutMonthDayYearRegex.matchEntire(trimmed)?.let { match ->
+            val month = monthNameToNumber[match.groupValues[1].lowercase(Locale.ROOT)]
+            val day = match.groupValues[2].padStart(2, '0')
+            val year = match.groupValues[3]
+            if (month != null) return "$year-$month-$day"
+        }
+        debutDayMonthYearRegex.matchEntire(trimmed)?.let { match ->
+            val day = match.groupValues[1].padStart(2, '0')
+            val month = monthNameToNumber[match.groupValues[2].lowercase(Locale.ROOT)]
+            val year = match.groupValues[3]
+            if (month != null) return "$year-$month-$day"
+        }
+        debutNumericYmRegex.matchEntire(trimmed)?.let { match ->
+            val year = match.groupValues[1]
+            val month = match.groupValues[2].padStart(2, '0')
+            return "$year-$month"
+        }
+        return trimmed
     }
 
     private fun localizePropLabel(rawLabel: String): String = when (rawLabel.lowercase(Locale.ROOT)) {
