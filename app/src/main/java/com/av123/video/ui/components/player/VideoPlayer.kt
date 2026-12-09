@@ -285,6 +285,9 @@ fun VideoPlayer(
         )
     }
     var retryAttempts by remember(player) { mutableIntStateOf(0) }
+    LaunchedEffect(url) {
+        retryAttempts = 0
+    }
     var isControllerVisible by remember { mutableStateOf(true) }
     var controlInteractionTick by remember { mutableIntStateOf(0) }
     var isControlPopupVisible by remember { mutableStateOf(false) }
@@ -858,6 +861,7 @@ fun VideoPlayer(
                 seekStartMs = seekPreviewStartMs,
                 progressState = progressState,
                 isControllerVisible = isControllerVisible,
+                isFullscreen = isFullscreen,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
@@ -1120,11 +1124,16 @@ private fun HorizontalSeekPreviewOverlay(
     seekStartMs: Long,
     progressState: PlaybackProgressState,
     isControllerVisible: Boolean,
+    isFullscreen: Boolean,
     modifier: Modifier = Modifier
 ) {
     val duration = progressState.durationMs
     if (duration <= 0L) return
     val fraction = (seekTargetMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+    val bottomPadding = resolveHorizontalSeekBubbleBottomPaddingDp(
+        isControllerVisible = isControllerVisible,
+        isFullscreen = isFullscreen
+    ).dp
     Layout(
         content = {
             SeekTimeBubble(
@@ -1137,7 +1146,7 @@ private fun HorizontalSeekPreviewOverlay(
             .padding(
                 start = 12.dp,
                 end = 12.dp,
-                bottom = if (isControllerVisible) 84.dp else 46.dp
+                bottom = bottomPadding
             ),
         measurePolicy = { measurables, constraints ->
             val bubble = measurables.first().measure(Constraints())

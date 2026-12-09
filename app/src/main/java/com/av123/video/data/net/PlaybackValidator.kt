@@ -24,12 +24,26 @@ object PlaybackValidator {
             .build()
     }
 
-    suspend fun isPlayable(url: String, headers: Map<String, String>): Boolean =
+    suspend fun isPlayable(
+        url: String,
+        headers: Map<String, String>,
+        timeoutMs: Long = DEFAULT_VALIDATION_TIMEOUT_MS
+    ): Boolean =
         withContext(Dispatchers.IO) {
             runCatchingCancellable {
+                val effectiveClient = if (timeoutMs == DEFAULT_VALIDATION_TIMEOUT_MS) {
+                    client
+                } else {
+                    val safeSec = (timeoutMs / 1000L).coerceAtLeast(2L)
+                    client.newBuilder()
+                        .connectTimeout(safeSec, TimeUnit.SECONDS)
+                        .readTimeout(safeSec, TimeUnit.SECONDS)
+                        .callTimeout(safeSec + 1L, TimeUnit.SECONDS)
+                        .build()
+                }
                 val builder = Request.Builder().url(url).get()
                 headers.forEach { (key, value) -> builder.header(key, value) }
-                client.newCall(builder.build()).awaitResponse().use { response ->
+                effectiveClient.newCall(builder.build()).awaitResponse().use { response ->
                     if (!response.isSuccessful) return@use false
                     val head = response.peekBody(PEEK_BYTES).string().trimStart()
                     head.startsWith("#EXTM3U")
@@ -37,5 +51,6 @@ object PlaybackValidator {
             }.getOrDefault(false)
         }
 
+    private const val DEFAULT_VALIDATION_TIMEOUT_MS = 6_000L
     private const val PEEK_BYTES = 2048L
 }

@@ -23,6 +23,7 @@ import com.av123.video.data.net.ErrorReporter
 import com.av123.video.data.net.HttpClient
 import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
+import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.OfflineCoverStore
 import com.av123.video.data.playback.OfflineDownloadManager
 import com.av123.video.data.prefs.AppSettings
@@ -56,6 +57,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -163,6 +165,7 @@ data class AppSettingsState(
     val loaded: Boolean = false
 )
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class AppContainer(context: Context) {
 
     private val appContext = context.applicationContext.also {
@@ -171,7 +174,9 @@ class AppContainer(context: Context) {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val settingsStore: SettingsStore = SettingsStore(appContext)
-    private val startupSettings = settingsStore.readStartupSettings()
+    private val startupSettings = settingsStore.readStartupSettings().also {
+        MediaCache.setMemoryOnlySegmentCache(it.memoryOnlySegmentCache)
+    }
 
     /** Room 数据库 + 首页/列表磁盘缓存 */
     val database = VideoHubDatabase.get(appContext)
@@ -253,7 +258,8 @@ class AppContainer(context: Context) {
         actressResolver = crossSiteActressResolver,
         actressOverrideRepository = actressOverrideRepository,
         crossSiteRateLimiter = crossSiteRateLimiter,
-        onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) }
+        onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) },
+        playbackCacheFile = java.io.File(appContext.filesDir, "playback-source-cache.json")
     )
     val backupRepository: BackupRepository by lazy { BackupRepository(database, appContext) }
     val cacheManager: CacheManager = CacheManager(appContext, pageCacheStore)
@@ -297,6 +303,7 @@ class AppContainer(context: Context) {
      * `loaded` 与设置值在同一状态里原子发布，内容区据此决定何时可以渲染。
      */
     val appSettingsState: StateFlow<AppSettingsState> = settingsStore.settings
+        .onEach { MediaCache.setMemoryOnlySegmentCache(it.memoryOnlySegmentCache) }
         .map { AppSettingsState(settings = it, loaded = true) }
         // 读取失败时退回默认设置并放行，避免启动屏一直遮挡
         .catch { emit(AppSettingsState(loaded = true)) }

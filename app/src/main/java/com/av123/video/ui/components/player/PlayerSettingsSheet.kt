@@ -89,6 +89,12 @@ internal fun SettingsSheet(
             onCheckedChange = uiCallbacks.onProgressBarActressAvatarChange
         )
         SettingsSheetDivider()
+        SettingsSheetSwitchRow(
+            label = stringResource(R.string.player_settings_memory_only_cache),
+            checked = uiConfig.memoryOnlySegmentCache,
+            onCheckedChange = uiCallbacks.onMemoryOnlySegmentCacheChange
+        )
+        SettingsSheetDivider()
         SettingsSheetRow(
             label = stringResource(R.string.player_menu_stats),
             onClick = onShowStats

@@ -162,7 +162,7 @@ internal fun SeekTimeBubble(
         modifier = modifier
             .clip(CircleShape)
             .background(Color.Black.copy(alpha = 0.58f))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 9.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
@@ -170,6 +170,7 @@ internal fun SeekTimeBubble(
             text = timeText,
             color = Color.White,
             fontSize = AppTypeScale.Caption,
+            lineHeight = 14.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1
         )
@@ -178,6 +179,7 @@ internal fun SeekTimeBubble(
                 text = deltaText,
                 color = MaterialTheme.colorScheme.primary,
                 fontSize = AppTypeScale.Caption,
+                lineHeight = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )

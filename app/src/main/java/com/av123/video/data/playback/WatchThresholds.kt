@@ -46,12 +46,12 @@ internal class WatchThresholdTracker(
         diskCacheCommitted = true
     }
 
-    fun onElapsed(deltaMs: Long): ThresholdAdvanceResult {
+    fun onElapsed(deltaMs: Long, allowDiskCommit: Boolean = true): ThresholdAdvanceResult {
         if (deltaMs <= 0L) return ThresholdAdvanceResult()
         accumulatedPlayMs += deltaMs
         val commitHistory = !historyCommitted && accumulatedPlayMs >= historyThresholdMs
         if (commitHistory) historyCommitted = true
-        val commitDisk = !diskCacheCommitted && accumulatedPlayMs >= diskCacheThresholdMs
+        val commitDisk = allowDiskCommit && !diskCacheCommitted && accumulatedPlayMs >= diskCacheThresholdMs
         if (commitDisk) diskCacheCommitted = true
         return ThresholdAdvanceResult(
             shouldCommitHistory = commitHistory,

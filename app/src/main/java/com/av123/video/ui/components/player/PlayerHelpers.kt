@@ -855,3 +855,18 @@ internal fun extractVideoActressAvatarUrls(video: Video): List<String> =
 /** 竖屏内嵌播放器进度条头像直径：按全屏设定值的 9/16 缩放，非整数时向上取整 */
 internal fun resolvePortraitAvatarSizeDp(fullscreenSizeDp: Int): Int =
     kotlin.math.ceil(fullscreenSizeDp * 9.0 / 16.0).toInt().coerceAtLeast(1)
+
+/**
+ * 横滑 Seek 时间胶囊的底部间距（dp）：
+ * - 控制栏展开时留在进度条上方（84dp）；
+ * - 全屏且控制栏隐藏时留在 MiniSeekOverlay 上方（46dp）；
+ * - 竖屏且控制栏隐藏时沉底并保留 4dp 底边呼吸边距。
+ */
+internal fun resolveHorizontalSeekBubbleBottomPaddingDp(
+    isControllerVisible: Boolean,
+    isFullscreen: Boolean
+): Int = when {
+    isControllerVisible -> 84
+    isFullscreen -> 46
+    else -> 4
+}

@@ -1,13 +1,19 @@
 package com.av123.video.ui.screens.detail
 
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoInfoRow
+import com.av123.video.data.playback.DISK_CACHE_THRESHOLD_MS
 import com.av123.video.data.playback.EpisodeCoverageInfo
 import com.av123.video.data.playback.OfflineDownloadMode
 import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
 import com.av123.video.data.playback.SegmentCacheState
+import com.av123.video.data.playback.WatchThresholdTracker
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DetailPlaybackPolicyTest {
@@ -105,5 +111,25 @@ class DetailPlaybackPolicyTest {
             DetailOfflineUiState.COMPLETED_FULL,
             resolveDetailOfflineUiState(fullOfflineCoverage, isPinned = true, offlineTask = null)
         )
+    }
+
+    @Test
+    fun `WatchThresholdTracker defers disk cache commit while memory-only mode is enabled`() {
+        val tracker = WatchThresholdTracker()
+        val atThreshold = tracker.onElapsed(DISK_CACHE_THRESHOLD_MS, allowDiskCommit = false)
+        assertTrue(atThreshold.shouldCommitHistory)
+        assertFalse(atThreshold.shouldCommitDiskCache)
+        assertFalse(tracker.diskCacheCommitted)
+
+        // 关闭「仅内存缓存」后下一次播放增量立即触发落盘提交
+        val afterDisable = tracker.onElapsed(1_000L, allowDiskCommit = true)
+        assertTrue(afterDisable.shouldCommitDiskCache)
+        assertTrue(tracker.diskCacheCommitted)
+    }
+
+    @Test
+    fun `cachedPlaybackTimeoutMs shortens 123 timeout below other sites`() {
+        assertEquals(2_500L, cachedPlaybackTimeoutMs(DEFAULT_SITE_ID))
+        assertEquals(3_000L, cachedPlaybackTimeoutMs(LTXJAV_SITE_ID))
     }
 }

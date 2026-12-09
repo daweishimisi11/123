@@ -589,4 +589,24 @@ class PlayerHelpersTest {
         assertEquals(18, resolvePortraitAvatarSizeDp(32))
         assertEquals(24, resolvePortraitAvatarSizeDp(42))
     }
+
+    @Test
+    fun `resolveHorizontalSeekBubbleBottomPaddingDp drops to 4dp in portrait when UI is hidden`() {
+        assertEquals(
+            84,
+            resolveHorizontalSeekBubbleBottomPaddingDp(isControllerVisible = true, isFullscreen = false)
+        )
+        assertEquals(
+            84,
+            resolveHorizontalSeekBubbleBottomPaddingDp(isControllerVisible = true, isFullscreen = true)
+        )
+        assertEquals(
+            46,
+            resolveHorizontalSeekBubbleBottomPaddingDp(isControllerVisible = false, isFullscreen = true)
+        )
+        assertEquals(
+            4,
+            resolveHorizontalSeekBubbleBottomPaddingDp(isControllerVisible = false, isFullscreen = false)
+        )
+    }
 }

@@ -36,7 +36,8 @@ class VideoRepository(
     actressResolver: CrossSiteActressResolver? = null,
     actressOverrideRepository: ActressOverrideRepository? = null,
     crossSiteRateLimiter: CrossSiteRateLimiter? = null,
-    onEvictLtxAvatar: (String) -> Unit = {}
+    onEvictLtxAvatar: (String) -> Unit = {},
+    playbackCacheFile: java.io.File? = null
 ) {
     /** 单站点构造兼容重载（既有单元测试与早期调用方使用） */
     constructor(
@@ -107,7 +108,7 @@ class VideoRepository(
         onEvictLtxAvatar = onEvictLtxAvatar
     )
 
-    private val playbackCache = PlaybackCache()
+    private val playbackCache = PlaybackCache(persistFile = playbackCacheFile)
 
     val activeSiteId: StateFlow<String> = feedRepository.activeSiteId
     val feed: StateFlow<HomeFeed?> = feedRepository.feed
@@ -121,6 +122,7 @@ class VideoRepository(
 
     init {
         scope.launch {
+            playbackCache.warmUp()
             val cached = pageCacheStore.getForHydration()
             val feedCachedAt = feedRepository.hydrateWithLocalCovers(cached)
             categoryRepository.hydrateWithLocalCovers(cached)

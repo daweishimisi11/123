@@ -32,7 +32,8 @@ data class PlayerUiConfig(
     val progressBarActressAvatarBorderDp: Float = DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP,
     val actressAvatarUrls: List<String> = emptyList(),
     val cachedSlots: List<SegmentCacheState> = emptyList(),
-    val isCachePinned: Boolean = false
+    val isCachePinned: Boolean = false,
+    val memoryOnlySegmentCache: Boolean = false
 )
 
 /**
@@ -59,6 +60,7 @@ data class PlayerUiCallbacks(
     val onShowTrackButtonChange: (Boolean) -> Unit = {},
     val onSpeedOptionsChange: (List<Float>) -> Unit = {},
     val onProgressBarActressAvatarChange: (Boolean) -> Unit = {},
+    val onMemoryOnlySegmentCacheChange: (Boolean) -> Unit = {},
     val onTogglePinCache: () -> Unit = {},
     val onAbLoopChanged: (AbLoopState) -> Unit = {}
 )

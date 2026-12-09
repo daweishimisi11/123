@@ -91,7 +91,7 @@ internal class DynamicAutoOrStagingDataSource(
     override fun open(dataSpec: DataSpec): Long {
         resetState()
         val videoId = videoMeta?.videoId.orEmpty()
-        if (MediaCache.isVideoDiskCacheUnlocked(appContext, videoId)) {
+        if (MediaCache.canWriteAutoDiskCache(appContext, videoId)) {
             activeDelegate = autoWrite
             return autoWrite.open(dataSpec)
         }

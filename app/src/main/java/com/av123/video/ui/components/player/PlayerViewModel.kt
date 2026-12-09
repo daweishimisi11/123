@@ -9,6 +9,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -18,6 +19,7 @@ import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaCacheVideoMeta
 import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 持有 [ExoPlayer] 实例，跨 Activity 配置变更（旋转、分屏等）时保持播放状态，
@@ -28,9 +30,11 @@ class PlayerViewModel : ViewModel() {
 
     private var player: ExoPlayer? = null
 
-    /** 播放源身份：URL 相同但 Referer/UA 等请求头变化时必须重建播放器 */
+    /** 播放源身份：同影片同选集静默换链时原地更新 MediaItem，避免重载重建播放器 */
     private var initializedKey: MediaKey? = null
+    private var initializedEpisodeIndex: Int = -1
     private var activeVideoId: String = ""
+    private val activeHeadersRef = AtomicReference<Map<String, String>>(emptyMap())
 
     @Volatile
     private var wifiBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_WIFI
@@ -71,11 +75,31 @@ class PlayerViewModel : ViewModel() {
         updateBufferConfig(wifiBufferSize, cellularBufferSize)
         val key = MediaKey(videoId, url, headers.toMap())
         val existing = player
-        if (existing != null && initializedKey == key) {
+        if (existing != null && initializedKey == key && initializedEpisodeIndex == episodeIndex) {
             return existing
         }
 
-        // 地址变化时先释放旧播放器
+        val routedHeaders = HttpClient.siteHeaderRouter?.invoke(url).orEmpty()
+        val effectiveHeaders = buildMap {
+            putAll(routedHeaders)
+            putAll(headers)
+        }
+        if (existing != null &&
+            videoId.isNotBlank() &&
+            initializedKey?.videoId == videoId &&
+            initializedEpisodeIndex == episodeIndex
+        ) {
+            activeHeadersRef.set(effectiveHeaders)
+            initializedKey = key
+            val resumePos = existing.currentPosition.coerceAtLeast(0L)
+            val wasPlayWhenReady = existing.playWhenReady
+            existing.setMediaItem(MediaItem.fromUri(url), resumePos)
+            existing.prepare()
+            existing.playWhenReady = wasPlayWhenReady
+            return existing
+        }
+
+        // 首次初始化或切换影片/选集时先释放旧播放器
         releasePlayer()
 
         val appContext = context.applicationContext
@@ -85,16 +109,16 @@ class PlayerViewModel : ViewModel() {
         // 单例在应用内复用，供自适应码率选择使用
         val meter = DefaultBandwidthMeter.getSingletonInstance(appContext)
 
-        val routedHeaders = HttpClient.siteHeaderRouter?.invoke(url).orEmpty()
-        val effectiveHeaders = buildMap {
-            putAll(routedHeaders)
-            putAll(headers)
+        activeHeadersRef.set(effectiveHeaders)
+        val httpDataSourceFactory = DataSource.Factory {
+            val currentHeaders = activeHeadersRef.get()
+            DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setTransferListener(meter)
+                .setUserAgent(currentHeaders["User-Agent"] ?: HttpClient.DEFAULT_USER_AGENT)
+                .setDefaultRequestProperties(currentHeaders)
+                .createDataSource()
         }
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setTransferListener(meter)
-            .setUserAgent(effectiveHeaders["User-Agent"] ?: HttpClient.DEFAULT_USER_AGENT)
-            .setDefaultRequestProperties(effectiveHeaders)
         val videoMeta = videoId.takeIf { it.isNotBlank() }?.let {
             MediaCacheVideoMeta(
                 videoId = it,
@@ -147,6 +171,7 @@ class PlayerViewModel : ViewModel() {
 
         player = newPlayer
         initializedKey = key
+        initializedEpisodeIndex = episodeIndex
         activeVideoId = videoId
         MediaCache.onPlayerCreated(videoId)
         return newPlayer
@@ -194,6 +219,7 @@ class PlayerViewModel : ViewModel() {
         player?.release()
         player = null
         initializedKey = null
+        initializedEpisodeIndex = -1
         activeVideoId = ""
     }
 

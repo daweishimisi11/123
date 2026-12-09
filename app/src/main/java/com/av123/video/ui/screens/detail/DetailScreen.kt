@@ -169,6 +169,7 @@ fun DetailScreen(
     val resolveError by detailViewModel.resolveError.collectAsStateWithLifecycle()
     // 拦截 WebView 代次：重试时 +1，驱动隐藏 WebView 销毁重建
     val captureEpoch by detailViewModel.captureEpoch.collectAsStateWithLifecycle()
+    val silentBackgroundCapture by detailViewModel.silentBackgroundCapture.collectAsStateWithLifecycle()
     // 上次播放位置：起播后续播
     val resumePositionMs by detailViewModel.resumePositionMs.collectAsStateWithLifecycle()
     // 当前选中的选集下标：驱动芯片高亮与抓流目标页切换
@@ -229,7 +230,7 @@ fun DetailScreen(
             code = currentVideo?.code.orEmpty(),
             coverUrl = currentVideo?.coverUrl.orEmpty()
         )
-        if (MediaCache.isVideoDiskCacheUnlocked(appContext, storageKey)) {
+        if (MediaCache.canWriteAutoDiskCache(appContext, storageKey)) {
             if (!MediaCache.hasManifestSnapshot(appContext, storageKey, selectedEpisodeIndex)) {
                 MediaCache.resolveAndSnapshotManifest(
                     context = appContext,
@@ -265,7 +266,7 @@ fun DetailScreen(
                 coverUrl = currentVideo?.coverUrl.orEmpty()
             )
         )
-        if (MediaCache.isVideoDiskCacheUnlocked(appContext, storageKey)) {
+        if (MediaCache.canWriteAutoDiskCache(appContext, storageKey)) {
             container.offlineDownloadManager.notifyCacheChanged()
         }
     }
@@ -667,7 +668,8 @@ fun DetailScreen(
                             appSettings.progressBarActressAvatarBorderDp,
                         actressAvatarUrls = actressAvatarUrls,
                         cachedSlots = episodeCoverage.slots,
-                        isCachePinned = isCachePinned
+                        isCachePinned = isCachePinned,
+                        memoryOnlySegmentCache = appSettings.memoryOnlySegmentCache
                     )
                 }
                 val playerUiCallbacks = PlayerUiCallbacks(
@@ -742,6 +744,12 @@ fun DetailScreen(
                     onProgressBarActressAvatarChange = { enabled ->
                         scope.launch {
                             container.settingsStore.setProgressBarActressAvatarEnabled(enabled)
+                        }
+                    },
+                    onMemoryOnlySegmentCacheChange = { enabled ->
+                        MediaCache.setMemoryOnlySegmentCache(enabled)
+                        scope.launch {
+                            container.settingsStore.setMemoryOnlySegmentCache(enabled)
                         }
                     },
                     onTogglePinCache = onTogglePinCache,
@@ -819,7 +827,11 @@ fun DetailScreen(
                     onTogglePinCache = onTogglePinCache,
                     onOpenOfflineSheet = { showOfflineSheet = true }
                 )
-                if (!isLoading && !directResolvePending && playback == null && !resolveFailed) {
+                if (!isLoading &&
+                    !directResolvePending &&
+                    !resolveFailed &&
+                    (playback == null || silentBackgroundCapture)
+                ) {
                     var captureReady by remember(storageKey) { mutableStateOf(false) }
                     LaunchedEffect(storageKey) {
                         kotlinx.coroutines.delay(CAPTURE_WEBVIEW_DELAY_MS.milliseconds)
@@ -838,7 +850,13 @@ fun DetailScreen(
                             video = video!!,
                             epoch = captureEpoch,
                             onCaptured = detailViewModel::onPlaybackCaptured,
-                            onFailed = detailViewModel::onResolveFailed,
+                            onFailed = { entry ->
+                                if (silentBackgroundCapture) {
+                                    detailViewModel.onSilentBackgroundCaptureFailed()
+                                } else {
+                                    detailViewModel.onResolveFailed(entry)
+                                }
+                            },
                             targetUrl = episodeTargetUrl
                         )
                     }

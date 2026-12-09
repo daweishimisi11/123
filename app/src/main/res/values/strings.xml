@@ -912,4 +912,5 @@
     <string name="profile_progress_avatar_preview_label">实时预览（可拖动进度条体验大小、白边与放大效果）</string>
     <string name="profile_progress_avatar_preview_sizes">全屏 %1$d dp · 竖屏 %2$d dp</string>
     <string name="player_settings_progress_avatar">进度条女优头像</string>
+    <string name="player_settings_memory_only_cache">分片仅内存不写闪存</string>
 </resources>

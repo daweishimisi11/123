@@ -38,11 +38,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 用缓存地址起播后，等这么久还没进 READY 就判定失效并重新抓流 */
-private const val CACHED_PLAYBACK_TIMEOUT_MS = 5_000L
+/** 用缓存地址起播后，等这么久还没进 READY 就判定失效并重新抓流（123 缩短至 2.5s，其他站点 3s） */
+private const val CACHED_PLAYBACK_TIMEOUT_123_MS = 2_500L
+private const val CACHED_PLAYBACK_TIMEOUT_DEFAULT_MS = 3_000L
+private const val SILENT_VALIDATION_TIMEOUT_MS = 4_000L
+
+internal fun cachedPlaybackTimeoutMs(siteId: String): Long =
+    if (siteId.trim().ifBlank { DEFAULT_SITE_ID } == DEFAULT_SITE_ID) {
+        CACHED_PLAYBACK_TIMEOUT_123_MS
+    } else {
+        CACHED_PLAYBACK_TIMEOUT_DEFAULT_MS
+    }
 
 @OptIn(UnstableApi::class)
 class DetailViewModel(
@@ -123,6 +133,13 @@ class DetailViewModel(
     /** 站点直解播放源进行中标记：为 true 时暂不挂载无头 WebView */
     private val _directResolvePending = MutableStateFlow(false)
     val directResolvePending: StateFlow<Boolean> = _directResolvePending.asStateFlow()
+
+    /** 本地缓存起播后链接已失效时，在后台静默挂载 WebView 抓新源而不中断当前播放 */
+    private val _silentBackgroundCapture = MutableStateFlow(false)
+    val silentBackgroundCapture: StateFlow<Boolean> = _silentBackgroundCapture.asStateFlow()
+    private var awaitingSilentReplacement = false
+    private var silentValidationJob: Job? = null
+
     private var directResolveJob: Job? = null
     private var crossSiteEnrichJob: Job? = null
     private var actressAvatarEnrichJob: Job? = null
@@ -213,6 +230,7 @@ class DetailViewModel(
         initialPlayback?.let { cached ->
             _playback.value = cached
             playbackFromCache = true
+            scheduleSilentCacheValidation(episodeIndex = 0, source = cached)
         }
         viewModelScope.launch {
             val saved = historyRepository.getSavedProgress(videoId, normalizedSiteId)
@@ -232,7 +250,7 @@ class DetailViewModel(
             val ended = durationMs > 0L && positionMs >= durationMs
             episodePositions[episodeIndex] = if (ended) 0L else positionMs.coerceAtLeast(0L)
             latestPlaybackProgress = PendingProgress(episodeIndex, positionMs, durationMs)
-            if (thresholdTracker.diskCacheCommitted) {
+            if (thresholdTracker.diskCacheCommitted && !MediaCache.isMemoryOnlySegmentCacheEnabled()) {
                 context?.let { ctx ->
                     MediaCache.saveEpisodeProgress(ctx, storageVideoKey, episodeIndex, positionMs, durationMs)
                 }
@@ -262,7 +280,10 @@ class DetailViewModel(
         pendingPlayMs += deltaMs
         if (pendingPlayMs >= flushIntervalMs) flushPending(pendingDay)
 
-        val advance = thresholdTracker.onElapsed(deltaMs)
+        val advance = thresholdTracker.onElapsed(
+            deltaMs = deltaMs,
+            allowDiskCommit = !MediaCache.isMemoryOnlySegmentCacheEnabled()
+        )
         if (advance.shouldCommitHistory) {
             commitHistoryNow()
         }
@@ -294,6 +315,7 @@ class DetailViewModel(
 
     private fun commitDiskCacheNow() {
         val ctx = context ?: return
+        if (MediaCache.isMemoryOnlySegmentCacheEnabled()) return
         val video = _video.value
         if (video == null) pendingDiskMetaUpdate = true
         val ep = _selectedEpisodeIndex.value
@@ -344,12 +366,13 @@ class DetailViewModel(
         context?.let { MediaCache.clearMemoryStagingIfLocked(it, storageVideoKey) }
     }
 
-    /** 标记已点击播放：若当前命中缓存地址，启动 5 秒起播兜底看门狗 */
+    /** 标记已点击播放：若当前命中缓存地址且未走本地分片缓存，启动起播兜底看门狗 */
     fun markPlaybackStarted() {
         hasStartedPlayback = true
         val current = _playback.value
-        if (playbackFromCache && current != null) {
-            startCachedPlaybackWatchdog(_selectedEpisodeIndex.value, current.url)
+        val epIdx = _selectedEpisodeIndex.value
+        if (playbackFromCache && current != null && !hasLocalCachedSegmentsAtCurrentPosition(epIdx)) {
+            startCachedPlaybackWatchdog(epIdx, current.url)
         }
     }
 
@@ -744,12 +767,16 @@ class DetailViewModel(
         _resolveFailed.value = false
         _resolveError.value = null
         cachedPlaybackWatchdog?.cancel()
+        silentValidationJob?.cancel()
+        awaitingSilentReplacement = false
+        _silentBackgroundCapture.value = false
         val cached = videoRepository.getCachedPlayback(videoId, index, normalizedSiteId)
             ?: context?.let { MediaCache.getOfflinePlaybackSource(it, storageVideoKey, index) }
         if (cached != null) {
             _playback.value = cached
             playbackFromCache = true
-            if (hasStartedPlayback) {
+            scheduleSilentCacheValidation(episodeIndex = index, source = cached)
+            if (hasStartedPlayback && !hasLocalCachedSegmentsAtCurrentPosition(index)) {
                 startCachedPlaybackWatchdog(episodeIndex = index, url = cached.url)
             }
         } else {
@@ -761,6 +788,98 @@ class DetailViewModel(
             }
             _captureEpoch.value += 1
         }
+    }
+
+    private fun hasLocalCachedSegmentsAtCurrentPosition(episodeIndex: Int): Boolean {
+        val ctx = context ?: return false
+        val posMs = episodePositions[episodeIndex] ?: _resumePositionMs.value
+        return MediaCache.hasLocalCachedSegmentAt(ctx, storageVideoKey, episodeIndex, posMs)
+    }
+
+    /**
+     * 命中缓存播放源时在后台静默检查链接有效性：
+     * - 有效则仅确保同步回持久化缓存，完全不打断播放；
+     * - 已失效且当前位置存在本地缓存分片时，保留本地缓存继续起播并在后台静默重抓替换；
+     * - 已失效且无本地分片可播时（联网状态下），立即清掉失效地址并重新解析。
+     */
+    private fun scheduleSilentCacheValidation(episodeIndex: Int, source: PlaybackSource) {
+        silentValidationJob?.cancel()
+        silentValidationJob = viewModelScope.launch {
+            val playable = PlaybackValidator.isPlayable(
+                url = source.url,
+                headers = source.headers,
+                timeoutMs = SILENT_VALIDATION_TIMEOUT_MS
+            )
+            if (_selectedEpisodeIndex.value != episodeIndex || _playback.value?.url != source.url) {
+                return@launch
+            }
+            if (playable) {
+                videoRepository.savePlayback(videoId, episodeIndex, source, normalizedSiteId)
+                return@launch
+            }
+
+            // 等待详情元数据落定，以便重抓时有完整的 video/embedUrl
+            if (_isLoading.value) {
+                _isLoading.first { !it }
+            }
+            if (_selectedEpisodeIndex.value != episodeIndex || _playback.value?.url != source.url) {
+                return@launch
+            }
+            val currentVideo = _video.value ?: return@launch
+            videoRepository.invalidatePlayback(videoId, episodeIndex, normalizedSiteId)
+
+            val ctx = context
+            val offlineSource = ctx?.let {
+                MediaCache.getOfflinePlaybackSource(it, storageVideoKey, episodeIndex)
+            }
+            val hasLocalCache = hasLocalCachedSegmentsAtCurrentPosition(episodeIndex)
+            val detailOfflineOnly = _loadError.value != null
+            val canKeepPlayingLocally = offlineSource != null &&
+                (hasLocalCache || hasStartedPlayback || detailOfflineOnly)
+
+            if (offlineSource != null && canKeepPlayingLocally) {
+                cachedPlaybackWatchdog?.cancel()
+                if (_playback.value?.url != offlineSource.url) {
+                    _playback.value = offlineSource
+                }
+                if (detailOfflineOnly) return@launch
+                awaitingSilentReplacement = true
+                val direct = videoRepository.resolveDirectPlayback(currentVideo, episodeIndex)
+                if (direct != null &&
+                    PlaybackValidator.isPlayable(
+                        direct.url,
+                        direct.headers,
+                        timeoutMs = SILENT_VALIDATION_TIMEOUT_MS
+                    ) &&
+                    _selectedEpisodeIndex.value == episodeIndex &&
+                    awaitingSilentReplacement
+                ) {
+                    awaitingSilentReplacement = false
+                    _silentBackgroundCapture.value = false
+                    playbackFromCache = false
+                    _playback.value = direct
+                    videoRepository.savePlayback(videoId, episodeIndex, direct, normalizedSiteId)
+                } else if (_selectedEpisodeIndex.value == episodeIndex && awaitingSilentReplacement) {
+                    _silentBackgroundCapture.value = true
+                    _captureEpoch.value += 1
+                }
+            } else {
+                cachedPlaybackWatchdog?.cancel()
+                awaitingSilentReplacement = false
+                _silentBackgroundCapture.value = false
+                playbackFromCache = false
+                _playback.value = null
+                _resolveFailed.value = false
+                _resolveError.value = null
+                tryResolveDirectPlayback(currentVideo, episodeIndex)
+                _captureEpoch.value += 1
+            }
+        }
+    }
+
+    fun onSilentBackgroundCaptureFailed() {
+        awaitingSilentReplacement = false
+        _silentBackgroundCapture.value = false
     }
 
     private fun fallbackToOfflinePlaybackIfPossible(episodeIndex: Int, failedUrl: String?): Boolean {
@@ -778,14 +897,22 @@ class DetailViewModel(
     private fun startCachedPlaybackWatchdog(episodeIndex: Int, url: String) {
         cachedPlaybackWatchdog?.cancel()
         cachedPlaybackWatchdog = viewModelScope.launch {
-            delay(CACHED_PLAYBACK_TIMEOUT_MS)
-            if (playbackFromCache && _playback.value?.url == url) {
+            delay(cachedPlaybackTimeoutMs(normalizedSiteId))
+            if (playbackFromCache &&
+                _selectedEpisodeIndex.value == episodeIndex &&
+                _playback.value?.url == url &&
+                !awaitingSilentReplacement &&
+                !hasLocalCachedSegmentsAtCurrentPosition(episodeIndex)
+            ) {
                 videoRepository.invalidatePlayback(videoId, episodeIndex, normalizedSiteId)
                 if (!fallbackToOfflinePlaybackIfPossible(episodeIndex, url)) {
                     playbackFromCache = false
+                    awaitingSilentReplacement = false
+                    _silentBackgroundCapture.value = false
                     _playback.value = null
                     _resolveFailed.value = false
                     _resolveError.value = null
+                    _video.value?.let { tryResolveDirectPlayback(it, episodeIndex) }
                     _captureEpoch.value += 1
                 }
             }
@@ -794,12 +921,31 @@ class DetailViewModel(
 
     /**
      * 无头 WebView 拦截到 m3u8 时回调。首个地址为主播放列表（master playlist），
-     * 后续的码率/分片清单忽略；若已有地址缺少请求头而新回调带完整头，则补全。
+     * 后续的码率/分片清单忽略；若已有地址缺少请求头而新回调带完整头，则补全；
+     * 若正处于本地缓存播着、后台静默重抓替换阶段，则校验可用后无缝替换。
      */
     fun onPlaybackCaptured(url: String, headers: Map<String, String>) {
         if (url.isBlank()) return
         // 抓到新地址说明走的不是缓存那条路，兜底计时作废
         cachedPlaybackWatchdog?.cancel()
+        val capturedIndex = _selectedEpisodeIndex.value
+        if (awaitingSilentReplacement) {
+            viewModelScope.launch {
+                if (!PlaybackValidator.isPlayable(url, headers)) return@launch
+                if (_selectedEpisodeIndex.value != capturedIndex || !awaitingSilentReplacement) {
+                    return@launch
+                }
+                awaitingSilentReplacement = false
+                _silentBackgroundCapture.value = false
+                playbackFromCache = false
+                _resolveFailed.value = false
+                _resolveError.value = null
+                val fresh = PlaybackSource(url, headers)
+                _playback.value = fresh
+                videoRepository.savePlayback(videoId, capturedIndex, fresh, normalizedSiteId)
+            }
+            return
+        }
         val existing = _playback.value
         when {
             existing == null -> _playback.value = PlaybackSource(url, headers)
@@ -808,13 +954,13 @@ class DetailViewModel(
         }
         // 地址来自本轮实时抓流而非缓存
         playbackFromCache = false
+        _silentBackgroundCapture.value = false
         // 迟到的成功回调（如失败页正在展示时后台突然抓到）也要清除失败态
         _resolveFailed.value = false
         _resolveError.value = null
 
         // 只校验「被采纳的那条地址」，迟到或次要的清单不参与缓存
         if (_playback.value?.url != url) return
-        val capturedIndex = _selectedEpisodeIndex.value
         viewModelScope.launch {
             // 轻量校验：取清单前 2KB，200 + #EXTM3U 才算可用；不点播放也能缓存
             if (!PlaybackValidator.isPlayable(url, headers)) return@launch
@@ -834,7 +980,7 @@ class DetailViewModel(
     /**
      * ExoPlayer 进入 STATE_READY：播放地址经实际请求验证可用
      * （m3u8 与分片均未被防盗链拦截），写入仓库缓存，
-     * 本会话内再次进入该影片即可直接起播、无需重新抓流。
+     * 再次进入该影片即可直接起播、无需重新抓流。
      */
     fun onPlaybackReady() {
         // 地址已被播放器验证可用，缓存兜底计时作废
@@ -850,20 +996,24 @@ class DetailViewModel(
 
     /**
      * ExoPlayer 播放出错。若当前用的是缓存地址（可能签名已过期），
-     * 剔除缓存并清空地址、递增代次，触发抓流 WebView 重建重新解析；
+     * 剔除缓存并清空地址、优先直解或递增代次触发抓流 WebView 重新解析；
      * 实时抓流得到的地址失败则不干预，由播放器自身的错误重试层处理。
      */
     fun onPlaybackError() {
         cachedPlaybackWatchdog?.cancel()
-        val wasCached = playbackFromCache
+        silentValidationJob?.cancel()
+        val wasCached = playbackFromCache || awaitingSilentReplacement
         val failedUrl = _playback.value?.url
         val epIdx = _selectedEpisodeIndex.value
         videoRepository.invalidatePlayback(videoId, epIdx, normalizedSiteId)
         if (wasCached && !fallbackToOfflinePlaybackIfPossible(epIdx, failedUrl)) {
             playbackFromCache = false
+            awaitingSilentReplacement = false
+            _silentBackgroundCapture.value = false
             _playback.value = null
             _resolveFailed.value = false
             _resolveError.value = null
+            _video.value?.let { tryResolveDirectPlayback(it, epIdx) }
             _captureEpoch.value += 1
         }
     }
@@ -912,10 +1062,15 @@ class DetailViewModel(
     fun retryResolve() {
         if (retryInFlight) return
         retryInFlight = true
+        cachedPlaybackWatchdog?.cancel()
+        silentValidationJob?.cancel()
+        awaitingSilentReplacement = false
+        _silentBackgroundCapture.value = false
         _resolveFailed.value = false
         _resolveError.value = null
         playbackFromCache = false
         _playback.value = null
+        videoRepository.invalidatePlayback(videoId, _selectedEpisodeIndex.value, normalizedSiteId)
         viewModelScope.launch {
             try {
                 when (val fresh = videoRepository.refreshDetail(

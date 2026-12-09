@@ -325,6 +325,8 @@ data class AppSettings(
     val pageCacheMaxEntries: Int = DEFAULT_PAGE_CACHE_ENTRIES,
     /** 手动离线缓存是否仅允许在 Wi-Fi 下执行 */
     val wifiOnlyOfflineDownload: Boolean = true,
+    /** 普通播放的视频分片是否仅缓存在内存中，不写入闪存（不影响手动离线下载，已有闪存缓存保留只读） */
+    val memoryOnlySegmentCache: Boolean = false,
     /** 当前激活的视频站点标识（"123av" / "ltxjav"） */
     val activeSiteId: String = DEFAULT_SITE_ID,
     /** 是否启用 TPDB 创作者资料补全高级功能（默认关闭） */
@@ -345,7 +347,8 @@ data class StartupSettings(
     val secureScreenEnabled: Boolean = true,
     val activeSiteId: String = DEFAULT_SITE_ID,
     val imageCacheLimitBytes: Long = DEFAULT_IMAGE_CACHE_BYTES,
-    val pageCacheMaxEntries: Int = DEFAULT_PAGE_CACHE_ENTRIES
+    val pageCacheMaxEntries: Int = DEFAULT_PAGE_CACHE_ENTRIES,
+    val memoryOnlySegmentCache: Boolean = false
 )
 
 /** 用户偏好仓库（动态取色开关、深色模式、画中画开关） */
@@ -379,7 +382,8 @@ class SettingsStore(context: Context) {
             activeSiteId = startupPrefs.getString(STARTUP_KEY_ACTIVE_SITE_ID, DEFAULT_SITE_ID)
                 ?.trim()?.ifBlank { DEFAULT_SITE_ID } ?: DEFAULT_SITE_ID,
             imageCacheLimitBytes = imageMbToBytes(imageLimitMb),
-            pageCacheMaxEntries = pageMaxEntries
+            pageCacheMaxEntries = pageMaxEntries,
+            memoryOnlySegmentCache = startupPrefs.getBoolean(STARTUP_KEY_MEMORY_ONLY_SEGMENT_CACHE, false)
         )
     }
 
@@ -452,6 +456,7 @@ class SettingsStore(context: Context) {
                 prefs[KEY_PAGE_CACHE_MAX_ENTRIES] ?: DEFAULT_PAGE_CACHE_ENTRIES
             ),
             wifiOnlyOfflineDownload = prefs[KEY_WIFI_ONLY_OFFLINE_DOWNLOAD] ?: true,
+            memoryOnlySegmentCache = prefs[KEY_MEMORY_ONLY_SEGMENT_CACHE] ?: false,
             activeSiteId = prefs[KEY_ACTIVE_SITE_ID]?.trim()?.ifBlank { DEFAULT_SITE_ID } ?: DEFAULT_SITE_ID,
             tpdbEnrichmentEnabled = prefs[KEY_TPDB_ENRICHMENT_ENABLED] ?: false,
             tpdbApiToken = prefs[KEY_TPDB_API_TOKEN]?.trim().orEmpty()
@@ -472,6 +477,7 @@ class SettingsStore(context: Context) {
             .putString(STARTUP_KEY_ACTIVE_SITE_ID, settings.activeSiteId)
             .putInt(STARTUP_KEY_IMAGE_CACHE_LIMIT_MB, settings.imageCacheLimitMb)
             .putInt(STARTUP_KEY_PAGE_CACHE_MAX_ENTRIES, settings.pageCacheMaxEntries)
+            .putBoolean(STARTUP_KEY_MEMORY_ONLY_SEGMENT_CACHE, settings.memoryOnlySegmentCache)
             .apply()
     }
 
@@ -590,6 +596,11 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_WIFI_ONLY_OFFLINE_DOWNLOAD] = wifiOnly }
     }
 
+    suspend fun setMemoryOnlySegmentCache(enabled: Boolean) {
+        startupPrefs.edit().putBoolean(STARTUP_KEY_MEMORY_ONLY_SEGMENT_CACHE, enabled).apply()
+        store.edit { it[KEY_MEMORY_ONLY_SEGMENT_CACHE] = enabled }
+    }
+
     suspend fun setActiveSiteId(siteId: String) {
         val clean = siteId.trim().ifBlank { DEFAULT_SITE_ID }
         startupPrefs.edit().putString(STARTUP_KEY_ACTIVE_SITE_ID, clean).apply()
@@ -611,6 +622,7 @@ class SettingsStore(context: Context) {
         const val STARTUP_KEY_ACTIVE_SITE_ID = "active_site_id"
         const val STARTUP_KEY_IMAGE_CACHE_LIMIT_MB = "image_cache_limit_mb"
         const val STARTUP_KEY_PAGE_CACHE_MAX_ENTRIES = "page_cache_max_entries"
+        const val STARTUP_KEY_MEMORY_ONLY_SEGMENT_CACHE = "memory_only_segment_cache"
 
         val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val KEY_FLOATING_NAV_BAR = booleanPreferencesKey("floating_nav_bar")
@@ -644,6 +656,7 @@ class SettingsStore(context: Context) {
         val KEY_IMAGE_CACHE_LIMIT_MB = intPreferencesKey("image_cache_limit_mb")
         val KEY_PAGE_CACHE_MAX_ENTRIES = intPreferencesKey("page_cache_max_entries")
         val KEY_WIFI_ONLY_OFFLINE_DOWNLOAD = booleanPreferencesKey("wifi_only_offline_download")
+        val KEY_MEMORY_ONLY_SEGMENT_CACHE = booleanPreferencesKey("memory_only_segment_cache")
         val KEY_ACTIVE_SITE_ID = stringPreferencesKey("active_site_id")
         val KEY_TPDB_ENRICHMENT_ENABLED = booleanPreferencesKey("tpdb_enrichment_enabled")
         val KEY_TPDB_API_TOKEN = stringPreferencesKey("tpdb_api_token")

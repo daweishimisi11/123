@@ -6,6 +6,7 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.UriUtil
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceInputStream
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -108,6 +109,16 @@ object MediaCache {
 
     /** 达标前的纯内存临时缓冲池：未播或试看退出时不落闪存、不写索引 */
     private val memoryStaging = MemoryMediaStagingCache()
+
+    /** 是否全局开启「普通播放分片仅缓存在内存，不写入闪存」 */
+    @Volatile
+    private var memoryOnlySegmentCacheEnabled: Boolean = false
+
+    fun setMemoryOnlySegmentCache(enabled: Boolean) {
+        memoryOnlySegmentCacheEnabled = enabled
+    }
+
+    fun isMemoryOnlySegmentCacheEnabled(): Boolean = memoryOnlySegmentCacheEnabled
 
     /** 累计写入缓存的媒体字节数；只增不减，供播放统计按采样窗口求写入速度 */
     private val cacheWriteBytes = AtomicLong(0L)
@@ -462,13 +473,18 @@ object MediaCache {
         return false
     }
 
+    fun canWriteAutoDiskCache(context: Context, videoId: String): Boolean =
+        !memoryOnlySegmentCacheEnabled && isVideoDiskCacheUnlocked(context, videoId)
+
     fun markDiskCacheUnlocked(videoId: String) {
         if (videoId.isNotBlank()) unlockedDiskVideos.add(videoId)
     }
 
     fun clearMemoryStagingIfLocked(context: Context, videoId: String) {
         if (videoId.isBlank()) return
-        if (videoId !in unlockedDiskVideos && !isVideoPinned(context, videoId)) {
+        if (memoryOnlySegmentCacheEnabled ||
+            (videoId !in unlockedDiskVideos && !isVideoPinned(context, videoId))
+        ) {
             memoryStaging.clearVideo(videoId)
         }
     }
@@ -482,7 +498,7 @@ object MediaCache {
         videoMeta: MediaCacheVideoMeta,
         fallbackSource: PlaybackSource? = null
     ): Boolean = withContext(Dispatchers.IO) {
-        if (videoId.isBlank()) return@withContext false
+        if (videoId.isBlank() || memoryOnlySegmentCacheEnabled) return@withContext false
         val appContext = context.applicationContext
         markDiskCacheUnlocked(videoId)
         commitStagingToAuto(appContext, videoId, videoMeta)
@@ -896,6 +912,33 @@ object MediaCache {
         )
     }
 
+    fun hasLocalCachedSegmentAt(
+        context: Context,
+        videoId: String,
+        episodeIndex: Int,
+        positionMs: Long
+    ): Boolean {
+        if (videoId.isBlank()) return false
+        val appContext = context.applicationContext
+        val store = getIndexStore(appContext)
+        val manifest = store.getManifest(videoId, episodeIndex) ?: return false
+        if (manifest.mediaPlaylistUri.isBlank() || manifest.mediaPlaylistRaw.isBlank()) return false
+        val segKeys = manifest.segmentKeys
+        if (segKeys.isEmpty()) return false
+        val targetIndex = if (manifest.segmentDurationsMs.size == segKeys.size) {
+            selectPrefetchStartSegmentIndex(
+                segmentDurationsUs = manifest.segmentDurationsMs.map { it.coerceAtLeast(0L) * 1_000L },
+                startPositionMs = positionMs
+            )
+        } else {
+            0
+        }.coerceIn(0, segKeys.lastIndex)
+        val offlineKeys = getOffline(appContext).keys
+        val autoKeys = get(appContext).keys
+        val key = segKeys[targetIndex]
+        return key in offlineKeys || key in autoKeys
+    }
+
     fun saveOfflineVideo(
         context: Context,
         video: Video,
@@ -962,7 +1005,7 @@ object MediaCache {
      */
     fun cacheDataSourceFactory(
         context: Context,
-        upstreamFactory: DefaultHttpDataSource.Factory,
+        upstreamFactory: DataSource.Factory,
         videoMeta: MediaCacheVideoMeta? = null
     ): CacheDataSource.Factory {
         val appContext = context.applicationContext
@@ -1258,13 +1301,14 @@ object MediaCache {
 
         val meta = videoMeta ?: MediaCacheVideoMeta(videoId = "", title = "")
         val store = getIndexStore(appContext)
-        val diskUnlocked = isVideoDiskCacheUnlocked(appContext, meta.videoId)
+        val diskWritable = canWriteAutoDiskCache(appContext, meta.videoId)
         try {
-            val resolved = if (diskUnlocked) {
+            val resolved = if (diskWritable) {
                 loadCachedResolvedManifest(store, meta)
                     ?: resolveAndSnapshotManifest(appContext, url, headers, meta)
             } else {
-                loadStagedResolvedManifest(meta)
+                loadCachedResolvedManifest(store, meta)
+                    ?: loadStagedResolvedManifest(meta)
                     ?: resolveAndStageManifest(appContext, url, headers, meta)
             } ?: return@withContext
             val segments = resolved.mediaPlaylist.segments
@@ -1294,7 +1338,7 @@ object MediaCache {
             for (spec in specs) {
                 coroutineContext.ensureActive()
                 if (totalPrefetched >= maxBytes) break
-                if (isVideoDiskCacheUnlocked(appContext, meta.videoId)) {
+                if (canWriteAutoDiskCache(appContext, meta.videoId)) {
                     var currentSpecNewBytes = 0L
                     val writer = CacheWriter(
                         dataSource,
@@ -1539,7 +1583,11 @@ object MediaCache {
     ): Pair<String, ByteArray>? = memoryStaging.readSlice(cacheKey, position, length)
 
     internal fun stageOrCommitCapturedChunk(appContext: Context, chunk: StagedMediaChunk) {
-        if (chunk.videoId.isBlank() || isVideoDiskCacheUnlocked(appContext, chunk.videoId)) {
+        if (chunk.videoId.isBlank() && !memoryOnlySegmentCacheEnabled) {
+            ioScope.launch {
+                writeChunkToAutoCache(appContext, chunk)
+            }
+        } else if (chunk.videoId.isNotBlank() && canWriteAutoDiskCache(appContext, chunk.videoId)) {
             ioScope.launch {
                 writeChunkToAutoCache(appContext, chunk)
             }
