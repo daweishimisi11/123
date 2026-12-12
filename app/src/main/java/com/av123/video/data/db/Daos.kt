@@ -120,7 +120,11 @@ interface FavoriteDao {
         }
     }
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    /**
+     * 同 [FollowedActressDao]：favorite_group_items 通过外键 CASCADE 指向 favorites 复合主键，
+     * REPLACE 会先删行并把视频从所有收藏夹中移除，必须走 ON CONFLICT DO UPDATE。
+     */
+    @Upsert
     suspend fun upsertAll(entities: List<FavoriteEntity>)
 
     @Query("SELECT * FROM favorites ORDER BY favoritedAt DESC")
