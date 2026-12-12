@@ -66,6 +66,9 @@ class CrossSiteActressResolver(
     internal fun is123Avatar(url: String): Boolean =
         isPreferred123ActressAvatarUrl(url, ltxBaseUrl())
 
+    private fun isLtxActressPath(path: String): Boolean =
+        path.startsWith("/idol/", ignoreCase = true) || path.startsWith("/ja/idol/", ignoreCase = true)
+
     internal fun evictLtxAvatarIfReplaced(oldUrl: String, newUrl: String) {
         if (oldUrl.isNotBlank() && oldUrl != newUrl && isLtxActressAvatarUrl(oldUrl, ltxBaseUrl()) && is123Avatar(newUrl)) {
             onEvictLtxAvatar(oldUrl)
@@ -93,11 +96,17 @@ class CrossSiteActressResolver(
                 .getOrNull()
                 ?.let { return it }
             val slug = extractActressSlugFromPath(cleanPath)
-            if (!slug.isNullOrBlank() && !cleanPath.startsWith("/idol/", ignoreCase = true) &&
-                !cleanPath.startsWith("/ja/idol/", ignoreCase = true)
-            ) {
-                for (alt in listOf("/cn/actresses/$slug", "/ja/actresses/$slug", "/en/actresses/$slug", "/tw/actresses/$slug")) {
-                    if (alt == cleanPath) continue
+            if (!slug.isNullOrBlank()) {
+                // 同一演员在不同语种/站点路径下可能只存了其中一种路径（如 123 侧关联时写入
+                // `/idol/<slug>`，但从 LTX 日文页 `/ja/idol/<slug>` 进入）。两侧 alternates
+                // 都要尝试，否则已关联演员在另一侧找不到缓存、按钮无法出现。
+                val alternates = if (isLtxActressPath(cleanPath)) {
+                    listOf("/idol/$slug", "/ja/idol/$slug")
+                } else {
+                    listOf("/cn/actresses/$slug", "/ja/actresses/$slug", "/en/actresses/$slug", "/tw/actresses/$slug")
+                }
+                for (alt in alternates) {
+                    if (alt.equals(cleanPath, ignoreCase = true)) continue
                     runCatchingCancellable { actressMappingDao.findBySitePath(alt) }
                         .getOrNull()
                         ?.let { return it }
@@ -125,13 +134,17 @@ class CrossSiteActressResolver(
             ) {
                 continue
             }
-            if (enKey.count { it == ' ' } + 1 >= 2 ||
-                extractActressSlugFromPath(cleanPath)?.equals(
-                    extractActressSlugFromPath(byEn.site123avPath).orEmpty()
-                        .ifBlank { extractActressSlugFromPath(byEn.siteLtxPath).orEmpty() },
-                    ignoreCase = true
-                ) == true
-            ) {
+            val sourceSlug = extractActressSlugFromPath(cleanPath)
+            // 单词艺名必须用 slug 兜底；比较时优先同站点路径，再退回对端路径。
+            // 旧逻辑只取 123 路径的 slug，导致 LTX 侧已关联的单名演员（如 Aoi）被误判为未命中。
+            val primaryPath = if (isLtxActressPath(cleanPath)) byEn.siteLtxPath else byEn.site123avPath
+            val secondaryPath = if (isLtxActressPath(cleanPath)) byEn.site123avPath else byEn.siteLtxPath
+            val slugHit = sourceSlug?.let { slug ->
+                listOf(primaryPath, secondaryPath).any { path ->
+                    extractActressSlugFromPath(path)?.equals(slug, ignoreCase = true) == true
+                }
+            } == true
+            if (enKey.count { it == ' ' } + 1 >= 2 || slugHit) {
                 return byEn
             }
         }
@@ -747,33 +760,62 @@ class CrossSiteActressResolver(
             }
         }
 
-        // 1. 若有日文名，先发 1 次 /ja/actresses?q=（不再盲发 3 轮假名变体；真实站点通常英文索引更易命中）
+        val localeSearchPath = if (localePrefix.isNotBlank() && localePrefix != "/ja") {
+            "$localePrefix/actresses"
+        } else {
+            null
+        }
+        val jaSearchPath = "/ja/actresses"
+
+        /** 对一次索引查询的结果做直出命中 + 前几个候选详情核验 */
+        suspend fun matchSearchResults(
+            entries: List<IndexEntry>,
+            displayJapaneseName: String
+        ): CrossSiteActressMatch? {
+            if (entries.isEmpty()) return null
+            findDirectListHit(entries)?.let { hit ->
+                val slug = extractActressSlugFromPath(hit.path)
+                // 列表已按日文/英文规则命中且带可用 123av 头像时，直接采用
+                if (is123Avatar(hit.avatarUrl) || slug.isNullOrBlank()) {
+                    return CrossSiteActressMatch(
+                        siteId = DEFAULT_SITE_ID,
+                        path = targetPathFor(slug, hit.path),
+                        name = hit.name,
+                        japaneseName = displayJapaneseName.ifBlank { normalizeJapaneseKana(hit.japaneseName) },
+                        avatarUrl = hit.avatarUrl
+                    )
+                }
+                verifyCandidateProfile(slug, hit.name, hit.avatarUrl, entries.size == 1)?.let { return it }
+            }
+            // 列表未直接命中（如 /cn/ 返回中文名、日文名需 /ja 核验）时下探详情
+            val englishKey = normalizeEnglishActressKey(actressName)
+            val orderedCandidates = entries.sortedByDescending { entry ->
+                if (englishKey.isNotBlank() && englishKey in extractEnglishActressKeys(entry.name)) 1 else 0
+            }
+            for (entry in orderedCandidates.take(3)) {
+                val slug = extractActressSlugFromPath(entry.path) ?: continue
+                verifyCandidateProfile(slug, entry.name, entry.avatarUrl, entries.size == 1)?.let { return it }
+            }
+            return null
+        }
+
+        // 1. 日文名查询：不能只搜 /ja 索引。123 各语种索引收录的名字形态并不统一
+        //    （同一人可能只在 /cn 用日文名、在 /ja 用英文名），未命中时补搜当前语种页。
         if (normalizedJaDisplay.isNotBlank()) {
-            val entries = fetchActressSearch("/ja/actresses", normalizedJaDisplay)
-            if (entries.isNotEmpty()) {
-                findDirectListHit(entries)?.let { hit ->
-                    val slug = extractActressSlugFromPath(hit.path)
-                    if (is123Avatar(hit.avatarUrl) || slug.isNullOrBlank()) {
-                        return CrossSiteActressMatch(
-                            siteId = DEFAULT_SITE_ID,
-                            path = targetPathFor(slug, hit.path),
-                            name = hit.name,
-                            japaneseName = normalizedJaDisplay,
-                            avatarUrl = hit.avatarUrl
-                        )
-                    }
-                    verifyCandidateProfile(slug, hit.name, hit.avatarUrl, entries.size == 1)?.let { return it }
-                }
-                for (entry in entries.take(2)) {
-                    val slug = extractActressSlugFromPath(entry.path) ?: continue
-                    verifyCandidateProfile(slug, entry.name, entry.avatarUrl, entries.size == 1)?.let { return it }
-                }
+            matchSearchResults(
+                fetchActressSearch(jaSearchPath, normalizedJaDisplay),
+                normalizedJaDisplay
+            )?.let { return it }
+            if (localeSearchPath != null && localeSearchPath != jaSearchPath) {
+                matchSearchResults(
+                    fetchActressSearch(localeSearchPath, normalizedJaDisplay),
+                    normalizedJaDisplay
+                )?.let { return it }
             }
         }
 
-        // 2. 英文/罗马音查询：
-        //    - 来源自带日文名时优先搜 /ja/actresses?q=（列表直接带半全角日文名或英文回退名 + 123 头像，1 次请求核验）；
-        //    - 来源无日文名时优先搜当前语种页（如 /cn/actresses?q=，列表直接返回英文名 + 123 头像，避免 /ja/ 只返回日文导致无法与来源英文名比对）。
+        // 2. 英文/罗马音查询：同样逐词尝试两个索引页。原逻辑仅在主索引返回空列表时才
+        //    回退次索引；主索引返回了“不相关结果”时会直接放弃，导致 LTX→123 大量漏匹配。
         val primaryEnglish = extractActressNameVariants(actressName)
             .firstOrNull { !hasJapaneseScript(it) }
             .orEmpty()
@@ -784,48 +826,26 @@ class CrossSiteActressResolver(
         }.distinct()
 
         val primarySearchPath = if (normalizedJaDisplay.isNotBlank() || localePrefix.isBlank()) {
-            "/ja/actresses"
+            jaSearchPath
         } else {
-            "$localePrefix/actresses"
+            localeSearchPath ?: jaSearchPath
         }
-        val secondarySearchPath = if (primarySearchPath != "/ja/actresses") {
-            "/ja/actresses"
-        } else if (localePrefix.isNotBlank() && localePrefix != "/ja") {
-            "$localePrefix/actresses"
+        val secondarySearchPath = if (primarySearchPath != jaSearchPath) {
+            jaSearchPath
         } else {
-            null
+            localeSearchPath
         }
 
         for (query in englishQueries) {
-            var entries = fetchActressSearch(primarySearchPath, query)
-            if (entries.isEmpty() && secondarySearchPath != null) {
-                entries = fetchActressSearch(secondarySearchPath, query)
+            val paths = buildList {
+                add(primarySearchPath)
+                secondarySearchPath?.takeIf { it != primarySearchPath }?.let(::add)
             }
-            if (entries.isEmpty()) continue
-
-            findDirectListHit(entries)?.let { hit ->
-                val slug = extractActressSlugFromPath(hit.path)
-                // 搜索列表已按英文/罗马音或日文规则命中且带可用 123av 头像时，直接采用，不再额外拉取 /ja 个人页
-                if (is123Avatar(hit.avatarUrl) || slug.isNullOrBlank()) {
-                    return CrossSiteActressMatch(
-                        siteId = DEFAULT_SITE_ID,
-                        path = targetPathFor(slug, hit.path),
-                        name = hit.name,
-                        japaneseName = normalizedJaDisplay.ifBlank { normalizeJapaneseKana(hit.japaneseName) },
-                        avatarUrl = hit.avatarUrl
-                    )
-                }
-                verifyCandidateProfile(slug, hit.name, hit.avatarUrl, entries.size == 1)?.let { return it }
-            }
-
-            // 列表返回条目未直接匹配（如 /cn/ 返回中文名，或括号别名/罗马音仍需打开 /ja 核验）时，下探前 3 个详情页
-            val englishKey = normalizeEnglishActressKey(actressName)
-            val orderedCandidates = entries.sortedByDescending { entry ->
-                if (englishKey.isNotBlank() && englishKey in extractEnglishActressKeys(entry.name)) 1 else 0
-            }
-            for (entry in orderedCandidates.take(3)) {
-                val slug = extractActressSlugFromPath(entry.path) ?: continue
-                verifyCandidateProfile(slug, entry.name, entry.avatarUrl, entries.size == 1)?.let { return it }
+            for (path in paths) {
+                matchSearchResults(
+                    fetchActressSearch(path, query),
+                    normalizedJaDisplay
+                )?.let { return it }
             }
         }
 

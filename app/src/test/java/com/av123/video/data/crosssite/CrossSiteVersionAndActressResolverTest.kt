@@ -1249,4 +1249,191 @@ class CrossSiteVersionAndActressResolverTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `ltx to 123 falls back to locale index when ja index does not know the japanese name`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeActressMappingDao()
+            val queriedPaths = mutableListOf<Pair<String, String>>()
+            val registry = SiteRegistry(
+                bundleProvider = { testBundle() },
+                customSiteFactory = { cfg ->
+                    if (cfg.id == DEFAULT_SITE_ID) {
+                        object : VideoSite by FakeVideoSite(config = cfg) {
+                            override suspend fun fetchByPath(
+                                path: String,
+                                label: String,
+                                page: Int,
+                                params: Map<String, String>
+                            ): CategoryPage {
+                                val q = params["q"].orEmpty()
+                                queriedPaths += path to q
+                                // 123 的 /ja 索引未收录该日文名，但 /cn 索引以日文名收录了该演员
+                                if (path == "/ja/actresses" && q == "河北彩花") {
+                                    return CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
+                                }
+                                if (path == "/cn/actresses" && q == "河北彩花") {
+                                    return CategoryPage(
+                                        videos = emptyList(),
+                                        entries = listOf(
+                                            IndexEntry(
+                                                name = "河北彩花",
+                                                path = "/cn/actresses/aada3e4955",
+                                                avatarUrl = "https://img.123av.example/aada3e4955.jpg",
+                                                siteId = DEFAULT_SITE_ID
+                                            )
+                                        ),
+                                        isIndex = true,
+                                        siteId = DEFAULT_SITE_ID
+                                    )
+                                }
+                                return CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
+                            }
+                        }
+                    } else {
+                        FakeVideoSite(config = cfg)
+                    }
+                }
+            )
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            )
+
+            val match = resolver.resolvePeerActress(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/saika-kawakita",
+                actressName = "Saika Kawakita",
+                japaneseName = "河北彩花"
+            )
+            assertEquals(DEFAULT_SITE_ID, match?.siteId)
+            assertEquals("/cn/actresses/aada3e4955", match?.path)
+            assertTrue("/ja/actresses" to "河北彩花" in queriedPaths)
+            assertTrue("/cn/actresses" to "河北彩花" in queriedPaths)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `ltx to 123 tries secondary index when primary returns unrelated entries`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeActressMappingDao()
+            val queriedPaths = mutableListOf<Pair<String, String>>()
+            val registry = SiteRegistry(
+                bundleProvider = { testBundle() },
+                customSiteFactory = { cfg ->
+                    if (cfg.id == DEFAULT_SITE_ID) {
+                        object : VideoSite by FakeVideoSite(config = cfg) {
+                            override suspend fun fetchByPath(
+                                path: String,
+                                label: String,
+                                page: Int,
+                                params: Map<String, String>
+                            ): CategoryPage {
+                                val q = params["q"].orEmpty()
+                                queriedPaths += path to q
+                                return when {
+                                    path == "/ja/actresses" && q == "Kanna Seto" -> CategoryPage(
+                                        videos = emptyList(),
+                                        entries = listOf(
+                                            IndexEntry(
+                                                name = "無関係な人",
+                                                path = "/ja/actresses/unrelated",
+                                                avatarUrl = "https://img.123av.example/unrelated.jpg",
+                                                siteId = DEFAULT_SITE_ID
+                                            )
+                                        ),
+                                        isIndex = true,
+                                        siteId = DEFAULT_SITE_ID
+                                    )
+                                    path == "/cn/actresses" && q == "Kanna Seto" -> CategoryPage(
+                                        videos = emptyList(),
+                                        entries = listOf(
+                                            IndexEntry(
+                                                name = "Kanna Seto",
+                                                path = "/cn/actresses/kanna-seto",
+                                                avatarUrl = "https://img.123av.example/kanna-seto.jpg",
+                                                siteId = DEFAULT_SITE_ID
+                                            )
+                                        ),
+                                        isIndex = true,
+                                        siteId = DEFAULT_SITE_ID
+                                    )
+                                    else -> CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
+                                }
+                            }
+                        }
+                    } else {
+                        FakeVideoSite(config = cfg)
+                    }
+                }
+            )
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            )
+
+            val match = resolver.resolvePeerActress(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/kanna-seto",
+                actressName = "Kanna Seto",
+                japaneseName = "瀬戸環奈"
+            )
+            assertEquals("/cn/actresses/kanna-seto", match?.path)
+            assertTrue("/ja/actresses" to "Kanna Seto" in queriedPaths)
+            assertTrue("/cn/actresses" to "Kanna Seto" in queriedPaths)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `cached mapping created from 123 side is found from ltx locale variant path`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeActressMappingDao()
+            dao.upsert(
+                ActressMappingEntity(
+                    matchKey = "ja:三上悠亜",
+                    normalizedJapaneseName = "三上悠亜",
+                    japaneseDisplayName = "三上悠亜",
+                    normalizedEnglishKey = "mikami yua",
+                    site123avPath = "/cn/actresses/yua-mikami",
+                    siteLtxPath = "/ja/idol/yua-mikami",
+                    displayName = "Yua Mikami",
+                    avatarUrl = "https://img.123av.example/yua-mikami.jpg",
+                    isNegativeHit = false,
+                    expiresAt = Long.MAX_VALUE,
+                    updatedAt = 1L
+                )
+            )
+            val registry = SiteRegistry(
+                bundleProvider = { testBundle() },
+                customSiteFactory = { FakeVideoSite(config = it) }
+            )
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            )
+
+            // 123 侧关联后写入的是 /ja/idol 路径，从 LTX 默认路径进入时仍应命中同一映射并显示跳转按钮
+            val match = resolver.resolvePeerActress(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/yua-mikami",
+                actressName = "Yua Mikami",
+                japaneseName = "三上悠亜"
+            )
+            assertEquals(DEFAULT_SITE_ID, match?.siteId)
+            assertEquals("/cn/actresses/yua-mikami", match?.path)
+            assertTrue(match?.isManualBinding == false)
+        } finally {
+            scope.cancel()
+        }
+    }
 }
