@@ -48,23 +48,25 @@ internal class SiteSwipeGestureGuard {
  * 标记子级横向滚动组件：在 Initial 阶段记录命中的指针 ID，
  * 让父级 [siteHorizontalSwipe] 或 [SiteHorizontalPager] 在 Main 阶段放行整次手势。
  */
-internal fun Modifier.excludeFromSiteSwipe(guard: SiteSwipeGestureGuard): Modifier =
-    pointerInput(guard) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            guard.blockedPointerId = down.id
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull { it.id == down.id }
-                if (change == null || !change.pressed) {
-                    if (guard.blockedPointerId == down.id) {
-                        guard.blockedPointerId = null
-                    }
-                    break
+internal fun Modifier.excludeFromSiteSwipe(
+    guard: SiteSwipeGestureGuard,
+    enabled: Boolean = true
+): Modifier = if (!enabled) this else pointerInput(guard, enabled) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        guard.blockedPointerId = down.id
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull { it.id == down.id }
+            if (change == null || !change.pressed) {
+                if (guard.blockedPointerId == down.id) {
+                    guard.blockedPointerId = null
                 }
+                break
             }
         }
     }
+}
 
 /** 翻页过渡中的缩放与透明度插值参数（供 `HorizontalPager` 页间柔和过渡与单元测试复用） */
 @Immutable
@@ -108,7 +110,32 @@ internal fun sitePagerSelectionFraction(
 }
 
 /**
- * 拦截落在屏幕左右系统手势边缘或 [excludeFromSiteSwipe] 子区域内的水平拖拽，
+ * 纯函数形式的切站 guard 判定，便于单元测试覆盖所有方向组合。
+ *
+ * 1.2f 滞回区间要求 |dy| 明显大于 |dx|，避免纯水平滑动被竖直分支误吃；
+ * touchSlop * 0.5f 提前消费沿用原有手感。
+ */
+internal fun shouldConsumeSiteSwipeGuardDrag(
+    dx: Float,
+    dy: Float,
+    touchSlop: Float,
+    edgeBlocked: Boolean,
+    childBlocked: Boolean
+): Boolean {
+    val horizontalDominant = abs(dx) > abs(dy)
+    val verticalDominant = abs(dy) > abs(dx) * 1.2f
+    val slopThreshold = touchSlop * 0.5f
+    return when {
+        // 边缘区或已锁定子级：横滑交给子级 / 系统手势，提前消费避免外层 Pager 抢走
+        (edgeBlocked || childBlocked) && horizontalDominant && abs(dx) > slopThreshold -> true
+        // 竖直主导：无论是否标记都消费，避免斜向滑动被外层 Pager 误判为切站
+        verticalDominant && abs(dy) > slopThreshold -> true
+        else -> false
+    }
+}
+
+/**
+ * 拦截落在屏幕左右系统手势边缘、[excludeFromSiteSwipe] 子区域内，或竖直主导的拖拽，
  * 在 Main 阶段提前消费位移，避免父级 [HorizontalPager] 抢占手势或与系统返回手势冲突。
  */
 @Composable
@@ -135,7 +162,8 @@ internal fun Modifier.guardParentPagerSwipe(
             val edgeBlocked = width > currentLeftGuardPx + currentRightGuardPx &&
                 (down.position.x < currentLeftGuardPx || down.position.x > width - currentRightGuardPx)
             val childBlocked = guard?.blockedPointerId == down.id
-            if (!edgeBlocked && !childBlocked) return@awaitEachGesture
+            // 不能在这里按「边缘 / 标记」提前退出：竖直主导的手势对任何位置都要兜底拦截，
+            // 否则斜向滑动会落到外层 Pager 被误判为切站。
 
             val touchSlop = viewConfiguration.touchSlop
             while (true) {
@@ -145,7 +173,14 @@ internal fun Modifier.guardParentPagerSwipe(
                 if (!change.isConsumed) {
                     val dx = change.position.x - down.position.x
                     val dy = change.position.y - down.position.y
-                    if (abs(dx) > touchSlop * 0.5f && abs(dx) > abs(dy)) {
+                    if (shouldConsumeSiteSwipeGuardDrag(
+                            dx = dx,
+                            dy = dy,
+                            touchSlop = touchSlop,
+                            edgeBlocked = edgeBlocked,
+                            childBlocked = childBlocked
+                        )
+                    ) {
                         change.consume()
                     }
                 }

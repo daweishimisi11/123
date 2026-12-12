@@ -603,8 +603,11 @@ private fun CategoryChips(
     onSelect: (CategoryFilter) -> Unit,
     swipeGuard: SiteSwipeGestureGuard
 ) {
+    // 胶囊不足 3 个时通常不满一屏、LazyRow 无法滚动；此时不挂标记，避免锁死外层切站形成死区。
+    // 无法在重组前精确测量总宽，退化为按数量阈值判断（≥3 个视为可滚动）。
+    val chipsCanScroll = categories.size >= 3
     LazyRow(
-        modifier = Modifier.excludeFromSiteSwipe(swipeGuard),
+        modifier = Modifier.excludeFromSiteSwipe(swipeGuard, enabled = chipsCanScroll),
         contentPadding = PaddingValues(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -723,7 +726,8 @@ private fun FeaturedPager(
         }
     }
 
-    Column {
+    // 标记整个轮播语义区块（含下方指示点行），只在 HorizontalPager 本体上标记会漏掉指示点区域。
+    Column(modifier = Modifier.excludeFromSiteSwipe(swipeGuard)) {
         // 聚焦式轮播：中心页全尺寸高亮，两侧页缩小、变暗从边缘探出（留间隙，不叠压中心卡）
         HorizontalPager(
             state = pagerState,
@@ -731,7 +735,6 @@ private fun FeaturedPager(
             beyondViewportPageCount = 1,
             modifier = Modifier
                 .fillMaxWidth()
-                .excludeFromSiteSwipe(swipeGuard)
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
@@ -807,10 +810,13 @@ private fun ContinueWatchingSection(
     onRecordLongClick: (WatchRecord) -> Unit,
     swipeGuard: SiteSwipeGestureGuard
 ) {
-    Column {
+    // 卡片 ≤2 条时 LazyRow 实际不可滚动：整段标记会锁死外层切站形成死区。
+    // 无法精确测量总宽，退化为按数量阈值判断（≥3 条视为可滚动）。
+    val canScroll = records.size >= 3
+    Column(modifier = Modifier.excludeFromSiteSwipe(swipeGuard, enabled = canScroll)) {
         SectionHeader(title = stringResource(R.string.home_continue_watching))
         LazyRow(
-            modifier = Modifier.excludeFromSiteSwipe(swipeGuard),
+            modifier = Modifier.excludeFromSiteSwipe(swipeGuard, enabled = canScroll),
             contentPadding = PaddingValues(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
