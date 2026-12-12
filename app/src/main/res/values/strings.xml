@@ -175,10 +175,13 @@
     <string name="followed_delete_group">删除分组</string>
     <string name="followed_delete_group_confirm">删除分组“%1$s”？其中的创作者不会被取消关注。</string>
     <string name="followed_group_name_hint">分组名称</string>
+    <string name="followed_group_name_counter">%1$d/%2$d</string>
     <string name="followed_group_duplicate">已存在同名分组</string>
     <string name="followed_group_limit_reached">最多只能创建 %1$d 个分组</string>
     <string name="followed_group_limit_card">已达上限 %1$d 个</string>
     <string name="followed_group_count">%1$d 位</string>
+    <string name="followed_expand_all">展开全部（共 %1$d 位）</string>
+    <string name="followed_collapse_all">收起</string>
     <string name="followed_picker_title">关注分组</string>
     <string name="followed_picker_only">仅关注（未分组）</string>
     <string name="followed_picker_pick_group">或选择加入分组</string>

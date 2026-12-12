@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FollowedViewModelTest {
@@ -219,6 +220,35 @@ class FollowedViewModelTest {
             assertEquals(1, fetchCountByPath[a2.path])
             assertEquals("a1-1", vm.feeds.value.getValue(a1.path).videos.single().id)
             assertFalse(vm.feeds.value.getValue(a1.path).error)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `all actresses expanded defaults to collapsed and toggles both ways`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val vm = FollowedViewModel(
+                followedActressRepository = FollowedActressRepository(
+                    dao = InMemoryActressDao(),
+                    groupDao = InMemoryGroupDao(),
+                    feedDao = InMemoryFeedDao()
+                ),
+                siteRegistry = SiteRegistry(bundleProvider = { SiteConfigBundle() }),
+                preferredSiteId = DEFAULT_SITE_ID,
+                coverResolver = null,
+                injectedScope = scope
+            )
+
+            // 「全部关注」默认收起 3 行
+            assertFalse(vm.allActressesExpanded.value)
+
+            vm.setAllActressesExpanded(true)
+            assertTrue(vm.allActressesExpanded.value)
+
+            vm.setAllActressesExpanded(false)
+            assertFalse(vm.allActressesExpanded.value)
         } finally {
             scope.cancel()
         }

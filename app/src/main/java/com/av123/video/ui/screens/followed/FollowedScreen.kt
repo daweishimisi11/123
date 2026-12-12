@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -158,6 +159,7 @@ fun FollowedScreen(
     val viewSitePreferences by viewModel.viewSitePreferences.collectAsStateWithLifecycle()
     val isPullRefreshing by viewModel.isPullRefreshing.collectAsStateWithLifecycle()
     val refreshTick by viewModel.refreshFinishTick.collectAsStateWithLifecycle()
+    val allActressesExpanded by viewModel.allActressesExpanded.collectAsStateWithLifecycle()
     val haptics = rememberAppHaptics()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -343,7 +345,11 @@ fun FollowedScreen(
                     },
                     onOpenActress = ::openActressDetail,
                     onNewGroup = { groupEditor = FollowGroupEditorState(null, "") },
-                    onGroupActions = { group -> groupActionsFor = group }
+                    onGroupActions = { group -> groupActionsFor = group },
+                    allExpanded = allActressesExpanded,
+                    onToggleAllExpanded = {
+                        viewModel.setAllActressesExpanded(!allActressesExpanded)
+                    }
                 )
 
                 is FollowedDestination.Content -> {
@@ -622,13 +628,17 @@ private fun FollowedContent(
 private fun ActressFeedState?.isLoadedEmpty(): Boolean =
     this != null && !loading && !error && videos.isEmpty()
 
+/** 胶囊名字区单行行高，名字区固定为 2 行高 */
+private val CHIP_NAME_LINE_HEIGHT = 14.sp
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FollowedActressChip(
+internal fun FollowedActressChip(
     actress: FollowedActress,
     dimmed: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val jaName = remember(actress.japaneseName) {
         actress.japaneseName.trim().takeIf { hasJapaneseScript(it) }.orEmpty()
@@ -638,10 +648,12 @@ private fun FollowedActressChip(
         enName.isNotBlank() &&
         !enName.equals(jaName, ignoreCase = true) &&
         !enName.contains(jaName)
+    // 名字区固定 2 行高 + 顶部对齐：单语胶囊第二行留空，下缘与双语胶囊严格齐平
+    val nameBlockHeight = with(LocalDensity.current) { (CHIP_NAME_LINE_HEIGHT * 2).toDp() }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
+        modifier = modifier
             .width(74.dp)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
@@ -654,46 +666,54 @@ private fun FollowedActressChip(
             avatarAlpha = if (dimmed) 0.42f else 1f
         )
         Spacer(Modifier.height(6.dp))
-        if (jaName.isNotBlank()) {
-            Text(
-                text = jaName,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.5.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.Medium
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (showSecondaryEn) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(nameBlockHeight),
+            verticalArrangement = Arrangement.Top,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (jaName.isNotBlank()) {
+                Text(
+                    text = jaName,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.5.sp,
+                        lineHeight = CHIP_NAME_LINE_HEIGHT,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (showSecondaryEn) {
+                    Text(
+                        text = enName,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 1.dp)
+                    )
+                }
+            } else {
                 Text(
                     text = enName,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp
+                        fontSize = 11.5.sp,
+                        lineHeight = CHIP_NAME_LINE_HEIGHT,
+                        fontWeight = FontWeight.Medium
                     ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 1.dp)
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-        } else {
-            Text(
-                text = enName,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.5.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.Medium
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

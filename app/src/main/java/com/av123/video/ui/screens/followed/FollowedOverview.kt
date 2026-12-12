@@ -19,19 +19,21 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,12 +51,36 @@ import com.av123.video.ui.util.rememberAppHaptics
 private val OVERVIEW_AVATAR_SIZE = 42.dp
 private val OVERVIEW_AVATAR_ICON_SIZE = 20.dp
 private val OVERVIEW_AVATAR_GAP = 8.dp
-private const val GROUP_CARD_COLUMNS = 3
-private const val GROUP_CARD_ROWS = 2
+
+/** 分组卡内头像列数（与「全部关注」大卡的自适应列数无关） */
+internal const val GROUP_CARD_COLUMNS = 3
+
+/** 分组卡最多 4 行 */
+internal const val GROUP_CARD_MAX_ROWS = 4
+
+/** 分组卡最多展示 3 × 4 = 12 个头像 */
+internal const val GROUP_CARD_MAX_PREVIEWS = GROUP_CARD_COLUMNS * GROUP_CARD_MAX_ROWS
+
+/** 「全部关注」卡收起时保留的行数 */
+internal const val OVERVIEW_COLLAPSED_ROWS = 3
+
+internal const val FOLLOWED_OVERVIEW_TOGGLE_TAG = "followed-overview-toggle"
+internal const val FOLLOWED_OVERVIEW_ALL_AVATAR_TAG_PREFIX = "followed-overview-all-avatar"
+
+/** 分组卡最多预览的头像数量：按 3 列 × 4 行封顶 */
+internal fun followGroupCardPreviewCount(memberCount: Int): Int =
+    memberCount.coerceIn(0, GROUP_CARD_MAX_PREVIEWS)
+
+/** 分组卡按实际人数收紧的可见行数：1 人 1 行，最多 4 行 */
+internal fun followGroupCardRows(memberCount: Int): Int {
+    val visible = followGroupCardPreviewCount(memberCount)
+    return ((visible + GROUP_CARD_COLUMNS - 1) / GROUP_CARD_COLUMNS).coerceIn(1, GROUP_CARD_MAX_ROWS)
+}
 
 /**
  * 关注总览：分组优先。
- * 顶部「全部关注」大卡 + 「未分组」预览卡 + 两列分组卡（3×2 正圆头像网格）+ 虚线新建卡。
+ * 顶部「全部关注」大卡（默认收起 3 行，可展开）+「未分组」预览卡
+ * + 两列瀑布流分组卡（3 列 × 1..4 行动态头像网格）+ 虚线新建卡。
  */
 @Composable
 internal fun FollowedOverview(
@@ -66,6 +92,8 @@ internal fun FollowedOverview(
     onOpenActress: (FollowedActress, FollowedFilter) -> Unit,
     onNewGroup: () -> Unit,
     onGroupActions: (FollowedActressGroup) -> Unit,
+    allExpanded: Boolean,
+    onToggleAllExpanded: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (actresses.isEmpty() && groups.isEmpty()) {
@@ -90,34 +118,38 @@ internal fun FollowedOverview(
         }
     }
 
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+    LazyVerticalStaggeredGrid(
+        columns = StaggeredGridCells.Fixed(2),
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalItemSpacing = 10.dp
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
+        item(span = StaggeredGridItemSpan.FullLine) {
             ActressPreviewCard(
                 title = stringResource(R.string.followed_all_actresses),
                 count = allActresses.size,
                 previews = allActresses,
-                maxRows = null,
+                maxRows = if (allExpanded) null else OVERVIEW_COLLAPSED_ROWS,
                 onHeaderClick = { onOpenFilter(FollowedFilter.All) },
-                onAvatarClick = { actress -> onOpenActress(actress, FollowedFilter.All) }
+                onAvatarClick = { actress -> onOpenActress(actress, FollowedFilter.All) },
+                collapsible = true,
+                expanded = allExpanded,
+                onToggleExpanded = onToggleAllExpanded,
+                avatarTagPrefix = FOLLOWED_OVERVIEW_ALL_AVATAR_TAG_PREFIX
             )
         }
-        item(span = { GridItemSpan(maxLineSpan) }) {
+        item(span = StaggeredGridItemSpan.FullLine) {
             ActressPreviewCard(
                 title = stringResource(R.string.followed_ungrouped_label),
                 count = ungroupedActresses.size,
                 previews = ungroupedActresses,
-                maxRows = 3,
+                maxRows = OVERVIEW_COLLAPSED_ROWS,
                 onHeaderClick = { onOpenFilter(FollowedFilter.Ungrouped) },
                 onAvatarClick = { actress -> onOpenActress(actress, FollowedFilter.Ungrouped) }
             )
         }
-        item(span = { GridItemSpan(maxLineSpan) }) {
+        item(span = StaggeredGridItemSpan.FullLine) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -140,10 +172,11 @@ internal fun FollowedOverview(
             val members = actressesByGroup[group.id].orEmpty()
             FollowGroupCard(
                 group = group,
-                previews = members.take(GROUP_CARD_COLUMNS * GROUP_CARD_ROWS),
+                previews = members.take(followGroupCardPreviewCount(members.size)),
                 count = members.size,
                 onClick = { onOpenFilter(FollowedFilter.Group(group.id)) },
-                onLongClick = { onGroupActions(group) }
+                onLongClick = { onGroupActions(group) },
+                onAvatarClick = { actress -> onOpenActress(actress, FollowedFilter.Group(group.id)) }
             )
         }
         item {
@@ -159,7 +192,8 @@ internal fun FollowedOverview(
  * 顶部「全部关注」/「未分组」预览大卡：
  * - 点击标题栏进入对应视频流；
  * - 点击任意头像直达该创作者详情页（遵循该视图独立的优先站源设置）；
- * - 「全部关注」[maxRows] = null 全量展开，「未分组」最多 3 行且空时收起为紧凑单行。
+ * - [collapsible] 为 true 时（仅「全部关注」）在头像网格下方提供展开/收起文字按钮，
+ *   收起态按 [maxRows] 截断，展开态传 null 全量展示。
  */
 @Composable
 private fun ActressPreviewCard(
@@ -168,7 +202,11 @@ private fun ActressPreviewCard(
     previews: List<FollowedActress>,
     maxRows: Int?,
     onHeaderClick: () -> Unit,
-    onAvatarClick: (FollowedActress) -> Unit
+    onAvatarClick: (FollowedActress) -> Unit,
+    collapsible: Boolean = false,
+    expanded: Boolean = true,
+    onToggleExpanded: () -> Unit = {},
+    avatarTagPrefix: String? = null
 ) {
     val haptics = rememberAppHaptics()
     Column(
@@ -212,7 +250,12 @@ private fun ActressPreviewCard(
             AdaptiveActressAvatarGrid(
                 actresses = previews,
                 maxRows = maxRows,
-                onAvatarClick = onAvatarClick
+                onAvatarClick = onAvatarClick,
+                collapsible = collapsible,
+                expanded = expanded,
+                totalCount = count,
+                onToggleExpanded = onToggleExpanded,
+                avatarTagPrefix = avatarTagPrefix
             )
         }
     }
@@ -222,8 +265,14 @@ private fun ActressPreviewCard(
 private fun AdaptiveActressAvatarGrid(
     actresses: List<FollowedActress>,
     maxRows: Int?,
-    onAvatarClick: (FollowedActress) -> Unit
+    onAvatarClick: (FollowedActress) -> Unit,
+    collapsible: Boolean = false,
+    expanded: Boolean = true,
+    totalCount: Int = actresses.size,
+    onToggleExpanded: () -> Unit = {},
+    avatarTagPrefix: String? = null
 ) {
+    val haptics = rememberAppHaptics()
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val columns = remember(maxWidth) {
             ((maxWidth.value + OVERVIEW_AVATAR_GAP.value) /
@@ -235,16 +284,45 @@ private fun AdaptiveActressAvatarGrid(
             val limited = if (maxRows != null) actresses.take(columns * maxRows) else actresses
             limited.chunked(columns)
         }
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(OVERVIEW_AVATAR_GAP)
-        ) {
-            rows.forEach { rowItems ->
-                AvatarGridRow(
-                    actresses = rowItems,
-                    columns = columns,
-                    onAvatarClick = onAvatarClick
-                )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(OVERVIEW_AVATAR_GAP)
+            ) {
+                rows.forEachIndexed { rowIndex, rowItems ->
+                    AvatarGridRow(
+                        actresses = rowItems,
+                        columns = columns,
+                        onAvatarClick = onAvatarClick,
+                        avatarTagPrefix = avatarTagPrefix,
+                        modifier = if (avatarTagPrefix != null) {
+                            Modifier.testTag("$avatarTagPrefix-row-$rowIndex")
+                        } else {
+                            Modifier
+                        }
+                    )
+                }
+            }
+            if (collapsible && totalCount > columns * OVERVIEW_COLLAPSED_ROWS) {
+                TextButton(
+                    onClick = {
+                        haptics.tick()
+                        onToggleExpanded()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(FOLLOWED_OVERVIEW_TOGGLE_TAG),
+                    contentPadding = PaddingValues(vertical = 2.dp)
+                ) {
+                    Text(
+                        text = if (expanded) {
+                            stringResource(R.string.followed_collapse_all)
+                        } else {
+                            stringResource(R.string.followed_expand_all, totalCount)
+                        },
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
             }
         }
     }
@@ -257,7 +335,8 @@ private fun FollowGroupCard(
     previews: List<FollowedActress>,
     count: Int,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    onAvatarClick: (FollowedActress) -> Unit
 ) {
     val haptics = rememberAppHaptics()
     Column(
@@ -281,7 +360,7 @@ private fun FollowGroupCard(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(OVERVIEW_AVATAR_GAP)
         ) {
-            repeat(GROUP_CARD_ROWS) { rowIndex ->
+            repeat(followGroupCardRows(previews.size)) { rowIndex ->
                 val start = rowIndex * GROUP_CARD_COLUMNS
                 val rowItems = if (start < previews.size) {
                     previews.subList(start, minOf(start + GROUP_CARD_COLUMNS, previews.size))
@@ -290,7 +369,8 @@ private fun FollowGroupCard(
                 }
                 AvatarGridRow(
                     actresses = rowItems,
-                    columns = GROUP_CARD_COLUMNS
+                    columns = GROUP_CARD_COLUMNS,
+                    onAvatarClick = onAvatarClick
                 )
             }
         }
@@ -373,12 +453,14 @@ private fun NewFollowGroupCard(enabled: Boolean, onClick: () -> Unit) {
 private fun AvatarGridRow(
     actresses: List<FollowedActress>,
     columns: Int,
-    onAvatarClick: ((FollowedActress) -> Unit)? = null
+    onAvatarClick: ((FollowedActress) -> Unit)? = null,
+    avatarTagPrefix: String? = null,
+    modifier: Modifier = Modifier
 ) {
     val haptics = rememberAppHaptics()
     val cardBg = appCardContainerColor()
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(OVERVIEW_AVATAR_GAP)
     ) {
         repeat(columns) { col ->
@@ -395,6 +477,13 @@ private fun AvatarGridRow(
                                     haptics.tick()
                                     onAvatarClick(actress)
                                 }
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .then(
+                        if (actress != null && avatarTagPrefix != null) {
+                            Modifier.testTag("$avatarTagPrefix-${actress.path}")
                         } else {
                             Modifier
                         }

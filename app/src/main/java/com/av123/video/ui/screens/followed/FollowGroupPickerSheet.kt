@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.av123.video.R
 import com.av123.video.ui.components.AppAlertDialog
@@ -48,6 +49,24 @@ import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.launch
+
+/** 分组名字数计数器仅在接近上限时显示，避免输入时干扰 */
+private const val GROUP_NAME_COUNTER_THRESHOLD = 20
+
+/** 分组名输入框的辅助文案：优先展示错误，其次在接近上限时展示字数计数 */
+private fun groupNameSupportingText(name: String, errorText: String?): (@Composable () -> Unit)? = when {
+    errorText != null -> ({ Text(errorText) })
+    name.length > GROUP_NAME_COUNTER_THRESHOLD -> ({
+        Text(
+            stringResource(
+                R.string.followed_group_name_counter,
+                name.length,
+                MAX_FOLLOW_GROUP_NAME_LENGTH
+            )
+        )
+    })
+    else -> null
+}
 
 /**
  * 关注创作者分组选择器：
@@ -155,7 +174,7 @@ internal fun FollowGroupPickerSheet(
                             },
                             singleLine = true,
                             isError = errorText != null,
-                            supportingText = errorText?.let { message -> { Text(message) } },
+                            supportingText = groupNameSupportingText(newName, errorText),
                             label = { Text(stringResource(R.string.followed_group_name_hint)) },
                             modifier = Modifier.weight(1f)
                         )
@@ -280,6 +299,8 @@ private fun FollowGroupOptionRow(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f)
                 .padding(start = 10.dp)
@@ -314,6 +335,8 @@ internal fun FollowGroupActionsSheet(
             Text(
                 text = group.name,
                 style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp)
             )
             FollowSheetActionRow(
@@ -382,7 +405,7 @@ internal fun FollowGroupNameDialog(
                 },
                 singleLine = true,
                 isError = errorText != null,
-                supportingText = errorText?.let { message -> { Text(message) } },
+                supportingText = groupNameSupportingText(name, errorText),
                 label = { Text(stringResource(R.string.followed_group_name_hint)) }
             )
         },

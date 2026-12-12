@@ -117,6 +117,26 @@ class FollowedActressRepositoryTest {
     }
 
     @Test
+    fun `group name truncates to thirty characters on create and rename`() = runBlocking {
+        val repo = FollowedActressRepository(
+            dao = FakeFollowedActressDao(),
+            groupDao = FakeFollowedActressGroupDao()
+        )
+        val overlong = "x".repeat(MAX_FOLLOW_GROUP_NAME_LENGTH + 1)
+
+        val created = repo.createGroup(overlong) as FollowGroupEditResult.Success
+        assertEquals(MAX_FOLLOW_GROUP_NAME_LENGTH, created.group.name.length)
+        assertEquals("x".repeat(MAX_FOLLOW_GROUP_NAME_LENGTH), created.group.name)
+
+        val renamed = repo.renameGroup(created.group.id, overlong + "y") as FollowGroupEditResult.Success
+        assertEquals(MAX_FOLLOW_GROUP_NAME_LENGTH, renamed.group.name.length)
+        assertEquals("x".repeat(MAX_FOLLOW_GROUP_NAME_LENGTH), renamed.group.name)
+
+        // 截断后的同名再建会被判定为重名
+        assertTrue(repo.createGroup(overlong) is FollowGroupEditResult.DuplicateName)
+    }
+
+    @Test
     fun `unfollow removes actress and restore re-follows cleanly`() = runBlocking {
         val repo = FollowedActressRepository(FakeFollowedActressDao())
         val actress = FollowedActress(path = "/actress/1", name = "测试演员")

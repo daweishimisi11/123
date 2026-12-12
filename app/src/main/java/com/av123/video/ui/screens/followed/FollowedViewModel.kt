@@ -158,6 +158,14 @@ class FollowedViewModel(
     private val _feeds = MutableStateFlow<Map<String, ActressFeedState>>(emptyMap())
     val feeds: StateFlow<Map<String, ActressFeedState>> = _feeds.asStateFlow()
 
+    /**
+     * 「全部关注」卡片的展开态：默认收起（3 行），展开/收起状态不随离开页面重置。
+     * 状态放在 ViewModel（绑定 FOLLOWED 的 NavBackStackEntry）而非 rememberSaveable，
+     * 这样 push 频道页/演员页再返回时实例存活，天然满足"不重置"。
+     */
+    private val _allActressesExpanded = MutableStateFlow(false)
+    val allActressesExpanded: StateFlow<Boolean> = _allActressesExpanded.asStateFlow()
+
     private val _isPullRefreshing = MutableStateFlow(false)
     val isPullRefreshing: StateFlow<Boolean> = _isPullRefreshing.asStateFlow()
 
@@ -273,6 +281,11 @@ class FollowedViewModel(
 
     fun setActiveFilter(filter: FollowedFilter) {
         _currentFilter.value = filter
+    }
+
+    /** 展开/收起「全部关注」卡片，状态随 ViewModel 存活 */
+    fun setAllActressesExpanded(expanded: Boolean) {
+        _allActressesExpanded.value = expanded
     }
 
     fun sitePreferenceFor(filter: FollowedFilter): FollowedSitePreference =

@@ -43,7 +43,7 @@ data class FollowedActressFeed(
 )
 
 const val MAX_FOLLOW_GROUPS = 20
-const val MAX_FOLLOW_GROUP_NAME_LENGTH = 12
+const val MAX_FOLLOW_GROUP_NAME_LENGTH = 30
 
 sealed interface FollowGroupEditResult {
     data class Success(val group: FollowedActressGroup) : FollowGroupEditResult
@@ -268,7 +268,7 @@ class FollowedActressRepository(
 
     suspend fun createGroup(rawName: String): FollowGroupEditResult {
         val gDao = groupDao ?: return FollowGroupEditResult.DuplicateName
-        val name = rawName.trim()
+        val name = rawName.trim().take(MAX_FOLLOW_GROUP_NAME_LENGTH)
         if (name.isBlank()) return FollowGroupEditResult.DuplicateName
         if (gDao.count() >= MAX_FOLLOW_GROUPS) return FollowGroupEditResult.LimitReached
         if (gDao.findByName(name) != null) return FollowGroupEditResult.DuplicateName
@@ -283,7 +283,7 @@ class FollowedActressRepository(
 
     suspend fun renameGroup(groupId: Long, rawName: String): FollowGroupEditResult {
         val gDao = groupDao ?: return FollowGroupEditResult.DuplicateName
-        val name = rawName.trim()
+        val name = rawName.trim().take(MAX_FOLLOW_GROUP_NAME_LENGTH)
         if (name.isBlank()) return FollowGroupEditResult.DuplicateName
         val existing = gDao.findByName(name)
         if (existing != null && existing.groupId != groupId) {
