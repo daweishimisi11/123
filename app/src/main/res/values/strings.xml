@@ -103,6 +103,8 @@
     <string name="favorites_empty_subtitle">在详情页点击收藏，喜欢的内容会出现在这里</string>
     <string name="profile_floating_nav">悬浮导航栏</string>
     <string name="profile_floating_nav_desc">底部导航改为悬浮胶囊样式</string>
+    <string name="profile_haptics_title">触感反馈</string>
+    <string name="profile_haptics_desc">关闭后全 App 不再震动</string>
     <string name="action_clear_search">清空搜索</string>
     <string name="favorites_clear">清空收藏</string>
     <string name="favorites_clear_confirm">确定清空全部收藏吗？</string>

@@ -13,15 +13,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.media3.exoplayer.ExoPlayer
 import com.av123.video.data.prefs.SeekGestureSensitivity
 import com.av123.video.ui.util.findActivity
+import com.av123.video.ui.util.rememberAppHaptics
 
 /** 双击左右半屏快退 / 快进的步长（毫秒） */
 private const val DOUBLE_TAP_SEEK_STEP_MS = 10_000L
@@ -54,7 +53,6 @@ internal fun PlayerGestureLayer(
     isPlaying: Boolean,
     seekGestureSensitivity: SeekGestureSensitivity,
     onToggleController: () -> Unit,
-    onShowController: () -> Unit,
     onLockTap: () -> Unit,
     onTogglePlayOrReplay: () -> Unit,
     onDoubleSeekFeedback: (direction: Int, actualDeltaMs: Long) -> Unit,
@@ -72,7 +70,7 @@ internal fun PlayerGestureLayer(
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
-    val hapticFeedback = LocalHapticFeedback.current
+    val haptics = rememberAppHaptics()
     val density = LocalDensity.current
     val verticalGestureDeadZonePx = with(density) { FULLSCREEN_GESTURE_VERTICAL_DEAD_ZONE.toPx() }
     val horizontalGestureDeadZonePx = with(density) { FULLSCREEN_GESTURE_HORIZONTAL_DEAD_ZONE.toPx() }
@@ -83,7 +81,6 @@ internal fun PlayerGestureLayer(
     val currentSeekSensitivity by rememberUpdatedState(seekGestureSensitivity)
 
     val toggleControllerCallback by rememberUpdatedState(onToggleController)
-    val showControllerCallback by rememberUpdatedState(onShowController)
     val lockTapCallback by rememberUpdatedState(onLockTap)
     val togglePlayOrReplayCallback by rememberUpdatedState(onTogglePlayOrReplay)
     val doubleSeekFeedbackCallback by rememberUpdatedState(onDoubleSeekFeedback)
@@ -139,10 +136,9 @@ internal fun PlayerGestureLayer(
                                     progressState.positionMs = target
                                     doubleSeekFeedbackCallback(1, actualDeltaMs)
                                 }
-                                // 中央：播放/暂停（末集播完为重播），显示控制层给即时反馈
+                                // 中央：播放/暂停（末集播完为重播），不呼出控制条以免遮挡画面
                                 else -> {
                                     togglePlayOrReplayCallback()
-                                    showControllerCallback()
                                 }
                             }
                         }
@@ -150,7 +146,7 @@ internal fun PlayerGestureLayer(
                     onLongPress = {
                         // 仅正常播放中启用快放；暂停/出错时长按不响应，避免误导
                         if (!currentHasError && currentIsPlaying) {
-                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                            haptics.confirm()
                             longPressActive = true
                             longPressSpeedChangeCallback(true)
                         }

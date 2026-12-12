@@ -588,6 +588,24 @@ fun ProfileScreen(
                     )
                     SettingsDivider()
                     SettingsItem(
+                        icon = AppIcons.PhoneAndroid,
+                        iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        title = stringResource(R.string.profile_haptics_title),
+                        subtitle = stringResource(R.string.profile_haptics_desc),
+                        trailing = {
+                            HapticSwitch(
+                                checked = settings.hapticsEnabled,
+                                onCheckedChange = { enabled ->
+                                    scope.launch {
+                                        container.settingsStore.setHapticsEnabled(enabled)
+                                    }
+                                }
+                            )
+                        }
+                    )
+                    SettingsDivider()
+                    SettingsItem(
                         icon = AppIcons.DarkMode,
                         iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                         iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1215,6 +1233,8 @@ private fun TpdbTokenDialog(
 
 /**
  * 设置开关统一带一次轻反馈：开关属于会改变行为的操作。
+ * 走 `tickForced()`，关闭触感反馈时这一下仍会生效，
+ * 否则用户点「关闭」只会感到「最后一震」、点「开启」则完全无反馈。
  * 视觉与布局沿用 Material3 默认 Switch，不改尺寸。
  */
 @Composable
@@ -1228,7 +1248,7 @@ private fun HapticSwitch(
         checked = checked,
         onCheckedChange = onCheckedChange?.let { callback ->
             { value ->
-                haptics.tick()
+                haptics.tickForced()
                 callback(value)
             }
         },

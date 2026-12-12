@@ -317,6 +317,8 @@ data class AppSettings(
     val dynamicColor: Boolean = false,
     /** 底部导航改为悬浮胶囊样式；默认保持贴底 NavigationBar */
     val floatingNavBar: Boolean = false,
+    /** 全局触感反馈开关；关闭后全 App 不再震动（默认开启，保持既有手感） */
+    val hapticsEnabled: Boolean = true,
     val darkMode: DarkMode = DarkMode.SYSTEM,
     /** 全屏播放回桌面时是否自动进入画中画小窗 */
     val pipEnabled: Boolean = true,
@@ -439,6 +441,7 @@ class SettingsStore(context: Context) {
         AppSettings(
             dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
             floatingNavBar = prefs[KEY_FLOATING_NAV_BAR] ?: false,
+            hapticsEnabled = prefs[KEY_HAPTICS_ENABLED] ?: true,
             darkMode = runCatching {
                 DarkMode.valueOf(prefs[KEY_DARK_MODE] ?: DarkMode.SYSTEM.name)
             }.getOrDefault(DarkMode.SYSTEM),
@@ -531,6 +534,10 @@ class SettingsStore(context: Context) {
 
     suspend fun setFloatingNavBar(enabled: Boolean) {
         store.edit { it[KEY_FLOATING_NAV_BAR] = enabled }
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) {
+        store.edit { it[KEY_HAPTICS_ENABLED] = enabled }
     }
 
     suspend fun setDarkMode(mode: DarkMode) {
@@ -693,6 +700,7 @@ class SettingsStore(context: Context) {
 
         val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val KEY_FLOATING_NAV_BAR = booleanPreferencesKey("floating_nav_bar")
+        val KEY_HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val KEY_DARK_MODE = stringPreferencesKey("dark_mode")
         val KEY_PIP_ENABLED = booleanPreferencesKey("pip_enabled")
         val KEY_AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next")

@@ -32,7 +32,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.ui.theme.Motion
-import com.av123.video.ui.util.rememberAppHaptics
 import kotlin.math.abs
 
 /**
@@ -178,7 +177,6 @@ internal fun SiteHorizontalPager(
         return
     }
 
-    val haptics = rememberAppHaptics()
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentSites by rememberUpdatedState(sites)
     val currentActiveSiteId by rememberUpdatedState(activeSiteId)
@@ -207,7 +205,7 @@ internal fun SiteHorizontalPager(
         }
     }
 
-    // 手势拖动并落定到新站点后，触发触感反馈并通知上层切换激活站点
+    // 手势拖动并落定到新站点后，通知上层切换激活站点（切站不震动）
     LaunchedEffect(pagerState) {
         snapshotFlow {
             Triple(
@@ -219,7 +217,6 @@ internal fun SiteHorizontalPager(
             if (!scrolling && settled == current) {
                 val settledSiteId = currentSites.getOrNull(settled)?.id ?: return@collect
                 if (settledSiteId != currentActiveSiteId) {
-                    haptics.tick()
                     currentOnSwitchSite(settledSiteId)
                 }
             }
@@ -294,7 +291,6 @@ internal fun Modifier.siteHorizontalSwipe(
     edgeGuardDp: Dp = 36.dp,
     switchThresholdDp: Dp = 72.dp
 ): Modifier {
-    val haptics = rememberAppHaptics()
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val systemGestures = WindowInsets.systemGestures
@@ -339,7 +335,6 @@ internal fun Modifier.siteHorizontalSwipe(
                             thresholdPx = currentThresholdPx
                         )
                         if (targetId != null) {
-                            haptics.tick()
                             currentOnSwitchSite(targetId)
                         }
                     }

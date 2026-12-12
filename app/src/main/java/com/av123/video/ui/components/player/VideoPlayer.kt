@@ -62,11 +62,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -98,6 +96,7 @@ import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.AppLog
 import com.av123.video.ui.util.findActivity
 import com.av123.video.ui.util.formatDuration
+import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
@@ -156,7 +155,7 @@ fun VideoPlayer(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val hapticFeedback = LocalHapticFeedback.current
+    val haptics = rememberAppHaptics()
     val playerViewModel: PlayerViewModel = viewModel()
 
     // 初始化/复用 ExoPlayer；ViewModel 保证实例跨配置变更存活
@@ -838,7 +837,6 @@ fun VideoPlayer(
             isPlaying = isPlaying,
             seekGestureSensitivity = uiConfig.seekGestureSensitivity,
             onToggleController = { isControllerVisible = !isControllerVisible },
-            onShowController = { isControllerVisible = true },
             onLockTap = {
                 isLockControlVisible = true
                 lockControlInteractionTick++
@@ -930,7 +928,7 @@ fun VideoPlayer(
         ) {
             ReplayEndedButton(
                 onClick = {
-                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptics.tick()
                     togglePlayOrReplay()
                 }
             )
