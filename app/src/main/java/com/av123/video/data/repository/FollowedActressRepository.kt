@@ -27,7 +27,8 @@ import kotlinx.serialization.builtins.serializer
 data class FollowedActressGroup(
     val id: Long,
     val name: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val sortOrder: Int = 0
 )
 
 data class FollowedActressGroupItem(
@@ -123,7 +124,14 @@ class FollowedActressRepository(
 
     val groups: Flow<List<FollowedActressGroup>> =
         groupDao?.observeGroups()?.map { entities ->
-            entities.map { FollowedActressGroup(it.groupId, it.name, it.createdAt) }
+            entities.map {
+                FollowedActressGroup(
+                    id = it.groupId,
+                    name = it.name,
+                    createdAt = it.createdAt,
+                    sortOrder = it.sortOrder
+                )
+            }
         } ?: flowOf(emptyList())
 
     val groupItems: Flow<List<FollowedActressGroupItem>> =
@@ -277,10 +285,23 @@ class FollowedActressRepository(
         if (name.isBlank()) return FollowGroupEditResult.DuplicateName
         if (gDao.count() >= MAX_FOLLOW_GROUPS) return FollowGroupEditResult.LimitReached
         if (gDao.findByName(name) != null) return FollowGroupEditResult.DuplicateName
-        val id = gDao.insert(FollowedActressGroupEntity(name = name, createdAt = System.currentTimeMillis()))
+        val id = gDao.insert(
+            FollowedActressGroupEntity(
+                name = name,
+                createdAt = System.currentTimeMillis(),
+                sortOrder = gDao.nextSortOrder()
+            )
+        )
         val entity = if (id >= 0) gDao.get(id) else gDao.findByName(name)
         return if (entity != null) {
-            FollowGroupEditResult.Success(FollowedActressGroup(entity.groupId, entity.name, entity.createdAt))
+            FollowGroupEditResult.Success(
+                FollowedActressGroup(
+                    id = entity.groupId,
+                    name = entity.name,
+                    createdAt = entity.createdAt,
+                    sortOrder = entity.sortOrder
+                )
+            )
         } else {
             FollowGroupEditResult.DuplicateName
         }
@@ -297,10 +318,38 @@ class FollowedActressRepository(
         gDao.rename(groupId, name)
         val entity = gDao.get(groupId)
         return if (entity != null) {
-            FollowGroupEditResult.Success(FollowedActressGroup(entity.groupId, entity.name, entity.createdAt))
+            FollowGroupEditResult.Success(
+                FollowedActressGroup(
+                    id = entity.groupId,
+                    name = entity.name,
+                    createdAt = entity.createdAt,
+                    sortOrder = entity.sortOrder
+                )
+            )
         } else {
             FollowGroupEditResult.DuplicateName
         }
+    }
+
+    /**
+     * 手动调整分组显示顺序：[direction] < 0 上移一位，> 0 下移一位。
+     * 交换后整体写回连续位次，兼容历史重复/空洞值；到达边界或分组不存在时返回 false。
+     */
+    suspend fun moveGroup(groupId: Long, direction: Int): Boolean {
+        val gDao = groupDao ?: return false
+        if (direction == 0) return false
+        val ordered = gDao.getAll().toMutableList()
+        val index = ordered.indexOfFirst { it.groupId == groupId }
+        val targetIndex = index + if (direction < 0) -1 else 1
+        if (index < 0 || targetIndex !in ordered.indices) return false
+        val current = ordered[index]
+        ordered[index] = ordered[targetIndex]
+        ordered[targetIndex] = current
+        gDao.updateGroupOrder(
+            groupIds = ordered.map { it.groupId },
+            sortOrders = ordered.indices.toList()
+        )
+        return true
     }
 
     suspend fun deleteGroup(groupId: Long) {

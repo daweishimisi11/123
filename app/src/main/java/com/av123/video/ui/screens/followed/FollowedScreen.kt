@@ -381,8 +381,19 @@ fun FollowedScreen(
     }
 
     groupActionsFor?.let { group ->
+        val groupIndex = groups.indexOfFirst { it.id == group.id }
         FollowGroupActionsSheet(
             group = group,
+            canMoveUp = groupIndex > 0,
+            canMoveDown = groupIndex >= 0 && groupIndex < groups.lastIndex,
+            onMoveUp = {
+                haptics.tick()
+                viewModel.moveGroup(group.id, -1)
+            },
+            onMoveDown = {
+                haptics.tick()
+                viewModel.moveGroup(group.id, 1)
+            },
             onDismiss = { groupActionsFor = null },
             onRename = {
                 groupActionsFor = null

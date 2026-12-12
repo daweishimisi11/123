@@ -289,6 +289,13 @@ class FollowedViewModel(
         _allActressesExpanded.value = expanded
     }
 
+    /** 手动上移/下移分组：direction < 0 上移，> 0 下移；顺序持久化在本地数据库 */
+    fun moveGroup(groupId: Long, direction: Int) {
+        vmScope.launch {
+            followedActressRepository.moveGroup(groupId, direction)
+        }
+    }
+
     fun sitePreferenceFor(filter: FollowedFilter): FollowedSitePreference =
         sitePreferencesFlow.value[followedFilterViewKey(filter)] ?: FollowedSitePreference.FOLLOW_CURRENT
 

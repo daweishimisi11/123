@@ -175,6 +175,8 @@
     <string name="followed_new_group">新建分组</string>
     <string name="followed_rename_group">重命名分组</string>
     <string name="followed_delete_group">删除分组</string>
+    <string name="followed_move_group_up">上移分组</string>
+    <string name="followed_move_group_down">下移分组</string>
     <string name="followed_delete_group_confirm">删除分组“%1$s”？其中的创作者不会被取消关注。</string>
     <string name="followed_group_name_hint">分组名称</string>
     <string name="followed_group_name_counter">%1$d/%2$d</string>

@@ -79,9 +79,19 @@ class FollowedViewModelTest {
         private var nextId = 1L
         private val groupsState = MutableStateFlow<List<FollowedActressGroupEntity>>(emptyList())
         private val itemsState = MutableStateFlow<List<FollowedActressGroupItemEntity>>(emptyList())
-        override fun observeGroups(): Flow<List<FollowedActressGroupEntity>> = groupsState
+        override fun observeGroups(): Flow<List<FollowedActressGroupEntity>> =
+            groupsState.map { list -> list.sortedByOrder() }
         override fun observeItems(): Flow<List<FollowedActressGroupItemEntity>> = itemsState
-        override suspend fun getAll(): List<FollowedActressGroupEntity> = groupsState.value
+        override suspend fun getAll(): List<FollowedActressGroupEntity> =
+            groupsState.value.sortedByOrder()
+        private fun List<FollowedActressGroupEntity>.sortedByOrder() =
+            sortedWith(
+                compareBy<FollowedActressGroupEntity> { it.sortOrder }
+                    .thenByDescending { it.createdAt }
+                    .thenBy { it.groupId }
+            )
+        override suspend fun nextSortOrder(): Int =
+            (groupsState.value.maxOfOrNull { it.sortOrder } ?: -1) + 1
         override suspend fun getAllItems(): List<FollowedActressGroupItemEntity> = itemsState.value
         override suspend fun count(): Int = groupsState.value.size
         override suspend fun findByName(name: String): FollowedActressGroupEntity? =
@@ -95,6 +105,11 @@ class FollowedViewModelTest {
         }
         override suspend fun rename(groupId: Long, name: String) {
             groupsState.value = groupsState.value.map { if (it.groupId == groupId) it.copy(name = name) else it }
+        }
+        override suspend fun setSortOrder(groupId: Long, sortOrder: Int) {
+            groupsState.value = groupsState.value.map {
+                if (it.groupId == groupId) it.copy(sortOrder = sortOrder) else it
+            }
         }
         override suspend fun delete(groupId: Long) {
             groupsState.value = groupsState.value.filterNot { it.groupId == groupId }
@@ -568,6 +583,29 @@ class FollowedViewModelTest {
                 listOf("/cn/actresses/early", "/cn/actresses/late"),
                 vm.filterActresses(FollowedFilter.Ungrouped, afterClear, emptyMap()).map { it.path }
             )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `moveGroup delegates manual reorder to repository`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val repo = FollowedActressRepository(
+                dao = InMemoryActressDao(),
+                groupDao = InMemoryGroupDao()
+            )
+            val a = (repo.createGroup("A") as FollowGroupEditResult.Success).group
+            (repo.createGroup("B") as FollowGroupEditResult.Success)
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = SiteRegistry(bundleProvider = { SiteConfigBundle() }),
+                injectedScope = scope
+            )
+
+            vm.moveGroup(a.id, 1)
+            assertEquals(listOf("B", "A"), repo.groups.first().map { it.name })
         } finally {
             scope.cancel()
         }

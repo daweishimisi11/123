@@ -60,9 +60,19 @@ class FollowedActressRepositoryTest {
         private val groupsState = MutableStateFlow<List<FollowedActressGroupEntity>>(emptyList())
         private val itemsState = MutableStateFlow<List<FollowedActressGroupItemEntity>>(emptyList())
 
-        override fun observeGroups(): Flow<List<FollowedActressGroupEntity>> = groupsState
+        override fun observeGroups(): Flow<List<FollowedActressGroupEntity>> =
+            groupsState.map { list -> list.sortedByOrder() }
         override fun observeItems(): Flow<List<FollowedActressGroupItemEntity>> = itemsState
-        override suspend fun getAll(): List<FollowedActressGroupEntity> = groupsState.value.sortedBy { it.createdAt }
+        override suspend fun getAll(): List<FollowedActressGroupEntity> =
+            groupsState.value.sortedByOrder()
+        private fun List<FollowedActressGroupEntity>.sortedByOrder() =
+            sortedWith(
+                compareBy<FollowedActressGroupEntity> { it.sortOrder }
+                    .thenByDescending { it.createdAt }
+                    .thenBy { it.groupId }
+            )
+        override suspend fun nextSortOrder(): Int =
+            (groupsState.value.maxOfOrNull { it.sortOrder } ?: -1) + 1
         override suspend fun getAllItems(): List<FollowedActressGroupItemEntity> = itemsState.value
         override suspend fun count(): Int = groupsState.value.size
         override suspend fun findByName(name: String): FollowedActressGroupEntity? =
@@ -78,6 +88,11 @@ class FollowedActressRepositoryTest {
         }
         override suspend fun rename(groupId: Long, name: String) {
             groupsState.value = groupsState.value.map { if (it.groupId == groupId) it.copy(name = name) else it }
+        }
+        override suspend fun setSortOrder(groupId: Long, sortOrder: Int) {
+            groupsState.value = groupsState.value.map {
+                if (it.groupId == groupId) it.copy(sortOrder = sortOrder) else it
+            }
         }
         override suspend fun delete(groupId: Long) {
             groupsState.value = groupsState.value.filterNot { it.groupId == groupId }
@@ -263,5 +278,42 @@ class FollowedActressRepositoryTest {
 
         repo.clearUnreadUpdate(actress.path)
         assertFalse(repo.actresses.first().single().hasUnreadUpdate)
+    }
+
+    @Test
+    fun `groups are manually reorderable, clamped at bounds, and new groups append last`() = runBlocking {
+        val repo = FollowedActressRepository(
+            dao = FakeFollowedActressDao(),
+            groupDao = FakeFollowedActressGroupDao()
+        )
+        val a = (repo.createGroup("A") as FollowGroupEditResult.Success).group
+        val b = (repo.createGroup("B") as FollowGroupEditResult.Success).group
+        val c = (repo.createGroup("C") as FollowGroupEditResult.Success).group
+        assertEquals(listOf(0, 1, 2), listOf(a.sortOrder, b.sortOrder, c.sortOrder))
+        assertEquals(listOf("A", "B", "C"), repo.groups.first().map { it.name })
+
+        // 首项上移、末项下移都不生效
+        assertFalse(repo.moveGroup(a.id, -1))
+        assertFalse(repo.moveGroup(c.id, 1))
+        assertFalse(repo.moveGroup(999L, 1))
+        assertEquals(listOf("A", "B", "C"), repo.groups.first().map { it.name })
+
+        assertTrue(repo.moveGroup(a.id, 1))
+        assertEquals(listOf("B", "A", "C"), repo.groups.first().map { it.name })
+        assertTrue(repo.moveGroup(c.id, -1))
+        assertEquals(listOf("B", "C", "A"), repo.groups.first().map { it.name })
+        // 位次写回连续值，不残留空洞
+        assertEquals(listOf(0, 1, 2), repo.groups.first().map { it.sortOrder })
+
+        val d = (repo.createGroup("D") as FollowGroupEditResult.Success).group
+        assertEquals(3, d.sortOrder)
+        assertEquals(listOf("B", "C", "A", "D"), repo.groups.first().map { it.name })
+
+        repo.deleteGroup(b.id)
+        assertEquals(listOf("C", "A", "D"), repo.groups.first().map { it.name })
+        assertTrue(repo.moveGroup(d.id, -1))
+        assertEquals(listOf("C", "D", "A"), repo.groups.first().map { it.name })
+        // 删除与移动后位次重新连续
+        assertEquals(listOf(0, 1, 2), repo.groups.first().map { it.sortOrder })
     }
 }
