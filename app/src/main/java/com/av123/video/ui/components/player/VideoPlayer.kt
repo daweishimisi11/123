@@ -229,6 +229,8 @@ fun VideoPlayer(
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
                     reportProgress()
+                    // 切后台/按 Home：立即落盘，不等 5s 轮询，也不等 DetailViewModel 作用域调度
+                    playerViewModel.persistProgressNow()
                     if (activity?.isInPictureInPictureMode == true) return@LifecycleEventObserver
                     if (!isAppLocked) {
                         wasPlayingOnPause = player.playWhenReady
@@ -248,6 +250,7 @@ fun VideoPlayer(
                     // 播放器与解码器，避免跨站切换版本后短暂出现双声道叠音或解码器抢占。
                     if (activity?.isChangingConfigurations != true) {
                         reportProgress()
+                        playerViewModel.persistProgressNow()
                         playerViewModel.releasePlayer(player)
                     }
                 }
@@ -620,9 +623,17 @@ fun VideoPlayer(
         }
     }
 
-    // 续播：历史位置异步就绪或播放器实例更换（重新抓流）后 seek 到上次位置
+    // 续播：
+    // - 保活成功（player 未释放）时沿用 player.currentPosition，避免用 init 快照往回跳；
+    // - 仅当播放器新建（或位置仍为 0）时才用历史快照 seek；
+    // - 因导航离开前正在播放的，接回 surface 后自动续播（应用锁锁定/待重锁期间不续）。
     LaunchedEffect(player, startPositionMs) {
-        if (startPositionMs > 0L) player.seekTo(startPositionMs)
+        val resumeOnAttach = playerViewModel.consumeResumeOnAttach()
+        if (resumeOnAttach && appLockState?.isLockedOrPendingRelock() != true) {
+            player.playWhenReady = true
+        } else if (player.currentPosition <= 0L && startPositionMs > 0L) {
+            player.seekTo(startPositionMs)
+        }
     }
 
     // 周期性落盘播放进度
@@ -633,12 +644,16 @@ fun VideoPlayer(
         }
     }
 
-    // 离开组合时补存最后进度；仅在非配置变更时释放播放器，保证旋转/分屏跨配置保活
+    // 离开组合（push 演员页/标签页、切版本、切集）只暂停并标记 detach，不再释放：
+    // 同页返回时接回同一个 ExoPlayer 自动续播。真正的释放交给 entry 的 ON_DESTROY、
+    // 低内存兜底，以及切版本时请求的 releaseOnDetach。
     DisposableEffect(player) {
         onDispose {
             reportProgress()
-            if (activity?.isChangingConfigurations != true) {
-                playerViewModel.releasePlayer(player)
+            playerViewModel.persistProgressNow()
+            // markDetached 返回 false 表示切版本已安排释放，不能再操作已释放实例
+            if (playerViewModel.markDetached(player)) {
+                player.playWhenReady = false
             }
         }
     }

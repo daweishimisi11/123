@@ -34,12 +34,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /** 用缓存地址起播后，等这么久还没进 READY 就判定失效并重新抓流（123 缩短至 2.5s，其他站点 3s） */
@@ -101,9 +104,28 @@ class DetailViewModel(
     private val _playback = MutableStateFlow<PlaybackSource?>(null)
     val playback: StateFlow<PlaybackSource?> = _playback.asStateFlow()
 
-    /** 上次播放位置（ms），起播后 seekTo 到该位置实现续播；无记录为 0 */
+    /** 上次播放位置（ms）：实时写回，供新页面/切集读取最新进度 */
     private val _resumePositionMs = MutableStateFlow(0L)
     val resumePositionMs: StateFlow<Long> = _resumePositionMs.asStateFlow()
+
+    /**
+     * 起播位置快照（ms）：仅在 init 读历史与手动切集时更新。
+     * UI 用它作 seek/prefetch 起点，避免实时 resumePositionMs 每次上报都触发重复 seek 与重抓。
+     */
+    private val _startPositionMs = MutableStateFlow(0L)
+    val startPositionMs: StateFlow<Long> = _startPositionMs.asStateFlow()
+
+    /**
+     * 播放器是否已挂起过（封面点击起播 / autoPlay 排队命中）：状态放在 VM，
+     * 让 push 演员页/标签页再返回后仍能接回播放器，而不是只剩封面。
+     * 注意与起播看门狗 [markPlaybackStarted] 是两件事，不要合并。
+     */
+    private val _playbackStarted = MutableStateFlow(false)
+    val playbackStarted: StateFlow<Boolean> = _playbackStarted.asStateFlow()
+
+    fun markPlaybackStartedState(started: Boolean) {
+        _playbackStarted.value = started
+    }
 
     /** 历史记录里上次停留的选集下标（0 起）；详情到达后据此自动切回该集 */
     private var resumeEpisodeIndex = 0
@@ -203,6 +225,9 @@ class DetailViewModel(
     private var pendingHistoryCommit = false
     private var pendingDiskMetaUpdate = false
 
+    /** 本会话已确认写入过历史行；避免每次落盘都全表扫描查 hasEntry */
+    private var historyEntryKnown = false
+
     init {
         val listCached = videoRepository.getCachedVideo(videoId, normalizedSiteId)
         val initialVideo = if (listCached == null) {
@@ -235,6 +260,7 @@ class DetailViewModel(
         viewModelScope.launch {
             val saved = historyRepository.getSavedProgress(videoId, normalizedSiteId)
             _resumePositionMs.value = saved.positionMs
+            _startPositionMs.value = saved.positionMs
             resumeEpisodeIndex = saved.episodeIndex
             loadDetailOnce()
         }
@@ -248,19 +274,23 @@ class DetailViewModel(
     fun savePlaybackProgress(episodeIndex: Int, positionMs: Long, durationMs: Long) {
         if (episodeIndex >= 0) {
             val ended = durationMs > 0L && positionMs >= durationMs
-            episodePositions[episodeIndex] = if (ended) 0L else positionMs.coerceAtLeast(0L)
+            val savedPosition = if (ended) 0L else positionMs.coerceAtLeast(0L)
+            episodePositions[episodeIndex] = savedPosition
             latestPlaybackProgress = PendingProgress(episodeIndex, positionMs, durationMs)
-            if (thresholdTracker.diskCacheCommitted && !MediaCache.isMemoryOnlySegmentCacheEnabled()) {
-                context?.let { ctx ->
-                    MediaCache.saveEpisodeProgress(ctx, storageVideoKey, episodeIndex, positionMs, durationMs)
-                }
+            // 实时位置写回：新页面/切集读到的是最后一次上报，而不是 init 时的快照
+            _resumePositionMs.value = savedPosition
+            // 分片进度是"该版本看到哪"的元数据，不受 60s 转存门槛约束（#12 关键修复）
+            context?.let { ctx ->
+                MediaCache.saveEpisodeProgress(ctx, storageVideoKey, episodeIndex, positionMs, durationMs)
             }
         }
+        // 历史行仍保留 5s 反垃圾门槛；门槛只拦"新建历史行"，不拦"更新已有进度"
         if (!thresholdTracker.historyCommitted) return
         val video = _video.value ?: run {
             pendingHistoryCommit = true
             return
         }
+        historyEntryKnown = true
         viewModelScope.launch {
             historyRepository.updateProgress(video, positionMs, durationMs, episodeIndex)
         }
@@ -299,6 +329,7 @@ class DetailViewModel(
             return
         }
         pendingHistoryCommit = false
+        historyEntryKnown = true
         val latest = latestPlaybackProgress
         viewModelScope.launch {
             historyRepository.addRecord(video)
@@ -360,8 +391,63 @@ class DetailViewModel(
         historyRepository.addPlayTimeAsync(day, ms)
     }
 
+    /**
+     * 立即持久化当前进度（离开 / 暂停 / 切版本 / 低内存共用同一条无差异通道）。
+     *
+     * - 分片进度：去掉 60s 转存门槛，只受 MediaCache 自身的解锁态约束（它是元数据，不是历史行）；
+     * - 历史行：门槛只拦"新建"，已有历史行或已跨过 5s 门槛一律无条件更新；
+     * - [blocking] 为 true 时用独立 IO 上下文同步等待，避免 pop 时 [viewModelScope] 取消导致丢写。
+     */
+    fun persistProgressNow(blocking: Boolean = false) {
+        val progress = latestPlaybackProgress ?: PendingProgress(
+            episodeIndex = _selectedEpisodeIndex.value,
+            positionMs = _resumePositionMs.value,
+            durationMs = 0L
+        )
+        if (blocking) {
+            runBlocking(Dispatchers.IO) { persistProgressSuspend(progress) }
+        } else {
+            // 一次性应用级 scope：不随 viewModelScope 取消，覆盖 onCleared 与导航离开路径
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                persistProgressSuspend(progress)
+            }
+        }
+    }
+
+    private suspend fun persistProgressSuspend(progress: PendingProgress) {
+        val ctx = context
+        if (ctx != null && progress.durationMs > 0L) {
+            MediaCache.saveEpisodeProgress(
+                ctx,
+                storageVideoKey,
+                progress.episodeIndex,
+                progress.positionMs,
+                progress.durationMs
+            )
+        }
+        val video = _video.value ?: return
+        // HistoryRepository 未提供 hasEntry；scope 锁定不新增方法，复用只读查询判断
+        if (!thresholdTracker.historyCommitted && !historyEntryKnown &&
+            historyRepository.getAllRecords().none {
+                it.video.id == videoId &&
+                    it.video.siteId.trim().ifBlank { DEFAULT_SITE_ID } == normalizedSiteId
+            }
+        ) {
+            return
+        }
+        historyEntryKnown = true
+        historyRepository.updateProgress(
+            video,
+            progress.positionMs,
+            progress.durationMs,
+            progress.episodeIndex
+        )
+    }
+
     override fun onCleared() {
         super.onCleared()
+        // 必须在 clearMemoryStagingIfLocked 之前同步完成，否则分片进度写不进已清理的暂存
+        persistProgressNow(blocking = true)
         flushPending(pendingDay)
         context?.let { MediaCache.clearMemoryStagingIfLocked(it, storageVideoKey) }
     }
@@ -762,7 +848,9 @@ class DetailViewModel(
         _selectedEpisodeIndex.value = index
         // 手动换集：换回看过的集就从该集上次离开的位置接着播；没看过的集仍从头
         if (!keepResumePosition) {
-            _resumePositionMs.value = episodePositions[index] ?: 0L
+            val episodeStart = episodePositions[index] ?: 0L
+            _resumePositionMs.value = episodeStart
+            _startPositionMs.value = episodeStart
         }
         _resolveFailed.value = false
         _resolveError.value = null

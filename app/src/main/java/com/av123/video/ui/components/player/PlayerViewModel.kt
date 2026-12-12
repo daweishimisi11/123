@@ -1,5 +1,6 @@
 package com.av123.video.ui.components.player
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -30,6 +31,21 @@ class PlayerViewModel : ViewModel() {
 
     private var player: ExoPlayer? = null
 
+    /**
+     * 因导航离开组合时是否正在播放：离开只 detach 不 release，
+     * 重新挂载后据此自动续播；消费一次即清零，避免下次挂载误续播。
+     */
+    private var wasPlayingBeforeDetach = false
+
+    /** 当前播放器已因导航离开而 detach（低内存兜底只释放 detach 状态的实例） */
+    private var detached = false
+
+    /** 切版本等场景：下一次 detach 直接释放解码器，不保留跨页保活 */
+    private var releaseOnDetach = false
+
+    /** 由详情页注入的即时持久化回调：离开/暂停/低内存直调，不依赖播放器周期上报 */
+    private var persistProgressCallback: () -> Unit = {}
+
     /** 播放源身份：同影片同选集静默换链时原地更新 MediaItem，避免重载重建播放器 */
     private var initializedKey: MediaKey? = null
     private var initializedEpisodeIndex: Int = -1
@@ -53,6 +69,61 @@ class PlayerViewModel : ViewModel() {
         val url: String,
         val headers: Map<String, String>
     )
+
+    /** 详情页注入即时落盘通道；解绑时清空，避免持有已销毁的 ViewModel */
+    fun setPersistProgressCallback(callback: () -> Unit) {
+        persistProgressCallback = callback
+    }
+
+    /** 低内存 / 暂停 / detach 时立即落盘，不等播放器 5s 轮询 */
+    fun persistProgressNow() {
+        persistProgressCallback()
+    }
+
+    /**
+     * 记录"因导航离开而 detach"：仅当传入实例仍是当前播放器时才生效，
+     * 避免换源后旧组合的 onDispose 污染新实例的续播状态。
+     * @return true 表示实例仍在、调用方应暂停它；false 表示已安排释放，勿再操作该实例
+     */
+    fun markDetached(instance: ExoPlayer): Boolean {
+        if (player !== instance) return false
+        if (releaseOnDetach) {
+            releaseOnDetach = false
+            wasPlayingBeforeDetach = false
+            releasePlayer()
+            return false
+        }
+        wasPlayingBeforeDetach = instance.playWhenReady || wasPlayingBeforeDetach
+        detached = true
+        return true
+    }
+
+    /** 重新挂载时消费一次续播标记，同时把实例标记为已接回 */
+    fun consumeResumeOnAttach(): Boolean {
+        detached = false
+        return wasPlayingBeforeDetach.also { wasPlayingBeforeDetach = false }
+    }
+
+    /** 切版本等场景：让下一次 onDispose 立即释放，避免跨版本短暂双解码器 */
+    fun requestReleaseOnDetach() {
+        releaseOnDetach = true
+    }
+
+    /** 仅在播放器已 detach 且非播放态时释放（低内存兜底） */
+    fun releaseIfIdle() {
+        if (detached && player?.playWhenReady != true) releasePlayer()
+    }
+
+    /** 低内存兜底：先落盘，再按内存等级释放已 detach 的播放器 */
+    @Suppress("DEPRECATION")
+    fun onTrimMemory(level: Int) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            persistProgressNow()
+        }
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+            releaseIfIdle()
+        }
+    }
 
     fun updateBufferConfig(wifi: VideoBufferSize, cellular: VideoBufferSize) {
         wifiBufferSize = wifi
@@ -221,6 +292,9 @@ class PlayerViewModel : ViewModel() {
         initializedKey = null
         initializedEpisodeIndex = -1
         activeVideoId = ""
+        wasPlayingBeforeDetach = false
+        detached = false
+        releaseOnDetach = false
     }
 
     /**

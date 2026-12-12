@@ -2,6 +2,7 @@ package com.av123.video.ui.screens.detail
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -97,6 +98,7 @@ import com.av123.video.ui.components.player.AbLoopState
 import com.av123.video.ui.components.player.BufferNetworkCategory
 import com.av123.video.ui.components.player.PlayerUiCallbacks
 import com.av123.video.ui.components.player.PlayerUiConfig
+import com.av123.video.ui.components.player.PlayerViewModel
 import com.av123.video.ui.components.player.extractVideoActressAvatarUrls
 import com.av123.video.ui.components.player.readBufferNetworkCategory
 import com.av123.video.ui.components.player.resolveEffectiveFullscreen
@@ -153,6 +155,32 @@ fun DetailScreen(
             siteId = resolvedSiteId
         )
     }
+    // 与 VideoPlayer 内部的 viewModel() 共用同一个 NavBackStackEntry 实例：
+    // 用于同步落盘、低内存兜底与切版本释放解码器
+    val playerViewModel: PlayerViewModel = viewModel()
+    LaunchedEffect(detailViewModel, playerViewModel) {
+        playerViewModel.setPersistProgressCallback { detailViewModel.persistProgressNow() }
+    }
+    DisposableEffect(playerViewModel) {
+        onDispose { playerViewModel.setPersistProgressCallback({}) }
+    }
+    // 低内存兜底：先落盘，再按等级释放已 detach 的播放器（挂载点放在详情页，避免改动 MainActivity）
+    DisposableEffect(appContext, detailViewModel, playerViewModel) {
+        val callbacks = object : ComponentCallbacks2 {
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+            @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+            override fun onLowMemory() {
+                detailViewModel.persistProgressNow(blocking = true)
+                playerViewModel.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+            }
+
+            override fun onTrimMemory(level: Int) {
+                playerViewModel.onTrimMemory(level)
+            }
+        }
+        appContext.registerComponentCallbacks(callbacks)
+        onDispose { appContext.unregisterComponentCallbacks(callbacks) }
+    }
     val video by detailViewModel.video.collectAsStateWithLifecycle()
     val isLoading by detailViewModel.isLoading.collectAsStateWithLifecycle()
     val directResolvePending by detailViewModel.directResolvePending.collectAsStateWithLifecycle()
@@ -170,8 +198,8 @@ fun DetailScreen(
     // 拦截 WebView 代次：重试时 +1，驱动隐藏 WebView 销毁重建
     val captureEpoch by detailViewModel.captureEpoch.collectAsStateWithLifecycle()
     val silentBackgroundCapture by detailViewModel.silentBackgroundCapture.collectAsStateWithLifecycle()
-    // 上次播放位置：起播后续播
-    val resumePositionMs by detailViewModel.resumePositionMs.collectAsStateWithLifecycle()
+    // 起播位置快照：seek/prefetch 用，避免实时进度写回引起重复 seek 与重抓
+    val startPositionMs by detailViewModel.startPositionMs.collectAsStateWithLifecycle()
     // 当前选中的选集下标：驱动芯片高亮与抓流目标页切换
     val selectedEpisodeIndex by detailViewModel.selectedEpisodeIndex.collectAsStateWithLifecycle()
     // 详情页相关推荐（无头 WebView 渲染后解析，空列表时整区隐藏）
@@ -185,11 +213,12 @@ fun DetailScreen(
     val appSettingsState by container.appSettingsState.collectAsStateWithLifecycle()
     val appSettings = appSettingsState.settings
     // 用户点击播放后才交给播放器播放，不自动播放；解析期间点击或 autoPlay 入口则排队待流就绪后自动起播
-    var playbackStarted by remember(storageKey) { mutableStateOf(false) }
+    // 起播状态上移到 ViewModel：离开页面再返回时播放器能接回 surface 自动续播
+    val playbackStarted by detailViewModel.playbackStarted.collectAsStateWithLifecycle()
     var playPending by remember(storageKey) { mutableStateOf(autoPlay) }
     LaunchedEffect(playback, playPending) {
         if (playback != null && playPending) {
-            playbackStarted = true
+            detailViewModel.markPlaybackStartedState(true)
             playPending = false
         }
     }
@@ -249,7 +278,7 @@ fun DetailScreen(
             )
         }
     }
-    LaunchedEffect(playback, playbackStarted, resumePositionMs, selectedEpisodeIndex, video?.id, storageKey) {
+    LaunchedEffect(playback, playbackStarted, startPositionMs, selectedEpisodeIndex, video?.id, storageKey) {
         val source = playback ?: return@LaunchedEffect
         if (playbackStarted) return@LaunchedEffect
         val currentVideo = video
@@ -257,7 +286,7 @@ fun DetailScreen(
             context = appContext,
             url = source.url,
             headers = source.headers,
-            startPositionMs = resumePositionMs,
+            startPositionMs = startPositionMs,
             videoMeta = MediaCacheVideoMeta(
                 videoId = storageKey,
                 episodeIndex = selectedEpisodeIndex,
@@ -770,14 +799,14 @@ fun DetailScreen(
                     animatePaneTransitions = isExpandedScreen,
                     isFavorite = isFavorite,
                     selectedEpisodeIndex = selectedEpisodeIndex,
-                    startPositionMs = resumePositionMs,
+                    startPositionMs = startPositionMs,
                     onSelectEpisode = detailViewModel::selectEpisode,
                     onToggleFavorite = onToggleFavorite,
                     onPlay = {
                         when (resolveDetailPlayAction(playback != null, resolveFailed)) {
                             DetailPlayClickAction.START_NOW -> {
                                 playPending = false
-                                playbackStarted = true
+                                detailViewModel.markPlaybackStartedState(true)
                             }
                             DetailPlayClickAction.RETRY_RESOLVE -> {
                                 playPending = true
@@ -809,9 +838,13 @@ fun DetailScreen(
                     onLoadMoreRelated = detailViewModel::loadMoreRelated,
                     onVideoClick = onVideoClick,
                     onSwitchVersion = { version ->
-                        // 切版本前先同帧卸载播放器与待播意图，确保旧 ExoPlayer 立即停止发声与释放解码器
+                        // 切版本前同步落盘：新 entry 的 init 从历史读出位置后立即 seek，做到进页即续播。
+                        // 用应用级 IO 同步等待，避免 pop/切页时 viewModelScope 取消导致丢写。
+                        detailViewModel.persistProgressNow(blocking = true)
+                        // 同帧卸载播放器与待播意图；旧解码器在 onDispose 时释放，不跨版本保活
                         playPending = false
-                        playbackStarted = false
+                        detailViewModel.markPlaybackStartedState(false)
+                        playerViewModel.requestReleaseOnDetach()
                         val targetSite = version.siteId.ifBlank { resolvedSiteId }
                         container.videoRepository.rememberDetailPath(
                             version.videoId,
