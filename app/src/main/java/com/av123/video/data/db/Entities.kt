@@ -229,6 +229,7 @@ data class CoverMappingEntity(
  * 跨站女优映射缓存（v6 起以通用 [matchKey] 为主键，拆出 [normalizedJapaneseName] 与 [normalizedEnglishKey]）：
  * - [matchKey] 如 `"ja:三上悠亜"` 或 `"en:aika"`
  * - [normalizedJapaneseName] 仅存有效日文归一化键（无日文名时为空串）
+ * - [japaneseDisplayName] 保留括号与分隔符的显示用日文名（仅用于界面展示，不参与匹配）
  * - [normalizedEnglishKey] 英文/罗马音归一化键（如 `"nanatsumori riri"`）
  * - [site123avPath] `123av` 站点路径（如 `"/cn/actresses/hibiki-ohtsuki"`）
  * - [siteLtxPath] `ltxjav` 站点路径（如 `"/idol/hibiki-otsuki"`）
@@ -246,6 +247,7 @@ data class CoverMappingEntity(
 data class ActressMappingEntity(
     @PrimaryKey val matchKey: String,
     val normalizedJapaneseName: String = "",
+    val japaneseDisplayName: String = "",
     val normalizedEnglishKey: String = "",
     val site123avPath: String,
     val siteLtxPath: String,

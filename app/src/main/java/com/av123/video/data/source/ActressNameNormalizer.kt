@@ -128,6 +128,19 @@ internal fun normalizeJapaneseKana(raw: String): String {
         .trim()
 }
 
+/**
+ * 保留括号与分隔符的显示用日文名；仅压缩多余空白、统一全角括号。
+ * 与匹配用的 [normalizeActressMatchKey] 不同，本函数不删除任何标点。
+ */
+internal fun normalizeJapaneseDisplayName(raw: String): String {
+    val kana = normalizeJapaneseKana(raw)
+    if (kana.isBlank()) return ""
+    return COLLAPSE_WHITESPACE.replace(
+        kana.replace('(', '（').replace(')', '）'),
+        " "
+    ).trim()
+}
+
 /** 是否包含平假名、片假名或汉字，避免日文站回退展示纯英文时重复拼接 */
 internal fun hasJapaneseScript(text: String): Boolean =
     text.any { ch ->

@@ -29,7 +29,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActressMappingEntity::class,
         ActressOverrideEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = true
 )
 abstract class VideoHubDatabase : RoomDatabase() {
@@ -521,6 +521,18 @@ abstract class VideoHubDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v9 -> v10：`actress_mappings` 新增 `japaneseDisplayName` 列，
+         * 将匹配用归一化 key 与保留括号/别名的显示名拆开，避免括号别名粘连。
+         */
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `actress_mappings` ADD COLUMN `japaneseDisplayName` TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         private const val DATABASE_NAME = "videohub.db"
 
         /**
@@ -541,7 +553,8 @@ abstract class VideoHubDatabase : RoomDatabase() {
                     MIGRATION_5_6,
                     MIGRATION_6_7,
                     MIGRATION_7_8,
-                    MIGRATION_8_9
+                    MIGRATION_8_9,
+                    MIGRATION_9_10
                 )
                 .build()
 

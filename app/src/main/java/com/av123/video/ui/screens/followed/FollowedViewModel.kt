@@ -32,6 +32,7 @@ import com.av123.video.data.source.extractJapaneseActressKeys
 import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.data.source.normalizeActressMatchKey
+import com.av123.video.data.source.normalizeJapaneseDisplayName
 import com.av123.video.data.source.normalizeJapaneseKana
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -473,7 +474,7 @@ class FollowedViewModel(
             val existingMapping = resolver.findCachedMapping(ltxPath, actress.japaneseName, actress.name)
             var resolvedName = existingMapping?.displayName?.ifBlank { actress.name } ?: actress.name
             var jaName = actress.japaneseName.ifBlank {
-                existingMapping?.normalizedJapaneseName.orEmpty()
+                existingMapping?.japaneseDisplayName.orEmpty()
             }
             if ((jaName.isBlank() || !hasJapaneseScript(jaName)) &&
                 existingMapping?.site123avPath.isNullOrBlank() &&
@@ -714,14 +715,19 @@ private fun enrichFollowedActressesFromLocalCache(
             ?.let(::normalizeJapaneseKana)
             .orEmpty()
         val mappingJa = matchedMapping?.let { mapping ->
-            val display = mapping.displayName.trim()
-            val normJa = mapping.normalizedJapaneseName.trim()
-            when {
-                display.isNotBlank() && hasJapaneseScript(display) &&
-                    (normJa.isBlank() || normalizeActressMatchKey(display) == normJa) ->
-                    normalizeJapaneseKana(display)
-                normJa.isNotBlank() && hasJapaneseScript(normJa) -> normJa
-                else -> ""
+            val jaDisplay = mapping.japaneseDisplayName.trim()
+            if (jaDisplay.isNotBlank() && hasJapaneseScript(jaDisplay)) {
+                normalizeJapaneseDisplayName(jaDisplay)
+            } else {
+                val display = mapping.displayName.trim()
+                val normJa = mapping.normalizedJapaneseName.trim()
+                when {
+                    display.isNotBlank() && hasJapaneseScript(display) &&
+                        (normJa.isBlank() || normalizeActressMatchKey(display) == normJa) ->
+                        normalizeJapaneseDisplayName(display)
+                    // 不再把匹配 key 当显示名：宁可留空，退化为英文单行
+                    else -> ""
+                }
             }
         }.orEmpty()
 

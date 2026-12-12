@@ -15,6 +15,7 @@ import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.isLtxActressAvatarUrl
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.data.source.matchesActressCrossSite
+import com.av123.video.data.source.normalizeJapaneseDisplayName
 import com.av123.video.data.source.normalizeJapaneseKana
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -174,6 +175,9 @@ class FollowedActressRepository(
         val normalizedJa = actress.japaneseName.trim().let { raw ->
             if (raw.isNotBlank() && hasJapaneseScript(raw)) normalizeJapaneseKana(raw) else raw
         }
+        val displayJa = actress.japaneseName.trim().let { raw ->
+            if (raw.isNotBlank() && hasJapaneseScript(raw)) normalizeJapaneseDisplayName(raw) else raw
+        }
         val sourceSite = actress.primarySiteId.trim().ifBlank { DEFAULT_SITE_ID }
         val existing = findExisting(actress.path, normalizedJa, actress.name)
 
@@ -197,7 +201,7 @@ class FollowedActressRepository(
                 meta = actress.meta.ifBlank { existing?.meta.orEmpty() },
                 followedAt = existing?.followedAt ?: System.currentTimeMillis(),
                 primarySiteId = existing?.primarySiteId?.ifBlank { sourceSite } ?: sourceSite,
-                japaneseName = normalizedJa.ifBlank { existing?.japaneseName.orEmpty() },
+                japaneseName = displayJa.ifBlank { existing?.japaneseName.orEmpty() },
                 sitePathsJson = encodeSitePaths(mergedPaths),
                 hasUnreadUpdate = existing?.hasUnreadUpdate ?: actress.hasUnreadUpdate
             )
@@ -227,8 +231,9 @@ class FollowedActressRepository(
         val paths = decodeSitePaths(existing.sitePathsJson).toMutableMap()
         val cleanTargetJa = targetJapaneseName.trim().takeIf {
             it.isNotBlank() && hasJapaneseScript(it)
-        }?.let(::normalizeJapaneseKana).orEmpty()
-        val nextJa = existing.japaneseName.ifBlank { cleanTargetJa }
+        }?.let(::normalizeJapaneseDisplayName).orEmpty()
+        // 传入的显示名非空时覆盖库里的旧值，逐步修复历史粘连数据
+        val nextJa = cleanTargetJa.ifBlank { existing.japaneseName }
         if (paths[targetSiteId] == targetPath && existing.japaneseName == nextJa) return
         paths[targetSiteId] = targetPath
         dao.upsert(

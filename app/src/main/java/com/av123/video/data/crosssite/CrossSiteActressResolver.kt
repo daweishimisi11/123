@@ -28,6 +28,7 @@ import com.av123.video.data.source.matchesActressCrossSite
 import com.av123.video.data.source.normalizeActressMatchKey
 import com.av123.video.data.source.normalizeEnglishActressKey
 import com.av123.video.data.source.normalizeEnglishRomajiToken
+import com.av123.video.data.source.normalizeJapaneseDisplayName
 import com.av123.video.data.source.normalizeJapaneseKana
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.ConcurrentHashMap
@@ -278,15 +279,19 @@ class CrossSiteActressResolver(
                     evictLtxAvatarIfReplaced(sourceAvatarUrl, preferredAvatar)
                 }
                 val upgradedJa = existing.normalizedJapaneseName.ifBlank { jaNormKey }
+                val upgradedJaDisplay = normalizeJapaneseDisplayName(jaSourceRaw)
+                    .ifBlank { existing.japaneseDisplayName }
                 val upgradedEn = existing.normalizedEnglishKey.ifBlank { enNormKey }
                 val needsUpdate = (preferredAvatar.isNotBlank() && preferredAvatar != existing.avatarUrl) ||
                     upgradedJa != existing.normalizedJapaneseName ||
+                    upgradedJaDisplay != existing.japaneseDisplayName ||
                     upgradedEn != existing.normalizedEnglishKey
                 if (needsUpdate) {
                     evictLtxAvatarIfReplaced(existing.avatarUrl, preferredAvatar)
                     actressMappingDao.upsert(
                         existing.copy(
                             normalizedJapaneseName = upgradedJa,
+                            japaneseDisplayName = upgradedJaDisplay,
                             normalizedEnglishKey = upgradedEn,
                             avatarUrl = preferredAvatar.ifBlank { existing.avatarUrl },
                             updatedAt = now
@@ -451,6 +456,9 @@ class CrossSiteActressResolver(
                 ActressMappingEntity(
                     matchKey = storageMatchKey,
                     normalizedJapaneseName = resolvedJaKey,
+                    japaneseDisplayName = normalizeJapaneseDisplayName(
+                        normalizedJaDisplay.ifBlank { matched.japaneseName }
+                    ).ifBlank { existing?.japaneseDisplayName.orEmpty() },
                     normalizedEnglishKey = resolvedEnKey,
                     site123avPath = path123av,
                     siteLtxPath = pathLtx,
@@ -901,6 +909,9 @@ class CrossSiteActressResolver(
         val entity = ActressMappingEntity(
             matchKey = matchKey,
             normalizedJapaneseName = resolvedJa,
+            japaneseDisplayName = normalizeJapaneseDisplayName(
+                sourceJapaneseName.ifBlank { peerCandidate.japaneseName }
+            ),
             normalizedEnglishKey = resolvedEn,
             site123avPath = path123av,
             siteLtxPath = pathLtx,
@@ -978,15 +989,21 @@ class CrossSiteActressResolver(
     }
 
     private fun resolveCachedDisplayJapaneseName(entity: ActressMappingEntity): String {
+        // ① 显示名字段优先：保留括号与别名分隔符，绝不使用匹配 key 冒充显示名
+        entity.japaneseDisplayName.trim().takeIf { it.isNotBlank() }?.let {
+            return normalizeJapaneseDisplayName(it)
+        }
+        // ② 兼容旧缓存：displayName 本身含日文且与归一化 key 一致
         val display = entity.displayName.trim()
         val normJa = entity.normalizedJapaneseName.trim()
         if (display.isNotBlank() && hasJapaneseScript(display)) {
             val folded = normalizeActressMatchKey(display)
             if (normJa.isBlank() || folded == normJa) {
-                return normalizeJapaneseKana(display)
+                return normalizeJapaneseDisplayName(display)
             }
         }
-        return normJa
+        // ③ 宁可返回空（上层退化为英文单行），也不把粘连的匹配 key 当显示名
+        return ""
     }
 
     /** 拉取指定站点演员详情页资料（123av 优先尝试 `/ja/actresses/<slug>` 以同步拿头像与日文原名）。 */
@@ -1099,6 +1116,7 @@ class CrossSiteActressResolver(
             actressMappingDao.upsert(
                 existing.copy(
                     normalizedJapaneseName = jaKey,
+                    japaneseDisplayName = normalizeJapaneseDisplayName(cleanJa),
                     site123avPath = next123,
                     siteLtxPath = nextLtx,
                     displayName = existing.displayName.ifBlank { name.ifBlank { cleanJa } },
@@ -1125,6 +1143,7 @@ class CrossSiteActressResolver(
             ActressMappingEntity(
                 matchKey = "ja:$jaKey",
                 normalizedJapaneseName = jaKey,
+                japaneseDisplayName = normalizeJapaneseDisplayName(cleanJa),
                 normalizedEnglishKey = enKey,
                 site123avPath = path123,
                 siteLtxPath = pathLtx,
