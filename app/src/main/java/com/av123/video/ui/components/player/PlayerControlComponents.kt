@@ -117,6 +117,7 @@ internal fun PlaybackTimeText(
             color = Color.White,
             fontSize = AppTypeScale.Label,
             fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
             maxLines = 1,
             softWrap = false
         )
@@ -124,6 +125,7 @@ internal fun PlaybackTimeText(
             text = " / ${formatDuration(duration)}",
             color = Color.White.copy(alpha = 0.65f),
             fontSize = AppTypeScale.Label,
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
             maxLines = 1,
             softWrap = false
         )
@@ -321,6 +323,8 @@ internal fun PlayerProgressSlider(
         0f
     }
     var draggingValue by remember { mutableFloatStateOf(-1f) }
+    // 拖动起点（归一化 0..1）：胶囊只显示相对起点的秒数，拿不到起点则隐藏而非重复绝对时间
+    var dragStartValue by remember { mutableFloatStateOf(-1f) }
     val isDragging = draggingValue >= 0f
     val currentValue = if (isDragging) draggingValue else sliderPosition
     val interactionSource = remember { MutableInteractionSource() }
@@ -349,6 +353,7 @@ internal fun PlayerProgressSlider(
         interactionSource.interactions.collect { interaction ->
             if (interaction is DragInteraction.Cancel) {
                 draggingValue = -1f
+                dragStartValue = -1f
             }
         }
     }
@@ -375,13 +380,17 @@ internal fun PlayerProgressSlider(
             ) {
                 Slider(
                     value = currentValue,
-                    onValueChange = { draggingValue = it },
+                    onValueChange = { value ->
+                        if (dragStartValue < 0f) dragStartValue = sliderPosition
+                        draggingValue = value
+                    },
                     interactionSource = interactionSource,
                     onValueChangeFinished = {
                         if (safeDuration > 0) {
                             onSeek((draggingValue * safeDuration).toLong())
                         }
                         draggingValue = -1f
+                        dragStartValue = -1f
                     },
                     valueRange = 0f..1f,
                     colors = SliderDefaults.colors(
@@ -488,7 +497,16 @@ internal fun PlayerProgressSlider(
             ) {
                 val previewPositionMs =
                     if (safeDuration > 0) (currentValue * safeDuration).toLong() else 0L
-                SeekTimeBubble(timeText = formatDuration(previewPositionMs))
+                val dragStartMs =
+                    if (dragStartValue >= 0f && safeDuration > 0) {
+                        (dragStartValue * safeDuration).toLong()
+                    } else {
+                        previewPositionMs
+                    }
+                SeekTimeBubble(
+                    timeText = null,
+                    deltaText = formatSeekDeltaSeconds(dragStartMs, previewPositionMs)
+                )
             }
         },
         measurePolicy = { measurables, constraints ->

@@ -591,22 +591,71 @@ class PlayerHelpersTest {
     }
 
     @Test
-    fun `resolveHorizontalSeekBubbleBottomPaddingDp drops to 4dp in portrait when UI is hidden`() {
+    fun `resolveHorizontalSeekBubbleBottomPaddingDp derives from slider and overlay geometry`() {
+        // 呼出态：8（底栏内边距）+ 42（容器）+ 21（头像半径）+ 10（安全间距）
         assertEquals(
-            84,
-            resolveHorizontalSeekBubbleBottomPaddingDp(isControllerVisible = true, isFullscreen = false)
+            81,
+            resolveHorizontalSeekBubbleBottomPaddingDp(
+                isControllerVisible = true,
+                isFullscreen = false,
+                avatarSizeDp = 42,
+                sliderContainerHeightDp = 42f
+            )
         )
         assertEquals(
-            84,
-            resolveHorizontalSeekBubbleBottomPaddingDp(isControllerVisible = true, isFullscreen = true)
+            81,
+            resolveHorizontalSeekBubbleBottomPaddingDp(
+                isControllerVisible = true,
+                isFullscreen = true,
+                avatarSizeDp = 42,
+                sliderContainerHeightDp = 42f
+            )
         )
+        // 未呼出-横屏：68.5（MiniSeekOverlay 高度）+ 10 → 79
         assertEquals(
-            46,
-            resolveHorizontalSeekBubbleBottomPaddingDp(isControllerVisible = false, isFullscreen = true)
+            79,
+            resolveHorizontalSeekBubbleBottomPaddingDp(
+                isControllerVisible = false,
+                isFullscreen = true,
+                avatarSizeDp = 42,
+                sliderContainerHeightDp = 42f,
+                miniOverlayHeightDp = 68.5f
+            )
         )
+        // 未呼出-竖屏：贴底 4dp
         assertEquals(
             4,
-            resolveHorizontalSeekBubbleBottomPaddingDp(isControllerVisible = false, isFullscreen = false)
+            resolveHorizontalSeekBubbleBottomPaddingDp(
+                isControllerVisible = false,
+                isFullscreen = false,
+                avatarSizeDp = 42,
+                sliderContainerHeightDp = 42f,
+                miniOverlayHeightDp = 68.5f
+            )
         )
+        // 头像 16dp：thumbRadius = max(7, 8) = 8，验证 max() 生效
+        assertEquals(
+            68,
+            resolveHorizontalSeekBubbleBottomPaddingDp(
+                isControllerVisible = true,
+                isFullscreen = false,
+                avatarSizeDp = 16,
+                sliderContainerHeightDp = 42f
+            )
+        )
+    }
+
+    @Test
+    fun `resolveMiniSeekOverlayHeightDp respects avatar size and lower bound`() {
+        assertEquals(54f, resolveMiniSeekOverlayHeightDp(false, 42), 0.001f)
+        assertEquals(68.5f, resolveMiniSeekOverlayHeightDp(true, 42), 0.001f)
+        assertEquals(54f, resolveMiniSeekOverlayHeightDp(true, 16), 0.001f)
+    }
+
+    @Test
+    fun `resolveThumbRadiusDp respects avatar toggle and lower bound`() {
+        assertEquals(7f, resolveThumbRadiusDp(42, false), 0.001f)
+        assertEquals(21f, resolveThumbRadiusDp(42, true), 0.001f)
+        assertEquals(8f, resolveThumbRadiusDp(16, true), 0.001f)
     }
 }

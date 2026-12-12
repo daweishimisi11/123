@@ -30,8 +30,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,6 +45,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -115,6 +118,9 @@ private const val LONG_PRESS_SPEED = 2f
 
 /** 双击快退/快进反馈浮层的显示时长 */
 private const val DOUBLE_TAP_FEEDBACK_MS = 600L
+
+/** 未呼出-横屏细进度条两侧时间文本预留宽度，避免拖动时数字宽度变化挤动轨道 */
+private val SIDE_TIME_WIDTH = 44.dp
 
 /** 翻转退出：屏幕朝下时重力 z 轴阈值（静止朝下约 -9.8） */
 private const val FLIP_TO_EXIT_FACE_DOWN_Z = -7.0f
@@ -865,12 +871,28 @@ fun VideoPlayer(
         // 横滑 Seek 读数：小胶囊，贴在进度条上方并跟随拖动位置（隔离 durationMs 读取）
         val seekTarget = seekPreviewTargetMs
         if (seekTarget != null && !isRotationTransitioning) {
+            val useSeekAvatar = uiConfig.progressBarActressAvatarEnabled
+            val effectiveAvatarDp = if (isFullscreen) {
+                uiConfig.progressBarActressAvatarSizeDp
+            } else {
+                resolvePortraitAvatarSizeDp(uiConfig.progressBarActressAvatarSizeDp)
+            }
             HorizontalSeekPreviewOverlay(
                 seekTargetMs = seekTarget,
                 seekStartMs = seekPreviewStartMs,
                 progressState = progressState,
                 isControllerVisible = isControllerVisible,
                 isFullscreen = isFullscreen,
+                useActressAvatar = useSeekAvatar,
+                avatarSizeDp = if (useSeekAvatar) effectiveAvatarDp else 0,
+                sliderContainerHeightDp = maxOf(
+                    28f,
+                    if (useSeekAvatar) effectiveAvatarDp.toFloat() else 14f
+                ),
+                miniOverlayHeightDp = resolveMiniSeekOverlayHeightDp(
+                    useActressAvatar = useSeekAvatar,
+                    avatarSizeDp = uiConfig.progressBarActressAvatarSizeDp
+                ),
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
@@ -1128,12 +1150,16 @@ private fun PlaybackBufferingOverlay(
 }
 
 @Composable
-private fun HorizontalSeekPreviewOverlay(
+internal fun HorizontalSeekPreviewOverlay(
     seekTargetMs: Long,
     seekStartMs: Long,
     progressState: PlaybackProgressState,
     isControllerVisible: Boolean,
     isFullscreen: Boolean,
+    useActressAvatar: Boolean = false,
+    avatarSizeDp: Int = 0,
+    sliderContainerHeightDp: Float = 28f,
+    miniOverlayHeightDp: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     val duration = progressState.durationMs
@@ -1141,12 +1167,16 @@ private fun HorizontalSeekPreviewOverlay(
     val fraction = (seekTargetMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
     val bottomPadding = resolveHorizontalSeekBubbleBottomPaddingDp(
         isControllerVisible = isControllerVisible,
-        isFullscreen = isFullscreen
+        isFullscreen = isFullscreen,
+        avatarSizeDp = avatarSizeDp,
+        sliderContainerHeightDp = sliderContainerHeightDp,
+        miniOverlayHeightDp = miniOverlayHeightDp
     ).dp
     Layout(
         content = {
             SeekTimeBubble(
-                timeText = formatDuration(seekTargetMs),
+                // 横屏底栏已有同步时间，胶囊只显示相对起点的秒数；竖屏保持现状
+                timeText = if (isFullscreen) null else formatDuration(seekTargetMs),
                 deltaText = formatSeekDeltaSeconds(seekStartMs, seekTargetMs)
             )
         },
@@ -1158,19 +1188,28 @@ private fun HorizontalSeekPreviewOverlay(
                 bottom = bottomPadding
             ),
         measurePolicy = { measurables, constraints ->
-            val bubble = measurables.first().measure(Constraints())
-            layout(constraints.maxWidth, bubble.height) {
-                val centerX = (constraints.maxWidth * fraction).roundToInt()
-                val x = (centerX - bubble.width / 2)
-                    .coerceIn(0, (constraints.maxWidth - bubble.width).coerceAtLeast(0))
-                bubble.placeRelative(x, 0)
+            val bubble = measurables.firstOrNull()?.measure(Constraints())
+            if (bubble == null) {
+                // 横屏无 delta 时胶囊不渲染，保持高度 0，绝不回退显示绝对时间
+                layout(constraints.maxWidth, 0) {}
+            } else {
+                // Material3 Slider 圆心 = 半径 + fraction * (轨道宽 - 2 * 半径)，两端夹紧防裁切
+                val thumbRadiusPx =
+                    resolveThumbRadiusDp(avatarSizeDp, useActressAvatar).dp.roundToPx()
+                val trackWidth = (constraints.maxWidth - thumbRadiusPx * 2).coerceAtLeast(0)
+                layout(constraints.maxWidth, bubble.height) {
+                    val centerX = (thumbRadiusPx + fraction * trackWidth).roundToInt()
+                    val x = (centerX - bubble.width / 2)
+                        .coerceIn(0, (constraints.maxWidth - bubble.width).coerceAtLeast(0))
+                    bubble.placeRelative(x, 0)
+                }
             }
         }
     )
 }
 
 @Composable
-private fun MiniSeekOverlay(
+internal fun MiniSeekOverlay(
     progressState: PlaybackProgressState,
     overridePositionMs: Long?,
     cachedSlots: List<SegmentCacheState> = emptyList(),
@@ -1181,10 +1220,7 @@ private fun MiniSeekOverlay(
     avatarBorderWidthDp: Float = DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP
 ) {
     if (progressState.durationMs <= 0L) return
-    val overlayHeight = maxOf(
-        54.dp,
-        if (useActressAvatar) (avatarSizeDp * 1.25f + 16f).dp else 54.dp
-    )
+    val overlayHeight = resolveMiniSeekOverlayHeightDp(useActressAvatar, avatarSizeDp).dp
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1194,8 +1230,27 @@ private fun MiniSeekOverlay(
                     listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f))
                 )
             )
-            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
+        // 轨道两侧分别显示当前目标时间与总时间；tnum 防止拖动时数字宽度变化挤动轨道
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .align(Alignment.Center),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = formatDuration(overridePositionMs ?: progressState.positionMs),
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = Color.White.copy(alpha = 0.9f)
+            )
+            Text(
+                text = formatDuration(progressState.durationMs),
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = Color.White.copy(alpha = 0.6f)
+            )
+        }
         MiniSeekBar(
             progressState = progressState,
             overridePositionMs = overridePositionMs,
@@ -1207,6 +1262,7 @@ private fun MiniSeekOverlay(
             avatarBorderWidthDp = avatarBorderWidthDp,
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 12.dp + SIDE_TIME_WIDTH, vertical = 8.dp)
                 .align(Alignment.Center)
         )
     }

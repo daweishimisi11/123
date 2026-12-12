@@ -856,17 +856,43 @@ internal fun extractVideoActressAvatarUrls(video: Video): List<String> =
 internal fun resolvePortraitAvatarSizeDp(fullscreenSizeDp: Int): Int =
     kotlin.math.ceil(fullscreenSizeDp * 9.0 / 16.0).toInt().coerceAtLeast(1)
 
+/** 胶囊与滑块/头像之间固定安全间距 */
+internal const val SEEK_BUBBLE_SAFE_GAP_DP = 10
+
+/** 默认圆点半径（未启用头像时的滑块半径）；默认圆点直径 14dp */
+internal const val DEFAULT_PROGRESS_THUMB_RADIUS_DP = 7f
+
+/** 底部控制栏自身的底边内边距，供胶囊底距与控制栏布局共用 */
+internal const val PLAYER_CONTROLS_BOTTOM_INSET_DP = 8f
+
+/** 进度条滑块圆心半径（dp）：启用头像时取头像半径与默认圆点半径的较大值 */
+internal fun resolveThumbRadiusDp(avatarSizeDp: Int, useActressAvatar: Boolean): Float =
+    if (useActressAvatar) maxOf(DEFAULT_PROGRESS_THUMB_RADIUS_DP, avatarSizeDp / 2f)
+    else DEFAULT_PROGRESS_THUMB_RADIUS_DP
+
+/** 未呼出横滑细进度条整体高度（dp）：头像模式下至少容纳 1.25 倍头像加上下留白 */
+internal fun resolveMiniSeekOverlayHeightDp(useActressAvatar: Boolean, avatarSizeDp: Int): Float =
+    if (useActressAvatar) maxOf(54f, avatarSizeDp * 1.25f + 16f) else 54f
+
 /**
- * 横滑 Seek 时间胶囊的底部间距（dp）：
- * - 控制栏展开时留在进度条上方（84dp）；
- * - 全屏且控制栏隐藏时留在 MiniSeekOverlay 上方（46dp）；
- * - 竖屏且控制栏隐藏时沉底并保留 4dp 底边呼吸边距。
+ * 横滑 Seek 胶囊底距（dp）：胶囊底边 = 滑块圆心 + max(圆点半径, 头像半径) + 安全间距。
+ * - 呼出态：锚点 = 控制栏底部内边距 + 进度条容器高度 + 半径 + gap；
+ * - 未呼出-横屏：锚点 = MiniSeekOverlay 整体高度 + gap；
+ * - 未呼出-竖屏：保持 4dp 贴底。
  */
 internal fun resolveHorizontalSeekBubbleBottomPaddingDp(
     isControllerVisible: Boolean,
-    isFullscreen: Boolean
-): Int = when {
-    isControllerVisible -> 84
-    isFullscreen -> 46
-    else -> 4
+    isFullscreen: Boolean,
+    avatarSizeDp: Int,
+    sliderContainerHeightDp: Float,
+    controlsBottomInsetDp: Float = PLAYER_CONTROLS_BOTTOM_INSET_DP,
+    miniOverlayHeightDp: Float = 0f
+): Int {
+    val thumbRadius = maxOf(DEFAULT_PROGRESS_THUMB_RADIUS_DP, avatarSizeDp / 2f)
+    return when {
+        isControllerVisible ->
+            (controlsBottomInsetDp + sliderContainerHeightDp + thumbRadius + SEEK_BUBBLE_SAFE_GAP_DP).roundToInt()
+        isFullscreen -> (miniOverlayHeightDp + SEEK_BUBBLE_SAFE_GAP_DP).roundToInt()
+        else -> 4
+    }
 }

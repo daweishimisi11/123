@@ -319,7 +319,7 @@ internal fun PlayerControls(
                     start = if (isFullscreen) 12.dp else 8.dp,
                     top = 36.dp,
                     end = if (isFullscreen) 12.dp else 8.dp,
-                    bottom = 8.dp
+                    bottom = PLAYER_CONTROLS_BOTTOM_INSET_DP.dp
                 )
         ) {
             val resolvedAvatarSizeDp = if (isFullscreen) {

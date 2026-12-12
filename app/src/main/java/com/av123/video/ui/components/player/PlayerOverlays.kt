@@ -149,15 +149,19 @@ private fun AnimatedFastForwardArrows(modifier: Modifier = Modifier) {
 }
 
 /**
- * 拖动进度条时跟随小圆点显示目标时间的气泡：
+ * 拖动进度条时跟随小圆点显示的胶囊：
  * 深色圆角底 + 单行白色时间文案（横滑微调时附带相对起点的秒数变化），尺寸按文案内容自适应。
+ * [timeText] 为 null 时不显示绝对时间；两者皆空时不渲染，避免与底栏同步时间重复。
  */
 @Composable
 internal fun SeekTimeBubble(
-    timeText: String,
+    timeText: String? = null,
     deltaText: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val hasTime = !timeText.isNullOrBlank()
+    val hasDelta = !deltaText.isNullOrBlank()
+    if (!hasTime && !hasDelta) return
     Row(
         modifier = modifier
             .clip(CircleShape)
@@ -166,21 +170,25 @@ internal fun SeekTimeBubble(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Text(
-            text = timeText,
-            color = Color.White,
-            fontSize = AppTypeScale.Caption,
-            lineHeight = 14.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1
-        )
-        if (!deltaText.isNullOrBlank()) {
+        if (hasTime) {
             Text(
-                text = deltaText,
+                text = timeText.orEmpty(),
+                color = Color.White,
+                fontSize = AppTypeScale.Caption,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1
+            )
+        }
+        if (hasDelta) {
+            Text(
+                text = deltaText.orEmpty(),
                 color = MaterialTheme.colorScheme.primary,
                 fontSize = AppTypeScale.Caption,
                 lineHeight = 14.sp,
                 fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 maxLines = 1
             )
         }
