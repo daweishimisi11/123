@@ -84,6 +84,8 @@ import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.data.model.Video
 import com.av123.video.ui.screens.storage.CachedVideoMediaRow
+import com.av123.video.ui.screens.storage.MANUAL_DOWNLOAD_DELETE_BODY
+import com.av123.video.ui.screens.storage.MANUAL_DOWNLOAD_DELETE_TITLE
 import com.av123.video.ui.screens.storage.extractCleanCacheTitle
 import com.av123.video.ui.screens.storage.formatCompactCacheCode
 import com.av123.video.ui.screens.storage.withLocal123Covers
@@ -178,9 +180,11 @@ fun DownloadsScreen(
     var previewTitleVideo by remember { mutableStateOf<CachedVideoMedia?>(null) }
 
     suspend fun refreshOfflineVideos() {
-        val rawItems = runCatching { container.cacheManager.mediaVideos() }
-            .getOrDefault(emptyList())
+        // 已离线 Tab 同时展示手动下载与用户钉住的普通缓存，两者归属不同但都存活于离线池
+        val rawItems = (runCatching { container.cacheManager.mediaVideos() }.getOrDefault(emptyList()) +
+            runCatching { container.cacheManager.manualDownloadVideos() }.getOrDefault(emptyList()))
             .filter { it.isPinned || it.offlineBytes > 0L }
+            .distinctBy { it.cacheItemKey }
         val items = rawItems.withLocal123Covers(container.crossSiteCoverResolver)
         offlineVideos = items
         val records = runCatching { container.historyRepository.getAllRecords() }
@@ -305,7 +309,7 @@ fun DownloadsScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.downloads_open_storage))
+                        Text("手动下载 · 存储空间")
                     }
                 },
                 windowInsets = WindowInsets(0, 0, 0, 0)
@@ -412,18 +416,34 @@ fun DownloadsScreen(
         } else {
             stringResource(R.string.storage_media_unattributed_title)
         }
+        val isDownloadConfirm = confirmTarget.isManualDownload
         AppAlertDialog(
             onDismissRequest = { pendingDeleteVideo = null },
-            title = { Text(stringResource(R.string.storage_media_video_confirm_title)) },
-            text = {
+            title = {
                 Text(
-                    stringResource(
-                        R.string.storage_media_video_confirm_body,
-                        displayTitle,
-                        confirmTarget.segmentCount,
-                        formatCacheSize(confirmTarget.bytes)
-                    )
+                    if (isDownloadConfirm) MANUAL_DOWNLOAD_DELETE_TITLE
+                    else stringResource(R.string.storage_media_video_confirm_title)
                 )
+            },
+            text = {
+                if (isDownloadConfirm) {
+                    Text(
+                        MANUAL_DOWNLOAD_DELETE_BODY.format(
+                            displayTitle,
+                            confirmTarget.segmentCount,
+                            formatCacheSize(confirmTarget.bytes)
+                        )
+                    )
+                } else {
+                    Text(
+                        stringResource(
+                            R.string.storage_media_video_confirm_body,
+                            displayTitle,
+                            confirmTarget.segmentCount,
+                            formatCacheSize(confirmTarget.bytes)
+                        )
+                    )
+                }
             },
             confirmButton = {
                 TextButton(
@@ -766,7 +786,9 @@ private fun CompletedOfflineTabPage(
                             onTitleLongClick = { onPreviewTitle(item) },
                             onCoverLongClick = {},
                             onPinToggle = { onUnpinOfflineVideo(item) },
-                            onDeleteClick = { onRequestDeleteOfflineVideo(item) }
+                            onDeleteClick = { onRequestDeleteOfflineVideo(item) },
+                            // 手动下载不能被解除锁定迁回自动池，只保留删除入口
+                            showPinToggle = !item.isManualDownload
                         )
                     }
                 }

@@ -14,6 +14,12 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import java.io.File
 
+/** 索引条目的归属：流媒体分片缓存（含钉住保护） */
+internal const val KIND_CACHE = "cache"
+
+/** 索引条目的归属：手动下载（无容量上限、不参与一键清理，只能从专属入口删除） */
+internal const val KIND_DOWNLOAD = "download"
+
 /**
  * 与视频分片缓存关联的影片信息快照：
  * 用于在「存储空间 → 视频分片」按影片归类展示、显示覆盖率条并支持按视频单独清理或锁定。
@@ -83,9 +89,11 @@ data class CachedVideoMedia(
     val siteId: String = DEFAULT_SITE_ID,
     val rawVideoId: String = videoId,
     val fallbackCoverUrl: String = "",
-    val isCoverResolvedFromPeer: Boolean = false
+    val isCoverResolvedFromPeer: Boolean = false,
+    val kind: String = KIND_CACHE
 ) {
     val isKnownVideo: Boolean get() = videoId.isNotBlank()
+    val isManualDownload: Boolean get() = kind == KIND_DOWNLOAD
     val cacheItemKey: String get() = if (videoId.isBlank()) "" else "$videoId#$episodeIndex"
     val isStandard123Cover: Boolean
         get() = siteId.trim().ifBlank { DEFAULT_SITE_ID } != LTXJAV_SITE_ID || isCoverResolvedFromPeer
@@ -101,6 +109,15 @@ private data class StoredMediaVideoEntry(
     val updatedAt: Long = 0L,
     val pinned: Boolean = false,
     val pinnedEpisodes: Set<Int> = emptySet(),
+
+    /**
+     * 条目归属（与 [pinned] 正交）："cache" = 流媒体分片（含钉住保护），
+     * "download" = 手动下载。JSON 旧文件缺字段时取默认 [KIND_CACHE]，无需 Room 迁移。
+     */
+    val kind: String = KIND_CACHE,
+
+    /** 已升格为手动下载的选集；空集合表示整部影片都按 [kind] 处理 */
+    val downloadedEpisodes: Set<Int> = emptySet(),
     val videoJson: String = "",
     val manifests: Map<Int, MediaManifestSnapshot> = emptyMap(),
     val episodeProgress: Map<Int, EpisodeWatchProgress> = emptyMap()
@@ -110,7 +127,9 @@ private data class StoredMediaVideoEntry(
 private data class MediaCacheIndexSnapshot(
     val videos: Map<String, StoredMediaVideoEntry> = emptyMap(),
     val keyToVideo: Map<String, String> = emptyMap(),
-    val keyToEpisode: Map<String, Int> = emptyMap()
+    val keyToEpisode: Map<String, Int> = emptyMap(),
+    /** 历史 kind 归类只跑一次，避免每次启动重复遍历离线池 */
+    val migratedKindsV1: Boolean = false
 )
 
 /**
@@ -127,6 +146,7 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     private val videos = LinkedHashMap<String, StoredMediaVideoEntry>()
     private val keyToVideo = LinkedHashMap<String, String>()
     private val keyToEpisode = LinkedHashMap<String, Int>()
+    private var migratedKindsV1 = false
 
     @Synchronized
     fun record(
@@ -515,14 +535,122 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         return null
     }
 
+    /** 影片（或选集）的归属；download 条目中未升格的选集仍按 cache 处理 */
+    @Synchronized
+    fun kindOf(videoId: String, episodeIndex: Int? = null): String {
+        if (videoId.isBlank()) return KIND_CACHE
+        ensureLoadedLocked()
+        val entry = videos[videoId] ?: return KIND_CACHE
+        if (entry.kind != KIND_DOWNLOAD || episodeIndex == null || entry.downloadedEpisodes.isEmpty()) {
+            return entry.kind
+        }
+        return if (episodeIndex in entry.downloadedEpisodes) KIND_DOWNLOAD else KIND_CACHE
+    }
+
+    /** 手动下载条目的 videoId 集合，供一键清理时显式保护 */
+    @Synchronized
+    fun downloadVideoIds(): Set<String> {
+        ensureLoadedLocked()
+        return videos.filter { it.value.kind == KIND_DOWNLOAD }.keys.toSet()
+    }
+
+    /** 下载完成时升格：kind=download + 已升格选集；pinned 仍由用户锁定操作独立管理 */
+    @Synchronized
+    fun markAsManualDownload(videoId: String, episodes: Set<Int>) {
+        if (videoId.isBlank()) return
+        ensureLoadedLocked()
+        val entry = videos[videoId] ?: return
+        val eps = episodes.map { it.coerceAtLeast(0) }.toSet()
+        val merged = if (entry.downloadedEpisodes.isEmpty() || eps.isEmpty()) {
+            eps
+        } else {
+            entry.downloadedEpisodes + eps
+        }
+        videos[videoId] = entry.copy(
+            kind = KIND_DOWNLOAD,
+            downloadedEpisodes = merged,
+            updatedAt = System.currentTimeMillis()
+        )
+        persistLocked()
+    }
+
+    /** 取消/失败回滚：仅把本次升格的选集退回 cache，不改动用户已有的 pin 状态 */
+    @Synchronized
+    fun rollbackManualKind(videoId: String, episodes: Set<Int>) {
+        if (videoId.isBlank()) return
+        ensureLoadedLocked()
+        val entry = videos[videoId] ?: return
+        if (entry.kind != KIND_DOWNLOAD) return
+        val remaining = if (entry.downloadedEpisodes.isEmpty()) {
+            emptySet()
+        } else {
+            entry.downloadedEpisodes - episodes
+        }
+        videos[videoId] = entry.copy(
+            kind = if (remaining.isEmpty()) KIND_CACHE else KIND_DOWNLOAD,
+            downloadedEpisodes = remaining
+        )
+        persistLocked()
+    }
+
+    /** 只移除本次写入离线池的 key 映射，保留清单快照与影片元数据以支持断点续传 */
+    @Synchronized
+    fun removeKeyMappings(keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        ensureLoadedLocked()
+        keys.forEach { key ->
+            keyToEpisode.remove(key)
+            keyToVideo.remove(key)
+        }
+        persistLocked()
+    }
+
+    /**
+     * 历史手动下载惰性归类：pinnedEpisodes 在离线池 100% 覆盖时归为 download。
+     * 只改索引不搬文件；以 migratedKindsV1 标记保证只跑一次。
+     */
+    @Synchronized
+    fun migrateLegacyKinds(offlineKeys: Set<String>) {
+        ensureLoadedLocked()
+        if (migratedKindsV1) return
+        migratedKindsV1 = true
+        // 全新安装（索引尚未落盘）无历史可迁移，直接返回，避免凭空生成索引文件
+        if (!indexFile.exists()) return
+        videos.entries.forEach { (videoId, entry) ->
+            if (entry.kind != KIND_CACHE || entry.pinnedEpisodes.isEmpty()) return@forEach
+            val fullyCovered = entry.pinnedEpisodes.all { epIdx ->
+                val epKeys = entry.manifests[epIdx]?.segmentKeys?.takeIf { it.isNotEmpty() }
+                    ?: keyToVideo.entries.asSequence()
+                        .filter { mapping ->
+                            mapping.value == videoId &&
+                                resolveEpisodeIndexLocked(mapping.key, videoId, entry) == epIdx
+                        }
+                        .map { it.key }
+                        .toList()
+                epKeys.isNotEmpty() && epKeys.all { it in offlineKeys }
+            }
+            if (fullyCovered) {
+                videos[videoId] = entry.copy(
+                    kind = KIND_DOWNLOAD,
+                    downloadedEpisodes = entry.pinnedEpisodes.toSet()
+                )
+            }
+        }
+        // 即使没有条目归类，也要把迁移标记写回，保证下次启动不再重复扫描离线池
+        persistLocked()
+    }
+
     /**
      * 结合自动池 (`exo-media`) 与离线保护池 (`offline-media`) 的真实存活分片统计生成视频汇总；
      * 顺带剪除两边都不再存在的失效映射。
+     * [kindFilter] 为 [KIND_CACHE] 时只返回分片缓存（存储页「视频分片」），
+     * 为 [KIND_DOWNLOAD] 时只返回手动下载（存储页「手动下载」）。
      */
     @Synchronized
     fun summarize(
         autoKeyStats: Map<String, Pair<Long, Int>>,
-        offlineKeyStats: Map<String, Pair<Long, Int>> = emptyMap()
+        offlineKeyStats: Map<String, Pair<Long, Int>> = emptyMap(),
+        kindFilter: String = KIND_CACHE
     ): List<CachedVideoMedia> {
         ensureLoadedLocked()
         var dirty = false
@@ -603,9 +731,22 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
             }
         }
 
+        fun matchesKindFilter(videoId: String, epIdx: Int): Boolean {
+            val entry = videos[videoId] ?: return false
+            if (kindFilter == KIND_DOWNLOAD) {
+                return entry.kind == KIND_DOWNLOAD &&
+                    (entry.downloadedEpisodes.isEmpty() || epIdx in entry.downloadedEpisodes)
+            }
+            return entry.kind == KIND_CACHE ||
+                (entry.kind == KIND_DOWNLOAD &&
+                    entry.downloadedEpisodes.isNotEmpty() &&
+                    epIdx !in entry.downloadedEpisodes)
+        }
+
         val knownGroups = LinkedHashSet<Pair<String, Int>>().apply {
-            addAll(autoBytesByGroup.keys)
-            addAll(offlineBytesByGroup.keys)
+            (autoBytesByGroup.keys + offlineBytesByGroup.keys).forEach { groupKey ->
+                if (matchesKindFilter(groupKey.first, groupKey.second)) add(groupKey)
+            }
         }
         val decodedVideos = HashMap<String, Video?>()
 
@@ -698,7 +839,8 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 siteId = resolvedSiteId,
                 rawVideoId = parsedRawId,
                 fallbackCoverUrl = decodedVideo?.fallbackCoverUrl.orEmpty(),
-                isCoverResolvedFromPeer = decodedVideo?.isCoverResolvedFromPeer == true
+                isCoverResolvedFromPeer = decodedVideo?.isCoverResolvedFromPeer == true,
+                kind = entry.kind
             )
         }.sortedWith(
             compareByDescending<CachedVideoMedia> { it.isPinned }
@@ -707,8 +849,9 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 .thenBy { it.episodeIndex }
         ).toMutableList()
 
+        // 未归类历史分片只能属于自动池视角，手动下载入口不展示该桶
         val unattributedTotal = unattributedAutoBytes + unattributedOfflineBytes
-        if (unattributedTotal > 0L || unattributedCount > 0) {
+        if (kindFilter == KIND_CACHE && (unattributedTotal > 0L || unattributedCount > 0)) {
             items += CachedVideoMedia(
                 videoId = "",
                 title = "",
@@ -823,9 +966,15 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         if (changed) persistLocked()
     }
 
-    /** 仅清理自动池失效键，保留已被 Pin/离线保护的影片元数据 */
+    /**
+     * 仅清理自动池失效键，保留已被 Pin/离线保护的影片元数据。
+     * [protectedVideoIds] 显式包含 kind=download 的影片，避免将来 pinned 语义调整时误删下载索引。
+     */
     @Synchronized
-    fun clearAutoOnly(remainingOfflineKeys: Set<String>) {
+    fun clearAutoOnly(
+        remainingOfflineKeys: Set<String>,
+        protectedVideoIds: Set<String> = emptySet()
+    ) {
         ensureLoadedLocked()
         val keyIter = keyToVideo.entries.iterator()
         while (keyIter.hasNext()) {
@@ -839,7 +988,9 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         val videoIter = videos.entries.iterator()
         while (videoIter.hasNext()) {
             val (videoId, entry) = videoIter.next()
-            if (videoId !in activeVideoIds && !entry.pinned && entry.pinnedEpisodes.isEmpty()) {
+            if (videoId !in activeVideoIds && videoId !in protectedVideoIds &&
+                !entry.pinned && entry.pinnedEpisodes.isEmpty() && entry.kind != KIND_DOWNLOAD
+            ) {
                 videoIter.remove()
             }
         }
@@ -850,6 +1001,7 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     fun clearAll() {
         loaded = true
         dirty = false
+        migratedKindsV1 = false
         debounceJob?.cancel()
         debounceJob = null
         videos.clear()
@@ -938,6 +1090,7 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
             }
             keyToVideo.putAll(snapshot.keyToVideo)
             keyToEpisode.putAll(snapshot.keyToEpisode)
+            migratedKindsV1 = snapshot.migratedKindsV1
         }
     }
 
@@ -997,7 +1150,8 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 MediaCacheIndexSnapshot(
                     videos = videos.toMap(),
                     keyToVideo = keyToVideo.toMap(),
-                    keyToEpisode = keyToEpisode.toMap()
+                    keyToEpisode = keyToEpisode.toMap(),
+                    migratedKindsV1 = migratedKindsV1
                 )
             )
             temp.writeText(payload)

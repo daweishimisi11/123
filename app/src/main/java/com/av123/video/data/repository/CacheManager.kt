@@ -22,8 +22,15 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
-/** 可单独清理的缓存分区 */
-enum class CacheKind { MEDIA, IMAGE, PAGE, OTHER }
+/** 可单独查看/清理的存储分区；DOWNLOADS 是手动下载专属入口，不参与一键清理 */
+enum class CacheKind {
+    MEDIA, IMAGE, PAGE, OTHER, DOWNLOADS;
+
+    companion object {
+        /** 参与一键清理与占用环的自动缓存分区（手动下载永不在此列） */
+        val clearableKinds: List<CacheKind> = listOf(MEDIA, IMAGE, PAGE, OTHER)
+    }
+}
 
 data class CacheClearResult(val mediaCacheCleared: Boolean)
 
@@ -89,7 +96,10 @@ data class CacheBreakdown(
     val tempBytes: Long,
     val mediaClearable: Boolean,
     val offlineBytes: Long = 0L,
-    val offlineCount: Int = 0
+    val offlineCount: Int = 0,
+    /** 手动下载占用：独立统计，不计入 [totalBytes]，不受自动缓存上限裁剪 */
+    val manualDownloadBytes: Long = 0L,
+    val manualDownloadCount: Int = 0
 ) {
     val pageBytes: Long get() = pageStats.totalBytes
     val otherBytes: Long get() = webViewBytes + tempBytes
@@ -100,6 +110,7 @@ data class CacheBreakdown(
         CacheKind.IMAGE -> imageBytes
         CacheKind.PAGE -> pageBytes
         CacheKind.OTHER -> otherBytes
+        CacheKind.DOWNLOADS -> manualDownloadBytes
     }
 
     fun countOf(kind: CacheKind): Int = when (kind) {
@@ -107,10 +118,11 @@ data class CacheBreakdown(
         CacheKind.IMAGE -> imageCount
         CacheKind.PAGE -> pageStats.feedCount + pageStats.listCount + pageStats.detailCount
         CacheKind.OTHER -> 0
+        CacheKind.DOWNLOADS -> manualDownloadCount
     }
 
     fun clearableOf(kind: CacheKind): Boolean =
-        kind != CacheKind.MEDIA || mediaClearable
+        kind != CacheKind.DOWNLOADS && (kind != CacheKind.MEDIA || mediaClearable)
 }
 
 /**
@@ -178,6 +190,10 @@ class CacheManager(
             }
         }
 
+        // 手动下载按条目归属统计，与 offlineBytes（离线+锁定总量）严格分开且不计入 totalBytes
+        val (manualDownloadBytes, manualDownloadCount) = runCatching {
+            MediaCache.manualDownloadUsage(context)
+        }.getOrDefault(0L to 0)
         CacheBreakdown(
             mediaBytes = mediaBytes,
             mediaCount = mediaCount,
@@ -188,7 +204,9 @@ class CacheManager(
             tempBytes = tempBytes,
             mediaClearable = !MediaCache.isPlaybackActive,
             offlineBytes = offlineBytes,
-            offlineCount = offlineCount
+            offlineCount = offlineCount,
+            manualDownloadBytes = manualDownloadBytes,
+            manualDownloadCount = manualDownloadCount
         )
     }
 
@@ -224,22 +242,38 @@ class CacheManager(
         CacheClearResult(mediaCacheCleared = mediaCleared)
     }
 
-    suspend fun clear(): CacheClearResult = clear(CacheKind.entries.toSet())
+    suspend fun clear(): CacheClearResult = clear(CacheKind.clearableKinds.toSet())
 
-    /** 按影片汇总当前磁盘上的媒体分片缓存，供存储空间「视频分片」详情页查看与单项清理 */
+    /** 按影片汇总当前磁盘上的流媒体分片（已排除 kind=download 的手动下载） */
     @androidx.annotation.OptIn(UnstableApi::class)
     suspend fun mediaVideos(): List<CachedVideoMedia> = withContext(Dispatchers.IO) {
         MediaCache.listCachedVideos(context)
     }
 
-    /** 清理指定影片或指定选集的视频缓存；若该影片正在播放则跳过并返回 false */
+    /** 手动下载专属列表，供存储页「手动下载」与下载页「已离线」入口使用 */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    suspend fun manualDownloadVideos(): List<CachedVideoMedia> = withContext(Dispatchers.IO) {
+        MediaCache.listManualDownloads(context)
+    }
+
+    /**
+     * 清理指定影片或选集：先判 kind，下载条目走专属删除（连离线池一起清），
+     * 普通缓存只清自动池，绝不误删用户手动下载。播放中则跳过并返回 false。
+     */
     @androidx.annotation.OptIn(UnstableApi::class)
     suspend fun clearMediaVideo(videoId: String, episodeIndex: Int? = null): Boolean =
         withContext(Dispatchers.IO) {
+            val isDownload = MediaCache.isManualDownload(context, videoId, episodeIndex)
             if (episodeIndex != null && videoId.isNotBlank()) {
-                MediaCache.clearVideoEpisode(context, videoId, episodeIndex)
+                if (isDownload) {
+                    MediaCache.deleteManualDownload(context, videoId, episodeIndex)
+                } else {
+                    MediaCache.clearAutoCacheForEpisode(context, videoId, episodeIndex)
+                }
+            } else if (isDownload) {
+                MediaCache.deleteManualDownload(context, videoId)
             } else {
-                MediaCache.clearVideo(context, videoId)
+                MediaCache.clearAutoCacheForVideo(context, videoId)
             }
         }
 
@@ -280,7 +314,7 @@ class CacheManager(
             var cleared = 0
             var freed = 0L
             for (item in targets) {
-                if (MediaCache.clearVideoEpisode(context, item.videoId, item.episodeIndex)) {
+                if (MediaCache.clearAutoCacheForEpisode(context, item.videoId, item.episodeIndex)) {
                     cleared++
                     freed += item.bytes
                 }
@@ -426,7 +460,9 @@ internal fun selectCompletedClearableVideos(
 ): List<CachedVideoMedia> {
     val recordById = records.associateBy { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }
     return items.filter { item ->
-        if (!item.isKnownVideo || item.isPinned || item.autoBytes <= 0L || isVideoActive(item.videoId)) {
+        if (!item.isKnownVideo || item.isPinned || item.isManualDownload ||
+            item.autoBytes <= 0L || isVideoActive(item.videoId)
+        ) {
             return@filter false
         }
         val (posMs, durMs) = if (item.watchedDurationMs > 0L) {

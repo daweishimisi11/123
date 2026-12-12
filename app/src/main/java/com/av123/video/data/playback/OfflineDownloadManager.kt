@@ -104,6 +104,9 @@ class OfflineDownloadManager(
     private val appContext = context.applicationContext
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val jobParams = ConcurrentHashMap<String, DownloadJobParams>()
+    private val jobBaselineKeys = ConcurrentHashMap<String, Set<String>>()
+    /** 显式取消/移除任务时才回滚本次写入；暂停保留半成品以支持断点续传 */
+    private val rollbackRequested = ConcurrentHashMap.newKeySet<String>()
     private val jobLock = Any()
 
     private val _tasks = MutableStateFlow<Map<String, OfflineDownloadTask>>(emptyMap())
@@ -171,10 +174,18 @@ class OfflineDownloadManager(
                     coverUrl = video.coverUrl
                 )
                 MediaCache.markDiskCacheUnlocked(storageId)
+                // 开始前记录离线池基线：取消时只回滚本次写入，不触碰用户已有离线分片
+                val baselineKeys = MediaCache.baselineOfflineKeysForEpisode(
+                    context = appContext,
+                    videoId = storageId,
+                    episodeIndex = episodeIndex
+                )
+                jobBaselineKeys[key] = baselineKeys
+                // 下载中不置 pin/kind：杜绝「半成品却全保护」，完成时才升格为 download
                 MediaCache.saveOfflineVideo(
                     context = appContext,
                     video = video,
-                    pinned = true,
+                    pinned = false,
                     episodeIndex = episodeIndex
                 )
                 MediaCache.ensureOfflineCoversCached(
@@ -245,9 +256,13 @@ class OfflineDownloadManager(
                     videoMeta = meta
                 )
 
-                // 先把媒体清单本身写入 offlineCache
+                // 先把媒体清单本身写入 offlineCache；命中自动池的分片拷完即删原件，避免双份占空间
                 playlistSpecs.forEach { spec ->
                     cacheSpecWithRetry(dataSourceFactory = dataSourceFactory, spec = spec)
+                    MediaCache.removeAutoOriginal(
+                        context = appContext,
+                        key = MediaCache.mediaCacheKeyFor(meta, spec)
+                    )
                 }
 
                 // 并发拉取目标分片（上限 3 并发），跳过已有分片实现断点续传
@@ -266,6 +281,11 @@ class OfflineDownloadManager(
                                 ) { newBytes ->
                                     bytesCounter.addAndGet(newBytes)
                                 }
+                                // 从自动池拷贝命中分片后删原件，避免同一分片双份占空间
+                                MediaCache.removeAutoOriginal(
+                                    context = appContext,
+                                    key = MediaCache.mediaCacheKeyFor(meta, spec)
+                                )
                                 val done = doneCounter.incrementAndGet().coerceAtMost(totalCount)
                                 val totalBytes = bytesCounter.get()
                                 _tasks.update { map ->
@@ -287,6 +307,8 @@ class OfflineDownloadManager(
                     }.awaitAll()
                 }
 
+                // 全部目标分片落盘后才升格；进行中 kind 保持 cache
+                MediaCache.markAsManualDownload(appContext, storageId, setOf(episodeIndex))
                 _tasks.update { map ->
                     val current = map[key] ?: return@update map
                     map + (key to current.copy(
@@ -296,8 +318,22 @@ class OfflineDownloadManager(
                 }
                 notifyCacheChanged()
             } catch (ce: CancellationException) {
+                if (rollbackRequested.remove(key)) {
+                    MediaCache.rollbackManualDownload(
+                        context = appContext,
+                        videoId = storageId,
+                        episodeIndex = episodeIndex,
+                        baselineOfflineKeys = jobBaselineKeys[key].orEmpty()
+                    )
+                }
                 throw ce
             } catch (t: Throwable) {
+                MediaCache.rollbackManualDownload(
+                    context = appContext,
+                    videoId = storageId,
+                    episodeIndex = episodeIndex,
+                    baselineOfflineKeys = jobBaselineKeys[key].orEmpty()
+                )
                 val appErr = AppError.from(t)
                 DiagnosticLogStore.record(
                     stage = DiagnosticStage.OFFLINE_DOWNLOAD,
@@ -321,6 +357,7 @@ class OfflineDownloadManager(
                 }
                 notifyCacheChanged()
             } finally {
+                jobBaselineKeys.remove(key)
                 val currentJob = coroutineContext[Job]
                 if (currentJob != null) {
                     activeJobs.remove(key, currentJob)
@@ -328,6 +365,8 @@ class OfflineDownloadManager(
             }
         }
         synchronized(jobLock) {
+            // 重新启动视为新任务，清掉上一次取消留下的回滚意图
+            rollbackRequested.remove(key)
             _tasks.update { it + (key to initial) }
             activeJobs.put(key, job)?.cancel()
             job.start()
@@ -414,6 +453,7 @@ class OfflineDownloadManager(
     fun cancelDownload(videoId: String, episodeIndex: Int) {
         val key = taskKey(videoId, episodeIndex)
         synchronized(jobLock) {
+            rollbackRequested.add(key)
             activeJobs.remove(key)?.cancel()
             jobParams.remove(key)
             _tasks.update { map ->
@@ -427,6 +467,7 @@ class OfflineDownloadManager(
         synchronized(jobLock) {
             if (episodeIndex != null) {
                 val key = taskKey(videoId, episodeIndex)
+                rollbackRequested.add(key)
                 activeJobs.remove(key)?.cancel()
                 jobParams.remove(key)
                 _tasks.update { it - key }
@@ -434,6 +475,7 @@ class OfflineDownloadManager(
                 val prefix = "$videoId#"
                 val keys = _tasks.value.keys.filter { it.startsWith(prefix) }
                 keys.forEach { key ->
+                    rollbackRequested.add(key)
                     activeJobs.remove(key)?.cancel()
                     jobParams.remove(key)
                 }

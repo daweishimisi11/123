@@ -10,16 +10,20 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,6 +92,8 @@ internal fun CacheKind.title(): String = when (this) {
     CacheKind.IMAGE -> stringResource(R.string.storage_kind_image)
     CacheKind.PAGE -> stringResource(R.string.storage_kind_page)
     CacheKind.OTHER -> stringResource(R.string.storage_kind_other)
+    // 新入口文案：resources 未改，沿用范围内源码常量
+    CacheKind.DOWNLOADS -> MANUAL_DOWNLOAD_TITLE
 }
 
 internal fun CacheKind.icon(): ImageVector = when (this) {
@@ -95,7 +101,17 @@ internal fun CacheKind.icon(): ImageVector = when (this) {
     CacheKind.IMAGE -> AppIcons.ImageOutline
     CacheKind.PAGE -> AppIcons.DescriptionOutline
     CacheKind.OTHER -> AppIcons.LanguageOutline
+    CacheKind.DOWNLOADS -> AppIcons.FileDownload
 }
+
+/** 手动下载入口文案（范围锁：不新增 strings.xml 条目） */
+internal const val MANUAL_DOWNLOAD_TITLE = "手动下载"
+internal const val MANUAL_DOWNLOAD_ENTRY_SUBTITLE = "独立存储 · 无容量上限 · 一键清理不会触碰"
+internal const val MANUAL_DOWNLOAD_HINT =
+    "手动下载独立存放，不计入自动缓存上限，也不会被一键清理或清理已看完删除；请从本入口逐个或批量删除。"
+internal const val MANUAL_DOWNLOAD_DELETE_TITLE = "删除手动下载？"
+internal const val MANUAL_DOWNLOAD_DELETE_BODY =
+    "将删除《%1\$s》的 %2\$d 个已下载分片（共 %3\$s），不会影响观看历史、收藏与自动缓存。"
 
 /** 四类共用一套线性图标与配色：环、行首图标、图例三点一致 */
 @Composable
@@ -108,6 +124,7 @@ internal fun CacheKind.shareColor(): Color {
         CacheKind.PAGE -> lerp(primary, surface, 0.68f)
         // 第四类也用主题色系，避免灰图标看起来像没染色
         CacheKind.OTHER -> MaterialTheme.colorScheme.tertiary
+        CacheKind.DOWNLOADS -> lerp(MaterialTheme.colorScheme.tertiary, primary, 0.35f)
     }
 }
 
@@ -128,6 +145,11 @@ internal fun CacheKind.subtitle(breakdown: CacheBreakdown?): String {
             breakdown.pageStats.detailCount
         )
         CacheKind.OTHER -> stringResource(R.string.storage_other_sub)
+        CacheKind.DOWNLOADS -> "${breakdown.manualDownloadCount} 部"
+    }
+    // 手动下载不计入自动缓存总额，占比改用自身口径显示，避免出现 >100% 的误导数字
+    if (this == CacheKind.DOWNLOADS) {
+        return "$count · 独立统计"
     }
     return "$count · ${percentText(breakdown.bytesOf(this), total)}"
 }
@@ -138,6 +160,7 @@ internal fun CacheKind.hint(): String = when (this) {
     CacheKind.IMAGE -> stringResource(R.string.storage_hint_image)
     CacheKind.PAGE -> stringResource(R.string.storage_hint_page)
     CacheKind.OTHER -> stringResource(R.string.storage_hint_other)
+    CacheKind.DOWNLOADS -> MANUAL_DOWNLOAD_HINT
 }
 
 @Composable
@@ -149,6 +172,64 @@ internal fun StorageCard(content: @Composable ColumnScope.() -> Unit) {
         elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
     ) {
         Column(Modifier.padding(18.dp), content = content)
+    }
+}
+
+/**
+ * 存储总览的「手动下载」独立入口卡片：条目数、占用与箭头。
+ * 与四类自动缓存并列但不参与勾选和一键清理。
+ */
+@Composable
+internal fun ManualDownloadEntryCard(
+    breakdown: CacheBreakdown?,
+    onClick: () -> Unit
+) {
+    val haptics = rememberAppHaptics()
+    StorageCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    haptics.tick()
+                    onClick()
+                },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = AppIcons.FileDownload,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.size(28.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = MANUAL_DOWNLOAD_TITLE,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = MANUAL_DOWNLOAD_ENTRY_SUBTITLE,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = breakdown?.let { formatCacheSize(it.manualDownloadBytes) }
+                    ?: stringResource(R.string.storage_calculating),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.tertiary
+            )
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                imageVector = AppIcons.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 
@@ -336,7 +417,7 @@ internal fun CacheDonut(
             } else {
                 val gap = 3f
                 var start = -90f + rotationDeg
-                CacheKind.entries.forEach { kind ->
+                CacheKind.clearableKinds.forEach { kind ->
                     val bytes = breakdown?.bytesOf(kind) ?: 0L
                     if (bytes <= 0L) return@forEach
                     val sweep = bytes.toFloat() / total * 360f
@@ -409,7 +490,7 @@ private fun hitTestKind(
     val degrees = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat()
     val fromTop = ((degrees + 90f - rotationDeg) % 360f + 360f) % 360f
     var start = 0f
-    CacheKind.entries.forEach { kind ->
+    CacheKind.clearableKinds.forEach { kind ->
         val bytes = breakdown.bytesOf(kind)
         if (bytes <= 0L) return@forEach
         val sweep = bytes.toFloat() / total * 360f

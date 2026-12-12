@@ -218,7 +218,7 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
             item { StorageSectionTitle(stringResource(R.string.storage_section_kinds)) }
             item {
                 StorageListCard {
-                    CacheKind.entries.forEachIndexed { index, kind ->
+                    CacheKind.clearableKinds.forEachIndexed { index, kind ->
                         if (index > 0) StorageDivider()
                         StorageKindRow(
                             kind = kind,
@@ -230,6 +230,13 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
                         )
                     }
                 }
+            }
+            // 手动下载独立入口：与分片卡片并列，但不参与勾选/一键清理
+            item {
+                ManualDownloadEntryCard(
+                    breakdown = breakdown,
+                    onClick = { onOpenKind(CacheKind.DOWNLOADS) }
+                )
             }
             item { StorageSectionTitle(stringResource(R.string.storage_budget_title)) }
             item {
@@ -289,7 +296,7 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
         val current = breakdown
         if (current != null && chosen.isNotEmpty()) {
             // 标题在组合期取好：joinToString 的 lambda 不是组合上下文
-            val titles = CacheKind.entries.associateWith { it.title() }
+            val titles = CacheKind.clearableKinds.associateWith { it.title() }
             val detail = chosen.joinToString(" · ") { kind ->
                 "${titles.getValue(kind)} ${formatCacheSize(current.bytesOf(kind))}"
             }
@@ -445,7 +452,7 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
 }
 
 private fun eligibleKinds(breakdown: CacheBreakdown): Set<CacheKind> =
-    CacheKind.entries.filter { breakdown.bytesOf(it) > 0 && breakdown.clearableOf(it) }.toSet()
+    CacheKind.clearableKinds.filter { breakdown.bytesOf(it) > 0 && breakdown.clearableOf(it) }.toSet()
 
 @Composable
 private fun StorageSummaryCard(
@@ -509,12 +516,28 @@ private fun StorageSummaryCard(
             modifier = Modifier.fillMaxWidth(),
             textAlign = TextAlign.Center
         )
-        if (breakdown != null && breakdown.offlineBytes > 0L) {
+        if (breakdown != null && breakdown.manualDownloadBytes > 0L) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "$MANUAL_DOWNLOAD_TITLE ${formatCacheSize(breakdown.manualDownloadBytes)}" +
+                    "（独立存储，不占自动缓存上限，一键清理不会触碰）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center
+            )
+        }
+        val pinnedOfflineBytes = if (breakdown == null) {
+            0L
+        } else {
+            (breakdown.offlineBytes - breakdown.manualDownloadBytes).coerceAtLeast(0L)
+        }
+        if (pinnedOfflineBytes > 0L) {
             Spacer(Modifier.height(4.dp))
             Text(
                 text = stringResource(
                     R.string.storage_offline_separate_note,
-                    formatCacheSize(breakdown.offlineBytes)
+                    formatCacheSize(pinnedOfflineBytes)
                 ),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.tertiary,

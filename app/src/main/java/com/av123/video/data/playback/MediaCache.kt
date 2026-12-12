@@ -280,7 +280,8 @@ object MediaCache {
         }
         cacheDir.deleteRecursively()
         val offlineKeys = getOffline(appContext).keys.toSet()
-        getIndexStore(appContext).clearAutoOnly(offlineKeys)
+        val store = getIndexStore(appContext)
+        store.clearAutoOnly(offlineKeys, store.downloadVideoIds())
         return true
     }
 
@@ -349,15 +350,38 @@ object MediaCache {
         if (allPendingUnpins.isNotEmpty()) {
             offlineStats.keys.removeAll(allPendingUnpins)
         }
-        return store.summarize(autoStats, offlineStats)
+        // 惰性归类历史手动下载：只改索引不搬文件，且整个进程只跑一次
+        store.migrateLegacyKinds(offlineStats.keys)
+        return store.summarize(autoStats, offlineStats, KIND_CACHE)
     }
 
-    /** 读取离线池当前总占用（字节）与受保护影片数量，供存储空间页展示 */
+    /** 手动下载专属列表：与流媒体分片列表严格分离，供存储页/下载页入口使用 */
+    fun listManualDownloads(context: Context): List<CachedVideoMedia> {
+        val appContext = context.applicationContext
+        val auto = get(appContext)
+        val offline = getOffline(appContext)
+        val store = getIndexStore(appContext)
+        store.migrateLegacyKinds(collectLiveStats(offline).keys)
+        return store.summarize(
+            autoKeyStats = collectLiveStats(auto),
+            offlineKeyStats = collectLiveStats(offline),
+            kindFilter = KIND_DOWNLOAD
+        )
+    }
+
+    /** 读取离线池当前总占用（字节）与受保护影片数量，包含手动下载与用户钉住缓存 */
     fun offlineUsage(context: Context): Pair<Long, Int> {
-        val items = listCachedVideos(context).filter { it.isPinned && it.offlineBytes > 0L }
+        val items = (listCachedVideos(context) + listManualDownloads(context))
+            .filter { it.offlineBytes > 0L }
         val bytes = items.sumOf { it.offlineBytes }
         val videoCount = items.map { it.videoId }.distinct().size
         return bytes to videoCount
+    }
+
+    /** 手动下载占用（字节）与条目数；不含用户钉住的普通离线缓存 */
+    fun manualDownloadUsage(context: Context): Pair<Long, Int> {
+        val items = listManualDownloads(context).filter { it.offlineBytes > 0L }
+        return items.sumOf { it.offlineBytes } to items.size
     }
 
     fun hasManifestSnapshot(
@@ -509,8 +533,122 @@ object MediaCache {
         true
     }
 
-    /** 清理指定影片（或未归类历史分片：`videoId = ""`）在自动池与离线池中的全部缓存分片 */
-    fun clearVideo(context: Context, videoId: String): Boolean {
+    /** 该影片（或该选集）是否属于手动下载；下载分片只能从专属入口删除 */
+    fun isManualDownload(context: Context, videoId: String, episodeIndex: Int? = null): Boolean =
+        getIndexStore(context.applicationContext).kindOf(videoId, episodeIndex) == KIND_DOWNLOAD
+
+    /**
+     * 只清自动缓存池中的该影片分片，绝不触碰 kind=download 的条目与离线池。
+     * 仍有离线分片（手动下载或用户钉住）时保留索引条目与 pin 状态。
+     */
+    fun clearAutoCacheForVideo(context: Context, videoId: String): Boolean {
+        if (videoId.isBlank()) return clearVideo(context, videoId)
+        if (isVideoPlaybackActive(videoId)) return false
+        val appContext = context.applicationContext
+        val auto = get(appContext)
+        val offline = getOffline(appContext)
+        val store = getIndexStore(appContext)
+        val meta = store.getMeta(videoId)
+        val coverUrl = meta?.coverUrl.orEmpty()
+        val normCode = resolveNormalizedCodeForStorageKey(videoId, meta?.code.orEmpty())
+        for (key in store.keysForVideo(videoId, auto.keys)) {
+            runCatching { auto.removeResource(key) }
+        }
+        unlockedDiskVideos.remove(videoId)
+        memoryStaging.clearVideo(videoId)
+        val stillOffline = store.keysForVideo(videoId, offline.keys).isNotEmpty()
+        if (!stillOffline && store.kindOf(videoId) != KIND_DOWNLOAD) {
+            store.removeVideo(videoId)
+            deleteCoverIfUnused(appContext, store, coverUrl, normCode, excludeVideoId = videoId)
+        }
+        return true
+    }
+
+    /** 只清该选集在自动缓存池中的分片；手动下载的选集保留离线文件与索引 */
+    fun clearAutoCacheForEpisode(context: Context, videoId: String, episodeIndex: Int): Boolean {
+        if (videoId.isBlank()) return clearVideo(context, videoId)
+        if (isVideoPlaybackActive(videoId)) return false
+        val appContext = context.applicationContext
+        val auto = get(appContext)
+        val offline = getOffline(appContext)
+        val store = getIndexStore(appContext)
+        val meta = store.getMeta(videoId)
+        val coverUrl = meta?.coverUrl.orEmpty()
+        val normCode = resolveNormalizedCodeForStorageKey(videoId, meta?.code.orEmpty())
+        for (key in store.keysForEpisode(videoId, episodeIndex, auto.keys)) {
+            runCatching { auto.removeResource(key) }
+        }
+        unlockedDiskVideos.remove(videoId)
+        val stillOffline = store.keysForEpisode(videoId, episodeIndex, offline.keys).isNotEmpty()
+        if (!stillOffline && store.kindOf(videoId, episodeIndex) != KIND_DOWNLOAD) {
+            store.removeEpisode(videoId, episodeIndex)
+        }
+        if (!store.isPinned(videoId)) {
+            deleteCoverIfUnused(appContext, store, coverUrl, normCode, excludeVideoId = videoId)
+        }
+        return true
+    }
+
+    /**
+     * 只清手动下载：删除离线池全部分片（含未归类桶残留）、索引条目与临时待解绑 key。
+     * 绝不删除自动缓存池中的分片；整部下载时 episodeIndex 为 null。
+     */
+    fun deleteManualDownload(context: Context, videoId: String, episodeIndex: Int? = null): Boolean {
+        if (videoId.isBlank()) return false
+        if (isVideoPlaybackActive(videoId)) return false
+        val appContext = context.applicationContext
+        val offline = getOffline(appContext)
+        val store = getIndexStore(appContext)
+        val meta = store.getMeta(videoId)
+        val coverUrl = meta?.coverUrl.orEmpty()
+        val normCode = resolveNormalizedCodeForStorageKey(videoId, meta?.code.orEmpty())
+        val mappedKeys = if (episodeIndex == null) {
+            store.keysForVideo(videoId, offline.keys)
+        } else {
+            store.keysForEpisode(videoId, episodeIndex, offline.keys)
+        }
+        // 清理 summarize 的未归类桶残留：索引完全没有映射、但文件名带该 videoKey 前缀的离线分片。
+        // 必须排除「已映射到其他选集」的 key，否则单集删除会误删同片其他下载集。
+        val allMappedOfflineKeys = store.keysForVideo(videoId, offline.keys).toSet()
+        val keyPrefix = "$videoId#"
+        val orphanKeys = offline.keys.filter {
+            (it.startsWith(keyPrefix) || it == videoId) && it !in allMappedOfflineKeys
+        }
+        val keysToRemove = (mappedKeys + orphanKeys).distinct()
+        for (key in keysToRemove) {
+            runCatching { offline.removeResource(key) }
+        }
+        pendingOfflineUnpinKeys[videoId]?.let { bucket ->
+            synchronized(bucket) { bucket.removeAll(keysToRemove.toSet()) }
+        }
+        if (episodeIndex == null) {
+            pendingOfflineUnpinKeys.remove(videoId)
+            store.removeVideo(videoId)
+        } else {
+            store.rollbackManualKind(videoId, setOf(episodeIndex))
+            store.removeEpisode(videoId, episodeIndex)
+        }
+        unlockedDiskVideos.remove(videoId)
+        memoryStaging.clearVideo(videoId)
+        deleteCoverIfUnused(appContext, store, coverUrl, normCode, excludeVideoId = videoId)
+        return true
+    }
+
+    /** 只解除用户钉住保护（非下载）：迁回自动池并清除 pin；下载条目拒绝该操作 */
+    suspend fun unpinProtectedVideo(
+        context: Context,
+        videoId: String,
+        episodeIndex: Int? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (videoId.isBlank()) return@withContext false
+        if (getIndexStore(context.applicationContext).kindOf(videoId, episodeIndex) == KIND_DOWNLOAD) {
+            return@withContext false
+        }
+        unpinVideo(context, videoId, episodeIndex)
+    }
+
+    /** 彻底清理（内部实现）：自动池与离线池全删；UI 的「清理分片」不得直接调用 */
+    internal fun clearVideo(context: Context, videoId: String): Boolean {
         if (isVideoPlaybackActive(videoId)) return false
         val appContext = context.applicationContext
         val auto = get(appContext)
@@ -534,14 +672,18 @@ object MediaCache {
         return true
     }
 
-    /** 清理指定影片单个选集的全部缓存分片（自动池与离线池） */
+    /** 清理指定影片单个选集的全部缓存分片（自动池与离线池）；下载条目只清自动池 */
     fun clearVideoEpisode(context: Context, videoId: String, episodeIndex: Int): Boolean {
         if (videoId.isBlank()) return clearVideo(context, videoId)
+        val guardStore = getIndexStore(context.applicationContext)
+        if (guardStore.kindOf(videoId, episodeIndex) == KIND_DOWNLOAD) {
+            return clearAutoCacheForEpisode(context, videoId, episodeIndex)
+        }
         if (isVideoPlaybackActive(videoId)) return false
         val appContext = context.applicationContext
         val auto = get(appContext)
         val offline = getOffline(appContext)
-        val store = getIndexStore(appContext)
+        val store = guardStore
         val meta = store.getMeta(videoId)
         val coverUrl = meta?.coverUrl.orEmpty()
         val normCode = resolveNormalizedCodeForStorageKey(videoId, meta?.code.orEmpty())
@@ -570,7 +712,10 @@ object MediaCache {
         val appContext = context.applicationContext
         val store = getIndexStore(appContext)
         val offline = getOffline(appContext)
-        if (store.isPinned(videoId) || store.keysForVideo(videoId, offline.keys).isNotEmpty()) {
+        if (store.kindOf(videoId) == KIND_DOWNLOAD ||
+            store.isPinned(videoId) ||
+            store.keysForVideo(videoId, offline.keys).isNotEmpty()
+        ) {
             return false
         }
         val auto = get(appContext)
@@ -839,6 +984,10 @@ object MediaCache {
         val auto = get(appContext)
         val offline = getOffline(appContext)
         val store = getIndexStore(appContext)
+        if (store.kindOf(videoId, episodeIndex) == KIND_DOWNLOAD) {
+            // 手动下载不能被「解除锁定」迁回自动池，必须从下载专属入口删除
+            return@withContext false
+        }
         val meta = store.getMeta(videoId)
         val coverUrl = meta?.coverUrl.orEmpty()
         val normCode = resolveNormalizedCodeForStorageKey(videoId, meta?.code.orEmpty())
@@ -1087,6 +1236,63 @@ object MediaCache {
             )
             .setUpstreamDataSourceFactory(autoReadOnlyFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    /** 计算某个 HLS DataSpec 在双池中使用的统一缓存 key（与下载工厂的 keyFactory 完全一致） */
+    internal fun mediaCacheKeyFor(videoMeta: MediaCacheVideoMeta, spec: DataSpec): String =
+        buildMediaCacheKey(
+            uriString = spec.uri.toString(),
+            explicitKey = spec.key,
+            videoScope = videoMeta.cacheScope.takeIf { it.isNotBlank() }
+        )
+
+    /**
+     * 分片已成功写入离线池后，删除自动池中的同一分片，避免双份占空间。
+     * 索引映射保留：该 key 现在指向离线池中的存活分片。
+     */
+    fun removeAutoOriginal(context: Context, key: String): Boolean {
+        if (key.isBlank()) return false
+        val auto = get(context.applicationContext)
+        if (key !in auto.keys) return false
+        val removed = runCatching { auto.removeResource(key) }.isSuccess
+        return removed
+    }
+
+    /** 下载开始前记录离线池基线，取消时只回滚本次写入，不误删用户已有离线分片 */
+    fun baselineOfflineKeysForEpisode(
+        context: Context,
+        videoId: String,
+        episodeIndex: Int
+    ): Set<String> {
+        val appContext = context.applicationContext
+        return getIndexStore(appContext)
+            .keysForEpisode(videoId, episodeIndex, getOffline(appContext).keys)
+            .toSet()
+    }
+
+    /** 全部目标分片落盘后才升格为手动下载；进行中始终保持 kind=cache */
+    fun markAsManualDownload(context: Context, videoId: String, episodes: Set<Int>) {
+        getIndexStore(context.applicationContext).markAsManualDownload(videoId, episodes)
+    }
+
+    /** 取消/失败：删除本次写入离线池的分片与映射，并把索引归回 cache */
+    fun rollbackManualDownload(
+        context: Context,
+        videoId: String,
+        episodeIndex: Int,
+        baselineOfflineKeys: Set<String>
+    ) {
+        if (videoId.isBlank()) return
+        val appContext = context.applicationContext
+        val store = getIndexStore(appContext)
+        val offline = getOffline(appContext)
+        val currentKeys = store.keysForEpisode(videoId, episodeIndex, offline.keys).toSet()
+        val written = currentKeys - baselineOfflineKeys
+        for (key in written) {
+            runCatching { offline.removeResource(key) }
+        }
+        store.removeKeyMappings(written)
+        store.rollbackManualKind(videoId, setOf(episodeIndex))
     }
 
     private fun buildPureKeyFactory(videoMeta: MediaCacheVideoMeta?): CacheKeyFactory {
