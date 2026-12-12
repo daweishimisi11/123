@@ -101,6 +101,12 @@ data class CachedVideoMedia(
         get() = if (totalSegments <= 0) 0 else (coverageFraction * 100f).toInt().coerceIn(0, 100)
 }
 
+/** 孤儿缓存键对账结果：可归属的键已写回索引，剩余键需要调用方从缓存中物理删除 */
+data class OrphanCacheKeyReconcileResult(
+    val adoptedKeys: Set<String> = emptySet(),
+    val orphanKeys: Set<String> = emptySet()
+)
+
 @Serializable
 private data class StoredMediaVideoEntry(
     val title: String,
@@ -188,7 +194,13 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         keyToVideo[cacheKey] = meta.videoId
         keyToEpisode[cacheKey] = epIdx
         dirty = true
-        scheduleDebouncedPersistLocked()
+        // 新 key 的归属必须立即落盘：SimpleCache 可能已经写入了分片，
+        // 若等防抖窗口再持久化，进程被杀就会留下「有缓存文件但没有映射」的未归类分片。
+        if (!sameKey) {
+            persistLocked()
+        } else {
+            scheduleDebouncedPersistLocked()
+        }
     }
 
     @Synchronized
@@ -641,6 +653,67 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     }
 
     /**
+     * 对账两个池中「已存活但索引没有归属」的历史分片：
+     * - 能按 `videoId#epIndex:` 前缀或已有清单快照还原归属的，直接写回映射；
+     * - 其余返回给调用方从缓存中物理删除，避免「未归类历史分片」长期占用空间。
+     *
+     * 本方法幂等，可在每次生成列表时安全调用。
+     */
+    @Synchronized
+    fun reconcileOrphanKeys(
+        autoKeys: Set<String>,
+        offlineKeys: Set<String>
+    ): OrphanCacheKeyReconcileResult {
+        ensureLoadedLocked()
+        val allLive = HashSet<String>(autoKeys.size + offlineKeys.size).apply {
+            addAll(autoKeys)
+            addAll(offlineKeys)
+        }
+        val unmapped = allLive.filter { it !in keyToVideo }
+        if (unmapped.isEmpty()) return OrphanCacheKeyReconcileResult()
+
+        val ownerByManifestKey = HashMap<String, Pair<String, Int>>()
+        for ((videoId, entry) in videos) {
+            for ((epIdx, manifest) in entry.manifests) {
+                if (manifest.mediaPlaylistUri.isNotBlank()) {
+                    ownerByManifestKey.putIfAbsent(manifest.mediaPlaylistUri, videoId to epIdx)
+                }
+                for (key in manifest.segmentKeys) {
+                    if (key.isNotBlank()) ownerByManifestKey.putIfAbsent(key, videoId to epIdx)
+                }
+            }
+        }
+
+        val adopted = LinkedHashSet<String>()
+        val orphans = LinkedHashSet<String>()
+        for (key in unmapped) {
+            val scoped = parseScopedCacheKey(key)
+            val owner = when {
+                scoped != null && videos.containsKey(scoped.first) -> scoped
+                else -> ownerByManifestKey[key]
+            }
+            if (owner != null) {
+                keyToVideo[key] = owner.first
+                keyToEpisode[key] = owner.second
+                adopted += key
+            } else {
+                orphans += key
+            }
+        }
+        if (adopted.isNotEmpty()) persistLocked()
+        return OrphanCacheKeyReconcileResult(adopted, orphans)
+    }
+
+    private fun parseScopedCacheKey(key: String): Pair<String, Int>? {
+        val hash = key.indexOf('#')
+        if (hash <= 0) return null
+        val colon = key.indexOf(':', hash + 1)
+        if (colon <= hash + 1) return null
+        val episode = key.substring(hash + 1, colon).toIntOrNull() ?: return null
+        return key.substring(0, hash) to episode
+    }
+
+    /**
      * 结合自动池 (`exo-media`) 与离线保护池 (`offline-media`) 的真实存活分片统计生成视频汇总；
      * 顺带剪除两边都不再存在的失效映射。
      * [kindFilter] 为 [KIND_CACHE] 时只返回分片缓存（存储页「视频分片」），
@@ -691,9 +764,6 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         val offlineKeysByGroup = HashMap<Pair<String, Int>, MutableSet<String>>()
         val autoKeysByGroup = HashMap<Pair<String, Int>, MutableSet<String>>()
         val episodesByVideo = HashMap<String, MutableSet<Int>>()
-        var unattributedAutoBytes = 0L
-        var unattributedOfflineBytes = 0L
-        var unattributedCount = 0
 
         for ((key, stats) in autoKeyStats) {
             val (bytes, segs) = stats
@@ -707,9 +777,6 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 countByGroup[groupKey] = (countByGroup[groupKey] ?: 0) + segs
                 autoKeysByGroup.getOrPut(groupKey) { HashSet() }.add(key)
                 episodesByVideo.getOrPut(videoId) { HashSet() }.add(epIdx)
-            } else {
-                unattributedAutoBytes += bytes
-                unattributedCount += segs
             }
         }
 
@@ -725,9 +792,6 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 countByGroup[groupKey] = (countByGroup[groupKey] ?: 0) + segs
                 offlineKeysByGroup.getOrPut(groupKey) { HashSet() }.add(key)
                 episodesByVideo.getOrPut(videoId) { HashSet() }.add(epIdx)
-            } else {
-                unattributedOfflineBytes += bytes
-                unattributedCount += segs
             }
         }
 
@@ -847,28 +911,8 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 .thenByDescending { it.bytes }
                 .thenByDescending { it.lastCachedAt }
                 .thenBy { it.episodeIndex }
-        ).toMutableList()
+        )
 
-        // 未归类历史分片只能属于自动池视角，手动下载入口不展示该桶
-        val unattributedTotal = unattributedAutoBytes + unattributedOfflineBytes
-        if (kindFilter == KIND_CACHE && (unattributedTotal > 0L || unattributedCount > 0)) {
-            items += CachedVideoMedia(
-                videoId = "",
-                title = "",
-                code = "",
-                coverUrl = "",
-                bytes = unattributedTotal,
-                autoBytes = unattributedAutoBytes,
-                offlineBytes = unattributedOfflineBytes,
-                segmentCount = unattributedCount,
-                totalSegments = 0,
-                coverageFraction = 0f,
-                coverageSlots = emptyList(),
-                isPinned = false,
-                hasOfflineManifest = false,
-                lastCachedAt = 0L
-            )
-        }
         return items
     }
 

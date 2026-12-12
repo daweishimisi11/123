@@ -335,6 +335,24 @@ object MediaCache {
         return result
     }
 
+    /**
+     * 清理「有缓存文件但没有索引归属」的历史分片：先尝试按 scope 前缀或已有清单回填归属，
+     * 完全无法归属的直接从两个池删除，避免它们长期以「未归类历史分片」占位。
+     */
+    private fun reconcileOrphanKeys(appContext: Context) {
+        val auto = get(appContext)
+        val offline = getOffline(appContext)
+        val result = getIndexStore(appContext).reconcileOrphanKeys(
+            autoKeys = auto.keys.toSet(),
+            offlineKeys = offline.keys.toSet()
+        )
+        if (result.orphanKeys.isEmpty()) return
+        for (key in result.orphanKeys) {
+            runCatching { auto.removeResource(key) }
+            runCatching { offline.removeResource(key) }
+        }
+    }
+
     /** 列出当前磁盘上真实存活的媒体缓存，按影片归类并给出分片数、覆盖率、锁定态与字节数 */
     fun listCachedVideos(context: Context): List<CachedVideoMedia> {
         val appContext = context.applicationContext
@@ -342,6 +360,7 @@ object MediaCache {
         val offline = getOffline(appContext)
         val store = getIndexStore(appContext)
         backfillMissingManifestsFromCache(auto, offline, store)
+        reconcileOrphanKeys(appContext)
         val autoStats = collectLiveStats(auto)
         val offlineStats = collectLiveStats(offline)
         val allPendingUnpins = pendingOfflineUnpinKeys.values.flatMapTo(HashSet()) { bucket ->
@@ -361,6 +380,7 @@ object MediaCache {
         val auto = get(appContext)
         val offline = getOffline(appContext)
         val store = getIndexStore(appContext)
+        reconcileOrphanKeys(appContext)
         store.migrateLegacyKinds(collectLiveStats(offline).keys)
         return store.summarize(
             autoKeyStats = collectLiveStats(auto),
@@ -1250,12 +1270,24 @@ object MediaCache {
      * 分片已成功写入离线池后，删除自动池中的同一分片，避免双份占空间。
      * 索引映射保留：该 key 现在指向离线池中的存活分片。
      */
-    fun removeAutoOriginal(context: Context, key: String): Boolean {
-        if (key.isBlank()) return false
+    fun removeAutoOriginal(context: Context, key: String) {
+        if (key.isBlank()) return
+        // SimpleCache.removeResource 对不存在的 key 是 no-op；
+        // 不再先取 auto.keys（每次都会复制整份 key 集合），避免逐片下载时的 O(N²) 扫描。
+        runCatching { get(context.applicationContext).removeResource(key) }
+    }
+
+    /**
+     * 批量删除自动池原件：调用方先收集本次任务实际命中的 key，一次去重后统一删除。
+     * 相比逐片删除，省掉每个 key 都调用 [SimpleCache.getKeys] 的开销。
+     */
+    fun removeAutoOriginals(context: Context, keys: Collection<String>) {
+        if (keys.isEmpty()) return
         val auto = get(context.applicationContext)
-        if (key !in auto.keys) return false
-        val removed = runCatching { auto.removeResource(key) }.isSuccess
-        return removed
+        val unique = keys.asSequence().filter { it.isNotBlank() }.toSet()
+        for (key in unique) {
+            runCatching { auto.removeResource(key) }
+        }
     }
 
     /** 下载开始前记录离线池基线，取消时只回滚本次写入，不误删用户已有离线分片 */

@@ -158,6 +158,42 @@ class MediaCacheTest {
         assertTrue(MediaCache.listManualDownloads(context).none { it.videoId == "split-delete" })
     }
 
+    @Test
+    fun listCachedVideos_reconcilesOrphansAndNeverShowsUnattributedBucket() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val auto = MediaCache.get(context)
+        val offline = MediaCache.getOffline(context)
+        val store = MediaCache.getIndexStore(context)
+        val seedKey = "orphan-adopt#0:/seed.ts"
+        val scopedOrphan = "orphan-adopt#0:/s0.ts"
+        val unknownOrphan = "orphan-unknown-key"
+
+        store.removeVideo("orphan-adopt")
+        runCatching { auto.removeResource(seedKey) }
+        runCatching { auto.removeResource(scopedOrphan) }
+        runCatching { offline.removeResource(unknownOrphan) }
+
+        store.record(
+            seedKey,
+            MediaCacheVideoMeta(videoId = "orphan-adopt", episodeIndex = 0, title = "待对账影片")
+        )
+        // 有 scope 前缀但没有映射：应被回填到已有影片
+        writeKey(auto, scopedOrphan, byteArrayOf(1, 2, 3))
+        // 完全无法归属：应从缓存中物理删除，不再展示为「未归类历史分片」
+        writeKey(offline, unknownOrphan, byteArrayOf(4, 5))
+
+        val summary = MediaCache.listCachedVideos(context)
+
+        assertTrue(auto.keys.contains(scopedOrphan))
+        assertFalse(offline.keys.contains(unknownOrphan))
+        assertTrue(summary.any { it.videoId == "orphan-adopt" })
+        assertTrue(summary.none { !it.isKnownVideo })
+
+        runCatching { auto.removeResource(seedKey) }
+        runCatching { auto.removeResource(scopedOrphan) }
+        store.removeVideo("orphan-adopt")
+    }
+
     private fun writeKey(cache: SimpleCache, key: String, bytes: ByteArray) {
         val span = cache.startReadWrite(key, 0L, bytes.size.toLong())
         try {

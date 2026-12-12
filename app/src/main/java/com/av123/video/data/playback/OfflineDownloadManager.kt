@@ -255,14 +255,14 @@ class OfflineDownloadManager(
                     upstreamFactory = httpFactory,
                     videoMeta = meta
                 )
+                // 收集命中自动池的 key，全部落盘成功后一次性删除原件：
+                // 既避免逐片调用 getKeys() 的重复扫描，也保证取消/失败时自动池原件不被提前删掉。
+                val autoKeysToRemove = ConcurrentHashMap.newKeySet<String>()
 
-                // 先把媒体清单本身写入 offlineCache；命中自动池的分片拷完即删原件，避免双份占空间
+                // 先把媒体清单本身写入 offlineCache
                 playlistSpecs.forEach { spec ->
                     cacheSpecWithRetry(dataSourceFactory = dataSourceFactory, spec = spec)
-                    MediaCache.removeAutoOriginal(
-                        context = appContext,
-                        key = MediaCache.mediaCacheKeyFor(meta, spec)
-                    )
+                    autoKeysToRemove += MediaCache.mediaCacheKeyFor(meta, spec)
                 }
 
                 // 并发拉取目标分片（上限 3 并发），跳过已有分片实现断点续传
@@ -281,11 +281,7 @@ class OfflineDownloadManager(
                                 ) { newBytes ->
                                     bytesCounter.addAndGet(newBytes)
                                 }
-                                // 从自动池拷贝命中分片后删原件，避免同一分片双份占空间
-                                MediaCache.removeAutoOriginal(
-                                    context = appContext,
-                                    key = MediaCache.mediaCacheKeyFor(meta, spec)
-                                )
+                                autoKeysToRemove += MediaCache.mediaCacheKeyFor(meta, spec)
                                 val done = doneCounter.incrementAndGet().coerceAtMost(totalCount)
                                 val totalBytes = bytesCounter.get()
                                 _tasks.update { map ->
@@ -306,6 +302,10 @@ class OfflineDownloadManager(
                         }
                     }.awaitAll()
                 }
+
+                // 全部目标分片落盘成功后，统一删除本次命中的自动池原件，避免双份占用。
+                // 若中途取消/失败，这里不会执行，自动池原件保留，回滚离线池写入也不会丢数据。
+                MediaCache.removeAutoOriginals(appContext, autoKeysToRemove)
 
                 // 全部目标分片落盘后才升格；进行中 kind 保持 cache
                 MediaCache.markAsManualDownload(appContext, storageId, setOf(episodeIndex))

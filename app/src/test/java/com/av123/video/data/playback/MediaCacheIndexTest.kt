@@ -51,7 +51,7 @@ class MediaCacheIndexTest {
         // record() 采用防抖异步落盘，测试立即重建实例前需显式刷新待写脏数据
         store.flushIfDirty()
 
-        // 重新实例化验证持久化与汇总（包含未归类的历史分片）
+        // 重新实例化验证持久化与汇总；未归类 key 不再作为展示项
         val reloaded = MediaCacheIndexStore(indexFile)
         val liveStats = mapOf(
             "v1#0:/seg0.css" to (100_000L to 1),
@@ -59,17 +59,18 @@ class MediaCacheIndexTest {
             "v2#0:/seg0.css" to (500_000L to 2),
             "legacy-unmapped-key" to (50_000L to 1)
         )
+        val reconcile = reloaded.reconcileOrphanKeys(liveStats.keys, emptySet())
+        assertTrue(reconcile.adoptedKeys.isEmpty())
+        assertEquals(setOf("legacy-unmapped-key"), reconcile.orphanKeys)
+
         val summary = reloaded.summarize(liveStats)
-        assertEquals(3, summary.size)
-        // 按占用字节从大到小排序，未归类历史分片固定排最后
+        assertEquals(2, summary.size)
         assertEquals("v2", summary[0].videoId)
         assertEquals(500_000L, summary[0].bytes)
         assertEquals(2, summary[0].segmentCount)
         assertEquals("v1", summary[1].videoId)
         assertEquals(300_000L, summary[1].bytes)
         assertEquals(2, summary[1].segmentCount)
-        assertFalse(summary[2].isKnownVideo)
-        assertEquals(50_000L, summary[2].bytes)
 
         // 验证 keysForVideo & removeVideo
         assertEquals(
@@ -84,10 +85,9 @@ class MediaCacheIndexTest {
         reloaded.removeVideo("v1")
         assertTrue(reloaded.keysForVideo("v1", liveStats.keys).isEmpty())
 
-        // 当 v2 也被 SimpleCache LRU 淘汰后，summarize 应自动剪除过期映射
+        // 当 v2 也被 SimpleCache LRU 淘汰后，summarize 应自动剪除过期映射，且不再生成未归类桶
         val afterEvict = reloaded.summarize(mapOf("legacy-unmapped-key" to (50_000L to 1)))
-        assertEquals(1, afterEvict.size)
-        assertFalse(afterEvict[0].isKnownVideo)
+        assertTrue(afterEvict.isEmpty())
     }
 
     @Test
@@ -254,7 +254,7 @@ class MediaCacheIndexTest {
     }
 
     @Test
-    fun `record defers disk write until flushIfDirty and clearAll cancels pending dirty state`() {
+    fun `record persists new key mapping immediately and clearAll removes the index file`() {
         val indexFile = File(tempFolder.root, "exo-media-index-debounce.json")
         val store = MediaCacheIndexStore(indexFile)
 
@@ -262,7 +262,8 @@ class MediaCacheIndexTest {
             cacheKey = "v1#0:/seg0.ts",
             meta = MediaCacheVideoMeta(videoId = "v1", title = "Debounced")
         )
-        assertFalse(indexFile.exists())
+        // 新 key 的归属必须立即落盘，防止缓存文件先落地但映射丢失
+        assertTrue(indexFile.exists())
 
         store.flushIfDirty()
         assertTrue(indexFile.exists())
