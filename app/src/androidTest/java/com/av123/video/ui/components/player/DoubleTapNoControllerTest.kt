@@ -58,10 +58,16 @@ class DoubleTapNoControllerTest {
         setGestureLayer(counters)
 
         composeRule.onNodeWithTag("gesture_layer").performClick()
+        // onTap 与 onDoubleTap 共存时，单击要等 doubleTapTimeout（约 300ms）过去才派发
+        composeRule.mainClock.advanceTimeBy(600)
         composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 2_000) { counters.controllerVisible }
 
         assertEquals(0, counters.playToggled)
-        assertTrue("单击仍应呼出控制条", counters.controllerVisible)
+        assertTrue(
+            "单击仍应呼出控制条 toggled=${counters.playToggled} visible=${counters.controllerVisible}",
+            counters.controllerVisible
+        )
     }
 
     private fun setGestureLayer(counters: Counters) {

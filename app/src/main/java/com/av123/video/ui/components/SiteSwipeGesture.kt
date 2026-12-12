@@ -32,7 +32,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.ui.theme.Motion
+import com.av123.video.ui.util.rememberAppHaptics
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * 标记落在子级横向滚动区域（轮播/筛选胶囊/继续观看/分页条）内的触控指针，
@@ -177,35 +179,70 @@ internal fun SiteHorizontalPager(
         return
     }
 
+    val haptics = rememberAppHaptics()
+    val currentHaptics by rememberUpdatedState(haptics)
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentSites by rememberUpdatedState(sites)
     val currentActiveSiteId by rememberUpdatedState(activeSiteId)
     val currentOnSwitchSite by rememberUpdatedState(onSwitchSite)
     val targetIndex = sites.indexOfFirst { it.id == activeSiteId }.coerceIn(0, sites.lastIndex)
     var hasSyncedInitial by remember { mutableStateOf(false) }
+    // 胶囊点击 / 首次同步属于程序化滚动：胶囊自己已经给过 tick，这里不再重复震动
+    val programmaticScroll = remember { mutableStateOf(false) }
 
     // 外部（胶囊点击或跨页切站）变更 activeSiteId 时，将 Pager 同步至目标页
     LaunchedEffect(targetIndex, pagerState) {
         val shouldSnapWithoutAnimation = !hasSyncedInitial ||
             !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         hasSyncedInitial = true
-        if (shouldSnapWithoutAnimation) {
-            if (pagerState.currentPage != targetIndex) {
-                pagerState.scrollToPage(targetIndex)
+        programmaticScroll.value = true
+        try {
+            if (shouldSnapWithoutAnimation) {
+                if (pagerState.currentPage != targetIndex) {
+                    pagerState.scrollToPage(targetIndex)
+                }
+                return@LaunchedEffect
             }
-            return@LaunchedEffect
-        }
-        if (pagerState.targetPage != targetIndex ||
-            (!pagerState.isScrollInProgress && pagerState.currentPage != targetIndex)
-        ) {
-            pagerState.animateScrollToPage(
-                page = targetIndex,
-                animationSpec = Motion.SitePageSnap
-            )
+            if (pagerState.targetPage != targetIndex ||
+                (!pagerState.isScrollInProgress && pagerState.currentPage != targetIndex)
+            ) {
+                pagerState.animateScrollToPage(
+                    page = targetIndex,
+                    animationSpec = Motion.SitePageSnap
+                )
+            }
+        } finally {
+            programmaticScroll.value = false
         }
     }
 
-    // 手势拖动并落定到新站点后，通知上层切换激活站点（切站不震动）
+    // 跟手触感：拖动（或惯性）越过页宽一半、判定会落到相邻站点的那一刻立刻震一次，
+    // 不再等吸附动画跑完；程序化滚动跳过，避免与胶囊点击的反馈重复
+    LaunchedEffect(pagerState) {
+        var lastTickPage = pagerState.settledPage
+        snapshotFlow {
+            Triple(
+                (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                    .coerceIn(0f, (pagerState.pageCount - 1).coerceAtLeast(0).toFloat()),
+                pagerState.isScrollInProgress,
+                pagerState.settledPage
+            )
+        }.collect { (position, scrolling, settled) ->
+            if (programmaticScroll.value) return@collect
+            if (!scrolling) {
+                // 静止时把基准对齐到落定页，下一次手势的第一次判定不会误震
+                lastTickPage = settled
+                return@collect
+            }
+            val prospectivePage = position.roundToInt()
+            if (prospectivePage != lastTickPage) {
+                lastTickPage = prospectivePage
+                currentHaptics.tick()
+            }
+        }
+    }
+
+    // 手势拖动并落定到新站点后，通知上层切换激活站点（触感已在拖动过程中给出）
     LaunchedEffect(pagerState) {
         snapshotFlow {
             Triple(
@@ -291,6 +328,8 @@ internal fun Modifier.siteHorizontalSwipe(
     edgeGuardDp: Dp = 36.dp,
     switchThresholdDp: Dp = 72.dp
 ): Modifier {
+    val haptics = rememberAppHaptics()
+    val currentHaptics by rememberUpdatedState(haptics)
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val systemGestures = WindowInsets.systemGestures
@@ -320,6 +359,7 @@ internal fun Modifier.siteHorizontalSwipe(
 
             val touchSlop = viewConfiguration.touchSlop
             var horizontalLocked = false
+            var thresholdTicked = false
             var lastDx = 0f
 
             while (true) {
@@ -335,6 +375,8 @@ internal fun Modifier.siteHorizontalSwipe(
                             thresholdPx = currentThresholdPx
                         )
                         if (targetId != null) {
+                            // 兜底：位移一步跨过阈值直接抬手时，补一次（正常路径已在拖动中给出）
+                            if (!thresholdTicked) currentHaptics.tick()
                             currentOnSwitchSite(targetId)
                         }
                     }
@@ -367,6 +409,12 @@ internal fun Modifier.siteHorizontalSwipe(
                     }
                 } else {
                     change.consume()
+                }
+
+                // 跟手：越过切换阈值的那一刻立刻反馈，不等抬手
+                if (horizontalLocked && !thresholdTicked && abs(dx) >= currentThresholdPx) {
+                    thresholdTicked = true
+                    currentHaptics.tick()
                 }
             }
         }

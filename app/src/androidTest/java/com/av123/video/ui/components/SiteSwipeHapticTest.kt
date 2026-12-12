@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -24,16 +25,19 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * 切站不再震动：两条生产/测试路径都必须零触感调用。
- * 通过包装 [LocalHapticFeedback] 注入记录型 fake 来统计 `performHapticFeedback` 次数。
+ * 切站触感必须「跟手」：
+ * - 越过判定点的那一刻就震（早于落定回调），而不是等吸附动画结束才震
+ * - 每次手势只震一次，未越过阈值不震
+ * - 点击胶囊走 `SiteSwitcherPill` 自己的 tick，Pager 的程序化滚动不得重复震
  */
 @RunWith(AndroidJUnit4::class)
-class SiteSwipeHapticRemovedTest {
+class SiteSwipeHapticTest {
 
     @get:Rule
     val composeRule = createComposeRule()
@@ -45,16 +49,19 @@ class SiteSwipeHapticRemovedTest {
 
     private class RecordingHapticFeedback : HapticFeedback {
         var calls = 0
+        var lastCallAtNanos = 0L
 
         override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
             calls += 1
+            lastCallAtNanos = System.nanoTime()
         }
     }
 
     @Test
-    fun siteHorizontalPager_settlingOnNewSiteDoesNotVibrate() {
+    fun siteHorizontalPager_ticksOnceBeforeSettleWhenDraggingToNextSite() {
         val haptics = RecordingHapticFeedback()
         var latestSite = DEFAULT_SITE_ID
+        var switchAtNanos = 0L
         composeRule.setContent {
             var activeSite by remember { mutableStateOf(DEFAULT_SITE_ID) }
             val pagerState = rememberSitePagerState(testSites, activeSite)
@@ -66,6 +73,7 @@ class SiteSwipeHapticRemovedTest {
                         onSwitchSite = {
                             activeSite = it
                             latestSite = it
+                            switchAtNanos = System.nanoTime()
                         },
                         pagerState = pagerState,
                         modifier = Modifier
@@ -82,15 +90,22 @@ class SiteSwipeHapticRemovedTest {
             }
         }
 
-        composeRule.onNodeWithTag("pager_body_$DEFAULT_SITE_ID").performTouchInput { swipeLeft() }
+        // 从 75% 屏宽处起手：避开左右各 36dp 的系统手势边缘保护
+        composeRule.onNodeWithTag("pager_body_$DEFAULT_SITE_ID").performTouchInput {
+            swipeLeft(startX = width * 0.75f, endX = width * 0.25f)
+        }
         composeRule.waitForIdle()
 
-        assertEquals(LTXJAV_SITE_ID, latestSite)
-        assertEquals("切站落定后不应有任何震动", 0, haptics.calls)
+        assertEquals("ticks=${haptics.calls}", LTXJAV_SITE_ID, latestSite)
+        assertEquals("一次手势只震一次", 1, haptics.calls)
+        assertTrue(
+            "触感必须早于落定回调（跟手），实际 tick=${haptics.lastCallAtNanos} switch=$switchAtNanos",
+            haptics.lastCallAtNanos <= switchAtNanos
+        )
     }
 
     @Test
-    fun siteHorizontalSwipe_thresholdSwitchDoesNotVibrate() {
+    fun siteHorizontalSwipe_ticksAtThresholdCrossingAndIgnoresShortDrag() {
         val haptics = RecordingHapticFeedback()
         var latestSite = DEFAULT_SITE_ID
         composeRule.setContent {
@@ -114,10 +129,24 @@ class SiteSwipeHapticRemovedTest {
             }
         }
 
-        composeRule.onNodeWithTag("swipe_body").performTouchInput { swipeLeft() }
+        // 位移 36dp：未达 72dp 阈值 → 不震也不切站
+        composeRule.onNodeWithTag("swipe_body").performTouchInput {
+            down(center)
+            moveBy(Offset(-width * 0.1f, 0f))
+            up()
+        }
         composeRule.waitForIdle()
+        assertEquals(DEFAULT_SITE_ID, latestSite)
+        assertEquals("未越过阈值不应震动", 0, haptics.calls)
 
+        // 位移 60% 屏宽：越过阈值 → 拖动中震一次并切站
+        composeRule.onNodeWithTag("swipe_body").performTouchInput {
+            down(center)
+            moveBy(Offset(-width * 0.6f, 0f))
+            up()
+        }
+        composeRule.waitForIdle()
         assertEquals(LTXJAV_SITE_ID, latestSite)
-        assertEquals("阈值滑动切站不应有任何震动", 0, haptics.calls)
+        assertEquals("越过阈值只震一次", 1, haptics.calls)
     }
 }
