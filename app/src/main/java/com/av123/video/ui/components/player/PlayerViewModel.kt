@@ -23,6 +23,53 @@ import com.av123.video.data.prefs.VideoBufferSize
 import java.util.concurrent.atomic.AtomicReference
 
 /**
+ * 播放器 detach/续播状态机：与 [ExoPlayer] 解耦，便于单元测试覆盖；
+ * 真正释放解码器的副作用由 [PlayerViewModel] 根据该状态机的返回值执行。
+ */
+internal class PlayerDetachState {
+    /** 离开组合前是否正在播放，重新挂载时消费一次 */
+    private var wasPlayingBeforeDetach = false
+
+    /** 当前播放器是否已 detach（低内存兜底只释放 detach 状态的实例） */
+    var detached = false
+        private set
+
+    /** 切版本等场景：下一次 detach 直接释放解码器 */
+    private var releaseOnDetach = false
+
+    /**
+     * @param playing 传入实例当前是否正在播放
+     * @return true 表示需要暂停播放器；false 表示已安排释放，勿再操作该实例（或实例身份不匹配）
+     */
+    fun markDetached(playing: Boolean): Boolean {
+        if (releaseOnDetach) {
+            releaseOnDetach = false
+            wasPlayingBeforeDetach = false
+            return false
+        }
+        wasPlayingBeforeDetach = playing || wasPlayingBeforeDetach
+        detached = true
+        return true
+    }
+
+    /** 重新挂载时消费一次续播标记，并清掉 detach 状态 */
+    fun consumeResumeOnAttach(): Boolean {
+        detached = false
+        return wasPlayingBeforeDetach.also { wasPlayingBeforeDetach = false }
+    }
+
+    fun requestReleaseOnDetach() {
+        releaseOnDetach = true
+    }
+
+    fun clear() {
+        wasPlayingBeforeDetach = false
+        detached = false
+        releaseOnDetach = false
+    }
+}
+
+/**
  * 持有 [ExoPlayer] 实例，跨 Activity 配置变更（旋转、分屏等）时保持播放状态，
  * 避免切换横竖屏时重新加载 m3u8。
  */
@@ -30,18 +77,7 @@ import java.util.concurrent.atomic.AtomicReference
 class PlayerViewModel : ViewModel() {
 
     private var player: ExoPlayer? = null
-
-    /**
-     * 因导航离开组合时是否正在播放：离开只 detach 不 release，
-     * 重新挂载后据此自动续播；消费一次即清零，避免下次挂载误续播。
-     */
-    private var wasPlayingBeforeDetach = false
-
-    /** 当前播放器已因导航离开而 detach（低内存兜底只释放 detach 状态的实例） */
-    private var detached = false
-
-    /** 切版本等场景：下一次 detach 直接释放解码器，不保留跨页保活 */
-    private var releaseOnDetach = false
+    internal val detachState = PlayerDetachState()
 
     /** 由详情页注入的即时持久化回调：离开/暂停/低内存直调，不依赖播放器周期上报 */
     private var persistProgressCallback: () -> Unit = {}
@@ -87,31 +123,20 @@ class PlayerViewModel : ViewModel() {
      */
     fun markDetached(instance: ExoPlayer): Boolean {
         if (player !== instance) return false
-        if (releaseOnDetach) {
-            releaseOnDetach = false
-            wasPlayingBeforeDetach = false
-            releasePlayer()
-            return false
-        }
-        wasPlayingBeforeDetach = instance.playWhenReady || wasPlayingBeforeDetach
-        detached = true
-        return true
+        val shouldPause = detachState.markDetached(instance.playWhenReady)
+        if (!shouldPause) releasePlayer()
+        return shouldPause
     }
 
     /** 重新挂载时消费一次续播标记，同时把实例标记为已接回 */
-    fun consumeResumeOnAttach(): Boolean {
-        detached = false
-        return wasPlayingBeforeDetach.also { wasPlayingBeforeDetach = false }
-    }
+    fun consumeResumeOnAttach(): Boolean = detachState.consumeResumeOnAttach()
 
     /** 切版本等场景：让下一次 onDispose 立即释放，避免跨版本短暂双解码器 */
-    fun requestReleaseOnDetach() {
-        releaseOnDetach = true
-    }
+    fun requestReleaseOnDetach() = detachState.requestReleaseOnDetach()
 
     /** 仅在播放器已 detach 且非播放态时释放（低内存兜底） */
     fun releaseIfIdle() {
-        if (detached && player?.playWhenReady != true) releasePlayer()
+        if (detachState.detached && player?.playWhenReady != true) releasePlayer()
     }
 
     /** 低内存兜底：先落盘，再按内存等级释放已 detach 的播放器 */
@@ -292,9 +317,7 @@ class PlayerViewModel : ViewModel() {
         initializedKey = null
         initializedEpisodeIndex = -1
         activeVideoId = ""
-        wasPlayingBeforeDetach = false
-        detached = false
-        releaseOnDetach = false
+        detachState.clear()
     }
 
     /**

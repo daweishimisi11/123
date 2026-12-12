@@ -9,6 +9,16 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.7.2-test.3",
+        date = "2026-12-13 06:17",
+        highlights = listOf(
+            "播放器保活与自动续播：进入创作者主页、标签页或设置页再返回时不再重新加载播放器，直接接回画面并从离开位置自动继续播放；离开页面立即暂停，避免后台出声",
+            "跨版本快速恢复：切换版本前同步保存当前播放位置，新页面进入后直接定位到该位置续播，两个版本各自独立记录进度互不影响；旧解码器在切换时及时释放",
+            "播放进度即时落盘：暂停、离开页面、切换版本与系统低内存时都会立即写入进度，不再依赖 5 秒轮询；5 秒门槛只拦首次新建历史记录，已经看过的视频更新进度不受限制",
+            "补充播放器保活、进度持久化与版本独立进度的回归测试，覆盖 detach 续播状态机、即时落盘时机和跨站历史隔离"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.7.2-test.2",
         date = "2026-12-13 05:15",
         highlights = listOf(

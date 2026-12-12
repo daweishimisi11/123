@@ -38,7 +38,7 @@ class FavoriteGroupMembershipTest {
     }
 
     @Test
-    fun `upserting a favorite keeps its group memberships`() = runBlocking {
+    fun upsertingAFavoriteKeepsItsGroupMemberships() = runBlocking {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val favoriteDao = db.favoriteDao()
         val groupDao = db.favoriteGroupDao()

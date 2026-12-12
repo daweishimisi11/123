@@ -202,6 +202,7 @@ dependencies {
     // 解析器单元测试（Jsoup 为纯 JVM 实现，可直接跑 JUnit）
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
+    testImplementation(libs.kotlinx.coroutines.test)
 
     // Room 迁移测试 + Compose 冒烟（真机/模拟器 androidTest）
     androidTestImplementation(libs.androidx.test.ext.junit)

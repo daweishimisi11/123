@@ -41,7 +41,7 @@ class FollowedActressGroupMembershipTest {
     }
 
     @Test
-    fun `upserting an actress keeps group membership and feed cache`() = runBlocking {
+    fun upsertingAnActressKeepsGroupMembershipAndFeedCache() = runBlocking {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val actressDao = db.followedActressDao()
         val groupDao = db.followedActressGroupDao()

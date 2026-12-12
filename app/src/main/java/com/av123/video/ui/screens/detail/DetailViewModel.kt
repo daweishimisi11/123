@@ -57,15 +57,67 @@ internal fun cachedPlaybackTimeoutMs(siteId: String): Long =
         CACHED_PLAYBACK_TIMEOUT_DEFAULT_MS
     }
 
+/**
+ * 进度落盘出口：生产实现走 MediaCache + HistoryRepository，单元测试可注入假实现计数，
+ * 无需 Robolectric 或 Android 文件系统即可覆盖门槛与阻塞语义。
+ */
+internal interface PlaybackProgressSink {
+    fun saveEpisodeProgress(videoKey: String, episodeIndex: Int, positionMs: Long, durationMs: Long)
+    suspend fun hasHistoryEntry(videoId: String, siteId: String): Boolean
+    suspend fun updateHistory(
+        video: Video,
+        positionMs: Long,
+        durationMs: Long,
+        episodeIndex: Int
+    )
+}
+
 @OptIn(UnstableApi::class)
-class DetailViewModel(
+private class DefaultPlaybackProgressSink(
+    private val context: Context?,
+    private val historyRepository: HistoryRepository
+) : PlaybackProgressSink {
+    override fun saveEpisodeProgress(
+        videoKey: String,
+        episodeIndex: Int,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        if (context != null) {
+            MediaCache.saveEpisodeProgress(context, videoKey, episodeIndex, positionMs, durationMs)
+        }
+    }
+
+    override suspend fun hasHistoryEntry(videoId: String, siteId: String): Boolean =
+        historyRepository.getAllRecords().any {
+            it.video.id == videoId &&
+                it.video.siteId.trim().ifBlank { DEFAULT_SITE_ID } == siteId
+        }
+
+    override suspend fun updateHistory(
+        video: Video,
+        positionMs: Long,
+        durationMs: Long,
+        episodeIndex: Int
+    ) {
+        historyRepository.updateProgress(video, positionMs, durationMs, episodeIndex)
+    }
+}
+
+/** 播放进度写回时的位置归一化：播完回到 0，其余钳到非负 */
+internal fun resolvePersistedPosition(positionMs: Long, durationMs: Long): Long =
+    if (durationMs > 0L && positionMs >= durationMs) 0L else positionMs.coerceAtLeast(0L)
+
+@OptIn(UnstableApi::class)
+internal class DetailViewModel(
     private val videoRepository: VideoRepository,
     private val historyRepository: HistoryRepository,
     private val favoriteRepository: FavoriteRepository,
     private val videoId: String,
     appContext: Context? = null,
     private val onDiskCacheCommitted: () -> Unit = {},
-    private val siteId: String = DEFAULT_SITE_ID
+    private val siteId: String = DEFAULT_SITE_ID,
+    private val progressSink: PlaybackProgressSink? = null
 ) : ViewModel() {
 
     private data class PendingProgress(
@@ -75,6 +127,8 @@ class DetailViewModel(
     )
 
     private val context = appContext?.applicationContext
+    private val sink: PlaybackProgressSink =
+        progressSink ?: DefaultPlaybackProgressSink(context, historyRepository)
     private val normalizedSiteId = siteId.trim().ifBlank { DEFAULT_SITE_ID }
     private val storageVideoKey = MediaCache.storageKey(normalizedSiteId, videoId)
 
@@ -273,16 +327,13 @@ class DetailViewModel(
      */
     fun savePlaybackProgress(episodeIndex: Int, positionMs: Long, durationMs: Long) {
         if (episodeIndex >= 0) {
-            val ended = durationMs > 0L && positionMs >= durationMs
-            val savedPosition = if (ended) 0L else positionMs.coerceAtLeast(0L)
+            val savedPosition = resolvePersistedPosition(positionMs, durationMs)
             episodePositions[episodeIndex] = savedPosition
             latestPlaybackProgress = PendingProgress(episodeIndex, positionMs, durationMs)
             // 实时位置写回：新页面/切集读到的是最后一次上报，而不是 init 时的快照
             _resumePositionMs.value = savedPosition
             // 分片进度是"该版本看到哪"的元数据，不受 60s 转存门槛约束（#12 关键修复）
-            context?.let { ctx ->
-                MediaCache.saveEpisodeProgress(ctx, storageVideoKey, episodeIndex, positionMs, durationMs)
-            }
+            sink.saveEpisodeProgress(storageVideoKey, episodeIndex, positionMs, durationMs)
         }
         // 历史行仍保留 5s 反垃圾门槛；门槛只拦"新建历史行"，不拦"更新已有进度"
         if (!thresholdTracker.historyCommitted) return
@@ -292,7 +343,7 @@ class DetailViewModel(
         }
         historyEntryKnown = true
         viewModelScope.launch {
-            historyRepository.updateProgress(video, positionMs, durationMs, episodeIndex)
+            sink.updateHistory(video, positionMs, durationMs, episodeIndex)
         }
     }
 
@@ -415,10 +466,8 @@ class DetailViewModel(
     }
 
     private suspend fun persistProgressSuspend(progress: PendingProgress) {
-        val ctx = context
-        if (ctx != null && progress.durationMs > 0L) {
-            MediaCache.saveEpisodeProgress(
-                ctx,
+        if (progress.durationMs > 0L) {
+            sink.saveEpisodeProgress(
                 storageVideoKey,
                 progress.episodeIndex,
                 progress.positionMs,
@@ -426,17 +475,14 @@ class DetailViewModel(
             )
         }
         val video = _video.value ?: return
-        // HistoryRepository 未提供 hasEntry；scope 锁定不新增方法，复用只读查询判断
+        // 门槛只拦"新建历史行"：已有历史行一律更新
         if (!thresholdTracker.historyCommitted && !historyEntryKnown &&
-            historyRepository.getAllRecords().none {
-                it.video.id == videoId &&
-                    it.video.siteId.trim().ifBlank { DEFAULT_SITE_ID } == normalizedSiteId
-            }
+            !sink.hasHistoryEntry(videoId, normalizedSiteId)
         ) {
             return
         }
         historyEntryKnown = true
-        historyRepository.updateProgress(
+        sink.updateHistory(
             video,
             progress.positionMs,
             progress.durationMs,
