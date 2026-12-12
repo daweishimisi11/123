@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 /** Android 低版本 SQLite 单条语句绑定参数上限为 999，批量 IN 删除按 500 分片防崩溃 */
@@ -299,10 +300,14 @@ interface FollowedActressDao {
     @Query("SELECT * FROM followed_actresses ORDER BY followedAt DESC")
     suspend fun getAll(): List<FollowedActressEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    /**
+     * 必须用 ON CONFLICT DO UPDATE 而非 INSERT OR REPLACE：
+     * REPLACE 会先删旧行再插新行，外键级联会把该演员的分组成员与作品缓存一并清掉。
+     */
+    @Upsert
     suspend fun upsert(entity: FollowedActressEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertAll(entities: List<FollowedActressEntity>)
 
     @Query("UPDATE followed_actresses SET hasUnreadUpdate = :hasUnreadUpdate WHERE path = :path")
