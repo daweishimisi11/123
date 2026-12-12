@@ -9,6 +9,14 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.7.2-test.4",
+        date = "2026-12-13 07:15",
+        highlights = listOf(
+            "跨站版本切换提速：探测到的版本映射会临时缓存并同步补进对端缓存条目，从详情页进入另一站的版本后切换入口直接可见，不再重复发起网络探测",
+            "跨站探测去重优化：同一番号的正反向探测共享结果与并发请求，网络异常仍会重试，确认无版本的空结果会缓存避免反复请求"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.7.2-test.3",
         date = "2026-12-13 06:17",
         highlights = listOf(
