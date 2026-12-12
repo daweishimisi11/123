@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -13,6 +14,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.av123.video.data.playback.CachedVideoMedia
+import com.av123.video.data.playback.KIND_DOWNLOAD
+import com.av123.video.data.playback.SegmentCacheState
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,5 +60,39 @@ class DownloadsPagerTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("已离线").assertIsSelected()
         composeRule.onNodeWithText("暂无已离线视频").assertIsDisplayed()
+    }
+
+    @Test
+    fun completedTabShowsManualDownloadWithoutPinAction() {
+        val item = CachedVideoMedia(
+            videoId = "manual-video",
+            title = "Manual Movie",
+            code = "",
+            coverUrl = "",
+            bytes = 1_024L,
+            autoBytes = 0L,
+            offlineBytes = 1_024L,
+            segmentCount = 1,
+            totalSegments = 1,
+            coverageFraction = 1f,
+            coverageSlots = listOf(SegmentCacheState.OFFLINE_PINNED),
+            isPinned = true,
+            hasOfflineManifest = false,
+            lastCachedAt = 1_000L,
+            kind = KIND_DOWNLOAD
+        )
+        composeRule.setContent {
+            MaterialTheme {
+                DownloadsPagerContent(
+                    activeTasks = emptyList(),
+                    offlineVideos = listOf(item),
+                    initialPage = 1
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("已离线").assertIsSelected()
+        composeRule.onNodeWithText("Manual Movie").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("锁定缓存不被顶掉").assertDoesNotExist()
     }
 }

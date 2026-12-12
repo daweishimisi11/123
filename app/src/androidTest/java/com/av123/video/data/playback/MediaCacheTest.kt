@@ -2,6 +2,7 @@ package com.av123.video.data.playback
 
 import android.content.Context
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.av123.video.data.model.Video
@@ -93,5 +94,78 @@ class MediaCacheTest {
         assertTrue(MediaCache.clearVideo(context, ltxKey))
         assertFalse(MediaCache.isVideoPinned(context, ltxKey))
         MediaCache.tryClear(context)
+    }
+
+    @Test
+    fun clearVideoSplit_autoOnlyClearKeepsManualDownloadUntouched() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        MediaCache.tryClear(context)
+        val auto = MediaCache.get(context)
+        val offline = MediaCache.getOffline(context)
+        val store = MediaCache.getIndexStore(context)
+        val cacheKey = "split-cache#0:/s0.ts"
+        val downloadKey = "split-download#0:/s0.ts"
+
+        store.removeVideo("split-cache")
+        store.removeVideo("split-download")
+        runCatching { offline.removeResource(downloadKey) }
+        writeKey(auto, cacheKey, byteArrayOf(1, 2, 3, 4))
+        writeKey(offline, downloadKey, byteArrayOf(5, 6, 7, 8))
+        store.record(
+            cacheKey,
+            MediaCacheVideoMeta(videoId = "split-cache", episodeIndex = 0, title = "普通缓存")
+        )
+        store.record(
+            downloadKey,
+            MediaCacheVideoMeta(videoId = "split-download", episodeIndex = 0, title = "手动下载")
+        )
+        store.markAsManualDownload("split-download", setOf(0))
+
+        assertTrue(MediaCache.clearAutoCacheForVideo(context, "split-cache"))
+        assertFalse(auto.keys.contains(cacheKey))
+        assertTrue(offline.keys.contains(downloadKey))
+        assertEquals(KIND_DOWNLOAD, store.kindOf("split-download"))
+        assertTrue(
+            MediaCache.listManualDownloads(context).any { it.videoId == "split-download" }
+        )
+
+        runCatching { offline.removeResource(downloadKey) }
+        store.removeVideo("split-download")
+    }
+
+    @Test
+    fun deleteManualDownload_removesOfflineFilesIndexAndUnattributedOrphans() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val offline = MediaCache.getOffline(context)
+        val store = MediaCache.getIndexStore(context)
+        val downloadKey = "split-delete#0:/s0.ts"
+        val orphanKey = "split-delete#0:/orphan.ts"
+
+        store.removeVideo("split-delete")
+        writeKey(offline, downloadKey, byteArrayOf(1, 2, 3))
+        // 索引无映射但文件名带 videoKey 前缀的孤儿分片
+        writeKey(offline, orphanKey, byteArrayOf(4, 5))
+        store.record(
+            downloadKey,
+            MediaCacheVideoMeta(videoId = "split-delete", episodeIndex = 0, title = "待删除下载")
+        )
+        store.markAsManualDownload("split-delete", setOf(0))
+
+        assertTrue(MediaCache.deleteManualDownload(context, "split-delete"))
+        assertFalse(offline.keys.contains(downloadKey))
+        assertFalse(offline.keys.contains(orphanKey))
+        assertTrue(store.keysForVideo("split-delete", offline.keys).isEmpty())
+        assertTrue(MediaCache.listManualDownloads(context).none { it.videoId == "split-delete" })
+    }
+
+    private fun writeKey(cache: SimpleCache, key: String, bytes: ByteArray) {
+        val span = cache.startReadWrite(key, 0L, bytes.size.toLong())
+        try {
+            val file = cache.startFile(key, 0L, bytes.size.toLong())
+            file.writeBytes(bytes)
+            cache.commitFile(file, bytes.size.toLong())
+        } finally {
+            cache.releaseHoleSpan(span)
+        }
     }
 }

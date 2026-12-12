@@ -280,4 +280,42 @@ class MediaCacheIndexTest {
         store.flushIfDirty()
         assertFalse(indexFile.exists())
     }
+
+    @Test
+    fun `summarize groups manual downloads separately and clearAutoOnly keeps their mapping`() {
+        val indexFile = File(tempFolder.root, "exo-media-index-kind.json")
+        val store = MediaCacheIndexStore(indexFile)
+        store.record(
+            cacheKey = "cached#0:/seg0.ts",
+            meta = MediaCacheVideoMeta(videoId = "cached", episodeIndex = 0, title = "普通缓存"),
+            nowMs = 4_000L
+        )
+        store.record(
+            cacheKey = "manual#0:/seg0.ts",
+            meta = MediaCacheVideoMeta(videoId = "manual", episodeIndex = 0, title = "手动下载"),
+            nowMs = 4_100L
+        )
+        store.markAsManualDownload("manual", setOf(0))
+
+        val live = mapOf(
+            "cached#0:/seg0.ts" to (100_000L to 1),
+            "manual#0:/seg0.ts" to (200_000L to 1)
+        )
+        val cacheSummary = store.summarize(live)
+        assertEquals(listOf("cached"), cacheSummary.map { it.videoId })
+        assertEquals(100_000L, cacheSummary[0].bytes)
+
+        val downloadSummary = store.summarize(emptyMap(), live, KIND_DOWNLOAD)
+        assertEquals(listOf("manual"), downloadSummary.map { it.videoId })
+        assertEquals(200_000L, downloadSummary[0].bytes)
+        assertTrue(downloadSummary[0].isManualDownload)
+
+        store.clearAutoOnly(remainingOfflineKeys = setOf("manual#0:/seg0.ts"))
+        assertEquals(KIND_DOWNLOAD, store.kindOf("manual"))
+        assertTrue(store.keysForVideo("cached", live.keys).isEmpty())
+        assertEquals(
+            listOf("manual#0:/seg0.ts"),
+            store.keysForVideo("manual", setOf("manual#0:/seg0.ts"))
+        )
+    }
 }

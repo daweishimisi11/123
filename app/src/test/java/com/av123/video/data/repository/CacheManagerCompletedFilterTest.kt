@@ -6,6 +6,7 @@ import com.av123.video.data.db.PageCacheStatRow
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.WatchRecord
 import com.av123.video.data.playback.CachedVideoMedia
+import com.av123.video.data.playback.KIND_DOWNLOAD
 import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.data.playback.selectLruItemsToEvict
 import com.av123.video.data.prefs.MAX_PAGE_CACHE_ENTRIES
@@ -22,6 +23,8 @@ class CacheManagerCompletedFilterTest {
             cachedItem(videoId = "done_auto", autoBytes = 200L),
             cachedItem(videoId = "done_exact_end", autoBytes = 220L),
             cachedItem(videoId = "done_pinned", autoBytes = 0L, offlineBytes = 300L, isPinned = true),
+            // 手动下载即使已看完也不得进入「清理已看完」
+            cachedItem(videoId = "done_download", autoBytes = 210L, kind = KIND_DOWNLOAD),
             cachedItem(videoId = "done_active", autoBytes = 250L),
             cachedItem(videoId = "remaining_10s", autoBytes = 180L),
             cachedItem(videoId = "ninety_percent_still_left", autoBytes = 160L),
@@ -52,6 +55,7 @@ class CacheManagerCompletedFilterTest {
             watchRecord("done_auto", positionMs = 591_000L, durationMs = 600_000L),
             watchRecord("done_exact_end", positionMs = 600_000L, durationMs = 600_000L),
             watchRecord("done_pinned", positionMs = 600_000L, durationMs = 600_000L),
+            watchRecord("done_download", positionMs = 596_000L, durationMs = 600_000L),
             watchRecord("done_active", positionMs = 595_000L, durationMs = 600_000L),
             watchRecord("remaining_10s", positionMs = 590_000L, durationMs = 600_000L),
             watchRecord("ninety_percent_still_left", positionMs = 550_000L, durationMs = 600_000L),
@@ -154,7 +158,8 @@ class CacheManagerCompletedFilterTest {
         offlineBytes: Long = 0L,
         isPinned: Boolean = false,
         watchedPositionMs: Long = 0L,
-        watchedDurationMs: Long = 0L
+        watchedDurationMs: Long = 0L,
+        kind: String = "cache"
     ) = CachedVideoMedia(
         videoId = videoId,
         episodeIndex = episodeIndex,
@@ -172,7 +177,8 @@ class CacheManagerCompletedFilterTest {
         hasOfflineManifest = false,
         lastCachedAt = 1_000L,
         watchedPositionMs = watchedPositionMs,
-        watchedDurationMs = watchedDurationMs
+        watchedDurationMs = watchedDurationMs,
+        kind = kind
     )
 
     private fun watchRecord(
