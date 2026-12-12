@@ -222,6 +222,7 @@ class CrossSiteVersionAndActressResolverTest {
                 siteRegistry = registry,
                 rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
             )
+            resolver.clearVersionProbeCacheForTest()
 
             val fc2Links = resolver.resolveVersions(
                 Video(
@@ -465,6 +466,7 @@ class CrossSiteVersionAndActressResolverTest {
                 siteRegistry = registry,
                 rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
             )
+            resolver.clearVersionProbeCacheForTest()
             val links = resolver.resolveVersions(
                 Video(
                     id = "nonexistent-999",

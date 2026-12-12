@@ -12,6 +12,7 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.InfoChip
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoInfoRow
+import com.av123.video.data.model.VideoVersionLink
 import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.net.AppError
 import com.av123.video.data.net.AppErrorKind
@@ -202,10 +203,69 @@ class DetailRepository(
                     related = related,
                     siteId = toPersist.siteId
                 )
+                // 把当前站点版本补进对端已存在的缓存条目，切过去后无需再探测
+                writeBackVersionToPeerCache(toPersist, resolvedVersions)
             }
         }
         enriched
     }
+
+    /**
+     * 探测成功后，仅向“已存在”的对端详情缓存追加当前站点版本链接。
+     * 红线：只追加、不去重覆盖对端自身解析出的 alternateVersions，不凭空造缓存条目。
+     */
+    private suspend fun writeBackVersionToPeerCache(
+        currentVideo: Video,
+        resolvedVersions: List<VideoVersionLink>?
+    ) {
+        if (resolvedVersions == null || currentVideo.id.isBlank()) return
+        val registry = siteRegistry ?: return
+        val currentSiteId = normalizeSiteId(currentVideo.siteId)
+        val peerSiteId = if (currentSiteId == LTXJAV_SITE_ID) DEFAULT_SITE_ID else LTXJAV_SITE_ID
+        if (peerSiteId == currentSiteId) return
+
+        val currentLink = VideoVersionLink(
+            videoId = currentVideo.id,
+            label = VideoCodeNormalizer.inferVersionLabel(
+                siteId = currentSiteId,
+                slug = currentVideo.id,
+                code = currentVideo.code
+            ),
+            path = currentVideo.detailPath,
+            siteId = currentSiteId
+        )
+        // 优先按探测到的对端链接 id 找条目，兼容两站 slug 不一致的情况
+        val peerVideoIds = linkedSetOf<String>()
+        resolvedVersions
+            .asSequence()
+            .filter { registry.normalizeSiteId(it.siteId) == peerSiteId }
+            .mapNotNull { it.videoId.takeIf(String::isNotBlank) }
+            .forEach(peerVideoIds::add)
+        peerVideoIds += currentVideo.id
+
+        for (peerVideoId in peerVideoIds) {
+            val cached = pageCacheStore.getDetail(peerVideoId, peerSiteId)?.first ?: continue
+            val merged = appendVersionLink(cached.video, currentLink)
+            if (merged == cached.video) continue
+            runCatchingCancellable {
+                pageCacheStore.putDetail(
+                    videoId = merged.id.ifBlank { peerVideoId },
+                    video = merged,
+                    related = cached.related,
+                    siteId = peerSiteId
+                )
+            }
+        }
+    }
+
+    /** 只追加不存在的 `(siteId, videoId)`，保留对端自身解析结果及其顺序 */
+    internal fun appendVersionLink(video: Video, link: VideoVersionLink): Video {
+        if (video.alternateVersions.any { versionLinkKey(it) == versionLinkKey(link) }) return video
+        return video.copy(alternateVersions = video.alternateVersions + link)
+    }
+
+    private fun versionLinkKey(link: VideoVersionLink): String =
+        "${normalizeSiteId(link.siteId)}|${link.videoId}"
 
     /**
      * 123av 与 LTX 详情页演员小头像后台异步补全与 123av 优选替换：
