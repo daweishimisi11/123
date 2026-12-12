@@ -68,6 +68,30 @@ class MainActivity : FragmentActivity() {
     var isInPipMode by mutableStateOf(false)
         private set
 
+    /** 正在进入 PiP：系统回调前预置，供布局/控件提前一帧切换形态，消除闪屏 */
+    var isEnteringPipMode by mutableStateOf(false)
+        private set
+
+    /** PiP 关闭判定状态机：关闭必走 onStop、恢复回全屏不走 onStop */
+    private val pipDismissDetector = PipDismissDetector()
+
+    /** 在 onStop 中判定为「PiP 被关闭」，供 AppLockGate 读取 */
+    val pipDismissedOnStop: Boolean
+        get() = pipDismissDetector.pipDismissedOnStop
+
+    /** AppLockGate 在 ON_STOP 中调用：真正仍处于 PiP 且未被判定关闭时不标记后台 */
+    fun shouldMarkBackgroundOnStop(): Boolean =
+        pipDismissDetector.shouldMarkBackground(
+            isCurrentlyInPip = isInPipMode || isInPictureInPictureMode
+        )
+
+    /** 防截屏设置缓存值：onResume 同步窗口标志时读取，不阻塞 DataStore */
+    private var blockScreenshots = false
+
+    /** AppLockGate 上报的锁定/待重锁状态，供 FLAG_SECURE 同步应用 */
+    @Volatile
+    private var appLockSecureProvider: (() -> Boolean)? = null
+
     /** 画中画模式变化监听器（播放器注册以隐藏控件、保持播放） */
     @Volatile
     var pipModeChangedListener: ((Boolean) -> Unit)? = null
@@ -210,11 +234,26 @@ class MainActivity : FragmentActivity() {
         if (isInPictureInPictureMode) return true
         val eligible = runCatching { pipEligibilityProvider() }.getOrDefault(false)
         val (params, snapshot) = buildPipParams(eligible = eligible, includeActions = true)
-        return runCatching {
+        // 系统 onPictureInPictureModeChanged 比窗口 resize 晚至少一帧；先预置标记，
+        // 让详情页与播放器在同一帧切到 PiP 形态，消除竖屏白边/横屏缓存秒数闪屏。
+        notifyPipEntering()
+        val entered = runCatching {
             lastPipParamsSnapshot = snapshot
             enterPictureInPictureMode(params)
         }.onFailure { AppLog.w(TAG_PIP, "手动进入画中画失败: ${it.message}") }
             .isSuccess
+        if (!entered) notifyPipEnterFailed()
+        return entered
+    }
+
+    private fun notifyPipEntering() {
+        isEnteringPipMode = true
+        pipModeChangedListener?.invoke(true)
+    }
+
+    private fun notifyPipEnterFailed() {
+        isEnteringPipMode = false
+        pipModeChangedListener?.invoke(false)
     }
 
     /**
@@ -229,11 +268,14 @@ class MainActivity : FragmentActivity() {
         if (!isInPictureInPictureMode &&
             runCatching { pipEligibilityProvider() }.getOrDefault(false)
         ) {
-            runCatching {
+            notifyPipEntering()
+            val entered = runCatching {
                 val (params, snapshot) = buildPipParams(eligible = true)
                 lastPipParamsSnapshot = snapshot
                 enterPictureInPictureMode(params)
             }.onFailure { AppLog.w(TAG_PIP, "进入画中画失败: ${it.message}") }
+                .isSuccess
+            if (!entered) notifyPipEnterFailed()
         }
     }
 
@@ -243,7 +285,28 @@ class MainActivity : FragmentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode = isInPictureInPictureMode
+        // 系统回调已到达，进入态标记由真实 PiP 状态接管（幂等）
+        isEnteringPipMode = false
+        pipDismissDetector.onPipModeChanged(isInPictureInPictureMode)
         pipModeChangedListener?.invoke(isInPictureInPictureMode)
+    }
+
+    override fun onStop() {
+        // 必须在 super.onStop() 之前置位：Lifecycle ON_STOP 在 super 中派发，
+        // AppLockGate / VideoPlayer 的观察者此时就要读到正确的 PiP 关闭判定。
+        pipDismissDetector.onStop()
+        super.onStop()
+    }
+
+    override fun onResume() {
+        // FLAG_SECURE 必须在本帧绘制前同步完成，不能等 Compose SideEffect 的下一帧
+        updateSecureScreenFlag()
+        super.onResume()
+        // 回全屏不会经过 onStop；清掉上次 PiP 关闭残留的标记，避免影响下次生命周期。
+        // 必须在 super 之后：AppLockGate 的 ON_RESUME 求值在 super 中派发。
+        if (!isInPictureInPictureMode) {
+            pipDismissDetector.onResume(isCurrentlyInPip = false)
+        }
     }
 
     /**
@@ -268,11 +331,31 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * 按「用户防截屏设置 + 应用锁状态」同步 FLAG_SECURE。
+     * 锁定/待重锁期间临时保护，阻止系统把 App 内容当作解锁过渡的起始快照。
+     */
+    internal fun updateSecureScreenFlag() {
+        applySecureScreenFlag(
+            shouldProtectScreen(
+                blockScreenshots = blockScreenshots,
+                lockedOrPendingRelock = appLockSecureProvider?.invoke() == true
+            )
+        )
+    }
+
+    /** AppLockGate 挂载/卸载时注册或撤销锁定态上报 */
+    internal fun setAppLockSecureProvider(provider: (() -> Boolean)?) {
+        appLockSecureProvider = provider
+        updateSecureScreenFlag()
+    }
+
     override fun attachBaseContext(newBase: Context) {
         // Application.onCreate 先于 Activity 创建，容器已就绪
         val app = newBase.applicationContext as VideoHubApp
         // 只读极小的 SharedPreferences 启动镜像，不阻塞等待 DataStore
         startupSettings = app.container.settingsStore.readStartupSettings()
+        blockScreenshots = startupSettings.secureScreenEnabled
 
         val systemDark =
             (newBase.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -317,7 +400,7 @@ class MainActivity : FragmentActivity() {
         // 边到边布局，MD3 推荐
         enableEdgeToEdge()
         // 冷启动首帧就应用防截屏，避免启动阶段最近任务预览泄露内容
-        applySecureScreenFlag(startupSettings.secureScreenEnabled)
+        updateSecureScreenFlag()
 
         setContent {
             CompositionLocalProvider(LocalAppContainer provides container) {
@@ -340,7 +423,8 @@ class MainActivity : FragmentActivity() {
                 val view = LocalView.current
                 SideEffect {
                     val window = view.context.findActivity()?.window ?: return@SideEffect
-                    applySecureScreenFlag(settings.secureScreenEnabled)
+                    blockScreenshots = settings.secureScreenEnabled
+                    updateSecureScreenFlag()
                     val controller = WindowCompat.getInsetsController(window, view)
                     controller.isAppearanceLightStatusBars = !darkTheme
                     controller.isAppearanceLightNavigationBars = !darkTheme
@@ -382,6 +466,46 @@ class MainActivity : FragmentActivity() {
         super.onDestroy()
     }
 }
+
+/**
+ * PiP 关闭判定（纯逻辑，便于单测覆盖生命周期事件序列）：
+ * - 关闭 PiP 必走 onStop，恢复回全屏只走 PAUSED → RESUMED；
+ * - 故只在 onStop 时依据「本次前台期间是否进过 PiP」判定，
+ *   不依赖平台回调 [onPictureInPictureModeChanged] 与 onStop 的先后顺序。
+ */
+internal class PipDismissDetector {
+    private var wasInPip = false
+
+    @Volatile
+    var pipDismissedOnStop: Boolean = false
+        private set
+
+    /** PiP 模式回调：进入时累计，退出不清（等待 onStop 判定） */
+    fun onPipModeChanged(isInPip: Boolean) {
+        if (isInPip) wasInPip = true
+    }
+
+    /** 必须在 Activity.onStop 的 super 之前调用 */
+    fun onStop() {
+        pipDismissedOnStop = wasInPip
+        wasInPip = false
+    }
+
+    /** 必须在 Activity.onResume 的 super 之后调用 */
+    fun onResume(isCurrentlyInPip: Boolean) {
+        if (!isCurrentlyInPip) pipDismissedOnStop = false
+    }
+
+    /** AppLockGate ON_STOP 的 guard：真正仍在 PiP 中不算离开应用 */
+    fun shouldMarkBackground(isCurrentlyInPip: Boolean): Boolean =
+        !isCurrentlyInPip || pipDismissedOnStop
+}
+
+/** 锁定/待重锁期间临时启用 FLAG_SECURE，消除解锁过渡闪现 App 内容 */
+internal fun shouldProtectScreen(
+    blockScreenshots: Boolean,
+    lockedOrPendingRelock: Boolean
+): Boolean = blockScreenshots || lockedOrPendingRelock
 
 /**
  * WebView/Chromium 内核预热：启动 2s 后（首页已稳定显示）创建一个无头 WebView

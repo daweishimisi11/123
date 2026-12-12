@@ -351,7 +351,10 @@ fun DetailScreen(
         isInMultiWindow = isInMultiWindow,
         rotationFallbackElapsed = rotationFallbackElapsed
     )
-    val isInPipMode = (hostActivity as? MainActivity)?.isInPipMode == true
+    val hostMainActivity = hostActivity as? MainActivity
+    // 进入 PiP 前预置的标记让播放器与背景同帧切换，消除竖屏白边/顶栏残影
+    val isInPipMode = hostMainActivity?.isInPipMode == true ||
+        hostMainActivity?.isEnteringPipMode == true
     val displayAsFullscreen = effectiveFullscreen || isInPipMode
     val isRotationTransitioning = !isExpandedScreen &&
         !isInMultiWindow &&

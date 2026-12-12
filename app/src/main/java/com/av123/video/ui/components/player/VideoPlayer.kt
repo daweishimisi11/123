@@ -245,6 +245,14 @@ fun VideoPlayer(
                     }
                 }
 
+                Lifecycle.Event.ON_STOP -> {
+                    reportProgress()
+                    playerViewModel.persistProgressNow()
+                    // PiP 关闭 / 正常退到后台必须停播；从 PiP 恢复回全屏不会经过 ON_STOP。
+                    player.playWhenReady = false
+                    wasPlayingOnPause = false
+                }
+
                 Lifecycle.Event.ON_DESTROY -> {
                     // 路由弹出时 NavBackStackEntry 立即进入 DESTROYED；趁转场动画结束前立刻释放
                     // 播放器与解码器，避免跨站切换版本后短暂出现双声道叠音或解码器抢占。
@@ -375,6 +383,8 @@ fun VideoPlayer(
     }
 
     val mainActivity = activity as? MainActivity
+    // 进入 PiP 前由 MainActivity 预置标记：让控制层与缓存秒数在同一帧隐藏（#15）
+    val pipHidden = isInPip || mainActivity?.isEnteringPipMode == true
     val supportsPip = remember(mainActivity) { mainActivity?.supportsPictureInPicture() == true }
     val canEnterPip = supportsPip && error == null && playbackState != Player.STATE_ENDED
 
@@ -958,7 +968,7 @@ fun VideoPlayer(
         // 播完终态（最后一集/关闭自动连播）：居中重播按钮，不随控制层隐藏
         AnimatedVisibility(
             visible = playbackState == Player.STATE_ENDED && error == null &&
-                !isInPip && !isLocked && !isRotationTransitioning,
+                !pipHidden && !isLocked && !isRotationTransitioning,
             enter = scaleIn(animationSpec = Motion.PopSpring) + fadeIn(Motion.Overlay),
             exit = fadeOut(Motion.Overlay),
             modifier = Modifier.align(Alignment.Center)
@@ -997,7 +1007,7 @@ fun VideoPlayer(
         // 控制层（长按快放/画中画/方向旋转过渡期间隐藏，避免按钮与目标方向错位或闪烁）
         AnimatedVisibility(
             visible = isControllerVisible && error == null && !isLongPressSpeed &&
-                !isInPip && !isLocked && !isRotationTransitioning,
+                !pipHidden && !isLocked && !isRotationTransitioning,
             enter = fadeIn(Motion.Overlay) + slideInVertically(Motion.overlay<IntOffset>()) { 8 },
             exit = fadeOut(Motion.Overlay) + slideOutVertically(Motion.overlay<IntOffset>()) { 8 },
             modifier = Modifier.fillMaxSize()
@@ -1047,7 +1057,7 @@ fun VideoPlayer(
         }
 
         // 播放统计信息浮层（类似 YouTube Stats for nerds），点击 X 关闭
-        if (showPlaybackStats && error == null && !isInPip && !isRotationTransitioning) {
+        if (showPlaybackStats && error == null && !pipHidden && !isRotationTransitioning) {
             PlaybackStatsOverlay(
                 player = player,
                 onDismiss = { showPlaybackStats = false },
@@ -1071,7 +1081,7 @@ fun VideoPlayer(
             visible = isFullscreen &&
                 uiConfig.showBufferHealth &&
                 error == null &&
-                !isInPip &&
+                !pipHidden &&
                 !showPlaybackStats &&
                 !isRotationTransitioning,
             enter = fadeIn(Motion.Overlay),
@@ -1085,7 +1095,7 @@ fun VideoPlayer(
 
         // 长按快放提示：顶部居中的紧凑小胶囊（不遮暗画面），松手即消失
         AnimatedVisibility(
-            visible = isLongPressSpeed && error == null && !isInPip && !isLocked && !isRotationTransitioning,
+            visible = isLongPressSpeed && error == null && !pipHidden && !isLocked && !isRotationTransitioning,
             enter = fadeIn(Motion.Overlay),
             exit = fadeOut(Motion.Overlay),
             modifier = Modifier
@@ -1102,7 +1112,7 @@ fun VideoPlayer(
                 verticalGestureVisible &&
                 isFullscreen &&
                 error == null &&
-                !isInPip &&
+                !pipHidden &&
                 !isLocked,
             enter = fadeIn(Motion.Overlay) + scaleIn(Motion.Overlay, initialScale = 0.94f),
             exit = fadeOut(Motion.Overlay),

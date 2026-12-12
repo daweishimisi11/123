@@ -411,8 +411,16 @@ fun AppLockGate(
     val context = LocalContext.current
     val hostActivity = remember(context) { context.findActivity() }
     val activity = hostActivity as? FragmentActivity
-    val isInPipMode = (hostActivity as? MainActivity)?.isInPipMode
+    val mainActivity = hostActivity as? MainActivity
+    val isInPipMode = mainActivity?.isInPipMode
         ?: (hostActivity?.isInPictureInPictureMode == true)
+
+    // 锁定/待重锁期间临时启用 FLAG_SECURE，阻止系统用 App 内容作解锁过渡快照（#16）
+    DisposableEffect(mainActivity) {
+        mainActivity?.setAppLockSecureProvider { lockState.isLockedOrPendingRelock() }
+        onDispose { mainActivity?.setAppLockSecureProvider(null) }
+    }
+    SideEffect { mainActivity?.updateSecureScreenFlag() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val isHostWindowFocused = LocalWindowInfo.current.isWindowFocused
     var isDialogWindowFocused by remember { mutableStateOf(false) }
@@ -483,8 +491,11 @@ fun AppLockGate(
                 Lifecycle.Event.ON_STOP -> {
                     isPromptShowing = false
                     suppressAutoPromptUntilBackground = false
-                    // 画中画仍属于前台可见播放，不算离开应用
-                    if (activity?.isInPictureInPictureMode != true) {
+                    // 仅「真正仍在 PiP 中」才算前台可见播放；
+                    // 关闭 PiP 虽然平台回调可能仍报告 PiP 态，但 onStop 已判定为关闭，必须标记后台。
+                    if (mainActivity?.shouldMarkBackgroundOnStop()
+                        ?: (activity?.isInPictureInPictureMode != true)
+                    ) {
                         lockState.markBackgrounded()
                     }
                 }
