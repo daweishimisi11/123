@@ -11,7 +11,7 @@
 ![AGP](https://img.shields.io/badge/AGP-9.4.1-3DDC84?logo=androidstudio&logoColor=white)
 ![minSdk](https://img.shields.io/badge/minSdk-26-555555)
 ![targetSdk](https://img.shields.io/badge/targetSdk-36-555555)
-![Version](https://img.shields.io/badge/release-v1.7.2--test-FF5B79)
+![Version](https://img.shields.io/badge/release-v1.7.2--test.2-FF5B79)
 
 </div>
 
@@ -29,7 +29,7 @@
 | ▶️ | 视频播放 | Media3 · ExoPlayer 播放 m3u8；LTX 直解与播放源持久化缓存直出；画中画控制、仅内存分片模式、5 秒门槛续播与无黑边横竖屏切换 |
 | 👆 | 手势操作 | 长按 2 倍速、双击左右半屏 ±10 秒、横滑拖进度、双击中间播放/暂停、左右半区竖滑调亮度/音量 |
 | 💾 | 离线与缓存 | 视频分片 / 图片 / 页面三类独立缓存上限 + 仅内存不写闪存模式 + 整集/区间离线下载；手动下载独立入口与自动缓存彻底隔离，不受容量上限与一键清理影响；「离线与下载」双页管理，断网离线播放 |
-| 📚 | 本地数据 | Room v9 跨站隔离观看历史、收藏夹、创作者关注分组（新片置顶红点与优先站源偏好）、观看统计与 JSON 导入导出备份 |
+| 📚 | 本地数据 | Room v10 跨站隔离观看历史、收藏夹、创作者关注分组（新片置顶红点与优先站源偏好）、观看统计与 JSON 导入导出备份 |
 | 🎨 | 外观 | Material You 动态取色；桌面图标风格切换；3:2 点对点封面与大图缩放查看；网格 / 单列与平板双栏（≥ 840dp） |
 | 🛡️ | 隐私 | 生物识别应用锁（独立全屏窗覆盖所有弹窗/浮层与横屏直返、联动画中画暂停）、防截屏最近任务遮罩、全屏翻转退出 |
 | 🛰️ | 网络诊断 | DNS / TCP / TLS / TTFB 分段测速，多站并发探针与全链路排查日志导出；共享 OkHttp 连接池 |
@@ -61,7 +61,7 @@
 - ✅ **缓冲与缓存模式调节**：支持在「我的 → 播放」分别为 Wi-Fi 与数据流量自定义预缓冲大小（15 秒 / 30 秒 / 60 秒 / 120 秒），并支持在播放器设置开启「分片仅内存不写闪存」模式（不影响手动离线与已有只读缓存）
 
 #### 本地数据与存储管理
-- ✅ **观看历史**：Room v9 按 `(siteId, videoId)` 隔离存储，按今天 / 昨天 / 更早分组，支持全部 / 未看完 / 已看完筛选、多选批量删除与撤销提示
+- ✅ **观看历史**：Room v10 按 `(siteId, videoId)` 隔离存储，按今天 / 昨天 / 更早分组，支持全部 / 未看完 / 已看完筛选、多选批量删除与撤销提示
 - ✅ **收藏与收藏夹**：支持新建 / 重命名 / 删除自定义收藏夹、详情页原地切换收藏夹或取消收藏、收藏夹内按标题与编号搜索
 - ✅ **离线与下载管理**：支持详情页自适应缓存弹窗（暂停 / 断点续传 / 取消 / 移回自动池 / 删除）与本地高分封面持久化，并在「我的 → 离线与下载」通过左右滑动标签页管理「正在下载」与「已离线」；手动下载拥有独立入口与归属标记，不占分片缓存上限、不进入一键清理与已看完清理，支持逐个/批量删除，下载完成才升格并支持取消回滚
 - ✅ **创作者关注**：支持分组管理、全部关注默认收起并可展开/收起、分组卡片瀑布流补位、头像直达创作者页、未分组正序排列、各视图独立优先站源切换（跟随 / `123` / `LTX`）与零网络本地日文名展示；手动刷新发现新条目后持久化红点角标并置顶，进入详情自动消除
@@ -90,7 +90,7 @@
 | :--- | :--- |
 | UI | Jetpack Compose（BOM 2026.09.00）· Material 3 · Material Symbols · Haze 1.7.3 模糊底栏 |
 | 架构 | 单 Activity + MVVM（ViewModel + StateFlow）· Navigation Compose 2.9.8 |
-| 存储 | Room 2.8.5（v9 跨站 Schema）· DataStore Preferences 1.2.1 · kotlinx.serialization 1.11.0 |
+| 存储 | Room 2.8.5（v10 跨站 Schema）· DataStore Preferences 1.2.1 · kotlinx.serialization 1.11.0 |
 | 网络 | OkHttp 5.5 · Jsoup 1.23 · 无头 WebView 媒体流解析 |
 | 播放 | Media3 / ExoPlayer 1.11.1（HLS + SimpleCache 离线缓存与下载）· Coil 2.7 |
 | 工程 | Gradle 9.8.1（Wrapper SHA-256 校验）· AGP 9.4.1 · Kotlin 2.3.20 · KSP 2.3.12 · Macrobenchmark 1.5.0 |
@@ -136,7 +136,7 @@ app/src/main/java/com/av123/video/
 │   ├── source/        # 多站适配器、Jsoup 解析、远程站点配置
 │   ├── net/           # OkHttp、统一错误、网络探针与更新检查
 │   ├── repository/    # 首页 / 详情 / 历史 / 收藏 / 关注 / 统计 / 播放源缓存 / 备份
-│   ├── db/            # Room v9 实体、DAO、迁移（Schema 导出至 app/schemas/）
+│   ├── db/            # Room v10 实体、DAO、迁移（Schema 导出至 app/schemas/）
 │   ├── playback/      # ExoPlayer 分片缓存（含仅内存模式）与离线下载管理
 │   ├── prefs/         # DataStore 设置
 │   └── diagnostics/   # 诊断指标与全链路排查日志
