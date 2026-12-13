@@ -2,6 +2,7 @@ package com.av123.video.ui.components.player
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -26,12 +27,19 @@ class SeekBubbleAlignmentTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun assertAlignedAt(fraction: Float, useAvatar: Boolean) {
+    @Test
+    fun bubble_centersOnMiniSeekThumb_atStartMiddleEnd() {
         val durationMs = 120_000L
-        val targetMs = (durationMs * fraction).toLong()
-        val avatarSizeDp = if (useAvatar) 42 else 0
+        val fractionState = mutableStateOf(0f)
+        val useAvatarState = mutableStateOf(false)
 
+        // ComposeTestRule 每个测试只能 setContent 一次，切换场景靠状态更新。
         composeRule.setContent {
+            val fraction = fractionState.value
+            val useAvatar = useAvatarState.value
+            val targetMs = (durationMs * fraction).toLong()
+            val avatarSizeDp = if (useAvatar) 42 else 0
+
             Box(Modifier.fillMaxSize()) {
                 MiniSeekOverlay(
                     progressState = PlaybackProgressState(initialDurationMs = durationMs),
@@ -56,8 +64,18 @@ class SeekBubbleAlignmentTest {
                 )
             }
         }
-        composeRule.waitForIdle()
 
+        listOf(0f, 0.5f, 1f).forEach { fraction ->
+            composeRule.runOnIdle {
+                fractionState.value = fraction
+                useAvatarState.value = false
+            }
+            composeRule.waitForIdle()
+            assertAlignedAt(fraction, useAvatar = false)
+        }
+    }
+
+    private fun assertAlignedAt(fraction: Float, useAvatar: Boolean) {
         val thumbBounds = composeRule.onNodeWithTag(MINI_SEEK_THUMB_TEST_TAG)
             .getUnclippedBoundsInRoot()
         val bubbleBounds = composeRule.onNodeWithText("+1s").getUnclippedBoundsInRoot()
@@ -74,13 +92,5 @@ class SeekBubbleAlignmentTest {
         assertTrue("fraction=$fraction 胶囊左侧被裁切", bubbleBounds.left.value >= 0f)
         val rootRight = composeRule.onRoot().getUnclippedBoundsInRoot().right
         assertTrue("fraction=$fraction 胶囊右侧被裁切", bubbleBounds.right <= rootRight)
-    }
-
-    @Test
-    fun bubble_centersOnMiniSeekThumb_atStartMiddleEnd() {
-        // 无头像：细进度条与胶囊必须同样按 12+44dp 内缩，这是之前错 48dp 的场景
-        assertAlignedAt(0f, useAvatar = false)
-        assertAlignedAt(0.5f, useAvatar = false)
-        assertAlignedAt(1f, useAvatar = false)
     }
 }

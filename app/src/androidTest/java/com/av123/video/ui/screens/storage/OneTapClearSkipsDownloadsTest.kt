@@ -54,10 +54,12 @@ class OneTapClearSkipsDownloadsTest {
         assertTrue(auto.keys.contains(autoKey))
         assertTrue(offline.keys.contains(downloadKey))
 
-        // 一键清理：与存储页「清理全部缓存」走同一入口
+        // 一键清理：与存储页「清理全部缓存」走同一入口。
+        // tryClear 会再次释放自动池，必须重新获取实例后再断言。
         assertTrue(MediaCache.tryClear(context))
+        val clearedAuto = MediaCache.get(context)
 
-        assertFalse(auto.keys.contains(autoKey))
+        assertFalse(clearedAuto.keys.contains(autoKey))
         assertTrue(offline.keys.contains(downloadKey))
         assertEquals(KIND_DOWNLOAD, store.kindOf("one-tap-download"))
         assertTrue(
