@@ -92,6 +92,7 @@ internal fun FollowedOverview(
     onOpenActress: (FollowedActress, FollowedFilter) -> Unit,
     onNewGroup: () -> Unit,
     onGroupActions: (FollowedActressGroup) -> Unit,
+    onEditGroups: () -> Unit,
     allExpanded: Boolean,
     onToggleAllExpanded: () -> Unit,
     modifier: Modifier = Modifier
@@ -150,22 +151,38 @@ internal fun FollowedOverview(
             )
         }
         item(span = StaggeredGridItemSpan.FullLine) {
+            val haptics = rememberAppHaptics()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 4.dp, top = 8.dp, bottom = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = stringResource(R.string.followed_section_groups),
-                    style = MaterialTheme.typography.titleSmall
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = stringResource(R.string.favorites_group_total, groups.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (groups.isNotEmpty()) {
+                    TextButton(
+                        onClick = {
+                            haptics.tick()
+                            onEditGroups()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.heightIn(min = 32.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.followed_edit_groups),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
             }
         }
         items(groups, key = { it.id }) { group ->

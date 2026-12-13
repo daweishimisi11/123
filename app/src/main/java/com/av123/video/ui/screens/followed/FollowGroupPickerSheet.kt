@@ -32,10 +32,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -323,10 +321,6 @@ private fun FollowGroupOptionRow(
 @Composable
 internal fun FollowGroupActionsSheet(
     group: FollowedActressGroup,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
     onDismiss: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit
@@ -344,19 +338,6 @@ internal fun FollowGroupActionsSheet(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp)
-            )
-            FollowSheetActionRow(
-                icon = AppIcons.KeyboardArrowDown,
-                iconRotation = 180f,
-                label = stringResource(R.string.followed_move_group_up),
-                enabled = canMoveUp,
-                onClick = onMoveUp
-            )
-            FollowSheetActionRow(
-                icon = AppIcons.KeyboardArrowDown,
-                label = stringResource(R.string.followed_move_group_down),
-                enabled = canMoveDown,
-                onClick = onMoveDown
             )
             FollowSheetActionRow(
                 icon = AppIcons.DriveFileRenameOutline,
@@ -378,8 +359,6 @@ private fun FollowSheetActionRow(
     icon: ImageVector,
     label: String,
     tint: Color = MaterialTheme.colorScheme.onSurface,
-    enabled: Boolean = true,
-    iconRotation: Float = 0f,
     onClick: () -> Unit
 ) {
     Row(
@@ -387,15 +366,13 @@ private fun FollowSheetActionRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(AppShapes.Medium)
-            .alpha(if (enabled) 1f else 0.4f)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = tint,
-            modifier = Modifier.graphicsLayer(rotationZ = iconRotation)
+            tint = tint
         )
         Text(
             text = label,

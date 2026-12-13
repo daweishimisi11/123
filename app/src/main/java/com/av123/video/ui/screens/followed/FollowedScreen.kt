@@ -171,6 +171,7 @@ fun FollowedScreen(
     var groupEditor by remember { mutableStateOf<FollowGroupEditorState?>(null) }
     var pendingDeleteGroup by remember { mutableStateOf<FollowedActressGroup?>(null) }
     var groupActionsFor by remember { mutableStateOf<FollowedActressGroup?>(null) }
+    var groupSortEditor by remember { mutableStateOf(false) }
     var editingActressGroups by remember { mutableStateOf<FollowedActress?>(null) }
 
     val contentFilter = (destination as? FollowedDestination.Content)?.filter
@@ -346,6 +347,7 @@ fun FollowedScreen(
                     onOpenActress = ::openActressDetail,
                     onNewGroup = { groupEditor = FollowGroupEditorState(null, "") },
                     onGroupActions = { group -> groupActionsFor = group },
+                    onEditGroups = { groupSortEditor = true },
                     allExpanded = allActressesExpanded,
                     onToggleAllExpanded = {
                         viewModel.setAllActressesExpanded(!allActressesExpanded)
@@ -380,20 +382,17 @@ fun FollowedScreen(
         }
     }
 
+    if (groupSortEditor) {
+        FollowGroupSortSheet(
+            groups = groups,
+            onConfirm = { orderedIds -> viewModel.reorderGroups(orderedIds) },
+            onDismiss = { groupSortEditor = false }
+        )
+    }
+
     groupActionsFor?.let { group ->
-        val groupIndex = groups.indexOfFirst { it.id == group.id }
         FollowGroupActionsSheet(
             group = group,
-            canMoveUp = groupIndex > 0,
-            canMoveDown = groupIndex >= 0 && groupIndex < groups.lastIndex,
-            onMoveUp = {
-                haptics.tick()
-                viewModel.moveGroup(group.id, -1)
-            },
-            onMoveDown = {
-                haptics.tick()
-                viewModel.moveGroup(group.id, 1)
-            },
             onDismiss = { groupActionsFor = null },
             onRename = {
                 groupActionsFor = null
@@ -639,7 +638,7 @@ private fun FollowedContent(
 private fun ActressFeedState?.isLoadedEmpty(): Boolean =
     this != null && !loading && !error && videos.isEmpty()
 
-/** 胶囊名字区单行行高，名字区固定为 2 行高 */
+/** 胶囊名字区行高：日文名与英文名必须使用完全相同的字号和行距 */
 private val CHIP_NAME_LINE_HEIGHT = 14.sp
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -655,12 +654,18 @@ internal fun FollowedActressChip(
         actress.japaneseName.trim().takeIf { hasJapaneseScript(it) }.orEmpty()
     }
     val enName = actress.name.trim()
-    val showSecondaryEn = jaName.isNotBlank() &&
-        enName.isNotBlank() &&
-        !enName.equals(jaName, ignoreCase = true) &&
-        !enName.contains(jaName)
-    // 名字区固定 2 行高 + 顶部对齐：单语胶囊第二行留空，下缘与双语胶囊严格齐平
-    val nameBlockHeight = with(LocalDensity.current) { (CHIP_NAME_LINE_HEIGHT * 2).toDp() }
+    // 英文名始终放在第二行：日文名缺失时第一行留空、第二行照常显示，所有胶囊共用同一套行槽
+    val secondaryEn = enName.takeIf {
+        it.isNotBlank() && (jaName.isBlank() ||
+            (!it.equals(jaName, ignoreCase = true) && !it.contains(jaName)))
+    }.orEmpty()
+    // 两行共用同一 TextStyle，字号、行距、字重完全一致，上缘与下缘自然齐平
+    val nameStyle = MaterialTheme.typography.labelSmall.copy(
+        fontSize = 11.5.sp,
+        lineHeight = CHIP_NAME_LINE_HEIGHT,
+        fontWeight = FontWeight.Medium
+    )
+    val nameRowHeight = with(LocalDensity.current) { CHIP_NAME_LINE_HEIGHT.toDp() }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -677,53 +682,47 @@ internal fun FollowedActressChip(
             avatarAlpha = if (dimmed) 0.42f else 1f
         )
         Spacer(Modifier.height(6.dp))
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(nameBlockHeight),
-            verticalArrangement = Arrangement.Top,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            if (jaName.isNotBlank()) {
-                Text(
-                    text = jaName,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.5.sp,
-                        lineHeight = CHIP_NAME_LINE_HEIGHT,
-                        fontWeight = FontWeight.Medium
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (showSecondaryEn) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // 第一行：日文名（没有日文名时固定留空）
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(nameRowHeight),
+                contentAlignment = Alignment.Center
+            ) {
+                if (jaName.isNotBlank()) {
                     Text(
-                        text = enName,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = jaName,
+                        style = nameStyle,
+                        color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 1.dp)
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-            } else {
-                Text(
-                    text = enName,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.5.sp,
-                        lineHeight = CHIP_NAME_LINE_HEIGHT,
-                        fontWeight = FontWeight.Medium
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            }
+            // 第二行：英文名（与双语胶囊的英文名严格同一基线）
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(nameRowHeight),
+                contentAlignment = Alignment.Center
+            ) {
+                if (secondaryEn.isNotBlank()) {
+                    Text(
+                        text = secondaryEn,
+                        style = nameStyle,
+                        // 无日文名时英文名就是主名，保持主色；双语时作为副名弱化
+                        color = if (jaName.isNotBlank()) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

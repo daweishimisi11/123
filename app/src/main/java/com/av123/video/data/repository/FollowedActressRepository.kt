@@ -332,22 +332,19 @@ class FollowedActressRepository(
     }
 
     /**
-     * 手动调整分组显示顺序：[direction] < 0 上移一位，> 0 下移一位。
-     * 交换后整体写回连续位次，兼容历史重复/空洞值；到达边界或分组不存在时返回 false。
+     * 按拖拽后的完整顺序写回分组显示位次。
+     * [orderedGroupIds] 必须与现有分组集合完全一致（不重不漏），否则拒绝写入；
+     * 位次统一写回 0..n-1 连续值，兼容历史重复/空洞值。顺序未变化时返回 false。
      */
-    suspend fun moveGroup(groupId: Long, direction: Int): Boolean {
+    suspend fun reorderGroups(orderedGroupIds: List<Long>): Boolean {
         val gDao = groupDao ?: return false
-        if (direction == 0) return false
-        val ordered = gDao.getAll().toMutableList()
-        val index = ordered.indexOfFirst { it.groupId == groupId }
-        val targetIndex = index + if (direction < 0) -1 else 1
-        if (index < 0 || targetIndex !in ordered.indices) return false
-        val current = ordered[index]
-        ordered[index] = ordered[targetIndex]
-        ordered[targetIndex] = current
+        val existing = gDao.getAll()
+        if (orderedGroupIds.size != existing.size) return false
+        if (orderedGroupIds.toSet() != existing.map { it.groupId }.toSet()) return false
+        if (orderedGroupIds == existing.map { it.groupId }) return false
         gDao.updateGroupOrder(
-            groupIds = ordered.map { it.groupId },
-            sortOrders = ordered.indices.toList()
+            groupIds = orderedGroupIds,
+            sortOrders = orderedGroupIds.indices.toList()
         )
         return true
     }
