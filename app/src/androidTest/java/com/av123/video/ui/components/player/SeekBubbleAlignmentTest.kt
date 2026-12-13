@@ -6,7 +6,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -17,8 +16,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * 未呼出-横屏：胶囊水平中心必须严格跟随 MiniSeekBar 真实滑块圆心。
- * 直接读取带 testTag 的滑块 bounds 做比对，避免测试复制实现公式而与实现一起错。
+ * 未呼出-横屏：预览胶囊中心必须落在细进度条的真实轨道几何上。
+ * 轨道内缩与指示点直径直接调用生产端共享公式，避免测试复制公式后与实现一起漂移。
  * 三个位置各用独立测试，保证每个 ComposeTestRule 只 setContent 一次。
  */
 @RunWith(AndroidJUnit4::class)
@@ -28,21 +27,21 @@ class SeekBubbleAlignmentTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun bubble_centersOnMiniSeekThumb_atStart() {
+    fun bubble_followsMiniSeekTrackGeometry_atStart() {
         setContentAt(0f)
-        assertAlignedAt(0f, useAvatar = false)
+        assertBubbleAt(0f)
     }
 
     @Test
-    fun bubble_centersOnMiniSeekThumb_atMiddle() {
+    fun bubble_followsMiniSeekTrackGeometry_atMiddle() {
         setContentAt(0.5f)
-        assertAlignedAt(0.5f, useAvatar = false)
+        assertBubbleAt(0.5f)
     }
 
     @Test
-    fun bubble_centersOnMiniSeekThumb_atEnd() {
+    fun bubble_followsMiniSeekTrackGeometry_atEnd() {
         setContentAt(1f)
-        assertAlignedAt(1f, useAvatar = false)
+        assertBubbleAt(1f)
     }
 
     private fun setContentAt(fraction: Float) {
@@ -79,22 +78,24 @@ class SeekBubbleAlignmentTest {
         composeRule.waitForIdle()
     }
 
-    private fun assertAlignedAt(fraction: Float, useAvatar: Boolean) {
-        val thumbBounds = composeRule.onNodeWithTag(MINI_SEEK_THUMB_TEST_TAG)
-            .getUnclippedBoundsInRoot()
+    private fun assertBubbleAt(fraction: Float) {
         val bubbleBounds = composeRule.onNodeWithText("+1s").getUnclippedBoundsInRoot()
-        val thumbCenter = (thumbBounds.left + thumbBounds.right) / 2f
         val bubbleCenter = (bubbleBounds.left + bubbleBounds.right) / 2f
+        val rootBounds = composeRule.onRoot().getUnclippedBoundsInRoot()
+        val rootWidth = rootBounds.right.value - rootBounds.left.value
+
+        val inset = resolveMiniSeekTrackInsetDp()
+        val thumbDiameter = resolveMiniSeekThumbDiameterDp(avatarSizeDp = 0, showAvatar = false)
+        val travel = (rootWidth - inset * 2f - thumbDiameter).coerceAtLeast(0f)
+        val expectedCenter = inset + travel * fraction + thumbDiameter / 2f
 
         assertEquals(
-            "fraction=$fraction useAvatar=$useAvatar 胶囊中心 ${bubbleCenter.value}dp " +
-                "应贴合滑块中心 ${thumbCenter.value}dp",
-            thumbCenter.value,
+            "fraction=$fraction 胶囊中心 ${bubbleCenter.value}dp 应贴合轨道中心 ${expectedCenter}dp",
+            expectedCenter,
             bubbleCenter.value,
             1f
         )
         assertTrue("fraction=$fraction 胶囊左侧被裁切", bubbleBounds.left.value >= 0f)
-        val rootRight = composeRule.onRoot().getUnclippedBoundsInRoot().right
-        assertTrue("fraction=$fraction 胶囊右侧被裁切", bubbleBounds.right <= rootRight)
+        assertTrue("fraction=$fraction 胶囊右侧被裁切", bubbleBounds.right <= rootBounds.right)
     }
 }

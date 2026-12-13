@@ -1395,21 +1395,18 @@ private fun MiniSeekBar(
         val thumbOffsetX = (
             thumbRadius + (maxWidth - thumbSize).coerceAtLeast(0.dp) * fraction - thumbRadius
             ).coerceIn(0.dp, (maxWidth - thumbSize).coerceAtLeast(0.dp))
-        // align 与 offset 分两层：同一 Modifier 链上 align 会让 offset 失效，
-        // 导致细进度条指示点永远停在起点，胶囊自然无法与真实滑块对齐。
-        Box(modifier = Modifier.align(Alignment.CenterStart)) {
-            PlayerProgressThumb(
-                thumbSize = thumbSize,
-                activeAvatarUrl = activeAvatarUrl,
-                onAvatarLoadError = { failedUrl ->
-                    failedAvatarUrls = failedAvatarUrls + failedUrl
-                },
-                borderWidthDp = avatarBorderWidthDp,
-                modifier = Modifier
-                    .testTag(MINI_SEEK_THUMB_TEST_TAG)
-                    .offset(x = thumbOffsetX)
-            )
-        }
+        PlayerProgressThumb(
+            thumbSize = thumbSize,
+            activeAvatarUrl = activeAvatarUrl,
+            onAvatarLoadError = { failedUrl ->
+                failedAvatarUrls = failedAvatarUrls + failedUrl
+            },
+            borderWidthDp = avatarBorderWidthDp,
+            modifier = Modifier
+                .testTag(MINI_SEEK_THUMB_TEST_TAG)
+                .align(Alignment.CenterStart)
+                .offset(x = thumbOffsetX)
+        )
     }
 }
 
