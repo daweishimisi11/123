@@ -74,7 +74,53 @@ class CrossSiteVersionResolver(
             }.getOrDefault(emptyList())
         }
 
+        // 反向播种：把"本站版本"写进对端 slug 的缓存槽，用户切到对端页时
+        // key 变成 (本站, 对端 slug)，可直接命中，不再依赖对端详情缓存是否已存在。
+        // 这是冷启动（从未访问过对端详情页）下消除二次探测的关键。
+        val peerLinks = (localVersions + peerVersions).filter {
+            it.siteId == peerSiteId && it.videoId.isNotBlank()
+        }
+        if (peerLinks.isNotEmpty()) {
+            seedReverseProbeCache(currentSiteId, video, peerLinks)
+        }
+
         return deduplicateVersions(currentSiteId, video.id, localVersions + peerVersions)
+    }
+
+    /**
+     * 以对端 slug 为 key 写入"回到本站"的版本链接，TTL 与正向探测一致。
+     * 已有未过期条目时保留原值：对端页可能已经解析出更完整的映射。
+     */
+    private suspend fun seedReverseProbeCache(
+        currentSiteId: String,
+        currentVideo: Video,
+        peerLinks: List<VideoVersionLink>
+    ) {
+        val currentLink = VideoVersionLink(
+            videoId = currentVideo.id,
+            label = VideoCodeNormalizer.inferVersionLabel(
+                siteId = currentSiteId,
+                slug = currentVideo.id,
+                code = currentVideo.code
+            ),
+            path = currentVideo.detailPath,
+            siteId = currentSiteId
+        )
+        val expiresAt = clockMs() + VERSION_PROBE_TTL_MS
+        probeCacheMutex.withLock {
+            val now = clockMs()
+            peerLinks.forEach { peer ->
+                val peerSlug = VideoCodeNormalizer.normalizeSlug(peer.videoId)
+                if (peerSlug.isBlank()) return@forEach
+                val key = VersionProbeKey(currentSiteId, peerSlug)
+                val existing = versionProbeCache[key]
+                if (existing != null && existing.expiresAtMs > now) return@forEach
+                versionProbeCache[key] = CachedVersionProbe(
+                    versions = listOf(currentLink),
+                    expiresAtMs = expiresAt
+                )
+            }
+        }
     }
 
     /** 探测入口：命中 TTL 缓存直接返回；网络异常不写缓存，下次仍可重试 */

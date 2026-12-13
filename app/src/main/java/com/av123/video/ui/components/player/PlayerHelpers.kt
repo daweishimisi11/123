@@ -36,6 +36,8 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import com.av123.video.R
 import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.diagnostics.DiagnosticLogStore
@@ -253,7 +255,13 @@ internal fun FullscreenSystemUiSync(isFullscreen: Boolean) {
         if (isAppLocked) return@LaunchedEffect
         activity?.let {
             if (!it.isInPictureInPictureMode) {
-                applyFullscreenChrome(it, fullscreen = isFullscreen)
+                // 退出全屏时窗口可能还停在横屏：此刻立刻恢复系统栏会在旋转过程中闪一下状态栏。
+                // 紧凑屏横屏态只发方向请求，等 configuration 变竖屏后本 effect 重跑再恢复 chrome。
+                val awaitingPortrait = !isFullscreen && !isExpandedScreen && !isInMultiWindow &&
+                    configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                if (!awaitingPortrait) {
+                    applyFullscreenChrome(it, fullscreen = isFullscreen)
+                }
                 if (!isFullscreen) {
                     requestFullscreenOrientation(
                         activity = it,
@@ -933,14 +941,15 @@ internal const val MINI_SEEK_SIDE_TIME_WIDTH_DP = 44f
 internal fun resolveMiniSeekTrackInsetDp(): Float =
     PLAYER_SEEK_HORIZONTAL_INSET_DP + MINI_SEEK_SIDE_TIME_WIDTH_DP
 
-/** 进度条滑块圆心半径（dp）：启用头像时取头像半径与默认圆点半径的较大值 */
-internal fun resolveThumbRadiusDp(avatarSizeDp: Int, useActressAvatar: Boolean): Float =
-    if (useActressAvatar) maxOf(DEFAULT_PROGRESS_THUMB_RADIUS_DP, avatarSizeDp / 2f)
-    else DEFAULT_PROGRESS_THUMB_RADIUS_DP
-
-/** 未呼出横滑细进度条整体高度（dp）：头像模式下至少容纳 1.25 倍头像加上下留白 */
-internal fun resolveMiniSeekOverlayHeightDp(useActressAvatar: Boolean, avatarSizeDp: Int): Float =
-    if (useActressAvatar) maxOf(54f, avatarSizeDp * 1.25f + 16f) else 54f
+/**
+ * 未呼出横滑细进度条整体高度（dp）：头像模式下至少容纳 1.25 倍头像加上下留白。
+ *
+ * [hasActressAvatar] 必须是「这条影片真的有可用头像 URL」的判定结果，**不能**直接传设置开关。
+ * 设置开着但该片没有演员头像时，真实滑块会退回 14dp 圆点；若此处仍按头像高度预留，
+ * 胶囊就会浮在圆点上方一截、端点也对不上（与 [resolveMiniSeekThumbDiameterDp] 的 `showAvatar` 同源）。
+ */
+internal fun resolveMiniSeekOverlayHeightDp(hasActressAvatar: Boolean, avatarSizeDp: Int): Float =
+    if (hasActressAvatar) maxOf(54f, avatarSizeDp * 1.25f + 16f) else 54f
 
 /**
  * 未呼出-横屏细进度条指示点直径（dp），与 `MiniSeekBar` 的 `rememberProgressThumbSize(isMiniBar=true)` 同公式。
@@ -954,6 +963,24 @@ internal fun resolveMiniSeekThumbDiameterDp(
     if (!showAvatar) return DEFAULT_PROGRESS_THUMB_DIAMETER_DP
     val baseDp = (avatarSizeDp - 2).coerceAtLeast(MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP).toFloat()
     return if (dragZoomEnabled) baseDp * AVATAR_THUMB_DRAG_SCALE else baseDp
+}
+
+/**
+ * 播放渲染层的固定配置：`RESIZE_MODE_FIT` 是「旋转过程中画面不被拉伸」的唯一保证
+ * （容器宽高插值变化时只收放黑边，内容始终保持源宽高比）。
+ *
+ * 抽成函数是为了让仪器测试能对**生产配置**做断言——在测试里重新 `setResizeMode` 一遍
+ * 只能证明这个枚举存在，证明不了生产真的用了它。
+ */
+@UnstableApi
+internal fun PlayerView.applyPlaybackSurfaceConfig(
+    player: Player?,
+    keepScreenOn: Boolean
+) {
+    useController = false
+    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+    this.keepScreenOn = keepScreenOn
+    this.player = player
 }
 
 /**

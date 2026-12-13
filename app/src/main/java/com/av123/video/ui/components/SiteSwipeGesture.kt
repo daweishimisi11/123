@@ -21,6 +21,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -114,6 +115,14 @@ internal fun sitePagerSelectionFraction(
 
 /** 越过该比例即判定会落到相邻站点，与 Pager 的 snapPositionalThreshold 保持一致 */
 private const val SITE_SWITCH_COMMIT_FRACTION = 0.35f
+
+/**
+ * PagerState.scrollToPage 的 pageOffsetFraction 只接受 [-0.5, 0.5]，
+ * 越界会抛 IllegalArgumentException（Compose Foundation 内部 require）。
+ * 跟手位移按整页宽度换算，长滑必然超过半页，必须钳位后再交给 Pager。
+ */
+internal fun clampSiteDragFraction(fraction: Float): Float =
+    fraction.coerceIn(-0.5f, 0.5f)
 
 /**
  * 一次拖拽的裁决结果：
@@ -218,6 +227,9 @@ internal fun Modifier.siteHorizontalDragSwitch(
             var ticked = false
             var settleLaunched = false
             var lastFraction = 0f
+            // 跟手滚动只保留一个在途任务：每帧新建协程会与落定动画抢 MutatorMutex，
+            // 出现旧偏移覆盖新偏移的回弹抖动。
+            var dragJob: Job? = null
             try {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Main)
@@ -261,7 +273,11 @@ internal fun Modifier.siteHorizontalDragSwitch(
                     lastFraction = fraction
                     // 只在确认切站后消费，其它手势的事件留给真正的处理者
                     change.consume()
-                    scope.launch { pagerState.scrollToPage(startPage, fraction) }
+                    // PagerState.scrollToPage 要求 pageOffsetFraction ∈ [-0.5, 0.5]，
+                    // 越界会直接抛 IllegalArgumentException；滑过半屏必须钳位，否则崩溃。
+                    val clampedFraction = clampSiteDragFraction(fraction)
+                    dragJob?.cancel()
+                    dragJob = scope.launch { pagerState.scrollToPage(startPage, clampedFraction) }
                     if (!ticked && abs(fraction) >= SITE_SWITCH_COMMIT_FRACTION) {
                         ticked = true
                         currentOnCrossHalfPage()
@@ -285,8 +301,23 @@ internal fun Modifier.siteHorizontalDragSwitch(
                     }
                 }
             } finally {
-                // 多指/指针丢失等非正常退出也要放开落定监听，避免 onSwitchSite 永远不触发
-                if (!settleLaunched) dragging.value = false
+                // 多指/指针丢失等非正常退出也要放开落定监听，避免 onSwitchSite 永远不触发。
+                // 已消费过半页偏移的手势必须回弹，否则 Pager 会停在两页之间，
+                // settledPage 就近判定还可能触发一次非用户意图的切站。
+                if (!settleLaunched) {
+                    if (locked) {
+                        dragJob?.cancel()
+                        scope.launch {
+                            pagerState.animateScrollToPage(
+                                page = startPage,
+                                animationSpec = Motion.SitePageSnap
+                            )
+                            dragging.value = false
+                        }
+                    } else {
+                        dragging.value = false
+                    }
+                }
             }
         }
     }

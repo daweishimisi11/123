@@ -51,6 +51,11 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Run instrumented tests
+        # 覆盖两类只有真机/模拟器才能验证的东西：
+        # 1. Compose 布局与几何（胶囊对齐、旋转过渡、顶栏淡出时序）
+        # 2. 平台行为假设 —— 重点是 PipPlatformTimingTest：它验证「进入 PiP 不派发 onStop、
+        #    关闭 PiP 派发 onStop」，这是 PipDismissDetector 的唯一前提。
+        #    模拟器只能证明 AOSP / Google APIs 镜像的行为，证明不了 OEM ROM 的偏差。
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: 35

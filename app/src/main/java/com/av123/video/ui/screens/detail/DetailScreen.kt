@@ -132,6 +132,39 @@ private const val ROTATION_BOUNDS_MS = Motion.FADE_THROUGH_MS
 private const val ROTATION_TRANSITION_SLACK_MS = 120L
 private val RotationBoundsSpec = tween<Dp>(ROTATION_BOUNDS_MS, easing = FastOutSlowInEasing)
 
+/**
+ * 详情页顶栏的显隐宿主：紧凑屏与展开屏用不同的进出场动效，但都必须保证
+ * 「淡出在请求横屏之前完成」——退出动画时长因此被钉在 [CHROME_FADE_MS]，
+ * 而 [DetailScreen] 里的旋转门控正好等这么久才发方向请求。
+ *
+ * 抽成独立 composable 是为了让仪器测试能直接挂载**生产实现**，
+ * 而不是在测试里把 AnimatedVisibility 的参数再抄一遍（那样只验证了框架行为）。
+ */
+@Composable
+internal fun DetailTopBarHost(
+    visible: Boolean,
+    isExpandedScreen: Boolean,
+    content: @Composable () -> Unit
+) {
+    if (isExpandedScreen) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(Motion.Overlay) + expandVertically(Motion.fadeThrough<IntSize>()),
+            exit = fadeOut(Motion.Overlay) + shrinkVertically(Motion.overlay<IntSize>())
+        ) {
+            content()
+        }
+    } else {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(Motion.FadeThrough) + slideInVertically { -it / 6 },
+            exit = fadeOut(Motion.Overlay) + slideOutVertically { -it / 6 }
+        ) {
+            content()
+        }
+    }
+}
+
 /** 播放区四边目标值：竖屏 16:9，全屏铺满当前窗口 */
 internal data class PlayerBounds(
     val left: Dp,
@@ -381,6 +414,14 @@ fun DetailScreen(
             return@LaunchedEffect
         }
         if (!requestedFullscreen) {
+            // 退出全屏时窗口可能仍在横屏：同样要门控到转回竖屏，
+            // 否则控制条会跟着窗口一起转、并出现半屏黑边。
+            if (hostActivity?.resources?.configuration?.orientation ==
+                Configuration.ORIENTATION_LANDSCAPE
+            ) {
+                isRotationTransitioning = true
+                delay(ROTATION_BOUNDS_MS.toLong() + ROTATION_TRANSITION_SLACK_MS)
+            }
             isRotationTransitioning = false
             return@LaunchedEffect
         }
@@ -670,22 +711,13 @@ fun DetailScreen(
         // 始终走同一个 Scaffold 分支：全屏切换只改播放区尺寸、不替换组合树，避免 PlayerView 销毁重建。
         // 紧凑屏在请求旋转之前先淡出顶栏，避免顶栏跟着整个 Activity 窗口一起转。
         topBar = {
-            if (isExpandedScreen) {
-                AnimatedVisibility(
-                    visible = !displayAsFullscreen,
-                    enter = fadeIn(Motion.Overlay) + expandVertically(Motion.fadeThrough<IntSize>()),
-                    exit = fadeOut(Motion.Overlay) + shrinkVertically(Motion.overlay<IntSize>())
-                ) {
-                    renderTopAppBar()
-                }
-            } else {
-                AnimatedVisibility(
-                    visible = !displayAsFullscreen,
-                    enter = fadeIn(Motion.FadeThrough) + slideInVertically { -it / 6 },
-                    exit = fadeOut(Motion.Overlay) + slideOutVertically { -it / 6 }
-                ) {
-                    renderTopAppBar()
-                }
+            // 始终走同一个 Scaffold 分支：全屏切换只改播放区尺寸、不替换组合树，避免 PlayerView 销毁重建。
+            // 紧凑屏在请求旋转之前先淡出顶栏，避免顶栏跟着整个 Activity 窗口一起转。
+            DetailTopBarHost(
+                visible = !displayAsFullscreen,
+                isExpandedScreen = isExpandedScreen
+            ) {
+                renderTopAppBar()
             }
         },
         snackbarHost = {

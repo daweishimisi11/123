@@ -79,6 +79,16 @@ class SiteNavigationComponentsTest {
     }
 
     @Test
+    fun clampSiteDragFraction_keepsPagerOffsetInsideSupportedRange() {
+        // PagerState.scrollToPage 的 pageOffsetFraction 必须在 [-0.5, 0.5]，
+        // 长滑会算出 ±0.9 之类的值，直接传给 Pager 会抛 IllegalArgumentException。
+        assertEquals(0.5f, clampSiteDragFraction(0.9f), 1e-6f)
+        assertEquals(-0.5f, clampSiteDragFraction(-0.9f), 1e-6f)
+        assertEquals(0.2f, clampSiteDragFraction(0.2f), 1e-6f)
+        assertEquals(0f, clampSiteDragFraction(0f), 1e-6f)
+    }
+
+    @Test
     fun resolveSiteDragFraction_neverClaimsVerticalChildOrEdgeGestures() {
         val slop = 12f
         val stride = 400f

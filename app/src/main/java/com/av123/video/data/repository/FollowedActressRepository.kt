@@ -240,8 +240,13 @@ class FollowedActressRepository(
         val cleanTargetJa = targetJapaneseName.trim().takeIf {
             it.isNotBlank() && hasJapaneseScript(it)
         }?.let(::normalizeJapaneseDisplayName).orEmpty()
-        // 传入的显示名非空时覆盖库里的旧值，逐步修复历史粘连数据
-        val nextJa = cleanTargetJa.ifBlank { existing.japaneseName }
+        // 显示名择优：带括号/别名的一侧信息更全，不能被对端只给主名的结果覆盖掉。
+        // （匹配用的归一化 key 早已拆开，这里的括号只影响界面展示。）
+        val nextJa = when {
+            cleanTargetJa.isBlank() -> existing.japaneseName
+            cleanTargetJa.hasAliasSuffix() || !existing.japaneseName.hasAliasSuffix() -> cleanTargetJa
+            else -> existing.japaneseName
+        }
         if (paths[targetSiteId] == targetPath && existing.japaneseName == nextJa) return
         paths[targetSiteId] = targetPath
         dao.upsert(
@@ -499,6 +504,10 @@ class FollowedActressRepository(
         }
     }
 }
+
+/** 显示名是否带括号别名（全角/半角都算），用于在跨站补全时择优保留信息更全的一侧 */
+internal fun String.hasAliasSuffix(): Boolean =
+    contains('（') || contains('(') || contains('【') || contains('[')
 
 internal fun decodeSitePaths(raw: String): Map<String, String> =
     if (raw.isBlank() || raw == "{}") emptyMap()

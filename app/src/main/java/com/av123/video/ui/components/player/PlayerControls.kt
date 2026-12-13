@@ -360,7 +360,7 @@ internal fun PlayerControls(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(42.dp),
+                    .height(PLAYER_CONTROLS_ACTION_ROW_HEIGHT_DP.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(

@@ -445,9 +445,6 @@ internal fun isCompletedPositionForCacheClear(positionMs: Long, durationMs: Long
     return remainingMs < COMPLETED_CLEAR_REMAINING_THRESHOLD_MS
 }
 
-internal fun isCompletedForCacheClear(record: WatchRecord): Boolean =
-    isCompletedPositionForCacheClear(record.positionMs, record.durationMs)
-
 /**
  * 筛选满足「该选集已看完（剩余不足 10 秒）且未锁定、未在播放中」的自动缓存条目：
  * - 优先读取媒体索引记录的分集独立进度 [CachedVideoMedia.watchedPositionMs] / [CachedVideoMedia.watchedDurationMs]；

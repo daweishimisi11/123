@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  仅 debug 变体：仪器测试用的 PiP 生命周期探针。
+  release 包不会包含这个 Activity，也不包含 app/src/debug 下的任何代码。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!--
+          探针本身不渲染任何业务界面，只记录系统回调顺序。
+          configChanges 与 MainActivity 保持一致，避免进 PiP 时被重建导致事件序列失真。
+        -->
+        <activity
+            android:name=".pip.PipLifecycleProbeActivity"
+            android:exported="false"
+            android:supportsPictureInPicture="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+    </application>
+
+</manifest>

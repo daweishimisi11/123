@@ -75,6 +75,17 @@ class MainActivity : FragmentActivity() {
     /** PiP 关闭判定状态机：关闭必走 onStop、恢复回全屏不走 onStop */
     private val pipDismissDetector = PipDismissDetector()
 
+    /** 进入 PiP 的系统回调兜底计时器 */
+    private val pipEnterHandler = Handler(Looper.getMainLooper())
+
+    private val pipEnterWatchdog = Runnable {
+        if (!isInPictureInPictureMode && isEnteringPipMode) {
+            AppLog.w(TAG_PIP, "进入画中画回调超时，复位 PiP 形态")
+            isEnteringPipMode = false
+            pipModeChangedListener?.invoke(false)
+        }
+    }
+
     /** 在 onStop 中判定为「PiP 被关闭」，供 AppLockGate 读取 */
     val pipDismissedOnStop: Boolean
         get() = pipDismissDetector.pipDismissedOnStop
@@ -241,7 +252,9 @@ class MainActivity : FragmentActivity() {
             lastPipParamsSnapshot = snapshot
             enterPictureInPictureMode(params)
         }.onFailure { AppLog.w(TAG_PIP, "手动进入画中画失败: ${it.message}") }
-            .isSuccess
+            // enterPictureInPictureMode 返回 false 表示系统拒绝（多窗口/权限/时机），
+            // 不会抛异常，因此不能用 isSuccess 判定，否则会永久停在 PiP 形态。
+            .getOrDefault(false)
         if (!entered) notifyPipEnterFailed()
         return entered
     }
@@ -249,9 +262,13 @@ class MainActivity : FragmentActivity() {
     private fun notifyPipEntering() {
         isEnteringPipMode = true
         pipModeChangedListener?.invoke(true)
+        // 兜底：系统回调丢失时复位，避免控件永久隐藏、布局卡在 PiP 形态
+        pipEnterHandler.removeCallbacks(pipEnterWatchdog)
+        pipEnterHandler.postDelayed(pipEnterWatchdog, PIP_ENTER_TIMEOUT_MS)
     }
 
     private fun notifyPipEnterFailed() {
+        pipEnterHandler.removeCallbacks(pipEnterWatchdog)
         isEnteringPipMode = false
         pipModeChangedListener?.invoke(false)
     }
@@ -274,7 +291,7 @@ class MainActivity : FragmentActivity() {
                 lastPipParamsSnapshot = snapshot
                 enterPictureInPictureMode(params)
             }.onFailure { AppLog.w(TAG_PIP, "进入画中画失败: ${it.message}") }
-                .isSuccess
+                .getOrDefault(false)
             if (!entered) notifyPipEnterFailed()
         }
     }
@@ -286,6 +303,7 @@ class MainActivity : FragmentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode = isInPictureInPictureMode
         // 系统回调已到达，进入态标记由真实 PiP 状态接管（幂等）
+        pipEnterHandler.removeCallbacks(pipEnterWatchdog)
         isEnteringPipMode = false
         pipDismissDetector.onPipModeChanged(isInPictureInPictureMode)
         pipModeChangedListener?.invoke(isInPictureInPictureMode)
@@ -462,6 +480,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        pipEnterHandler.removeCallbacks(pipEnterWatchdog)
         runCatching { unregisterReceiver(pipActionReceiver) }
         super.onDestroy()
     }
@@ -541,6 +560,9 @@ private const val WEBVIEW_WARM_UP_DELAY_MS = 2_000L
 private const val SPLASH_SETTINGS_TIMEOUT_MS = 800L
 
 private const val TAG_PIP = "MainActivity"
+
+/** 手动进入 PiP 后等待系统回调的上限；超时即认为进入失败并复位形态 */
+private const val PIP_ENTER_TIMEOUT_MS = 600L
 private const val ACTION_PIP_TOGGLE_PLAY = "com.av123.video.action.PIP_TOGGLE_PLAY"
 private const val ACTION_PIP_SEEK_BACK = "com.av123.video.action.PIP_SEEK_BACK"
 private const val ACTION_PIP_SEEK_FORWARD = "com.av123.video.action.PIP_SEEK_FORWARD"

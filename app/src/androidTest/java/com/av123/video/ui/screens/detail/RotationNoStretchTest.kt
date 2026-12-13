@@ -1,5 +1,7 @@
 package com.av123.video.ui.screens.detail
 
+import android.view.LayoutInflater
+import android.widget.FrameLayout
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -17,16 +19,30 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.av123.video.R
+import com.av123.video.ui.components.player.applyPlaybackSurfaceConfig
 import com.av123.video.ui.theme.Motion
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * 09 包：bounds 插值期间视频内容区不能被拉伸。
- * PlayerView 的 resize_mode=fit 保证内容保持源宽高比，容器宽高变化时只收放黑边。
+ * 09 包：旋转过程中画面不能被拉伸。
+ *
+ * 拆成两条互补的断言，各管一件事：
+ * 1. [containerBoundsInterpolateWithoutHardCut] —— 播放区**容器**四边是平滑插值的，
+ *    不会在某一帧突然跳变（跳变会让 `PlayerView` 重新布局、出现黑帧）。
+ *    它**不**证明画面比例不变，只证明容器不硬切。
+ * 2. [playerViewUsesFitResizeMode] —— 画面比例不变由 `PlayerView.resize_mode=fit` 保证。
+ *    这条直接对生产配置函数 [applyPlaybackSurfaceConfig] 做断言，而不是在测试里另设一遍。
  */
 @RunWith(AndroidJUnit4::class)
 class RotationNoStretchTest {
@@ -35,7 +51,7 @@ class RotationNoStretchTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun fittedVideoContentKeepsAspectRatioDuringFourEdgeInterpolation() {
+    fun containerBoundsInterpolateWithoutHardCut() {
         composeRule.mainClock.autoAdvance = false
         var fullscreen by mutableStateOf(false)
         val spec = tween<Dp>(Motion.FADE_THROUGH_MS, easing = FastOutSlowInEasing)
@@ -75,5 +91,26 @@ class RotationNoStretchTest {
             )
             previousHeight = bounds.height
         }
+    }
+
+    /**
+     * 生产渲染层用的是同一个 `detail_player_view` 布局 + 同一个配置函数，
+     * 因此这里断言的就是真实播放路径上的取值。
+     */
+    @OptIn(UnstableApi::class)
+    @Test
+    fun playerViewUsesFitResizeMode() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val playerView = LayoutInflater.from(context)
+            .inflate(R.layout.detail_player_view, FrameLayout(context), false) as PlayerView
+
+        playerView.applyPlaybackSurfaceConfig(player = null, keepScreenOn = false)
+
+        assertEquals(
+            "画面比例不变依赖 RESIZE_MODE_FIT；改成 FILL/ZOOM 会让旋转时画面被拉伸",
+            AspectRatioFrameLayout.RESIZE_MODE_FIT,
+            playerView.resizeMode
+        )
+        assertFalse("播放器自带控制栏会与自绘控制层叠在一起", playerView.useController)
     }
 }

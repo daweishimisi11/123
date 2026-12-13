@@ -89,10 +89,7 @@ private class DefaultPlaybackProgressSink(
     }
 
     override suspend fun hasHistoryEntry(videoId: String, siteId: String): Boolean =
-        historyRepository.getAllRecords().any {
-            it.video.id == videoId &&
-                it.video.siteId.trim().ifBlank { DEFAULT_SITE_ID } == siteId
-        }
+        historyRepository.hasRecord(videoId, siteId)
 
     override suspend fun updateHistory(
         video: Video,
@@ -261,12 +258,11 @@ internal class DetailViewModel(
     private var hasStartedPlayback = false
 
     // —— 观看时长统计（墙钟口径，仅播放器 isPlaying 期间由 UI 回调增量）——
-    /** 累计达到该阈值（ms）落一次库，避免每个轮询 tick 写库；退出/跨午夜兜底再落 */
-    private val flushIntervalMs = 30_000L
-
-    /** 当前批次归属日期（本地时区 yyyy-MM-dd），跨午夜时把旧批次先落库再切换 */
-    private var pendingDay: String = watchDayKey()
-    private var pendingPlayMs: Long = 0L
+    // 累加 / 跨午夜结算 / 批量落库的规则都在 WatchTimeAccumulator 里（纯逻辑，有单测覆盖）
+    private val watchTime = WatchTimeAccumulator(
+        currentDay = ::watchDayKey,
+        flush = { day, ms -> historyRepository.addPlayTimeAsync(day, ms) }
+    )
 
     /** 观看历史（10s）与闪存缓存（60s）写入门槛状态机 */
     private val thresholdTracker = WatchThresholdTracker(
@@ -278,6 +274,12 @@ internal class DetailViewModel(
     private var latestPlaybackProgress: PendingProgress? = null
     private var pendingHistoryCommit = false
     private var pendingDiskMetaUpdate = false
+
+    /**
+     * 进度写回专用作用域：单线程 IO 保证按提交顺序落库（旧位置不会覆盖新位置），
+     * 且不挂在 viewModelScope 上，onCleared 之后的导航离开路径仍能写完。
+     */
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     /** 本会话已确认写入过历史行；避免每次落盘都全表扫描查 hasEntry */
     private var historyEntryKnown = false
@@ -353,13 +355,7 @@ internal class DetailViewModel(
      */
     fun onPlayingElapsed(deltaMs: Long) {
         if (deltaMs <= 0L) return
-        val today = watchDayKey()
-        if (today != pendingDay) {
-            flushPending(pendingDay)
-            pendingDay = today
-        }
-        pendingPlayMs += deltaMs
-        if (pendingPlayMs >= flushIntervalMs) flushPending(pendingDay)
+        watchTime.add(deltaMs)
 
         val advance = thresholdTracker.onElapsed(
             deltaMs = deltaMs,
@@ -383,14 +379,20 @@ internal class DetailViewModel(
         historyEntryKnown = true
         val latest = latestPlaybackProgress
         viewModelScope.launch {
-            historyRepository.addRecord(video)
             if (latest != null) {
+                // updateProgress 本身就是 upsert：行不存在会新建，行存在则原地更新。
+                // 旧写法先 addRecord 再 updateProgress，等于对同一行做两轮
+                // get + upsert + trim()，而 trim() 里的 COUNT(*) 是全表统计，
+                // 每次跨门槛都白做一半工作，还会写入两个不同的 watchedAt。
                 historyRepository.updateProgress(
                     video,
                     latest.positionMs,
                     latest.durationMs,
                     latest.episodeIndex
                 )
+            } else {
+                // 还没有任何进度回调（刚打开、尚未起播）：只建历史行占位，不伪造 0/0 进度。
+                historyRepository.addRecord(video)
             }
         }
     }
@@ -434,14 +436,6 @@ internal class DetailViewModel(
         thresholdTracker.markDiskCacheCommitted()
     }
 
-    /** 把指定日期的待写增量交给应用作用域异步落库并清零（不阻塞调用线程） */
-    private fun flushPending(day: String) {
-        val ms = pendingPlayMs
-        if (ms <= 0L) return
-        pendingPlayMs = 0L
-        historyRepository.addPlayTimeAsync(day, ms)
-    }
-
     /**
      * 立即持久化当前进度（离开 / 暂停 / 切版本 / 低内存共用同一条无差异通道）。
      *
@@ -450,17 +444,19 @@ internal class DetailViewModel(
      * - [blocking] 为 true 时用独立 IO 上下文同步等待，避免 pop 时 [viewModelScope] 取消导致丢写。
      */
     fun persistProgressNow(blocking: Boolean = false) {
-        val progress = latestPlaybackProgress ?: PendingProgress(
-            episodeIndex = _selectedEpisodeIndex.value,
-            positionMs = _resumePositionMs.value,
-            durationMs = 0L
-        )
+        // 从未收到过播放器进度回调（复播后未 READY / 秒退）：没有任何新进度可写。
+        // 旧实现会用 position=_resumePositionMs、duration=0 伪造一条写入，一旦 init
+        // 的读历史协程还没跑完，position 就是 0，这条历史会同时被「继续观看」的
+        // positionMs>0 与 durationMs>0 两道门槛过滤掉，表现为记录凭空丢失。
+        val progress = latestPlaybackProgress ?: return
         if (blocking) {
-            runBlocking(Dispatchers.IO) { persistProgressSuspend(progress) }
+            // onCleared / 切版本在主线程序列里，DB 或文件异常不能冒泡到主线程
+            runCatching { runBlocking(Dispatchers.IO) { persistProgressSuspend(progress) } }
         } else {
-            // 一次性应用级 scope：不随 viewModelScope 取消，覆盖 onCleared 与导航离开路径
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                persistProgressSuspend(progress)
+            // 单线程 IO + 常驻 scope：既不随 viewModelScope 取消（覆盖 onCleared 与导航离开），
+            // 又保证多次写回按提交顺序串行执行，避免旧位置覆盖新位置。
+            persistScope.launch {
+                runCatching { persistProgressSuspend(progress) }
             }
         }
     }
@@ -494,7 +490,7 @@ internal class DetailViewModel(
         super.onCleared()
         // 必须在 clearMemoryStagingIfLocked 之前同步完成，否则分片进度写不进已清理的暂存
         persistProgressNow(blocking = true)
-        flushPending(pendingDay)
+        watchTime.flushNow()
         context?.let { MediaCache.clearMemoryStagingIfLocked(it, storageVideoKey) }
     }
 

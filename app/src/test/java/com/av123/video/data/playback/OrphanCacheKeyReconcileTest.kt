@@ -13,7 +13,7 @@ class OrphanCacheKeyReconcileTest {
     val tempFolder = TemporaryFolder()
 
     @Test
-    fun `new key mapping is persisted immediately without waiting for debounce`() {
+    fun `first key of a video is persisted immediately without waiting for debounce`() {
         val indexFile = File(tempFolder.root, "orphan-index-immediate.json")
         val store = MediaCacheIndexStore(indexFile)
         val key = "v1#0:/seg0.css"
@@ -68,6 +68,22 @@ class OrphanCacheKeyReconcileTest {
         val second = store.reconcileOrphanKeys(liveKeys, emptySet())
         assertTrue(second.adoptedKeys.isEmpty())
         assertEquals(setOf(unknownKey), second.orphanKeys)
+    }
+
+    @Test
+    fun `empty index never reports live keys as deletable orphans`() {
+        // 索引丢失/损坏（解析失败或文件被清）时，两个池里的分片都不该被当成垃圾删掉，
+        // 尤其 offline-media 里可能躺着用户手动下载的内容。
+        val indexFile = File(tempFolder.root, "orphan-index-empty.json")
+        val store = MediaCacheIndexStore(indexFile)
+
+        val result = store.reconcileOrphanKeys(
+            autoKeys = setOf("v1#0:/seg0.css"),
+            offlineKeys = setOf("download-only-key")
+        )
+
+        assertTrue(result.adoptedKeys.isEmpty())
+        assertTrue(result.orphanKeys.isEmpty())
     }
 
     @Test

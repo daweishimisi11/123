@@ -248,6 +248,51 @@ class CrossSiteVersionProbeCacheTest {
         )
     }
 
+    /**
+     * 冷启动切换版本：LTX 页探测到 123 版本后，反向缓存应让 123 页直接命中，
+     * 不再依赖"对端详情缓存已存在"这一前提。
+     */
+    @Test
+    fun `cold start switch back hits reverse seeded cache without second probe`() = runBlocking {
+        var avDetailCalls = 0
+        var ltxDetailCalls = 0
+        val avSite = FakeVideoSite(
+            config = AV_CONFIG,
+            detailHandler = {
+                avDetailCalls += 1
+                avDetail()
+            }
+        )
+        val ltxSite = FakeVideoSite(
+            config = LTX_CONFIG,
+            detailHandler = {
+                ltxDetailCalls += 1
+                VideoDetail(ltxVideo(), emptyList())
+            }
+        )
+        val resolver = CrossSiteVersionResolver(siteRegistry = registry(avSite, ltxSite))
+        resolver.clearVersionProbeCacheForTest()
+
+        // 第一次：从 LTX 页探测 123 版本
+        val fromLtx = resolver.resolveVersions(ltxVideo())
+        assertEquals(1, avDetailCalls)
+        assertEquals(DEFAULT_SITE_ID, fromLtx.single().siteId)
+
+        // 第二次：切到 123 页（从未缓存过 123 详情），应命中反向缓存，不再请求 LTX
+        val avVideo = Video(
+            id = "snos-461",
+            code = "SNOS-461",
+            title = "SNOS-461",
+            category = "",
+            detailPath = "/cn/v/snos-461",
+            siteId = DEFAULT_SITE_ID
+        )
+        val back = resolver.resolveVersions(avVideo)
+        assertEquals(1, avDetailCalls)
+        assertEquals(0, ltxDetailCalls)
+        assertEquals(LTXJAV_SITE_ID, back.single().siteId)
+    }
+
     private companion object {
         val AV_CONFIG = JsoupSiteConfig(
             id = DEFAULT_SITE_ID,

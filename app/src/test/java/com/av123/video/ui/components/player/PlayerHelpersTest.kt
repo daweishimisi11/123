@@ -577,10 +577,21 @@ class PlayerHelpersTest {
         assertEquals(54f, resolveMiniSeekOverlayHeightDp(true, 16), 0.001f)
     }
 
+    /**
+     * 胶囊的底距与端点映射都建立在「真实滑块直径」上。头像开关开着但该片没有可用头像 URL 时，
+     * 真实滑块会退回 14dp 圆点；此时高度若仍按头像预留（68.5dp），胶囊就会浮在圆点上方一截。
+     * 这里锁住"没有头像 URL ⇒ 高度与圆点尺寸同时回落到默认值"这条不变量。
+     */
     @Test
-    fun `resolveThumbRadiusDp respects avatar toggle and lower bound`() {
-        assertEquals(7f, resolveThumbRadiusDp(42, false), 0.001f)
-        assertEquals(21f, resolveThumbRadiusDp(42, true), 0.001f)
-        assertEquals(8f, resolveThumbRadiusDp(16, true), 0.001f)
+    fun `mini seek geometry collapses together when no actress avatar url exists`() {
+        val hasAvatar = resolveActressThumbAvatarUrl(
+            enabled = true,
+            candidateAvatarUrls = emptyList(),
+            failedUrls = emptySet()
+        ) != null
+
+        assertFalse("设置开着但没有可用 URL 时必须判定为无头像", hasAvatar)
+        assertEquals(54f, resolveMiniSeekOverlayHeightDp(hasAvatar, 42), 0.001f)
+        assertEquals(14f, resolveMiniSeekThumbDiameterDp(avatarSizeDp = 42, showAvatar = hasAvatar), 0.001f)
     }
 }

@@ -2,6 +2,7 @@ package com.av123.video.ui.screens.followed
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,8 +32,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -44,8 +50,11 @@ import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlin.math.roundToInt
 
-/** 拖拽排序列表的单行高度，同时作为「跨过一行即换位」的判定步长 */
+/** 拖拽排序列表的单行高度 */
 private val GROUP_SORT_ROW_HEIGHT = 58.dp
+
+/** 行间距：换位判定步长必须用「行高 + 间距」，否则每次换位视觉上会跳一截 */
+private val GROUP_SORT_ROW_GAP = 6.dp
 
 /** 把条目从 [from] 移到 [to]，越界或无变化时原样返回，便于独立验证换位逻辑 */
 internal fun <T> moveItemInList(list: List<T>, from: Int, to: Int): List<T> {
@@ -54,8 +63,14 @@ internal fun <T> moveItemInList(list: List<T>, from: Int, to: Int): List<T> {
 }
 
 /**
- * 分组顺序编辑面板：按住条目上下拖动换位，完成后一次性写回完整顺序。
- * 拖动的条目浮起并跟随手指，其余条目按交换后的顺序即时让位。
+ * 分组顺序编辑面板：按住右侧把手上下拖动换位，完成后一次性写回完整顺序。
+ *
+ * 关键约束（均为线上问题回归）：
+ * - 列表用 `key(group.id)`：否则换位后槽位内容互换会重置 pointerInput，拖一格就中断；
+ * - 拖拽手势只挂在把手上：整行接管竖直手势会让面板彻底无法滚动，分组多于可视行时
+ *   后面的分组永远够不到；
+ * - 拖动到可视区外时按边缘自动滚动；
+ * - 偏移按当前位次夹紧，避免拖到首尾后继续累积、反向拖要先"还债"。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,7 +83,11 @@ internal fun FollowGroupSortSheet(
     var draggingId by remember { mutableStateOf<Long?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     val haptics = rememberAppHaptics()
-    val rowHeightPx = with(LocalDensity.current) { GROUP_SORT_ROW_HEIGHT.toPx() }
+    val density = LocalDensity.current
+    val rowHeightPx = with(density) { GROUP_SORT_ROW_HEIGHT.toPx() }
+    val rowPitchPx = with(density) { (GROUP_SORT_ROW_HEIGHT + GROUP_SORT_ROW_GAP).toPx() }
+    val scrollState = rememberScrollState()
+    var viewportHeightPx by remember { mutableFloatStateOf(0f) }
 
     AppModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -92,71 +111,81 @@ internal fun FollowGroupSortSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState(), enabled = draggingId == null)
+                    .onSizeChanged { viewportHeightPx = it.height.toFloat() }
+                    .verticalScroll(scrollState, enabled = draggingId == null)
             ) {
                 ordered.forEach { group ->
-                    val isDragging = draggingId == group.id
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(GROUP_SORT_ROW_HEIGHT)
-                            .zIndex(if (isDragging) 1f else 0f)
-                            .offset { IntOffset(0, if (isDragging) dragOffset.roundToInt() else 0) }
-                            .then(if (isDragging) Modifier.shadow(8.dp) else Modifier)
-                            .clip(AppShapes.Medium)
-                            .background(appCardContainerColor())
-                            .pointerInput(group.id) {
-                                detectVerticalDragGestures(
-                                    onDragStart = {
-                                        draggingId = group.id
-                                        dragOffset = 0f
+                    key(group.id) {
+                        GroupSortRow(
+                            group = group,
+                            isDragging = draggingId == group.id,
+                            dragOffset = if (draggingId == group.id) dragOffset else 0f,
+                            canMoveUp = ordered.indexOfFirst { it.id == group.id } > 0,
+                            canMoveDown = ordered.indexOfFirst { it.id == group.id } < ordered.lastIndex,
+                            onMoveUp = {
+                                val from = ordered.indexOfFirst { it.id == group.id }
+                                if (from > 0) {
+                                    ordered = moveItemInList(ordered, from, from - 1)
+                                    haptics.tick()
+                                }
+                            },
+                            onMoveDown = {
+                                val from = ordered.indexOfFirst { it.id == group.id }
+                                if (from in 0 until ordered.lastIndex) {
+                                    ordered = moveItemInList(ordered, from, from + 1)
+                                    haptics.tick()
+                                }
+                            },
+                            onDragStart = {
+                                draggingId = group.id
+                                dragOffset = 0f
+                                haptics.tick()
+                            },
+                            onDrag = { delta ->
+                                var index = ordered.indexOfFirst { it.id == group.id }
+                                if (draggingId == group.id && index >= 0) {
+                                    // 位次夹紧：拖到首尾后偏移不再累积，反向拖立即跟手
+                                    val minOffset = -index * rowPitchPx
+                                    val maxOffset = (ordered.lastIndex - index) * rowPitchPx
+                                    dragOffset = (dragOffset + delta).coerceIn(minOffset, maxOffset)
+                                    while (dragOffset >= rowPitchPx && index < ordered.lastIndex) {
+                                        ordered = moveItemInList(ordered, index, index + 1)
+                                        dragOffset -= rowPitchPx
+                                        index++
                                         haptics.tick()
-                                    },
-                                    onVerticalDrag = { _, delta ->
-                                        if (draggingId != group.id) return@detectVerticalDragGestures
-                                        dragOffset += delta
-                                        var currentIndex = ordered.indexOfFirst { it.id == group.id }
-                                        while (dragOffset >= rowHeightPx && currentIndex < ordered.lastIndex) {
-                                            ordered = moveItemInList(ordered, currentIndex, currentIndex + 1)
-                                            dragOffset -= rowHeightPx
-                                            currentIndex++
-                                            haptics.tick()
+                                    }
+                                    while (dragOffset <= -rowPitchPx && index > 0) {
+                                        ordered = moveItemInList(ordered, index, index - 1)
+                                        dragOffset += rowPitchPx
+                                        index--
+                                        haptics.tick()
+                                    }
+                                    // 边缘自动滚动：把拖出可视区的部分换成滚动量，每次最多四分之一行
+                                    if (viewportHeightPx > 0f) {
+                                        val topInViewport = index * rowPitchPx - scrollState.value + dragOffset
+                                        val bottomInViewport = topInViewport + rowHeightPx
+                                        val overflow = when {
+                                            topInViewport < 0f -> topInViewport
+                                            bottomInViewport > viewportHeightPx ->
+                                                bottomInViewport - viewportHeightPx
+                                            else -> 0f
                                         }
-                                        while (dragOffset <= -rowHeightPx && currentIndex > 0) {
-                                            ordered = moveItemInList(ordered, currentIndex, currentIndex - 1)
-                                            dragOffset += rowHeightPx
-                                            currentIndex--
-                                            haptics.tick()
-                                        }
-                                    },
-                                    onDragEnd = {
-                                        if (draggingId == group.id) {
-                                            draggingId = null
-                                            dragOffset = 0f
-                                        }
-                                    },
-                                    onDragCancel = {
-                                        if (draggingId == group.id) {
-                                            draggingId = null
-                                            dragOffset = 0f
+                                        if (overflow != 0f) {
+                                            scrollState.dispatchRawDelta(
+                                                overflow.coerceIn(-rowPitchPx / 4f, rowPitchPx / 4f)
+                                            )
                                         }
                                     }
-                                )
+                                }
+                            },
+                            onDragEnd = {
+                                if (draggingId == group.id) {
+                                    draggingId = null
+                                    dragOffset = 0f
+                                }
                             }
-                            .padding(horizontal = 14.dp)
-                    ) {
-                        SortHandle(tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(14.dp))
-                        Text(
-                            text = group.name,
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -171,6 +200,69 @@ internal fun FollowGroupSortSheet(
             }
         }
     }
+}
+
+/** 单行：把手独占拖拽手势，整行保留点击/无障碍自定义动作 */
+@Composable
+private fun GroupSortRow(
+    group: FollowedActressGroup,
+    isDragging: Boolean,
+    dragOffset: Float,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onDragStart: () -> Unit,
+    onDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(GROUP_SORT_ROW_HEIGHT)
+            .zIndex(if (isDragging) 1f else 0f)
+            .offset { IntOffset(0, if (isDragging) dragOffset.roundToInt() else 0) }
+            .then(if (isDragging) Modifier.shadow(8.dp) else Modifier)
+            .clip(AppShapes.Medium)
+            .background(appCardContainerColor())
+            .semantics {
+                // 拖拽之外必须留一条无障碍可达的排序路径（TalkBack 无法执行拖动手势）
+                customActions = listOfNotNull(
+                    if (canMoveUp) CustomAccessibilityAction("上移") { onMoveUp(); true } else null,
+                    if (canMoveDown) CustomAccessibilityAction("下移") { onMoveDown(); true } else null
+                )
+            }
+            .padding(horizontal = 14.dp)
+    ) {
+        Text(
+            text = group.name,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(8.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(width = 48.dp, height = GROUP_SORT_ROW_HEIGHT)
+                .pointerInput(group.id) {
+                    detectVerticalDragGestures(
+                        onDragStart = { onDragStart() },
+                        onVerticalDrag = { change, delta ->
+                            change.consume()
+                            onDrag(delta)
+                        },
+                        onDragEnd = onDragEnd,
+                        onDragCancel = onDragEnd
+                    )
+                }
+        ) {
+            SortHandle(tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    Spacer(Modifier.height(GROUP_SORT_ROW_GAP))
 }
 
 /** 六点拖拽把手，用绘制代替额外图标资源 */

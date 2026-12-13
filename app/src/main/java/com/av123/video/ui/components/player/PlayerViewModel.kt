@@ -82,6 +82,12 @@ class PlayerViewModel : ViewModel() {
     /** 由详情页注入的即时持久化回调：离开/暂停/低内存直调，不依赖播放器周期上报 */
     private var persistProgressCallback: () -> Unit = {}
 
+    /**
+     * 由播放器注入的"立刻上报当前进度"回调：落盘前先刷新一次位置，
+     * 避免切版本/暂停时用到最多 5s 前的旧进度。
+     */
+    private var progressReporter: (() -> Unit)? = null
+
     /** 播放源身份：同影片同选集静默换链时原地更新 MediaItem，避免重载重建播放器 */
     private var initializedKey: MediaKey? = null
     private var initializedEpisodeIndex: Int = -1
@@ -111,19 +117,28 @@ class PlayerViewModel : ViewModel() {
         persistProgressCallback = callback
     }
 
+    /** 播放器挂载时注入"立刻上报当前进度"；卸载时传 null 解绑 */
+    fun setProgressReporter(reporter: (() -> Unit)?) {
+        progressReporter = reporter
+    }
+
     /** 低内存 / 暂停 / detach 时立即落盘，不等播放器 5s 轮询 */
     fun persistProgressNow() {
+        // 先让播放器上报当前帧，再落盘：否则切版本/暂停写的是上一次轮询的位置
+        progressReporter?.invoke()
         persistProgressCallback()
     }
 
     /**
      * 记录"因导航离开而 detach"：仅当传入实例仍是当前播放器时才生效，
      * 避免换源后旧组合的 onDispose 污染新实例的续播状态。
+     * @param wasPlaying 生命周期 ON_PAUSE 已把 playWhenReady 置 false 时，用调用方记录的
+     *   "离开前是否在播"补回真实意图，否则同页返回永远判成"用户主动暂停"而不续播。
      * @return true 表示实例仍在、调用方应暂停它；false 表示已安排释放，勿再操作该实例
      */
-    fun markDetached(instance: ExoPlayer): Boolean {
+    fun markDetached(instance: ExoPlayer, wasPlaying: Boolean = false): Boolean {
         if (player !== instance) return false
-        val shouldPause = detachState.markDetached(instance.playWhenReady)
+        val shouldPause = detachState.markDetached(wasPlaying || instance.playWhenReady)
         if (!shouldPause) releasePlayer()
         return shouldPause
     }
@@ -309,6 +324,7 @@ class PlayerViewModel : ViewModel() {
 
     fun releasePlayer() {
         unregisterNetworkMonitor()
+        progressReporter = null
         if (player != null) {
             MediaCache.onPlayerReleased(activeVideoId)
         }

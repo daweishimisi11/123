@@ -114,6 +114,9 @@ internal const val ERROR_OVERLAY_ENTER_MS = 160
 /** 播放进度落盘间隔：每播放 5 秒回传一次，退出/切后台时再补最后一次 */
 private const val PROGRESS_SAVE_INTERVAL_MS = 5_000L
 
+/** 续播 seek 容差：缓存源先起播、历史进度后到，位置在容差内仍视为"尚未开始观看" */
+private const val RESUME_SEEK_TOLERANCE_MS = 1_500L
+
 /** 长按播放器临时倍速（主流 App 的“按住快放、松手恢复”交互） */
 private const val LONG_PRESS_SPEED = 2f
 
@@ -247,8 +250,8 @@ fun VideoPlayer(
                     reportProgress()
                     playerViewModel.persistProgressNow()
                     // PiP 关闭 / 正常退到后台必须停播；从 PiP 恢复回全屏不会经过 ON_STOP。
+                    // 但保留 wasPlayingOnPause：否则"切后台再回来"会丢续播意图，与上方注释矛盾。
                     player.playWhenReady = false
-                    wasPlayingOnPause = false
                 }
 
                 Lifecycle.Event.ON_DESTROY -> {
@@ -639,7 +642,9 @@ fun VideoPlayer(
         val resumeOnAttach = playerViewModel.consumeResumeOnAttach()
         if (resumeOnAttach && appLockState?.isLockedOrPendingRelock() != true) {
             player.playWhenReady = true
-        } else if (player.currentPosition <= 0L && startPositionMs > 0L) {
+        } else if (player.currentPosition <= RESUME_SEEK_TOLERANCE_MS && startPositionMs > 0L) {
+            // 缓存源会先起播、历史进度后到：只认「严格等于 0」会漏掉已经播了几百毫秒的情况，
+            // 表现为续播位置被忽略、从 0 重看。给一个短容差，用户手动 seek 不会落在这个窗口内。
             player.seekTo(startPositionMs)
         }
     }
@@ -648,7 +653,9 @@ fun VideoPlayer(
     LaunchedEffect(player) {
         while (true) {
             delay(PROGRESS_SAVE_INTERVAL_MS)
-            reportProgress()
+            // 暂停/缓冲时位置不变，周期性写库只会反复刷新 watchedAt 把条目钉在历史首位；
+            // 暂停、离开、切后台都有各自的即时落盘路径，不会丢进度。
+            if (player.isPlaying) reportProgress()
         }
     }
 
@@ -656,11 +663,14 @@ fun VideoPlayer(
     // 同页返回时接回同一个 ExoPlayer 自动续播。真正的释放交给 entry 的 ON_DESTROY、
     // 低内存兜底，以及切版本时请求的 releaseOnDetach。
     DisposableEffect(player) {
+        // 落盘前先上报当前帧：切版本/暂停时不能用最多 5s 前的轮询位置
+        playerViewModel.setProgressReporter { reportProgress() }
         onDispose {
-            reportProgress()
+            // persistProgressNow 内部会先 reportProgress，再写历史与分片进度
             playerViewModel.persistProgressNow()
+            playerViewModel.setProgressReporter(null)
             // markDetached 返回 false 表示切版本已安排释放，不能再操作已释放实例
-            if (playerViewModel.markDetached(player)) {
+            if (playerViewModel.markDetached(player, wasPlaying = wasPlayingOnPause)) {
                 player.playWhenReady = false
             }
         }
@@ -831,10 +841,8 @@ fun VideoPlayer(
                 (LayoutInflater.from(ctx)
                     .inflate(R.layout.detail_player_view, FrameLayout(ctx), false) as PlayerView)
                     .apply {
-                        useController = false
-                        this.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        this.keepScreenOn = keepScreenOn
-                        this.player = player
+                        // 渲染层固定配置（含 resize_mode=fit，旋转时画面不被拉伸）
+                        applyPlaybackSurfaceConfig(player = player, keepScreenOn = keepScreenOn)
                         addOnLayoutChangeListener(pipLayoutListener)
                         videoSurfaceView?.takeIf { it !== this }
                             ?.addOnLayoutChangeListener(pipLayoutListener)
@@ -1043,14 +1051,18 @@ fun VideoPlayer(
                 progressState = progressState,
                 isControllerVisible = isControllerVisible,
                 isFullscreen = isFullscreen,
-                useActressAvatar = useSeekAvatar,
-                avatarSizeDp = if (useSeekAvatar) effectiveAvatarDp else 0,
+                // 必须用「真的有头像 URL」的判定：设置开着但该片没有演员头像时，
+                // 真实滑块退回 14dp 圆点，按头像尺寸算底距会把胶囊抬高一截、端点对不上。
+                useActressAvatar = showSeekAvatar,
+                avatarSizeDp = if (showSeekAvatar) effectiveAvatarDp else 0,
                 sliderContainerHeightDp = maxOf(
                     28f,
-                    if (useSeekAvatar) effectiveAvatarDp.toFloat() else 14f
+                    if (showSeekAvatar) effectiveAvatarDp.toFloat() else 14f
                 ),
                 miniOverlayHeightDp = resolveMiniSeekOverlayHeightDp(
-                    useActressAvatar = useSeekAvatar,
+                    // 与上面 thumb 直径用同一个 showSeekAvatar：设置开着但没有头像时，
+                    // 真实滑块是 14dp 圆点，此处若按设置预留头像高度，胶囊会浮高一截。
+                    hasActressAvatar = showSeekAvatar,
                     avatarSizeDp = uiConfig.progressBarActressAvatarSizeDp
                 ),
                 trackInsetDp = seekTrackInsetDp,
@@ -1274,7 +1286,16 @@ internal fun MiniSeekOverlay(
     avatarBorderWidthDp: Float = DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP
 ) {
     if (progressState.durationMs <= 0L) return
-    val overlayHeight = resolveMiniSeekOverlayHeightDp(useActressAvatar, avatarSizeDp).dp
+    // 高度必须按「真的有头像 URL」预留：MiniSeekBar 内部同样用 activeAvatarUrl != null 决定滑块直径，
+    // 只按设置判断会让细进度条比真实滑块高出一截。
+    val hasActressAvatar = remember(useActressAvatar, actressAvatarUrls) {
+        resolveActressThumbAvatarUrl(
+            enabled = useActressAvatar,
+            candidateAvatarUrls = actressAvatarUrls,
+            failedUrls = emptySet()
+        ) != null
+    }
+    val overlayHeight = resolveMiniSeekOverlayHeightDp(hasActressAvatar, avatarSizeDp).dp
     Box(
         modifier = Modifier
             .fillMaxWidth()

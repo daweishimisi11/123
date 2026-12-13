@@ -262,7 +262,7 @@ class MediaCacheIndexTest {
             cacheKey = "v1#0:/seg0.ts",
             meta = MediaCacheVideoMeta(videoId = "v1", title = "Debounced")
         )
-        // 新 key 的归属必须立即落盘，防止缓存文件先落地但映射丢失
+        // 影片的首个 key 决定索引条目是否存在，必须立即落盘，防止缓存文件先落地但映射丢失
         assertTrue(indexFile.exists())
 
         store.flushIfDirty()

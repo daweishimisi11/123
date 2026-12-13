@@ -596,6 +596,7 @@ fun ProfileScreen(
                         trailing = {
                             HapticSwitch(
                                 checked = settings.hapticsEnabled,
+                                forceFeedback = true,
                                 onCheckedChange = { enabled ->
                                     scope.launch {
                                         container.settingsStore.setHapticsEnabled(enabled)
@@ -1233,22 +1234,24 @@ private fun TpdbTokenDialog(
 
 /**
  * 设置开关统一带一次轻反馈：开关属于会改变行为的操作。
- * 走 `tickForced()`，关闭触感反馈时这一下仍会生效，
- * 否则用户点「关闭」只会感到「最后一震」、点「开启」则完全无反馈。
- * 视觉与布局沿用 Material3 默认 Switch，不改尺寸。
+ *
+ * [forceFeedback] 只给「触感反馈」开关自身用：关闭的那一刻仍要给出一次确认，
+ * 开启的那一刻设置还没生效也要有反馈。其余开关必须走 `tick()` 尊重全局开关，
+ * 否则用户关掉触感后，改任何设置都还在震。
  */
 @Composable
 private fun HapticSwitch(
     checked: Boolean,
     onCheckedChange: ((Boolean) -> Unit)?,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    forceFeedback: Boolean = false
 ) {
     val haptics = rememberAppHaptics()
     Switch(
         checked = checked,
         onCheckedChange = onCheckedChange?.let { callback ->
             { value ->
-                haptics.tickForced()
+                if (forceFeedback) haptics.tickForced() else haptics.tick()
                 callback(value)
             }
         },

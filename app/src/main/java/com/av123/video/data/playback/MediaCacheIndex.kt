@@ -194,9 +194,12 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         keyToVideo[cacheKey] = meta.videoId
         keyToEpisode[cacheKey] = epIdx
         dirty = true
-        // 新 key 的归属必须立即落盘：SimpleCache 可能已经写入了分片，
-        // 若等防抖窗口再持久化，进程被杀就会留下「有缓存文件但没有映射」的未归类分片。
-        if (!sameKey) {
+        // 只有「这部影片的第一条 key」必须立即落盘：它决定索引里是否存在该条目，
+        // 丢了整部片就会变成未归类分片。后续分片 key 走防抖即可——即便进程被杀，
+        // reconcileOrphanKeys 也能按 `videoId#ep:` 前缀把残留分片认回来。
+        // 之前每个新 key 都同步全量重写 JSON，一集几百个分片就是几百次整索引写盘，
+        // 而且发生在播放器的数据加载线程上。
+        if (existingEntry == null) {
             persistLocked()
         } else {
             scheduleDebouncedPersistLocked()
@@ -671,6 +674,11 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         }
         val unmapped = allLive.filter { it !in keyToVideo }
         if (unmapped.isEmpty()) return OrphanCacheKeyReconcileResult()
+
+        // 删除边界：索引里一条影片都没有、两个池却都有存活分片时，更可能是索引丢失/损坏，
+        // 而不是"这些分片真的没有归属"。此时宁可让它们暂时以未归类状态占位，
+        // 也不能把用户手动下载的内容一起物理删除。
+        if (videos.isEmpty()) return OrphanCacheKeyReconcileResult()
 
         val ownerByManifestKey = HashMap<String, Pair<String, Int>>()
         for ((videoId, entry) in videos) {

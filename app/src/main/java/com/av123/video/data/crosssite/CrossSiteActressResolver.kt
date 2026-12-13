@@ -206,6 +206,11 @@ class CrossSiteActressResolver(
                     missing123AvatarPaths.remove(cleanPath)
                     avatar
                 } else {
+                    // 负缓存只增不删会在长会话里缓慢膨胀：超过上限先清掉已过期项
+                    if (missing123AvatarPaths.size >= MISSING_AVATAR_CACHE_MAX) {
+                        val nowMs = clockMs()
+                        missing123AvatarPaths.entries.removeAll { it.value <= nowMs }
+                    }
                     missing123AvatarPaths[cleanPath] = clockMs() + NEGATIVE_CACHE_TTL_MS
                     ""
                 }
@@ -553,6 +558,9 @@ class CrossSiteActressResolver(
 
         val seenCandidatePaths = LinkedHashSet<String>()
         var lastTransientError: Throwable? = null
+        // 一次关联的总请求预算：多查询 × 多索引 × 多候选详情，最坏会放大到二十几次请求。
+        // 预算耗尽后按"未找到"返回，由上层走负缓存，避免详情页打开时流量与耗时失控。
+        var requestBudget = ACTRESS_PROBE_REQUEST_BUDGET
 
         suspend fun verifyLtxCandidateDetail(
             candidatePath: String,
@@ -561,6 +569,8 @@ class CrossSiteActressResolver(
             singleCandidateInSearch: Boolean
         ): CrossSiteActressMatch? {
             if (candidatePath.isBlank() || !seenCandidatePaths.add(candidatePath)) return null
+            if (requestBudget <= 0) return null
+            requestBudget--
             val detail = try {
                 ltxSite.fetchByPath(path = candidatePath, label = fallbackName, page = 1)
             } catch (e: HttpStatusException) {
@@ -595,6 +605,8 @@ class CrossSiteActressResolver(
         }
 
         for (query in queries) {
+            if (requestBudget <= 0) break
+            requestBudget--
             val candidates = try {
                 if (ltxSite is LtxJavVideoDataSource) {
                     ltxSite.searchIdols(query)
@@ -678,6 +690,8 @@ class CrossSiteActressResolver(
 
         val seenCandidateSlugs = LinkedHashSet<String>()
         var lastTransientError: Throwable? = null
+        // 与 LTX 侧同源的总请求预算，防止"日文名 2 索引 + 多组英文查询 × 2 索引 + 候选详情"叠加放大
+        var requestBudget = ACTRESS_PROBE_REQUEST_BUDGET
 
         suspend fun verifyCandidateProfile(
             slug: String,
@@ -686,6 +700,8 @@ class CrossSiteActressResolver(
             singleCandidateInSearch: Boolean = false
         ): CrossSiteActressMatch? {
             if (slug.isBlank() || !seenCandidateSlugs.add(slug.lowercase())) return null
+            if (requestBudget <= 0) return null
+            requestBudget--
             val jaDetail = try {
                 avSite.fetchByPath(path = "/ja/actresses/$slug", label = fallbackName, page = 1)
             } catch (e: HttpStatusException) {
@@ -724,6 +740,8 @@ class CrossSiteActressResolver(
         }
 
         suspend fun fetchActressSearch(searchPath: String, query: String): List<IndexEntry> {
+            if (requestBudget <= 0) return emptyList()
+            requestBudget--
             val page = try {
                 avSite.fetchByPath(
                     path = searchPath,
@@ -1339,6 +1357,12 @@ class CrossSiteActressResolver(
 
     companion object {
         const val NEGATIVE_CACHE_TTL_MS = 12L * 60L * 60L * 1000L
+
+        /** 头像负缓存条目上限，超过后清理已过期项 */
+        const val MISSING_AVATAR_CACHE_MAX = 512
+
+        /** 单次演员跨站关联的网络请求总预算（含搜索与候选详情） */
+        const val ACTRESS_PROBE_REQUEST_BUDGET = 12
         const val POSITIVE_CACHE_TTL_MS = 30L * 24L * 60L * 60L * 1000L
         private val COMPACT_VIDEO_CODE_REGEX = Regex("""^([A-Za-z]{2,10})(\d{2,7})$""")
         private val VIDEO_CODE_QUERY_REGEX = Regex(
