@@ -589,7 +589,7 @@ class FollowedViewModelTest {
     }
 
     @Test
-    fun `moveGroup delegates manual reorder to repository`() = runBlocking {
+    fun `reorderGroups delegates full order to repository`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val repo = FollowedActressRepository(
@@ -597,14 +597,14 @@ class FollowedViewModelTest {
                 groupDao = InMemoryGroupDao()
             )
             val a = (repo.createGroup("A") as FollowGroupEditResult.Success).group
-            (repo.createGroup("B") as FollowGroupEditResult.Success)
+            val b = (repo.createGroup("B") as FollowGroupEditResult.Success).group
             val vm = FollowedViewModel(
                 followedActressRepository = repo,
                 siteRegistry = SiteRegistry(bundleProvider = { SiteConfigBundle() }),
                 injectedScope = scope
             )
 
-            vm.moveGroup(a.id, 1)
+            vm.reorderGroups(listOf(b.id, a.id))
             assertEquals(listOf("B", "A"), repo.groups.first().map { it.name })
         } finally {
             scope.cancel()

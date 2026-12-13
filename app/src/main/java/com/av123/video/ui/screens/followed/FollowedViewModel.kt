@@ -289,10 +289,10 @@ class FollowedViewModel(
         _allActressesExpanded.value = expanded
     }
 
-    /** 手动上移/下移分组：direction < 0 上移，> 0 下移；顺序持久化在本地数据库 */
-    fun moveGroup(groupId: Long, direction: Int) {
+    /** 按拖拽后的完整顺序持久化分组显示位次 */
+    fun reorderGroups(orderedGroupIds: List<Long>) {
         vmScope.launch {
-            followedActressRepository.moveGroup(groupId, direction)
+            followedActressRepository.reorderGroups(orderedGroupIds)
         }
     }
 

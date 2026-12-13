@@ -51,6 +51,7 @@ class FollowedOverviewCollapseTest {
                         onOpenActress = { _, _ -> },
                         onNewGroup = {},
                         onGroupActions = {},
+                        onEditGroups = {},
                         allExpanded = expanded,
                         onToggleAllExpanded = { expanded = !expanded }
                     )

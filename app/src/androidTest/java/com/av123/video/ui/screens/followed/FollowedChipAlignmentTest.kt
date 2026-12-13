@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.av123.video.data.repository.FollowedActress
@@ -16,8 +17,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * 胶囊名字区固定 2 行高 + 顶部对齐：
- * 同一屏内单语胶囊与双语胶囊的下缘必须严格齐平。
+ * 胶囊名字区两行共用同一字号/行距，且每个胶囊都占用相同的两行行槽：
+ * 无论日文/英文/双语，同名次的行上下缘都必须严格齐平。
  */
 @RunWith(AndroidJUnit4::class)
 class FollowedChipAlignmentTest {
@@ -26,7 +27,7 @@ class FollowedChipAlignmentTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun bilingualAndSingleLanguageChipsShareTheSameBottomEdge() {
+    fun bilingualAndSingleLanguageChipsShareRowBaselines() {
         composeRule.setContent {
             MaterialTheme {
                 Row(modifier = Modifier.padding(8.dp)) {
@@ -44,7 +45,7 @@ class FollowedChipAlignmentTest {
                     FollowedActressChip(
                         actress = FollowedActress(
                             path = "/cn/actresses/single",
-                            name = "Yua Mikami",
+                            name = "Solo Name",
                             japaneseName = ""
                         ),
                         dimmed = false,
@@ -52,20 +53,45 @@ class FollowedChipAlignmentTest {
                         onLongClick = {},
                         modifier = Modifier.testTag(SINGLE_LANGUAGE_CHIP_TAG)
                     )
+                    FollowedActressChip(
+                        actress = FollowedActress(
+                            path = "/cn/actresses/japanese",
+                            name = "",
+                            japaneseName = "日本語のみ"
+                        ),
+                        dimmed = false,
+                        onClick = {},
+                        onLongClick = {},
+                        modifier = Modifier.testTag(JAPANESE_ONLY_CHIP_TAG)
+                    )
                 }
             }
         }
 
         val bilingual = composeRule.onNodeWithTag(BILINGUAL_CHIP_TAG).fetchSemanticsNode().boundsInRoot
         val single = composeRule.onNodeWithTag(SINGLE_LANGUAGE_CHIP_TAG).fetchSemanticsNode().boundsInRoot
+        val japanese = composeRule.onNodeWithTag(JAPANESE_ONLY_CHIP_TAG).fetchSemanticsNode().boundsInRoot
 
         assertEquals(bilingual.top, single.top, 1f)
         assertEquals(bilingual.bottom, single.bottom, 1f)
         assertEquals(bilingual.height, single.height, 1f)
+        assertEquals(bilingual.bottom, japanese.bottom, 1f)
+
+        // 日文名都在第一行，英文名都在第二行：同名次的文字上下缘严格齐平
+        val jaTop = composeRule.onNodeWithText("三上悠亜").fetchSemanticsNode().boundsInRoot.top
+        val jaOnlyTop = composeRule.onNodeWithText("日本語のみ").fetchSemanticsNode().boundsInRoot.top
+        assertEquals(jaTop, jaOnlyTop, 1f)
+
+        val enBounds = composeRule.onNodeWithText("Yua Mikami").fetchSemanticsNode().boundsInRoot
+        val singleBounds = composeRule.onNodeWithText("Solo Name").fetchSemanticsNode().boundsInRoot
+        assertEquals(enBounds.top, singleBounds.top, 1f)
+        assertEquals(enBounds.bottom, singleBounds.bottom, 1f)
+        assertEquals(enBounds.height, singleBounds.height, 1f)
     }
 
     private companion object {
         const val BILINGUAL_CHIP_TAG = "followed-chip-bilingual"
         const val SINGLE_LANGUAGE_CHIP_TAG = "followed-chip-single"
+        const val JAPANESE_ONLY_CHIP_TAG = "followed-chip-japanese"
     }
 }

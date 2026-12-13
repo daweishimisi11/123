@@ -281,7 +281,7 @@ class FollowedActressRepositoryTest {
     }
 
     @Test
-    fun `groups are manually reorderable, clamped at bounds, and new groups append last`() = runBlocking {
+    fun `groups are reorderable by full order and new groups append last`() = runBlocking {
         val repo = FollowedActressRepository(
             dao = FakeFollowedActressDao(),
             groupDao = FakeFollowedActressGroupDao()
@@ -292,28 +292,28 @@ class FollowedActressRepositoryTest {
         assertEquals(listOf(0, 1, 2), listOf(a.sortOrder, b.sortOrder, c.sortOrder))
         assertEquals(listOf("A", "B", "C"), repo.groups.first().map { it.name })
 
-        // 首项上移、末项下移都不生效
-        assertFalse(repo.moveGroup(a.id, -1))
-        assertFalse(repo.moveGroup(c.id, 1))
-        assertFalse(repo.moveGroup(999L, 1))
+        // 顺序未变化、缺项或包含不存在的 id 都拒绝写入
+        assertFalse(repo.reorderGroups(listOf(a.id, b.id, c.id)))
+        assertFalse(repo.reorderGroups(listOf(a.id, b.id)))
+        assertFalse(repo.reorderGroups(listOf(a.id, b.id, 999L)))
         assertEquals(listOf("A", "B", "C"), repo.groups.first().map { it.name })
 
-        assertTrue(repo.moveGroup(a.id, 1))
+        assertTrue(repo.reorderGroups(listOf(b.id, a.id, c.id)))
         assertEquals(listOf("B", "A", "C"), repo.groups.first().map { it.name })
-        assertTrue(repo.moveGroup(c.id, -1))
-        assertEquals(listOf("B", "C", "A"), repo.groups.first().map { it.name })
+        assertTrue(repo.reorderGroups(listOf(c.id, b.id, a.id)))
+        assertEquals(listOf("C", "B", "A"), repo.groups.first().map { it.name })
         // 位次写回连续值，不残留空洞
         assertEquals(listOf(0, 1, 2), repo.groups.first().map { it.sortOrder })
 
         val d = (repo.createGroup("D") as FollowGroupEditResult.Success).group
         assertEquals(3, d.sortOrder)
-        assertEquals(listOf("B", "C", "A", "D"), repo.groups.first().map { it.name })
+        assertEquals(listOf("C", "B", "A", "D"), repo.groups.first().map { it.name })
 
         repo.deleteGroup(b.id)
         assertEquals(listOf("C", "A", "D"), repo.groups.first().map { it.name })
-        assertTrue(repo.moveGroup(d.id, -1))
-        assertEquals(listOf("C", "D", "A"), repo.groups.first().map { it.name })
-        // 删除与移动后位次重新连续
+        assertTrue(repo.reorderGroups(listOf(d.id, a.id, c.id)))
+        assertEquals(listOf("D", "A", "C"), repo.groups.first().map { it.name })
+        // 删除与重排后位次重新连续
         assertEquals(listOf(0, 1, 2), repo.groups.first().map { it.sortOrder })
     }
 }
