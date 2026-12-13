@@ -13,19 +13,25 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -59,12 +65,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -101,6 +107,7 @@ import com.av123.video.ui.components.player.PlayerUiConfig
 import com.av123.video.ui.components.player.PlayerViewModel
 import com.av123.video.ui.components.player.extractVideoActressAvatarUrls
 import com.av123.video.ui.components.player.readBufferNetworkCategory
+import com.av123.video.ui.components.player.requestFullscreenOrientation
 import com.av123.video.ui.components.player.resolveEffectiveFullscreen
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
@@ -116,6 +123,35 @@ import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val NEXT_EPISODE_PREFETCH_LEAD_MS = 45_000L
+
+/** 顶栏/正文预淡出时长（与 Motion.Overlay 一致），结束后才请求横屏方向 */
+private const val CHROME_FADE_MS = Motion.OVERLAY_MS
+/** 播放器 bounds 四边插值时长（与 Motion.FadeThrough 一致） */
+private const val ROTATION_BOUNDS_MS = Motion.FADE_THROUGH_MS
+/** 旋转与解码器出帧余量，期间保持控件隐藏 */
+private const val ROTATION_TRANSITION_SLACK_MS = 120L
+private val RotationBoundsSpec = tween<Dp>(ROTATION_BOUNDS_MS, easing = FastOutSlowInEasing)
+
+/** 播放区四边目标值：竖屏 16:9，全屏铺满当前窗口 */
+internal data class PlayerBounds(
+    val left: Dp,
+    val top: Dp,
+    val right: Dp,
+    val bottom: Dp
+) {
+    val width: Dp get() = right - left
+    val height: Dp get() = bottom - top
+}
+
+internal fun resolvePlayerBounds(
+    containerWidth: Dp,
+    containerHeight: Dp,
+    fullscreen: Boolean
+): PlayerBounds = if (fullscreen) {
+    PlayerBounds(0.dp, 0.dp, containerWidth, containerHeight)
+} else {
+    PlayerBounds(0.dp, 0.dp, containerWidth, containerWidth * 9f / 16f)
+}
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -326,42 +362,35 @@ fun DetailScreen(
     }
     val haptics = rememberAppHaptics()
     var requestedFullscreen by remember(storageKey) { mutableStateOf(false) }
-    val configuration = LocalConfiguration.current
     val isExpandedScreen = rememberIsExpandedScreen()
     val hostContext = LocalContext.current
     val hostActivity = remember(hostContext) { hostContext.findActivity() }
     val isInMultiWindow = hostActivity?.isInMultiWindowMode == true
-    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-    var wasEffectiveFullscreen by remember(storageKey) { mutableStateOf(false) }
-    var rotationFallbackElapsed by remember(storageKey) { mutableStateOf(false) }
-    LaunchedEffect(requestedFullscreen, isLandscape, isExpandedScreen, isInMultiWindow) {
-        if (isExpandedScreen || isInMultiWindow || requestedFullscreen == isLandscape) {
-            rotationFallbackElapsed = false
-        } else {
-            rotationFallbackElapsed = false
-            delay(450L)
-            rotationFallbackElapsed = true
-        }
-    }
-    val effectiveFullscreen = resolveEffectiveFullscreen(
-        requestedFullscreen = requestedFullscreen,
-        wasEffectiveFullscreen = wasEffectiveFullscreen,
-        isLandscape = isLandscape,
-        isExpandedScreen = isExpandedScreen,
-        isInMultiWindow = isInMultiWindow,
-        rotationFallbackElapsed = rotationFallbackElapsed
-    )
+    val effectiveFullscreen = resolveEffectiveFullscreen(requestedFullscreen = requestedFullscreen)
     val hostMainActivity = hostActivity as? MainActivity
     // 进入 PiP 前预置的标记让播放器与背景同帧切换，消除竖屏白边/顶栏残影
     val isInPipMode = hostMainActivity?.isInPipMode == true ||
         hostMainActivity?.isEnteringPipMode == true
     val displayAsFullscreen = effectiveFullscreen || isInPipMode
-    val isRotationTransitioning = !isExpandedScreen &&
-        !isInMultiWindow &&
-        !isInPipMode &&
-        requestedFullscreen != effectiveFullscreen
-    SideEffect {
-        wasEffectiveFullscreen = effectiveFullscreen
+    var isRotationTransitioning by remember(storageKey) { mutableStateOf(false) }
+    // 紧凑屏：先淡出顶栏/正文并铺满播放区，再请求横屏；标志覆盖完整动画+出帧余量，
+    // 避免 VideoPlayer 的控件在旋转中途闪现。展开屏/多窗口/PiP 不旋转，无需门控。
+    LaunchedEffect(requestedFullscreen, isExpandedScreen, isInMultiWindow, isInPipMode) {
+        if (isExpandedScreen || isInMultiWindow || isInPipMode) {
+            isRotationTransitioning = false
+            return@LaunchedEffect
+        }
+        if (!requestedFullscreen) {
+            isRotationTransitioning = false
+            return@LaunchedEffect
+        }
+        isRotationTransitioning = true
+        delay(CHROME_FADE_MS.toLong())
+        hostActivity?.let {
+            requestFullscreenOrientation(it, landscape = true)
+        }
+        delay(ROTATION_BOUNDS_MS.toLong() + ROTATION_TRANSITION_SLACK_MS)
+        isRotationTransitioning = false
     }
 
     // 切集或重新抓流时 VideoPlayer 会短暂卸载，在详情页外层兜底全屏返回键，
@@ -638,8 +667,8 @@ fun DetailScreen(
 
     Scaffold(
         containerColor = scaffoldContainerColor,
-        // 始终走同一个 Scaffold 分支：全屏切换只改播放区尺寸、不替换组合树，避免 PlayerView 销毁重建；
-        // 手机横竖屏旋转时顶栏随方向帧同步收放，不做垂直展开动画以免旋转落地后推动视频位移。
+        // 始终走同一个 Scaffold 分支：全屏切换只改播放区尺寸、不替换组合树，避免 PlayerView 销毁重建。
+        // 紧凑屏在请求旋转之前先淡出顶栏，避免顶栏跟着整个 Activity 窗口一起转。
         topBar = {
             if (isExpandedScreen) {
                 AnimatedVisibility(
@@ -649,8 +678,14 @@ fun DetailScreen(
                 ) {
                     renderTopAppBar()
                 }
-            } else if (!displayAsFullscreen) {
-                renderTopAppBar()
+            } else {
+                AnimatedVisibility(
+                    visible = !displayAsFullscreen,
+                    enter = fadeIn(Motion.FadeThrough) + slideInVertically { -it / 6 },
+                    exit = fadeOut(Motion.Overlay) + slideOutVertically { -it / 6 }
+                ) {
+                    renderTopAppBar()
+                }
             }
         },
         snackbarHost = {
@@ -1131,11 +1166,17 @@ private fun DetailContent(
     // 列表状态提升在全屏分支之外：进入全屏 LazyColumn 退出组合后，
     // 回到竖屏仍保持原滚动位置
     val listState = rememberLazyListState()
-    Column(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val targetBounds = resolvePlayerBounds(maxWidth, maxHeight, fillPlayerInContainer)
+        // 红线：四条边用同一时长、同一 easing 同时插值，绝不分别 animate width / height，
+        // 否则中间态比例失真。PlayerView 的 resize_mode=fit 保证内容比例不变，只有黑边收放。
+        val left by animateDpAsState(targetBounds.left, RotationBoundsSpec, label = "playerLeft")
+        val top by animateDpAsState(targetBounds.top, RotationBoundsSpec, label = "playerTop")
+        val right by animateDpAsState(targetBounds.right, RotationBoundsSpec, label = "playerRight")
+        val bottom by animateDpAsState(targetBounds.bottom, RotationBoundsSpec, label = "playerBottom")
+
         // 播放区永远是第一个子节点：全屏切换只改尺寸、不换组合树，
-        // 保证 AndroidView(PlayerView) 调用位置稳定，避免重建黑帧；
-        // 播放区也不放进 LazyColumn item，避免在懒加载容器内做全屏尺寸突变导致半屏。
-        // 尺寸由外部显式给定，PlayerArea 内部不再叠加。
+        // 保证 AndroidView(PlayerView) 调用位置稳定，避免重建黑帧。
         PlayerArea(
             video = video,
             playbackUrl = playbackUrl,
@@ -1153,13 +1194,12 @@ private fun DetailContent(
             onRetry = onRetry,
             playerUiConfig = playerUiConfig,
             playerUiCallbacks = playerUiCallbacks,
-            modifier = if (fillPlayerInContainer) {
-                Modifier.fillMaxSize()
-            } else {
-                Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-            }
+            modifier = Modifier
+                .offset(left, top)
+                .size(
+                    width = (right - left).coerceAtLeast(0.dp),
+                    height = (bottom - top).coerceAtLeast(0.dp)
+                )
         )
 
         val renderDetailBody: @Composable () -> Unit = {
@@ -1193,27 +1233,25 @@ private fun DetailContent(
             }
         }
 
-        if (animatePaneTransitions) {
-            AnimatedVisibility(
-                visible = !fillPlayerInContainer,
-                enter = fadeIn(Motion.Overlay) + expandVertically(Motion.fadeThrough<IntSize>()),
-                exit = fadeOut(Motion.Overlay) + shrinkVertically(Motion.overlay<IntSize>()),
-                modifier = if (fillPlayerInContainer) {
-                    Modifier.fillMaxWidth()
-                } else {
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                }
-            ) {
-                renderDetailBody()
-            }
-        } else if (!fillPlayerInContainer) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
+        // 正文与顶栏同步预淡出：旋转请求发出前正文已退场，播放区独自铺满。
+        AnimatedVisibility(
+            visible = !fillPlayerInContainer,
+            enter = if (animatePaneTransitions) {
+                fadeIn(Motion.Overlay) + expandVertically(Motion.fadeThrough<IntSize>())
+            } else {
+                fadeIn(Motion.FadeThrough) + slideInVertically { -it / 6 }
+            },
+            exit = if (animatePaneTransitions) {
+                fadeOut(Motion.Overlay) + shrinkVertically(Motion.overlay<IntSize>())
+            } else {
+                fadeOut(Motion.Overlay) + slideOutVertically { -it / 6 }
+            },
+            modifier = Modifier
+                .offset(y = bottom)
+                .fillMaxWidth()
+                .height((maxHeight - bottom).coerceAtLeast(0.dp))
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 renderDetailBody()
             }
         }

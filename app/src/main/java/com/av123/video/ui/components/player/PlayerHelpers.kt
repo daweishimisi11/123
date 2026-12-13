@@ -198,30 +198,35 @@ internal fun formatSeekDeltaSeconds(startPositionMs: Long, targetPositionMs: Lon
 
 
 /**
- * 将用户的全屏意图 [requestedFullscreen] 与当前窗口实际方向同步：
- * - 展开屏 / 多窗口 / 兜底超时：直接采用 [requestedFullscreen]；
- * - 紧凑竖屏设备（手机）进入全屏时，在窗口真正旋转至横屏前保持 `false`，
- *   避免竖屏下先弹出横屏 UI、视频跳到屏幕中央出现上下巨大黑边；
- * - 退出全屏时，在窗口真正旋转回竖屏前保持 `true`，
- *   避免横屏下先将视频按 16:9 宽度拉伸填满屏幕才开始转回竖屏。
+ * 是否以全屏形态渲染播放区。
+ *
+ * 新时序：点击全屏后立即进入展开态（播放器铺满当前窗口、顶栏/正文淡出、背景转黑），
+ * 再延迟请求横屏方向；因此方向不再是判定条件。[isLandscape] 仅保留用于表达
+ * "结果与实际方向无关"，不参与判定。
  */
 internal fun resolveEffectiveFullscreen(
     requestedFullscreen: Boolean,
-    wasEffectiveFullscreen: Boolean,
-    isLandscape: Boolean,
-    isExpandedScreen: Boolean,
-    isInMultiWindow: Boolean,
-    rotationFallbackElapsed: Boolean
-): Boolean = when {
-    isExpandedScreen || isInMultiWindow || rotationFallbackElapsed -> requestedFullscreen
-    requestedFullscreen -> isLandscape
-    wasEffectiveFullscreen -> isLandscape
-    else -> false
+    @Suppress("UNUSED_PARAMETER") isLandscape: Boolean = false
+): Boolean = requestedFullscreen
+
+/**
+ * 全屏窗口操作抽象：生产实现包装 Activity，JVM 单测用假实现验证
+ * "预置视觉样式"与"请求屏幕方向"互不越界。
+ */
+internal interface FullscreenWindowHost {
+    fun setWindowBackground(black: Boolean)
+    fun setSystemBarsVisible(visible: Boolean)
+    fun setDisplayCutoutShortEdges(shortEdges: Boolean)
+    fun setRequestedOrientation(orientation: Int)
+    fun isAutoRotateEnabled(): Boolean
 }
 
 /**
  * 根据全屏状态与屏幕方向同步 Activity 方向与系统栏。
  * 应用锁锁定期间暂停干预方向与系统栏（由 AppLockGate 统一保持），解锁后同帧立即接管。
+ *
+ * 进入全屏只做视觉预置（黑底 / 隐藏系统栏 / 刘海短边），方向请求由 DetailScreen
+ * 在顶栏淡出结束后发起；退出全屏可以立即恢复样式与方向。
  */
 @Composable
 internal fun FullscreenSystemUiSync(isFullscreen: Boolean) {
@@ -237,7 +242,7 @@ internal fun FullscreenSystemUiSync(isFullscreen: Boolean) {
         appLockState?.isFullscreenContentActive = isFullscreen
     }
 
-    // 全屏状态、屏幕方向或应用锁状态变化时，重新同步系统栏与 Activity 方向（锁屏与画中画期间不改动）
+    // 全屏状态、屏幕方向或应用锁状态变化时，重新同步系统栏（锁屏与画中画期间不改动）
     LaunchedEffect(
         isFullscreen,
         configuration.orientation,
@@ -248,13 +253,15 @@ internal fun FullscreenSystemUiSync(isFullscreen: Boolean) {
         if (isAppLocked) return@LaunchedEffect
         activity?.let {
             if (!it.isInPictureInPictureMode) {
-                setFullscreen(
-                    activity = it,
-                    fullscreen = isFullscreen,
-                    currentOrientation = configuration.orientation,
-                    isExpandedScreen = isExpandedScreen,
-                    isInMultiWindow = isInMultiWindow
-                )
+                applyFullscreenChrome(it, fullscreen = isFullscreen)
+                if (!isFullscreen) {
+                    requestFullscreenOrientation(
+                        activity = it,
+                        landscape = false,
+                        isExpandedScreen = isExpandedScreen,
+                        isInMultiWindow = isInMultiWindow
+                    )
+                }
             }
         }
     }
@@ -303,70 +310,107 @@ private fun isSystemAutoRotateEnabled(context: Context): Boolean = runCatching {
     Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
 }.getOrDefault(false)
 
-private fun restoreNonFullscreenWindowUi(activity: Activity) {
-    val window = activity.window
-    val controller = WindowCompat.getInsetsController(window, window.decorView)
-    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        window.attributes = window.attributes.apply {
-            layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+private class ActivityFullscreenWindowHost(
+    private val activity: Activity
+) : FullscreenWindowHost {
+    override fun setWindowBackground(black: Boolean) {
+        if (black) {
+            activity.window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
+        } else {
+            activity.window.setBackgroundDrawableResource(R.color.window_background)
         }
     }
-    controller.show(WindowInsetsCompat.Type.systemBars())
-    window.setBackgroundDrawableResource(R.color.window_background)
+
+    override fun setSystemBarsVisible(visible: Boolean) {
+        val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        if (visible) {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    override fun setDisplayCutoutShortEdges(shortEdges: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            activity.window.attributes = activity.window.attributes.apply {
+                layoutInDisplayCutoutMode = if (shortEdges) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
+            }
+        }
+    }
+
+    override fun setRequestedOrientation(orientation: Int) {
+        activity.requestedOrientation = orientation
+    }
+
+    override fun isAutoRotateEnabled(): Boolean = isSystemAutoRotateEnabled(activity)
 }
 
-private fun setFullscreen(
-    activity: Activity,
-    fullscreen: Boolean,
-    currentOrientation: Int,
-    isExpandedScreen: Boolean,
-    isInMultiWindow: Boolean
-) {
-    val window = activity.window
-    val controller = WindowCompat.getInsetsController(window, window.decorView)
+/** 阶段一：只做视觉预置（黑底 / 系统栏 / 刘海），绝不请求方向 */
+internal fun applyFullscreenChrome(host: FullscreenWindowHost, fullscreen: Boolean) {
+    host.setDisplayCutoutShortEdges(shortEdges = fullscreen)
+    host.setWindowBackground(black = fullscreen)
+    host.setSystemBarsVisible(visible = !fullscreen)
+}
 
-    if (fullscreen) {
-        // 进入全屏：配置纯黑窗口底、隐藏系统栏与启用刘海短边延伸，并切横屏
-        window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
-        if (!isExpandedScreen && !isInMultiWindow) {
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
-    } else if (!isExpandedScreen && !isInMultiWindow &&
-        currentOrientation == Configuration.ORIENTATION_LANDSCAPE
-    ) {
-        // 紧凑屏仍在横屏准备退回竖屏：先仅发起旋转，待竖屏帧真正落地后再恢复系统栏、刘海模式与常规底色，
-        // 避免横屏状态下提前弹入状态栏/背景闪烁。
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-    } else {
-        // 竖屏已落地（或大屏/多窗口无旋转）：恢复系统栏、默认刘海与常规底色
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
-            }
-        }
-        controller.show(WindowInsetsCompat.Type.systemBars())
-        window.setBackgroundDrawableResource(R.color.window_background)
-        activity.requestedOrientation = if (!isExpandedScreen && !isInMultiWindow &&
-            isSystemAutoRotateEnabled(activity)
-        ) {
-            // 系统开启自动旋转且用户在详情页主动点击退出全屏时保持竖屏，退出详情页后在 onDispose 恢复 UNSPECIFIED
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        }
-    }
+internal fun applyFullscreenChrome(activity: Activity, fullscreen: Boolean) {
+    applyFullscreenChrome(ActivityFullscreenWindowHost(activity), fullscreen)
+}
+
+/** 退出全屏后自动旋转开启时保持竖屏；退出详情页再由 onDispose 恢复 UNSPECIFIED */
+internal fun resolveFullscreenOrientation(
+    landscape: Boolean,
+    isExpandedScreen: Boolean,
+    isInMultiWindow: Boolean,
+    autoRotateEnabled: Boolean
+): Int? = when {
+    isExpandedScreen || isInMultiWindow -> null
+    landscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    autoRotateEnabled -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+}
+
+/** 阶段二：请求方向，必须在顶栏/正文预淡出结束后调用 */
+internal fun requestFullscreenOrientation(
+    host: FullscreenWindowHost,
+    landscape: Boolean,
+    isExpandedScreen: Boolean = false,
+    isInMultiWindow: Boolean = false
+) {
+    val orientation = resolveFullscreenOrientation(
+        landscape = landscape,
+        isExpandedScreen = isExpandedScreen,
+        isInMultiWindow = isInMultiWindow,
+        autoRotateEnabled = host.isAutoRotateEnabled()
+    ) ?: return
+    host.setRequestedOrientation(orientation)
+}
+
+internal fun requestFullscreenOrientation(
+    activity: Activity,
+    landscape: Boolean,
+    isExpandedScreen: Boolean = false,
+    isInMultiWindow: Boolean = false
+) {
+    requestFullscreenOrientation(
+        host = ActivityFullscreenWindowHost(activity),
+        landscape = landscape,
+        isExpandedScreen = isExpandedScreen,
+        isInMultiWindow = isInMultiWindow
+    )
+}
+
+private fun restoreNonFullscreenWindowUi(activity: Activity) {
+    val host = ActivityFullscreenWindowHost(activity)
+    host.setSystemBarsVisible(visible = true)
+    host.setDisplayCutoutShortEdges(shortEdges = false)
+    host.setWindowBackground(black = false)
+    host.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
 }
 
 // ------------------------------------------------------------------------------------------------
