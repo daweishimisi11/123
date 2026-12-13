@@ -91,7 +91,8 @@ class DownloadsPagerTest {
             }
         }
 
-        composeRule.onNodeWithText("已离线").assertIsSelected()
+        // 有离线影片时 Tab 文案带数量后缀（「已离线 (1)」），使用 substring 匹配。
+        composeRule.onNodeWithText("已离线", substring = true).assertIsSelected()
         composeRule.onNodeWithText("Manual Movie").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("锁定缓存不被顶掉").assertDoesNotExist()
     }

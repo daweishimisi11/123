@@ -1,5 +1,6 @@
 package com.av123.video.ui.screens.storage
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.assertIsDisplayed
@@ -58,29 +59,29 @@ class StorageManualDownloadEntryTest {
 
     @Test
     fun downloadKindHasDedicatedCopyAndIsNeverClearable() {
-        composeRule.setContent {
-            MaterialTheme { Text(CacheKind.DOWNLOADS.title()) }
-        }
-        composeRule.onNodeWithText("手动下载").assertIsDisplayed()
-
-        assertFalse(CacheKind.DOWNLOADS in CacheKind.clearableKinds)
+        // ComposeTestRule 一个用例只能 setContent 一次，两个断言共用同一棵 UI 树。
         composeRule.setContent {
             MaterialTheme {
-                Text(
-                    CacheBreakdown(
-                        mediaBytes = 0L,
-                        mediaCount = 0,
-                        imageBytes = 0L,
-                        imageCount = 0,
-                        pageStats = PageCacheStats(0L, 0, 0L, 0, 0L, 0),
-                        webViewBytes = 0L,
-                        tempBytes = 0L,
-                        mediaClearable = true,
-                        manualDownloadBytes = 1L
-                    ).clearableOf(CacheKind.DOWNLOADS).toString()
-                )
+                Column {
+                    Text(CacheKind.DOWNLOADS.title())
+                    Text(
+                        CacheBreakdown(
+                            mediaBytes = 0L,
+                            mediaCount = 0,
+                            imageBytes = 0L,
+                            imageCount = 0,
+                            pageStats = PageCacheStats(0L, 0, 0L, 0, 0L, 0),
+                            webViewBytes = 0L,
+                            tempBytes = 0L,
+                            mediaClearable = true,
+                            manualDownloadBytes = 1L
+                        ).clearableOf(CacheKind.DOWNLOADS).toString()
+                    )
+                }
             }
         }
+        composeRule.onNodeWithText("手动下载").assertIsDisplayed()
+        assertFalse(CacheKind.DOWNLOADS in CacheKind.clearableKinds)
         composeRule.onNodeWithText("false").assertIsDisplayed()
     }
 
@@ -113,7 +114,8 @@ class StorageManualDownloadEntryTest {
             }
         }
 
-        composeRule.onNodeWithText("已离线").assertIsSelected()
+        // 有离线影片时 Tab 文案带数量后缀（「已离线 (1)」），使用 substring 匹配。
+        composeRule.onNodeWithText("已离线", substring = true).assertIsSelected()
         composeRule.onNodeWithText("Manual Movie").assertIsDisplayed()
         // 手动下载不能被解除锁定迁回自动池
         composeRule.onNodeWithContentDescription("锁定缓存不被顶掉").assertDoesNotExist()

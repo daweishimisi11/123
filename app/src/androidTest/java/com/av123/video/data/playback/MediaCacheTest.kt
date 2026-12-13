@@ -46,27 +46,37 @@ class MediaCacheTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         MediaCache.tryClear(context)
         val cache = MediaCache.get(context)
+        val store = MediaCache.getIndexStore(context)
+        val targetKey = "clear-target#0:/s0.ts"
+        val keepKey = "clear-keep#0:/s0.ts"
 
-        fun writeKey(key: String, bytes: ByteArray) {
-            val span = cache.startReadWrite(key, 0L, bytes.size.toLong())
-            try {
-                val file = cache.startFile(key, 0L, bytes.size.toLong())
-                file.writeBytes(bytes)
-                cache.commitFile(file, bytes.size.toLong())
-            } finally {
-                cache.releaseHoleSpan(span)
-            }
-        }
+        store.removeVideo("clear-target")
+        store.removeVideo("clear-keep")
+        writeKey(cache, targetKey, byteArrayOf(1, 2, 3, 4))
+        writeKey(cache, keepKey, byteArrayOf(5, 6, 7, 8, 9))
+        store.record(
+            targetKey,
+            MediaCacheVideoMeta(videoId = "clear-target", episodeIndex = 0, title = "待清理影片")
+        )
+        store.record(
+            keepKey,
+            MediaCacheVideoMeta(videoId = "clear-keep", episodeIndex = 0, title = "应保留影片")
+        )
 
-        writeKey("legacy-a", byteArrayOf(1, 2, 3, 4))
-        writeKey("legacy-b", byteArrayOf(5, 6, 7, 8, 9))
         val itemsBefore = MediaCache.listCachedVideos(context)
-        assertEquals(1, itemsBefore.size)
-        assertEquals(9L, itemsBefore[0].bytes)
-        assertEquals(2, itemsBefore[0].segmentCount)
+        assertEquals(2, itemsBefore.size)
+        assertTrue(itemsBefore.any { it.videoId == "clear-target" })
+        assertTrue(itemsBefore.any { it.videoId == "clear-keep" })
 
-        assertTrue(MediaCache.clearVideo(context, ""))
-        assertTrue(MediaCache.listCachedVideos(context).isEmpty())
+        assertTrue(MediaCache.clearVideo(context, "clear-target"))
+        val itemsAfter = MediaCache.listCachedVideos(context)
+        assertEquals(1, itemsAfter.size)
+        assertEquals("clear-keep", itemsAfter[0].videoId)
+        assertFalse(cache.keys.contains(targetKey))
+        assertTrue(cache.keys.contains(keepKey))
+
+        store.removeVideo("clear-target")
+        store.removeVideo("clear-keep")
         MediaCache.tryClear(context)
     }
 

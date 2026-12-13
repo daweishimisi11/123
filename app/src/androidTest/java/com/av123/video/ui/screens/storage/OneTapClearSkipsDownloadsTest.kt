@@ -22,14 +22,15 @@ class OneTapClearSkipsDownloadsTest {
     @Test
     fun oneTapClearRemovesAutoCacheButKeepsManualDownload() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val auto = MediaCache.get(context)
-        val offline = MediaCache.getOffline(context)
         val store = MediaCache.getIndexStore(context)
         val autoKey = "one-tap-auto#0:/s0.ts"
         val downloadKey = "one-tap-download#0:/s0.ts"
 
-        // 清理上一次运行可能留下的状态
+        // 清理上一次运行可能留下的状态。tryClear 会释放自动池，
+        // 因此必须在清理之后重新获取 cache 实例，避免使用已释放的 SimpleCache。
         MediaCache.tryClear(context)
+        val auto = MediaCache.get(context)
+        val offline = MediaCache.getOffline(context)
         store.removeVideo("one-tap-auto")
         store.removeVideo("one-tap-download")
         runCatching { offline.removeResource(downloadKey) }

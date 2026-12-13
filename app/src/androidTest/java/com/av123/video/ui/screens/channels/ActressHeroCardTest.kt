@@ -234,7 +234,7 @@ class ActressHeroCardTest {
 
         composeRule.onNodeWithText("鬼頭桃菜").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("更多操作").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("替换头像链接").assertIsDisplayed()
+        composeRule.onNodeWithText("从链接截取头像").assertIsDisplayed()
         composeRule.onNodeWithText("恢复默认头像").assertIsDisplayed()
         composeRule.onNodeWithText("关联 LTX 主页").assertIsDisplayed()
         composeRule.onNodeWithText("从 TPDB 拉取资料").assertIsDisplayed().performClick()

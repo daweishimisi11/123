@@ -1,6 +1,7 @@
 package com.av123.video.data.db
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -170,78 +171,7 @@ class VideoHubDatabaseMigrationTest {
     fun migrateFromV5_rebuildsActressMappingsPreservingPositiveAndPurgingNegative() {
         val v5Raw = context.openOrCreateDatabase(TEST_DB, Context.MODE_PRIVATE, null)
         try {
-            createV3SchemaIn(v5Raw)
-            v5Raw.execSQL("ALTER TABLE `watch_history` ADD COLUMN `siteId` TEXT NOT NULL DEFAULT '123av'")
-            v5Raw.execSQL("ALTER TABLE `favorites` ADD COLUMN `siteId` TEXT NOT NULL DEFAULT '123av'")
-            v5Raw.execSQL("ALTER TABLE `favorite_group_items` ADD COLUMN `siteId` TEXT NOT NULL DEFAULT '123av'")
-            v5Raw.execSQL("ALTER TABLE `followed_actresses` ADD COLUMN `primarySiteId` TEXT NOT NULL DEFAULT '123av'")
-            v5Raw.execSQL("ALTER TABLE `followed_actresses` ADD COLUMN `japaneseName` TEXT NOT NULL DEFAULT ''")
-            v5Raw.execSQL("ALTER TABLE `followed_actresses` ADD COLUMN `sitePathsJson` TEXT NOT NULL DEFAULT '{}'")
-            v5Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `cover_mappings` (
-                    `normalizedCode` TEXT NOT NULL,
-                    `canonicalSlug` TEXT NOT NULL,
-                    `coverUrl123av` TEXT NOT NULL,
-                    `isNegativeHit` INTEGER NOT NULL,
-                    `expiresAt` INTEGER NOT NULL,
-                    `updatedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`normalizedCode`)
-                )
-                """.trimIndent()
-            )
-            v5Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `actress_mappings` (
-                    `normalizedJapaneseName` TEXT NOT NULL,
-                    `site123avPath` TEXT NOT NULL,
-                    `siteLtxPath` TEXT NOT NULL,
-                    `displayName` TEXT NOT NULL,
-                    `avatarUrl` TEXT NOT NULL,
-                    `isNegativeHit` INTEGER NOT NULL,
-                    `expiresAt` INTEGER NOT NULL,
-                    `updatedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`normalizedJapaneseName`)
-                )
-                """.trimIndent()
-            )
-            v5Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `followed_actress_groups` (
-                    `groupId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                    `name` TEXT NOT NULL,
-                    `createdAt` INTEGER NOT NULL
-                )
-                """.trimIndent()
-            )
-            v5Raw.execSQL(
-                "CREATE UNIQUE INDEX IF NOT EXISTS `index_followed_actress_groups_name` " +
-                    "ON `followed_actress_groups` (`name`)"
-            )
-            v5Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `followed_actress_group_items` (
-                    `groupId` INTEGER NOT NULL,
-                    `actressPath` TEXT NOT NULL,
-                    `addedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`groupId`, `actressPath`),
-                    FOREIGN KEY(`groupId`) REFERENCES `followed_actress_groups`(`groupId`) ON DELETE CASCADE,
-                    FOREIGN KEY(`actressPath`) REFERENCES `followed_actresses`(`path`) ON DELETE CASCADE
-                )
-                """.trimIndent()
-            )
-            v5Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `followed_actress_feeds` (
-                    `actressPath` TEXT NOT NULL,
-                    `siteId` TEXT NOT NULL,
-                    `videosJson` TEXT NOT NULL,
-                    `updatedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`actressPath`, `siteId`),
-                    FOREIGN KEY(`actressPath`) REFERENCES `followed_actresses`(`path`) ON DELETE CASCADE
-                )
-                """.trimIndent()
-            )
+            createV5SchemaIn(v5Raw)
             v5Raw.execSQL(
                 "INSERT INTO `actress_mappings` VALUES('三上悠亜', '/cn/actresses/yua-mikami', '/idol/yua-mikami', 'Yua Mikami', 'https://cdn.example/yua.jpg', 0, 9999999999, 100)"
             )
@@ -281,80 +211,7 @@ class VideoHubDatabaseMigrationTest {
     fun migrateFromV6_addsManualBindingAndCreatesActressOverridesTable() {
         val v6Raw = context.openOrCreateDatabase(TEST_DB, Context.MODE_PRIVATE, null)
         try {
-            createV3SchemaIn(v6Raw)
-            v6Raw.execSQL("ALTER TABLE `watch_history` ADD COLUMN `siteId` TEXT NOT NULL DEFAULT '123av'")
-            v6Raw.execSQL("ALTER TABLE `favorites` ADD COLUMN `siteId` TEXT NOT NULL DEFAULT '123av'")
-            v6Raw.execSQL("ALTER TABLE `favorite_group_items` ADD COLUMN `siteId` TEXT NOT NULL DEFAULT '123av'")
-            v6Raw.execSQL("ALTER TABLE `followed_actresses` ADD COLUMN `primarySiteId` TEXT NOT NULL DEFAULT '123av'")
-            v6Raw.execSQL("ALTER TABLE `followed_actresses` ADD COLUMN `japaneseName` TEXT NOT NULL DEFAULT ''")
-            v6Raw.execSQL("ALTER TABLE `followed_actresses` ADD COLUMN `sitePathsJson` TEXT NOT NULL DEFAULT '{}'")
-            v6Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `cover_mappings` (
-                    `normalizedCode` TEXT NOT NULL,
-                    `canonicalSlug` TEXT NOT NULL,
-                    `coverUrl123av` TEXT NOT NULL,
-                    `isNegativeHit` INTEGER NOT NULL,
-                    `expiresAt` INTEGER NOT NULL,
-                    `updatedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`normalizedCode`)
-                )
-                """.trimIndent()
-            )
-            v6Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `followed_actress_groups` (
-                    `groupId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                    `name` TEXT NOT NULL,
-                    `createdAt` INTEGER NOT NULL
-                )
-                """.trimIndent()
-            )
-            v6Raw.execSQL(
-                "CREATE UNIQUE INDEX IF NOT EXISTS `index_followed_actress_groups_name` " +
-                    "ON `followed_actress_groups` (`name`)"
-            )
-            v6Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `followed_actress_group_items` (
-                    `groupId` INTEGER NOT NULL,
-                    `actressPath` TEXT NOT NULL,
-                    `addedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`groupId`, `actressPath`),
-                    FOREIGN KEY(`groupId`) REFERENCES `followed_actress_groups`(`groupId`) ON DELETE CASCADE,
-                    FOREIGN KEY(`actressPath`) REFERENCES `followed_actresses`(`path`) ON DELETE CASCADE
-                )
-                """.trimIndent()
-            )
-            v6Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `followed_actress_feeds` (
-                    `actressPath` TEXT NOT NULL,
-                    `siteId` TEXT NOT NULL,
-                    `videosJson` TEXT NOT NULL,
-                    `updatedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`actressPath`, `siteId`),
-                    FOREIGN KEY(`actressPath`) REFERENCES `followed_actresses`(`path`) ON DELETE CASCADE
-                )
-                """.trimIndent()
-            )
-            v6Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `actress_mappings` (
-                    `matchKey` TEXT NOT NULL,
-                    `normalizedJapaneseName` TEXT NOT NULL,
-                    `normalizedEnglishKey` TEXT NOT NULL,
-                    `site123avPath` TEXT NOT NULL,
-                    `siteLtxPath` TEXT NOT NULL,
-                    `displayName` TEXT NOT NULL,
-                    `avatarUrl` TEXT NOT NULL,
-                    `isNegativeHit` INTEGER NOT NULL,
-                    `expiresAt` INTEGER NOT NULL,
-                    `updatedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`matchKey`)
-                )
-                """.trimIndent()
-            )
+            createV6SchemaIn(v6Raw)
             v6Raw.execSQL(
                 "INSERT INTO `actress_mappings` VALUES('en:aika', '', 'aika', '/cn/actresses/aika', '/idol/aika', 'Aika', 'https://cdn.example/aika.jpg', 0, 9999999999, 200)"
             )
@@ -396,50 +253,7 @@ class VideoHubDatabaseMigrationTest {
     fun migrateFromV7_purgesAutoNegativeActressMappingsPreservingManual() {
         val v7Raw = context.openOrCreateDatabase(TEST_DB, Context.MODE_PRIVATE, null)
         try {
-            v7Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `actress_mappings` (
-                    `matchKey` TEXT NOT NULL,
-                    `normalizedJapaneseName` TEXT NOT NULL,
-                    `normalizedEnglishKey` TEXT NOT NULL,
-                    `site123avPath` TEXT NOT NULL,
-                    `siteLtxPath` TEXT NOT NULL,
-                    `displayName` TEXT NOT NULL,
-                    `avatarUrl` TEXT NOT NULL,
-                    `isNegativeHit` INTEGER NOT NULL,
-                    `isManualBinding` INTEGER NOT NULL DEFAULT 0,
-                    `expiresAt` INTEGER NOT NULL,
-                    `updatedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`matchKey`)
-                )
-                """.trimIndent()
-            )
-            v7Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `actress_overrides` (
-                    `overrideKey` TEXT NOT NULL,
-                    `site123avPath` TEXT NOT NULL,
-                    `siteLtxPath` TEXT NOT NULL,
-                    `normalizedJapaneseName` TEXT NOT NULL,
-                    `normalizedEnglishKey` TEXT NOT NULL,
-                    `customAvatarUrl` TEXT NOT NULL,
-                    `tpdbPerformerId` TEXT NOT NULL,
-                    `tpdbName` TEXT NOT NULL,
-                    `tpdbJapaneseName` TEXT NOT NULL,
-                    `tpdbAvatarUrl` TEXT NOT NULL,
-                    `forceUseTpdbAvatar` INTEGER NOT NULL,
-                    `tpdbAge` TEXT NOT NULL,
-                    `tpdbHeight` TEXT NOT NULL,
-                    `tpdbMeasurements` TEXT NOT NULL,
-                    `tpdbCup` TEXT NOT NULL,
-                    `tpdbDebut` TEXT NOT NULL,
-                    `tpdbAliasesJson` TEXT NOT NULL,
-                    `tpdbBio` TEXT NOT NULL,
-                    `updatedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`overrideKey`)
-                )
-                """.trimIndent()
-            )
+            createV7SchemaIn(v7Raw)
             // 自动负缓存（应被 MIGRATION_7_8 清理）
             v7Raw.execSQL(
                 "INSERT INTO `actress_mappings` VALUES('en:alice miyuki', '', 'alice miyuki', '/cn/actresses/miyuki-arisu', '', 'Arisu Miyuki', '', 1, 0, 9999999999, 100)"
@@ -497,107 +311,7 @@ class VideoHubDatabaseMigrationTest {
     fun migrateFromV8_addsUnreadUpdateAndCustomJapaneseNameColumns() {
         val v8Raw = context.openOrCreateDatabase(TEST_DB, Context.MODE_PRIVATE, null)
         try {
-            createV3SchemaIn(v8Raw)
-            v8Raw.execSQL("ALTER TABLE `watch_history` ADD COLUMN `siteId` TEXT NOT NULL DEFAULT '123av'")
-            v8Raw.execSQL("ALTER TABLE `favorites` ADD COLUMN `siteId` TEXT NOT NULL DEFAULT '123av'")
-            v8Raw.execSQL("ALTER TABLE `favorite_group_items` ADD COLUMN `siteId` TEXT NOT NULL DEFAULT '123av'")
-            v8Raw.execSQL("ALTER TABLE `followed_actresses` ADD COLUMN `primarySiteId` TEXT NOT NULL DEFAULT '123av'")
-            v8Raw.execSQL("ALTER TABLE `followed_actresses` ADD COLUMN `japaneseName` TEXT NOT NULL DEFAULT ''")
-            v8Raw.execSQL("ALTER TABLE `followed_actresses` ADD COLUMN `sitePathsJson` TEXT NOT NULL DEFAULT '{}'")
-            v8Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `cover_mappings` (
-                    `normalizedCode` TEXT NOT NULL,
-                    `canonicalSlug` TEXT NOT NULL,
-                    `coverUrl123av` TEXT NOT NULL,
-                    `isNegativeHit` INTEGER NOT NULL,
-                    `expiresAt` INTEGER NOT NULL,
-                    `updatedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`normalizedCode`)
-                )
-                """.trimIndent()
-            )
-            v8Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `followed_actress_groups` (
-                    `groupId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                    `name` TEXT NOT NULL,
-                    `createdAt` INTEGER NOT NULL
-                )
-                """.trimIndent()
-            )
-            v8Raw.execSQL(
-                "CREATE UNIQUE INDEX IF NOT EXISTS `index_followed_actress_groups_name` " +
-                    "ON `followed_actress_groups` (`name`)"
-            )
-            v8Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `followed_actress_group_items` (
-                    `groupId` INTEGER NOT NULL,
-                    `actressPath` TEXT NOT NULL,
-                    `addedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`groupId`, `actressPath`),
-                    FOREIGN KEY(`groupId`) REFERENCES `followed_actress_groups`(`groupId`) ON DELETE CASCADE,
-                    FOREIGN KEY(`actressPath`) REFERENCES `followed_actresses`(`path`) ON DELETE CASCADE
-                )
-                """.trimIndent()
-            )
-            v8Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `followed_actress_feeds` (
-                    `actressPath` TEXT NOT NULL,
-                    `siteId` TEXT NOT NULL,
-                    `videosJson` TEXT NOT NULL,
-                    `updatedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`actressPath`, `siteId`),
-                    FOREIGN KEY(`actressPath`) REFERENCES `followed_actresses`(`path`) ON DELETE CASCADE
-                )
-                """.trimIndent()
-            )
-            v8Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `actress_mappings` (
-                    `matchKey` TEXT NOT NULL,
-                    `normalizedJapaneseName` TEXT NOT NULL,
-                    `normalizedEnglishKey` TEXT NOT NULL,
-                    `site123avPath` TEXT NOT NULL,
-                    `siteLtxPath` TEXT NOT NULL,
-                    `displayName` TEXT NOT NULL,
-                    `avatarUrl` TEXT NOT NULL,
-                    `isNegativeHit` INTEGER NOT NULL,
-                    `isManualBinding` INTEGER NOT NULL DEFAULT 0,
-                    `expiresAt` INTEGER NOT NULL,
-                    `updatedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`matchKey`)
-                )
-                """.trimIndent()
-            )
-            v8Raw.execSQL(
-                """
-                CREATE TABLE IF NOT EXISTS `actress_overrides` (
-                    `overrideKey` TEXT NOT NULL,
-                    `site123avPath` TEXT NOT NULL,
-                    `siteLtxPath` TEXT NOT NULL,
-                    `normalizedJapaneseName` TEXT NOT NULL,
-                    `normalizedEnglishKey` TEXT NOT NULL,
-                    `customAvatarUrl` TEXT NOT NULL,
-                    `tpdbPerformerId` TEXT NOT NULL,
-                    `tpdbName` TEXT NOT NULL,
-                    `tpdbJapaneseName` TEXT NOT NULL,
-                    `tpdbAvatarUrl` TEXT NOT NULL,
-                    `forceUseTpdbAvatar` INTEGER NOT NULL,
-                    `tpdbAge` TEXT NOT NULL,
-                    `tpdbHeight` TEXT NOT NULL,
-                    `tpdbMeasurements` TEXT NOT NULL,
-                    `tpdbCup` TEXT NOT NULL,
-                    `tpdbDebut` TEXT NOT NULL,
-                    `tpdbAliasesJson` TEXT NOT NULL,
-                    `tpdbBio` TEXT NOT NULL,
-                    `updatedAt` INTEGER NOT NULL,
-                    PRIMARY KEY(`overrideKey`)
-                )
-                """.trimIndent()
-            )
+            createV8SchemaIn(v8Raw)
             v8Raw.execSQL(
                 "INSERT INTO `followed_actresses` VALUES('/cn/actresses/a1', 'A1', '', '', 100, '123av', '', '{}')"
             )
@@ -678,6 +392,310 @@ class VideoHubDatabaseMigrationTest {
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
             arrayOf<Any?>(table)
         ).use { it.moveToFirst() }
+
+    /**
+     * v5-v8 完全相同的基础表。 SQL 直接取自 app/schemas/.../{5,6,7,8}.json，
+     * 避免用 ALTER TABLE 手工拼装出与 Room 导出 schema 不一致的复合主键/默认值。
+     */
+    private fun createCommonV5ToV8SchemaIn(raw: SQLiteDatabase) {
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `watch_history` (
+                `siteId` TEXT NOT NULL,
+                `videoId` TEXT NOT NULL,
+                `videoJson` TEXT NOT NULL,
+                `positionMs` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL,
+                `watchedAt` INTEGER NOT NULL,
+                `episodeIndex` INTEGER NOT NULL,
+                PRIMARY KEY(`siteId`, `videoId`)
+            )
+            """.trimIndent()
+        )
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `favorites` (
+                `siteId` TEXT NOT NULL,
+                `videoId` TEXT NOT NULL,
+                `videoJson` TEXT NOT NULL,
+                `favoritedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`siteId`, `videoId`)
+            )
+            """.trimIndent()
+        )
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `favorite_groups` (
+                `groupId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `name` TEXT NOT NULL,
+                `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        raw.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_favorite_groups_name` " +
+                "ON `favorite_groups` (`name`)"
+        )
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `favorite_group_items` (
+                `groupId` INTEGER NOT NULL,
+                `siteId` TEXT NOT NULL,
+                `videoId` TEXT NOT NULL,
+                `addedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`groupId`, `siteId`, `videoId`),
+                FOREIGN KEY(`groupId`) REFERENCES `favorite_groups`(`groupId`)
+                    ON UPDATE NO ACTION ON DELETE CASCADE,
+                FOREIGN KEY(`siteId`, `videoId`) REFERENCES `favorites`(`siteId`, `videoId`)
+                    ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        raw.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_favorite_group_items_groupId` " +
+                "ON `favorite_group_items` (`groupId`)"
+        )
+        raw.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_favorite_group_items_siteId_videoId` " +
+                "ON `favorite_group_items` (`siteId`, `videoId`)"
+        )
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `followed_actresses` (
+                `path` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `avatarUrl` TEXT NOT NULL,
+                `meta` TEXT NOT NULL,
+                `followedAt` INTEGER NOT NULL,
+                `primarySiteId` TEXT NOT NULL,
+                `japaneseName` TEXT NOT NULL,
+                `sitePathsJson` TEXT NOT NULL,
+                PRIMARY KEY(`path`)
+            )
+            """.trimIndent()
+        )
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `followed_actress_groups` (
+                `groupId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `name` TEXT NOT NULL,
+                `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        raw.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_followed_actress_groups_name` " +
+                "ON `followed_actress_groups` (`name`)"
+        )
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `followed_actress_group_items` (
+                `groupId` INTEGER NOT NULL,
+                `actressPath` TEXT NOT NULL,
+                `addedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`groupId`, `actressPath`),
+                FOREIGN KEY(`groupId`) REFERENCES `followed_actress_groups`(`groupId`)
+                    ON UPDATE NO ACTION ON DELETE CASCADE,
+                FOREIGN KEY(`actressPath`) REFERENCES `followed_actresses`(`path`)
+                    ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        raw.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_followed_actress_group_items_groupId` " +
+                "ON `followed_actress_group_items` (`groupId`)"
+        )
+        raw.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_followed_actress_group_items_actressPath` " +
+                "ON `followed_actress_group_items` (`actressPath`)"
+        )
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `followed_actress_feeds` (
+                `actressPath` TEXT NOT NULL,
+                `siteId` TEXT NOT NULL,
+                `videosJson` TEXT NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`actressPath`, `siteId`),
+                FOREIGN KEY(`actressPath`) REFERENCES `followed_actresses`(`path`)
+                    ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        raw.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_followed_actress_feeds_actressPath` " +
+                "ON `followed_actress_feeds` (`actressPath`)"
+        )
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `search_keywords` (
+                `keyword` TEXT NOT NULL,
+                `searchedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`keyword`)
+            )
+            """.trimIndent()
+        )
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `page_cache` (
+                `cacheKey` TEXT NOT NULL,
+                `payloadJson` TEXT NOT NULL,
+                `cachedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`cacheKey`)
+            )
+            """.trimIndent()
+        )
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `watch_daily` (
+                `day` TEXT NOT NULL,
+                `playMs` INTEGER NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`day`)
+            )
+            """.trimIndent()
+        )
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `cover_mappings` (
+                `normalizedCode` TEXT NOT NULL,
+                `canonicalSlug` TEXT NOT NULL,
+                `coverUrl123av` TEXT NOT NULL,
+                `isNegativeHit` INTEGER NOT NULL,
+                `expiresAt` INTEGER NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`normalizedCode`)
+            )
+            """.trimIndent()
+        )
+    }
+
+    private fun createV5SchemaIn(raw: SQLiteDatabase) {
+        createCommonV5ToV8SchemaIn(raw)
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `actress_mappings` (
+                `normalizedJapaneseName` TEXT NOT NULL,
+                `site123avPath` TEXT NOT NULL,
+                `siteLtxPath` TEXT NOT NULL,
+                `displayName` TEXT NOT NULL,
+                `avatarUrl` TEXT NOT NULL,
+                `isNegativeHit` INTEGER NOT NULL,
+                `expiresAt` INTEGER NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`normalizedJapaneseName`)
+            )
+            """.trimIndent()
+        )
+    }
+
+    private fun createV6SchemaIn(raw: SQLiteDatabase) {
+        createCommonV5ToV8SchemaIn(raw)
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `actress_mappings` (
+                `matchKey` TEXT NOT NULL,
+                `normalizedJapaneseName` TEXT NOT NULL,
+                `normalizedEnglishKey` TEXT NOT NULL,
+                `site123avPath` TEXT NOT NULL,
+                `siteLtxPath` TEXT NOT NULL,
+                `displayName` TEXT NOT NULL,
+                `avatarUrl` TEXT NOT NULL,
+                `isNegativeHit` INTEGER NOT NULL,
+                `expiresAt` INTEGER NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`matchKey`)
+            )
+            """.trimIndent()
+        )
+        createV6ActressMappingIndicesIn(raw)
+    }
+
+    private fun createV7SchemaIn(raw: SQLiteDatabase) {
+        createCommonV5ToV8SchemaIn(raw)
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `actress_mappings` (
+                `matchKey` TEXT NOT NULL,
+                `normalizedJapaneseName` TEXT NOT NULL,
+                `normalizedEnglishKey` TEXT NOT NULL,
+                `site123avPath` TEXT NOT NULL,
+                `siteLtxPath` TEXT NOT NULL,
+                `displayName` TEXT NOT NULL,
+                `avatarUrl` TEXT NOT NULL,
+                `isNegativeHit` INTEGER NOT NULL,
+                `isManualBinding` INTEGER NOT NULL,
+                `expiresAt` INTEGER NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`matchKey`)
+            )
+            """.trimIndent()
+        )
+        createV6ActressMappingIndicesIn(raw)
+        raw.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `actress_overrides` (
+                `overrideKey` TEXT NOT NULL,
+                `site123avPath` TEXT NOT NULL,
+                `siteLtxPath` TEXT NOT NULL,
+                `normalizedJapaneseName` TEXT NOT NULL,
+                `normalizedEnglishKey` TEXT NOT NULL,
+                `customAvatarUrl` TEXT NOT NULL,
+                `tpdbPerformerId` TEXT NOT NULL,
+                `tpdbName` TEXT NOT NULL,
+                `tpdbJapaneseName` TEXT NOT NULL,
+                `tpdbAvatarUrl` TEXT NOT NULL,
+                `forceUseTpdbAvatar` INTEGER NOT NULL,
+                `tpdbAge` TEXT NOT NULL,
+                `tpdbHeight` TEXT NOT NULL,
+                `tpdbMeasurements` TEXT NOT NULL,
+                `tpdbCup` TEXT NOT NULL,
+                `tpdbDebut` TEXT NOT NULL,
+                `tpdbAliasesJson` TEXT NOT NULL,
+                `tpdbBio` TEXT NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`overrideKey`)
+            )
+            """.trimIndent()
+        )
+        raw.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_actress_overrides_site123avPath` " +
+                "ON `actress_overrides` (`site123avPath`)"
+        )
+        raw.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_actress_overrides_siteLtxPath` " +
+                "ON `actress_overrides` (`siteLtxPath`)"
+        )
+        raw.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_actress_overrides_normalizedJapaneseName` " +
+                "ON `actress_overrides` (`normalizedJapaneseName`)"
+        )
+        raw.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_actress_overrides_normalizedEnglishKey` " +
+                "ON `actress_overrides` (`normalizedEnglishKey`)"
+        )
+    }
+
+    private fun createV8SchemaIn(raw: SQLiteDatabase) = createV7SchemaIn(raw)
+
+    private fun createV6ActressMappingIndicesIn(raw: SQLiteDatabase) {
+        raw.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_actress_mappings_normalizedJapaneseName` " +
+                "ON `actress_mappings` (`normalizedJapaneseName`)"
+        )
+        raw.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_actress_mappings_normalizedEnglishKey` " +
+                "ON `actress_mappings` (`normalizedEnglishKey`)"
+        )
+        raw.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_actress_mappings_site123avPath` " +
+                "ON `actress_mappings` (`site123avPath`)"
+        )
+        raw.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_actress_mappings_siteLtxPath` " +
+                "ON `actress_mappings` (`siteLtxPath`)"
+        )
+    }
 
     private fun createV1Database() {
         val raw = context.openOrCreateDatabase(TEST_DB, Context.MODE_PRIVATE, null)

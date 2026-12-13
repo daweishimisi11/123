@@ -62,6 +62,8 @@ class FollowedActressGroupMembershipTest {
             japaneseName = "",
             sitePathsJson = "{}"
         )
+        // 子表对 followed_actresses 有外键约束，必须先写入父行再写分组成员与作品缓存。
+        actressDao.upsert(actress)
         val groupId = groupDao.insert(FollowedActressGroupEntity(name = "G", createdAt = 1L, sortOrder = 0))
         groupDao.upsertItems(listOf(FollowedActressGroupItemEntity(groupId, path, 1L)))
         feedDao.upsert(FollowedActressFeedEntity(path, DEFAULT_SITE_ID, "[]", 1L))
