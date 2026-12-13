@@ -7,8 +7,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -28,12 +31,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -124,7 +129,7 @@ class SiteSwitcherPillTest {
         }
 
         // 受保护横向滚动区内左划不应触发切站
-        composeRule.onNodeWithTag("protected_row").performTouchInput { swipeLeft() }
+        composeRule.onNodeWithTag("protected_row").performTouchInput { swipeLeft(startX = width * 0.75f, endX = width * 0.25f) }
         composeRule.waitForIdle()
         assertEquals(DEFAULT_SITE_ID, latestSite)
 
@@ -138,22 +143,22 @@ class SiteSwitcherPillTest {
         assertEquals(DEFAULT_SITE_ID, latestSite)
 
         // 在 123 时右划不应循环到 LTX
-        composeRule.onNodeWithTag("swipe_body").performTouchInput { swipeRight() }
+        composeRule.onNodeWithTag("swipe_body").performTouchInput { swipeRight(startX = width * 0.25f, endX = width * 0.75f) }
         composeRule.waitForIdle()
         assertEquals(DEFAULT_SITE_ID, latestSite)
 
         // 在 123 时左划切到 LTX
-        composeRule.onNodeWithTag("swipe_body").performTouchInput { swipeLeft() }
+        composeRule.onNodeWithTag("swipe_body").performTouchInput { swipeLeft(startX = width * 0.75f, endX = width * 0.25f) }
         composeRule.waitForIdle()
         assertEquals(LTXJAV_SITE_ID, latestSite)
 
         // 在 LTX 时左划不应循环到 123
-        composeRule.onNodeWithTag("swipe_body").performTouchInput { swipeLeft() }
+        composeRule.onNodeWithTag("swipe_body").performTouchInput { swipeLeft(startX = width * 0.75f, endX = width * 0.25f) }
         composeRule.waitForIdle()
         assertEquals(LTXJAV_SITE_ID, latestSite)
 
         // 在 LTX 时右划切回 123
-        composeRule.onNodeWithTag("swipe_body").performTouchInput { swipeRight() }
+        composeRule.onNodeWithTag("swipe_body").performTouchInput { swipeRight(startX = width * 0.25f, endX = width * 0.75f) }
         composeRule.waitForIdle()
         assertEquals(DEFAULT_SITE_ID, latestSite)
     }
@@ -225,7 +230,7 @@ class SiteSwitcherPillTest {
         composeRule.onNodeWithText("Page $DEFAULT_SITE_ID").assertIsDisplayed()
 
         // 受保护横向滚动区（即便条目未满屏可滚动）左划不应切站
-        composeRule.onNodeWithTag("protected_row_$DEFAULT_SITE_ID").performTouchInput { swipeLeft() }
+        composeRule.onNodeWithTag("protected_row_$DEFAULT_SITE_ID").performTouchInput { swipeLeft(startX = width * 0.75f, endX = width * 0.25f) }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("123").assertIsSelected()
 
@@ -239,7 +244,7 @@ class SiteSwitcherPillTest {
         composeRule.onNodeWithText("123").assertIsSelected()
 
         // 主体区左划切换至 LTX
-        composeRule.onNodeWithTag("pager_body_$DEFAULT_SITE_ID").performTouchInput { swipeLeft() }
+        composeRule.onNodeWithTag("pager_body_$DEFAULT_SITE_ID").performTouchInput { swipeLeft(startX = width * 0.75f, endX = width * 0.25f) }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("LTX").assertIsSelected()
         composeRule.onNodeWithText("Page $LTXJAV_SITE_ID").assertIsDisplayed()
@@ -249,5 +254,56 @@ class SiteSwitcherPillTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("123").assertIsSelected()
         composeRule.onNodeWithText("Page $DEFAULT_SITE_ID").assertIsDisplayed()
+    }
+
+    @Test
+    fun siteHorizontalPager_verticalDragScrollsListWithoutSwitchingSite() {
+        var latestSite = DEFAULT_SITE_ID
+        lateinit var listState: LazyListState
+        composeRule.setContent {
+            var activeSite by remember { mutableStateOf(DEFAULT_SITE_ID) }
+            val pagerState = rememberSitePagerState(testSites, activeSite)
+            val state = rememberLazyListState()
+            listState = state
+            MaterialTheme {
+                SiteHorizontalPager(
+                    sites = testSites,
+                    activeSiteId = activeSite,
+                    onSwitchSite = {
+                        activeSite = it
+                        latestSite = it
+                    },
+                    pagerState = pagerState,
+                    modifier = Modifier
+                        .size(width = 360.dp, height = 480.dp)
+                        .testTag("vertical_site_pager")
+                ) { site, _ ->
+                    LazyColumn(
+                        state = state,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("vertical_list_${site.id}")
+                    ) {
+                        items((1..40).toList()) { idx ->
+                            Text(
+                                text = "Row $idx",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(80.dp)
+                                    .testTag("row_${site.id}_$idx")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("vertical_list_$DEFAULT_SITE_ID").performTouchInput {
+            swipeUp(startY = height * 0.85f, endY = height * 0.15f)
+        }
+        composeRule.waitForIdle()
+
+        assertTrue("纵向滑动必须真正滚动列表", listState.firstVisibleItemIndex > 0)
+        assertEquals("纵向滑动不得切站", DEFAULT_SITE_ID, latestSite)
     }
 }

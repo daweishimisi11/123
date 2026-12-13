@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -603,10 +604,11 @@ private fun CategoryChips(
     onSelect: (CategoryFilter) -> Unit,
     swipeGuard: SiteSwipeGestureGuard
 ) {
-    // 胶囊不足 3 个时通常不满一屏、LazyRow 无法滚动；此时不挂标记，避免锁死外层切站形成死区。
-    // 无法在重组前精确测量总宽，退化为按数量阈值判断（≥3 个视为可滚动）。
-    val chipsCanScroll = categories.size >= 3
+    // 用真实可滚动性而非条目数量判断：胶囊不满一屏时不标记，横滑应当切站而不是卡死。
+    val chipListState = rememberLazyListState()
+    val chipsCanScroll = chipListState.canScrollForward || chipListState.canScrollBackward
     LazyRow(
+        state = chipListState,
         modifier = Modifier.excludeFromSiteSwipe(swipeGuard, enabled = chipsCanScroll),
         contentPadding = PaddingValues(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -726,7 +728,8 @@ private fun FeaturedPager(
         }
     }
 
-    // 标记整个轮播语义区块（含下方指示点行），只在 HorizontalPager 本体上标记会漏掉指示点区域。
+    // 标记整个轮播语义区块（含下方指示点行）：内层 Pager 始终可横滑，
+    // 该区域内的手势一律归轮播，外层切站手势不再干预。
     Column(modifier = Modifier.excludeFromSiteSwipe(swipeGuard)) {
         // 聚焦式轮播：中心页全尺寸高亮，两侧页缩小、变暗从边缘探出（留间隙，不叠压中心卡）
         HorizontalPager(
@@ -810,12 +813,13 @@ private fun ContinueWatchingSection(
     onRecordLongClick: (WatchRecord) -> Unit,
     swipeGuard: SiteSwipeGestureGuard
 ) {
-    // 卡片 ≤2 条时 LazyRow 实际不可滚动：整段标记会锁死外层切站形成死区。
-    // 无法精确测量总宽，退化为按数量阈值判断（≥3 条视为可滚动）。
-    val canScroll = records.size >= 3
+    // 按真实可滚动性标记：只有一条/卡片没铺满时，横滑应交给外层切站，不能形成死区。
+    val rowState = rememberLazyListState()
+    val canScroll = rowState.canScrollForward || rowState.canScrollBackward
     Column(modifier = Modifier.excludeFromSiteSwipe(swipeGuard, enabled = canScroll)) {
         SectionHeader(title = stringResource(R.string.home_continue_watching))
         LazyRow(
+            state = rowState,
             modifier = Modifier.excludeFromSiteSwipe(swipeGuard, enabled = canScroll),
             contentPadding = PaddingValues(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)

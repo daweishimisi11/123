@@ -4,7 +4,10 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SiteNavigationComponentsTest {
@@ -73,5 +76,81 @@ class SiteNavigationComponentsTest {
         // 超出 [-1, 1] 时钳位
         val clamped = computeSitePageVisualState(2.5f)
         assertEquals(edgeRight, clamped)
+    }
+
+    @Test
+    fun resolveSiteDragFraction_neverClaimsVerticalChildOrEdgeGestures() {
+        val slop = 12f
+        val stride = 400f
+
+        // 纵向与斜向纵向：立刻放弃，绝不能提前 consume
+        assertTrue(
+            resolveSiteDragFraction(
+                dx = 10f, dy = 60f, touchSlop = slop, startPage = 0,
+                stridePx = stride, childBlocked = false, edgeBlocked = false,
+                pageCount = 2, locked = false
+            ).abort
+        )
+        // 未过 slop：继续观察，不 abort 也不锁定
+        val waiting = resolveSiteDragFraction(
+            dx = 3f, dy = 3f, touchSlop = slop, startPage = 0,
+            stridePx = stride, childBlocked = false, edgeBlocked = false,
+            pageCount = 2, locked = false
+        )
+        assertFalse(waiting.abort)
+        assertNull(waiting.fraction)
+
+        // 起点在轮播/继续观看等子级横滚区，或系统手势边缘：整次手势都不切站
+        assertTrue(
+            resolveSiteDragFraction(
+                dx = 80f, dy = 5f, touchSlop = slop, startPage = 0,
+                stridePx = stride, childBlocked = true, edgeBlocked = false,
+                pageCount = 2, locked = false
+            ).abort
+        )
+        assertTrue(
+            resolveSiteDragFraction(
+                dx = 80f, dy = 5f, touchSlop = slop, startPage = 0,
+                stridePx = stride, childBlocked = false, edgeBlocked = true,
+                pageCount = 2, locked = false
+            ).abort
+        )
+
+        // 明确横滑：给出跟手 fraction，左划为正向下一页
+        val left = resolveSiteDragFraction(
+            dx = -200f, dy = 5f, touchSlop = slop, startPage = 0,
+            stridePx = stride, childBlocked = false, edgeBlocked = false,
+            pageCount = 2, locked = false
+        )
+        assertFalse(left.abort)
+        assertNotNull(left.fraction)
+        assertEquals(0.5f, left.fraction!!, 1e-4f)
+
+        // 首站继续右划 / 末站继续左划都钳位在 0，不越界
+        assertEquals(
+            0f,
+            resolveSiteDragFraction(
+                dx = 80f, dy = 0f, touchSlop = slop, startPage = 0,
+                stridePx = stride, childBlocked = false, edgeBlocked = false,
+                pageCount = 2, locked = false
+            ).fraction
+        )
+        assertEquals(
+            0f,
+            resolveSiteDragFraction(
+                dx = -80f, dy = 0f, touchSlop = slop, startPage = 1,
+                stridePx = stride, childBlocked = false, edgeBlocked = false,
+                pageCount = 2, locked = false
+            ).fraction
+        )
+
+        // 方向锁定后即便 dy 反超也不改判，避免手势中途被纵向分支抢走
+        val locked = resolveSiteDragFraction(
+            dx = -100f, dy = 90f, touchSlop = slop, startPage = 0,
+            stridePx = stride, childBlocked = false, edgeBlocked = false,
+            pageCount = 2, locked = true
+        )
+        assertFalse(locked.abort)
+        assertNotNull(locked.fraction)
     }
 }

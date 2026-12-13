@@ -13,12 +13,15 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -34,7 +37,7 @@ import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlin.math.abs
-import kotlin.math.roundToInt
+import kotlin.math.sign
 
 /**
  * 标记落在子级横向滚动区域（轮播/筛选胶囊/继续观看/分页条）内的触控指针，
@@ -109,81 +112,181 @@ internal fun sitePagerSelectionFraction(
     return (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, maxIndex)
 }
 
+/** 越过该比例即判定会落到相邻站点，与 Pager 的 snapPositionalThreshold 保持一致 */
+private const val SITE_SWITCH_COMMIT_FRACTION = 0.35f
+
 /**
- * 纯函数形式的切站 guard 判定，便于单元测试覆盖所有方向组合。
+ * 一次拖拽的裁决结果：
+ * - [abort]：手势不属于切站，立刻停止跟踪，事件原封不动留给子级滚动组件
+ * - [fraction]：已判定为横向切站，返回驱动 Pager 的连续页偏移
+ * - `fraction == null`：还没过 touchSlop，继续观察
  *
- * 1.2f 滞回区间要求 |dy| 明显大于 |dx|，避免纯水平滑动被竖直分支误吃；
- * touchSlop * 0.5f 提前消费沿用原有手感。
+ * 注意这里不再有「先 consume 再判断」：在子级滚动组件的上游提前 consume，
+ * 会让纵向列表和内层轮播永远拿不到完整手势，这是上一版滑动全乱的根因。
  */
-internal fun shouldConsumeSiteSwipeGuardDrag(
+internal data class SiteDragResolution(
+    val abort: Boolean,
+    val fraction: Float? = null
+)
+
+/**
+ * 纯函数形式的切站方向裁决，便于单元测试覆盖所有方向组合。
+ *
+ * 纵向意图优先（滞留系数 1.1f），只有明确横向、且起点不在子级横滚区/系统手势边缘时
+ * 才把这一整次手势交给站点 Pager；方向一旦锁定就不再改判。
+ */
+internal fun resolveSiteDragFraction(
     dx: Float,
     dy: Float,
     touchSlop: Float,
+    startPage: Int,
+    stridePx: Float,
+    childBlocked: Boolean,
     edgeBlocked: Boolean,
-    childBlocked: Boolean
-): Boolean {
-    val horizontalDominant = abs(dx) > abs(dy)
-    val verticalDominant = abs(dy) > abs(dx) * 1.2f
-    val slopThreshold = touchSlop * 0.5f
-    return when {
-        // 边缘区或已锁定子级：横滑交给子级 / 系统手势，提前消费避免外层 Pager 抢走
-        (edgeBlocked || childBlocked) && horizontalDominant && abs(dx) > slopThreshold -> true
-        // 竖直主导：无论是否标记都消费，避免斜向滑动被外层 Pager 误判为切站
-        verticalDominant && abs(dy) > slopThreshold -> true
-        else -> false
+    pageCount: Int,
+    locked: Boolean
+): SiteDragResolution {
+    if (pageCount <= 1 || stridePx <= 0f) return SiteDragResolution(abort = true)
+    if (!locked) {
+        // 纵向（含斜向纵向）直接退出：LazyVerticalGrid / 下拉刷新自己处理
+        if (abs(dy) > touchSlop && abs(dy) > abs(dx) * 1.1f) {
+            return SiteDragResolution(abort = true)
+        }
+        // 还没过门槛，继续观察，绝不能提前 consume
+        if (abs(dx) <= touchSlop || abs(dx) <= abs(dy) * 1.1f) {
+            return SiteDragResolution(abort = false)
+        }
+        // 起点属于子级横滚区或系统返回手势区：整次手势都不参与切站
+        if (childBlocked || edgeBlocked) return SiteDragResolution(abort = true)
     }
+    val raw = (-dx / stridePx).coerceIn(-1f, 1f)
+    val fraction = when {
+        startPage <= 0 && raw < 0f -> 0f
+        startPage >= pageCount - 1 && raw > 0f -> 0f
+        else -> raw
+    }
+    return SiteDragResolution(abort = false, fraction = fraction)
 }
 
 /**
- * 拦截落在屏幕左右系统手势边缘、[excludeFromSiteSwipe] 子区域内，或竖直主导的拖拽，
- * 在 Main 阶段提前消费位移，避免父级 [HorizontalPager] 抢占手势或与系统返回手势冲突。
+ * 站点 Pager 唯一的横向手势入口：外层 [HorizontalPager] 关闭自身 userScroll，
+ * 全部切站由这里裁决。只有已经判定为横向的手势才会 consume，
+ * 纵向滚动、轮播、继续观看与系统边缘手势完全不受干扰。
  */
 @Composable
-internal fun Modifier.guardParentPagerSwipe(
-    guard: SiteSwipeGestureGuard?,
+internal fun Modifier.siteHorizontalDragSwitch(
+    pagerState: PagerState,
+    sites: List<JsoupSiteConfig>,
+    guard: SiteSwipeGestureGuard,
+    dragging: MutableState<Boolean>,
+    onCrossHalfPage: () -> Unit,
     edgeGuardDp: Dp = 36.dp
 ): Modifier {
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val systemGestures = WindowInsets.systemGestures
-    val leftSystemGuardPx = systemGestures.getLeft(density, layoutDirection).toFloat()
-    val rightSystemGuardPx = systemGestures.getRight(density, layoutDirection).toFloat()
+    val currentSites by rememberUpdatedState(sites)
+    val currentOnCrossHalfPage by rememberUpdatedState(onCrossHalfPage)
     val currentLeftGuardPx by rememberUpdatedState(
-        maxOf(with(density) { edgeGuardDp.toPx() }, leftSystemGuardPx)
+        maxOf(
+            with(density) { edgeGuardDp.toPx() },
+            systemGestures.getLeft(density, layoutDirection).toFloat()
+        )
     )
     val currentRightGuardPx by rememberUpdatedState(
-        maxOf(with(density) { edgeGuardDp.toPx() }, rightSystemGuardPx)
+        maxOf(
+            with(density) { edgeGuardDp.toPx() },
+            systemGestures.getRight(density, layoutDirection).toFloat()
+        )
     )
+    val pageSpacingPx = with(density) { 12.dp.toPx() }
+    val scope = rememberCoroutineScope()
 
-    return pointerInput(guard) {
+    return pointerInput(pagerState, guard) {
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+            if (currentSites.size <= 1) return@awaitEachGesture
+            val down = awaitFirstDown(requireUnconsumed = false)
             val width = size.width.toFloat()
             val edgeBlocked = width > currentLeftGuardPx + currentRightGuardPx &&
                 (down.position.x < currentLeftGuardPx || down.position.x > width - currentRightGuardPx)
-            val childBlocked = guard?.blockedPointerId == down.id
-            // 不能在这里按「边缘 / 标记」提前退出：竖直主导的手势对任何位置都要兜底拦截，
-            // 否则斜向滑动会落到外层 Pager 被误判为切站。
-
+            // 起点归属整次手势不再动态改判，避免横滑途中越过区块边界导致两边都不响应
+            val childBlocked = guard.blockedPointerId == down.id
             val touchSlop = viewConfiguration.touchSlop
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Main)
-                val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
-                if (!change.pressed) return@awaitEachGesture
-                if (!change.isConsumed) {
+            val stridePx = width + pageSpacingPx
+            val startPage = pagerState.currentPage.coerceIn(0, currentSites.lastIndex)
+            var locked = false
+            var ticked = false
+            var settleLaunched = false
+            var lastFraction = 0f
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    if (event.changes.count { it.pressed } > 1) return@awaitEachGesture
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                        ?: return@awaitEachGesture
+                    if (!change.pressed) break
+
                     val dx = change.position.x - down.position.x
                     val dy = change.position.y - down.position.y
-                    if (shouldConsumeSiteSwipeGuardDrag(
-                            dx = dx,
-                            dy = dy,
-                            touchSlop = touchSlop,
-                            edgeBlocked = edgeBlocked,
-                            childBlocked = childBlocked
-                        )
-                    ) {
-                        change.consume()
+                    // 起手轻微横向抖动后明确转为纵向：把 Pager 弹回，手势让给列表
+                    if (locked && abs(dy) > abs(dx) * 1.6f && abs(dy) > touchSlop * 2f) {
+                        settleLaunched = true
+                        scope.launch {
+                            pagerState.animateScrollToPage(
+                                page = startPage,
+                                animationSpec = Motion.SitePageSnap
+                            )
+                            dragging.value = false
+                        }
+                        return@awaitEachGesture
+                    }
+
+                    val resolution = resolveSiteDragFraction(
+                        dx = dx,
+                        dy = dy,
+                        touchSlop = touchSlop,
+                        startPage = startPage,
+                        stridePx = stridePx,
+                        childBlocked = childBlocked,
+                        edgeBlocked = edgeBlocked,
+                        pageCount = currentSites.size,
+                        locked = locked
+                    )
+                    if (resolution.abort) return@awaitEachGesture
+                    val fraction = resolution.fraction ?: continue
+                    if (!locked) {
+                        locked = true
+                        dragging.value = true
+                    }
+                    lastFraction = fraction
+                    // 只在确认切站后消费，其它手势的事件留给真正的处理者
+                    change.consume()
+                    scope.launch { pagerState.scrollToPage(startPage, fraction) }
+                    if (!ticked && abs(fraction) >= SITE_SWITCH_COMMIT_FRACTION) {
+                        ticked = true
+                        currentOnCrossHalfPage()
                     }
                 }
+
+                if (locked) {
+                    val step = if (abs(lastFraction) >= SITE_SWITCH_COMMIT_FRACTION) {
+                        lastFraction.sign.toInt()
+                    } else {
+                        0
+                    }
+                    val target = (startPage + step).coerceIn(0, currentSites.lastIndex)
+                    settleLaunched = true
+                    scope.launch {
+                        pagerState.animateScrollToPage(
+                            page = target,
+                            animationSpec = Motion.SitePageSnap
+                        )
+                        dragging.value = false
+                    }
+                }
+            } finally {
+                // 多指/指针丢失等非正常退出也要放开落定监听，避免 onSwitchSite 永远不触发
+                if (!settleLaunched) dragging.value = false
             }
         }
     }
@@ -193,7 +296,8 @@ internal fun Modifier.guardParentPagerSwipe(
  * 站点平滑左右切换容器：
  * - 基于 [HorizontalPager] 提供跟手实时位移、页间间距（12dp）与柔和景深缩放/淡入淡出过渡
  * - 点击顶栏胶囊改变 [activeSiteId] 时平滑滚动过去，拖动进度通过 [pagerState] 双向同步
- * - 自动保护左右系统手势边缘与 [excludeFromSiteSwipe] 标记的横向子组件
+ * - 横滑切站由 [siteHorizontalDragSwitch] 统一裁决，避开系统手势边缘与
+ *   [excludeFromSiteSwipe] 标记的横向子组件；Pager 自身不参与手势竞争
  */
 @Composable
 internal fun SiteHorizontalPager(
@@ -222,82 +326,56 @@ internal fun SiteHorizontalPager(
     val currentOnSwitchSite by rememberUpdatedState(onSwitchSite)
     val targetIndex = sites.indexOfFirst { it.id == activeSiteId }.coerceIn(0, sites.lastIndex)
     var hasSyncedInitial by remember { mutableStateOf(false) }
-    // 胶囊点击 / 首次同步属于程序化滚动：胶囊自己已经给过 tick，这里不再重复震动
-    val programmaticScroll = remember { mutableStateOf(false) }
+    // 手势进行中禁止落定回调抢跑；触感改由 dragSwitch 在越过判定点时直接给出
+    val dragging = remember { mutableStateOf(false) }
 
-    // 外部（胶囊点击或跨页切站）变更 activeSiteId 时，将 Pager 同步至目标页
+    // 外部（胶囊点击）变更 activeSiteId 时，将 Pager 同步至目标页
     LaunchedEffect(targetIndex, pagerState) {
         val shouldSnapWithoutAnimation = !hasSyncedInitial ||
             !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         hasSyncedInitial = true
-        programmaticScroll.value = true
-        try {
-            if (shouldSnapWithoutAnimation) {
-                if (pagerState.currentPage != targetIndex) {
-                    pagerState.scrollToPage(targetIndex)
-                }
-                return@LaunchedEffect
+        if (shouldSnapWithoutAnimation) {
+            if (pagerState.currentPage != targetIndex) {
+                pagerState.scrollToPage(targetIndex)
             }
-            if (pagerState.targetPage != targetIndex ||
-                (!pagerState.isScrollInProgress && pagerState.currentPage != targetIndex)
-            ) {
-                pagerState.animateScrollToPage(
-                    page = targetIndex,
-                    animationSpec = Motion.SitePageSnap
-                )
-            }
-        } finally {
-            programmaticScroll.value = false
+            return@LaunchedEffect
+        }
+        if (pagerState.targetPage != targetIndex ||
+            (!pagerState.isScrollInProgress && pagerState.currentPage != targetIndex)
+        ) {
+            pagerState.animateScrollToPage(
+                page = targetIndex,
+                animationSpec = Motion.SitePageSnap
+            )
         }
     }
 
-    // 跟手触感：拖动（或惯性）越过页宽一半、判定会落到相邻站点的那一刻立刻震一次，
-    // 不再等吸附动画跑完；程序化滚动跳过，避免与胶囊点击的反馈重复
-    LaunchedEffect(pagerState) {
-        var lastTickPage = pagerState.settledPage
-        snapshotFlow {
-            Triple(
-                (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                    .coerceIn(0f, (pagerState.pageCount - 1).coerceAtLeast(0).toFloat()),
-                pagerState.isScrollInProgress,
-                pagerState.settledPage
-            )
-        }.collect { (position, scrolling, settled) ->
-            if (programmaticScroll.value) return@collect
-            if (!scrolling) {
-                // 静止时把基准对齐到落定页，下一次手势的第一次判定不会误震
-                lastTickPage = settled
-                return@collect
-            }
-            val prospectivePage = position.roundToInt()
-            if (prospectivePage != lastTickPage) {
-                lastTickPage = prospectivePage
-                currentHaptics.tick()
-            }
-        }
-    }
-
-    // 手势拖动并落定到新站点后，通知上层切换激活站点（触感已在拖动过程中给出）
+    // 手势落定到新站点后通知上层；拖动期间的中间态一律忽略，避免误切站
     LaunchedEffect(pagerState) {
         snapshotFlow {
-            Triple(
-                pagerState.isScrollInProgress,
-                pagerState.settledPage,
-                pagerState.currentPage
-            )
-        }.collect { (scrolling, settled, current) ->
-            if (!scrolling && settled == current) {
-                val settledSiteId = currentSites.getOrNull(settled)?.id ?: return@collect
-                if (settledSiteId != currentActiveSiteId) {
-                    currentOnSwitchSite(settledSiteId)
-                }
+            Triple(!dragging.value, pagerState.isScrollInProgress, pagerState.settledPage)
+        }.collect { (idle, scrolling, settled) ->
+            if (!idle || scrolling) return@collect
+            val settledSiteId = currentSites.getOrNull(settled)?.id ?: return@collect
+            if (settledSiteId != currentActiveSiteId) {
+                currentOnSwitchSite(settledSiteId)
             }
         }
     }
 
     HorizontalPager(
         state = pagerState,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .siteHorizontalDragSwitch(
+                pagerState = pagerState,
+                sites = sites,
+                guard = swipeGuard,
+                dragging = dragging,
+                onCrossHalfPage = { currentHaptics.tick() },
+                edgeGuardDp = edgeGuardDp
+            ),
+        userScrollEnabled = false,
         beyondViewportPageCount = 1,
         pageSpacing = 12.dp,
         flingBehavior = PagerDefaults.flingBehavior(
@@ -319,10 +397,6 @@ internal fun SiteHorizontalPager(
                     scaleY = visual.scale
                     alpha = visual.alpha
                 }
-                .guardParentPagerSwipe(
-                    guard = swipeGuard,
-                    edgeGuardDp = edgeGuardDp
-                )
         ) {
             pageContent(site, swipeGuard)
         }
