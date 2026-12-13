@@ -89,7 +89,6 @@ import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP
 import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP
-import com.av123.video.data.prefs.MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP
 import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.ui.components.AppPopup
 import com.av123.video.ui.icons.AppIcons
@@ -132,8 +131,7 @@ internal fun PlaybackTimeText(
     }
 }
 
-private val DEFAULT_PROGRESS_THUMB_SIZE = 14.dp
-private const val AVATAR_THUMB_DRAG_SCALE = 1.25f
+private val DEFAULT_PROGRESS_THUMB_SIZE = DEFAULT_PROGRESS_THUMB_DIAMETER_DP.dp
 
 /**
  * 进度条缓存分片颜色（普通自动缓存与离线缓存统一使用）：
@@ -222,12 +220,15 @@ internal fun rememberProgressThumbSize(
 ): Dp {
     val targetDp = if (!showingAvatar) {
         DEFAULT_PROGRESS_THUMB_SIZE.value
+    } else if (isMiniBar) {
+        // 与胶囊共用同一公式，避免轨道几何漂移导致端点错位
+        resolveMiniSeekThumbDiameterDp(
+            avatarSizeDp = avatarSizeDp,
+            showAvatar = true,
+            dragZoomEnabled = isDragging && dragZoomEnabled
+        )
     } else {
-        val baseDp = if (isMiniBar) {
-            (avatarSizeDp - 2).coerceAtLeast(MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP)
-        } else {
-            avatarSizeDp
-        }.toFloat()
+        val baseDp = avatarSizeDp.toFloat()
         if (isDragging && dragZoomEnabled) baseDp * AVATAR_THUMB_DRAG_SCALE else baseDp
     }
     val animatedSize by animateDpAsState(

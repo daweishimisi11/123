@@ -316,9 +316,17 @@ internal fun PlayerControls(
                     )
                 )
                 .padding(
-                    start = if (isFullscreen) 12.dp else 8.dp,
+                    start = (if (isFullscreen) {
+                        PLAYER_CONTROLS_HORIZONTAL_INSET_FULLSCREEN_DP
+                    } else {
+                        PLAYER_CONTROLS_HORIZONTAL_INSET_PORTRAIT_DP
+                    }).dp,
                     top = 36.dp,
-                    end = if (isFullscreen) 12.dp else 8.dp,
+                    end = (if (isFullscreen) {
+                        PLAYER_CONTROLS_HORIZONTAL_INSET_FULLSCREEN_DP
+                    } else {
+                        PLAYER_CONTROLS_HORIZONTAL_INSET_PORTRAIT_DP
+                    }).dp,
                     bottom = PLAYER_CONTROLS_BOTTOM_INSET_DP.dp
                 )
         ) {

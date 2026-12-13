@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -118,9 +119,6 @@ private const val LONG_PRESS_SPEED = 2f
 
 /** 双击快退/快进反馈浮层的显示时长 */
 private const val DOUBLE_TAP_FEEDBACK_MS = 600L
-
-/** 未呼出-横屏细进度条两侧时间文本预留宽度，避免拖动时数字宽度变化挤动轨道 */
-private val SIDE_TIME_WIDTH = 44.dp
 
 /** 翻转退出：屏幕朝下时重力 z 轴阈值（静止朝下约 -9.8） */
 private const val FLIP_TO_EXIT_FACE_DOWN_Z = -7.0f
@@ -893,35 +891,6 @@ fun VideoPlayer(
             onBrightnessAdjusted = { hasAdjustedBrightness = true }
         )
 
-        // 横滑 Seek 读数：小胶囊，贴在进度条上方并跟随拖动位置（隔离 durationMs 读取）
-        val seekTarget = seekPreviewTargetMs
-        if (seekTarget != null && !isRotationTransitioning) {
-            val useSeekAvatar = uiConfig.progressBarActressAvatarEnabled
-            val effectiveAvatarDp = if (isFullscreen) {
-                uiConfig.progressBarActressAvatarSizeDp
-            } else {
-                resolvePortraitAvatarSizeDp(uiConfig.progressBarActressAvatarSizeDp)
-            }
-            HorizontalSeekPreviewOverlay(
-                seekTargetMs = seekTarget,
-                seekStartMs = seekPreviewStartMs,
-                progressState = progressState,
-                isControllerVisible = isControllerVisible,
-                isFullscreen = isFullscreen,
-                useActressAvatar = useSeekAvatar,
-                avatarSizeDp = if (useSeekAvatar) effectiveAvatarDp else 0,
-                sliderContainerHeightDp = maxOf(
-                    28f,
-                    if (useSeekAvatar) effectiveAvatarDp.toFloat() else 14f
-                ),
-                miniOverlayHeightDp = resolveMiniSeekOverlayHeightDp(
-                    useActressAvatar = useSeekAvatar,
-                    avatarSizeDp = uiConfig.progressBarActressAvatarSizeDp
-                ),
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
-        }
-
         // 全屏且控件隐藏时横滑：只在底部浮出一条细进度条，不展开整个底栏
         AnimatedVisibility(
             visible = isFullscreen && isSeeking && !isControllerVisible && !isRotationTransitioning,
@@ -1031,6 +1000,62 @@ fun VideoPlayer(
                 uiCallbacks = uiCallbacks,
                 controlsCallbacks = controlsCallbacks,
                 modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // 横滑 Seek 读数：小胶囊，贴在进度条上方并跟随拖动位置（隔离 durationMs 读取）。
+        // 必须绘制在控制层之后：控制栏自带 120dp 渐变背景，若先声明胶囊会被渐变盖住而显得"被遮挡"。
+        val seekTarget = seekPreviewTargetMs
+        if (seekTarget != null && !isRotationTransitioning) {
+            val useSeekAvatar = uiConfig.progressBarActressAvatarEnabled
+            val effectiveAvatarDp = if (isFullscreen) {
+                uiConfig.progressBarActressAvatarSizeDp
+            } else {
+                resolvePortraitAvatarSizeDp(uiConfig.progressBarActressAvatarSizeDp)
+            }
+            val showSeekAvatar = resolveActressThumbAvatarUrl(
+                enabled = useSeekAvatar,
+                candidateAvatarUrls = uiConfig.actressAvatarUrls,
+                failedUrls = emptySet()
+            ) != null
+            // 未呼出-横屏时胶囊跟随 MiniSeekBar 的内缩轨道；呼出态跟随控制栏内边距
+            val miniSeekVisible = isFullscreen && !isControllerVisible
+            val seekTrackInsetDp = if (miniSeekVisible) {
+                resolveMiniSeekTrackInsetDp()
+            } else if (isFullscreen) {
+                PLAYER_CONTROLS_HORIZONTAL_INSET_FULLSCREEN_DP
+            } else {
+                PLAYER_CONTROLS_HORIZONTAL_INSET_PORTRAIT_DP
+            }
+            val seekThumbDiameterDp = if (miniSeekVisible) {
+                resolveMiniSeekThumbDiameterDp(
+                    avatarSizeDp = uiConfig.progressBarActressAvatarSizeDp,
+                    showAvatar = showSeekAvatar,
+                    dragZoomEnabled = uiConfig.progressBarActressAvatarDragZoomEnabled
+                )
+            } else {
+                if (showSeekAvatar) effectiveAvatarDp.toFloat()
+                else DEFAULT_PROGRESS_THUMB_DIAMETER_DP
+            }
+            HorizontalSeekPreviewOverlay(
+                seekTargetMs = seekTarget,
+                seekStartMs = seekPreviewStartMs,
+                progressState = progressState,
+                isControllerVisible = isControllerVisible,
+                isFullscreen = isFullscreen,
+                useActressAvatar = useSeekAvatar,
+                avatarSizeDp = if (useSeekAvatar) effectiveAvatarDp else 0,
+                sliderContainerHeightDp = maxOf(
+                    28f,
+                    if (useSeekAvatar) effectiveAvatarDp.toFloat() else 14f
+                ),
+                miniOverlayHeightDp = resolveMiniSeekOverlayHeightDp(
+                    useActressAvatar = useSeekAvatar,
+                    avatarSizeDp = uiConfig.progressBarActressAvatarSizeDp
+                ),
+                trackInsetDp = seekTrackInsetDp,
+                trackThumbDiameterDp = seekThumbDiameterDp,
+                modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
 
@@ -1185,6 +1210,8 @@ internal fun HorizontalSeekPreviewOverlay(
     avatarSizeDp: Int = 0,
     sliderContainerHeightDp: Float = 28f,
     miniOverlayHeightDp: Float = 0f,
+    trackInsetDp: Float = PLAYER_SEEK_HORIZONTAL_INSET_DP,
+    trackThumbDiameterDp: Float = DEFAULT_PROGRESS_THUMB_DIAMETER_DP,
     modifier: Modifier = Modifier
 ) {
     val duration = progressState.durationMs
@@ -1207,25 +1234,27 @@ internal fun HorizontalSeekPreviewOverlay(
         },
         modifier = modifier
             .fillMaxWidth()
-            .padding(
-                start = 12.dp,
-                end = 12.dp,
-                bottom = bottomPadding
-            ),
+            .padding(bottom = bottomPadding),
         measurePolicy = { measurables, constraints ->
             val bubble = measurables.firstOrNull()?.measure(Constraints())
             if (bubble == null) {
                 // 横屏无 delta 时胶囊不渲染，保持高度 0，绝不回退显示绝对时间
                 layout(constraints.maxWidth, 0) {}
             } else {
-                // Material3 Slider 圆心 = 半径 + fraction * (轨道宽 - 2 * 半径)，两端夹紧防裁切
-                val thumbRadiusPx =
-                    resolveThumbRadiusDp(avatarSizeDp, useActressAvatar).dp.roundToPx()
-                val trackWidth = (constraints.maxWidth - thumbRadiusPx * 2).coerceAtLeast(0)
+                // 与真实滑块共用几何：圆心 = 轨道左内缩 + 半径 + fraction * (轨道宽 - 指示点直径)
+                // 轨道内缩与指示点直径由调用方按当前场景传入，避免与 MiniSeekBar/PlayerProgressSlider 漂移
+                val trackInsetPx = trackInsetDp.dp.roundToPx()
+                val trackWidth = (constraints.maxWidth - trackInsetPx * 2).coerceAtLeast(0)
+                val thumbDiameterPx = trackThumbDiameterDp.dp.roundToPx()
+                val thumbRadiusPx = thumbDiameterPx / 2f
+                val travel = (trackWidth - thumbDiameterPx).coerceAtLeast(0)
+                val centerX = trackInsetPx + (travel * fraction + thumbRadiusPx).roundToInt()
+                // 胶囊在细进度条上方，水平方向允许越过轨道（不会遮挡两侧时间）；只按屏幕安全边距夹紧防裁切
+                val screenInsetPx = PLAYER_SEEK_HORIZONTAL_INSET_DP.dp.roundToPx()
+                val maxX = (constraints.maxWidth - bubble.width - screenInsetPx)
+                    .coerceAtLeast(screenInsetPx)
                 layout(constraints.maxWidth, bubble.height) {
-                    val centerX = (thumbRadiusPx + fraction * trackWidth).roundToInt()
-                    val x = (centerX - bubble.width / 2)
-                        .coerceIn(0, (constraints.maxWidth - bubble.width).coerceAtLeast(0))
+                    val x = (centerX - bubble.width / 2).coerceIn(screenInsetPx, maxX)
                     bubble.placeRelative(x, 0)
                 }
             }
@@ -1287,7 +1316,10 @@ internal fun MiniSeekOverlay(
             avatarBorderWidthDp = avatarBorderWidthDp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp + SIDE_TIME_WIDTH, vertical = 8.dp)
+                .padding(
+                    horizontal = resolveMiniSeekTrackInsetDp().dp,
+                    vertical = 8.dp
+                )
                 .align(Alignment.Center)
         )
     }
@@ -1371,11 +1403,15 @@ private fun MiniSeekBar(
             },
             borderWidthDp = avatarBorderWidthDp,
             modifier = Modifier
+                .testTag(MINI_SEEK_THUMB_TEST_TAG)
                 .align(Alignment.CenterStart)
                 .offset(x = thumbOffsetX)
         )
     }
 }
+
+/** 仪器测试用：未呼出-全屏细进度条头像/圆点，供胶囊对齐断言读取真实 bounds */
+internal const val MINI_SEEK_THUMB_TEST_TAG = "mini-seek-thumb"
 
 /** 全屏锁定键：锁定时是唯一可点目标，点一下解锁 */
 @Composable

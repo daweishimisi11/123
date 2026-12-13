@@ -592,9 +592,10 @@ class PlayerHelpersTest {
 
     @Test
     fun `resolveHorizontalSeekBubbleBottomPaddingDp derives from slider and overlay geometry`() {
-        // 呼出态：8（底栏内边距）+ 42（容器）+ 21（头像半径）+ 10（安全间距）
+        // 呼出态：8（底栏内边距）+ 42（按钮行）+ 21（容器半高）+ 21（头像半径）+ 10（安全间距）
+        // 胶囊底边落在滑块上沿之上，避免盖住头像/圆点
         assertEquals(
-            81,
+            102,
             resolveHorizontalSeekBubbleBottomPaddingDp(
                 isControllerVisible = true,
                 isFullscreen = false,
@@ -603,7 +604,7 @@ class PlayerHelpersTest {
             )
         )
         assertEquals(
-            81,
+            102,
             resolveHorizontalSeekBubbleBottomPaddingDp(
                 isControllerVisible = true,
                 isFullscreen = true,
@@ -633,9 +634,9 @@ class PlayerHelpersTest {
                 miniOverlayHeightDp = 68.5f
             )
         )
-        // 头像 16dp：thumbRadius = max(7, 8) = 8，验证 max() 生效
+        // 头像 16dp：thumbRadius = max(7, 8) = 8，容器半高仍为 21
         assertEquals(
-            68,
+            89,
             resolveHorizontalSeekBubbleBottomPaddingDp(
                 isControllerVisible = true,
                 isFullscreen = false,
@@ -643,6 +644,19 @@ class PlayerHelpersTest {
                 sliderContainerHeightDp = 42f
             )
         )
+    }
+
+    @Test
+    fun `mini seek geometry constants stay in sync with bubble track`() {
+        assertEquals(56f, resolveMiniSeekTrackInsetDp(), 0.001f)
+        // 头像模式：直径 = (avatar - 2) * 1.25，与 MiniSeekBar 一致
+        assertEquals(50f, resolveMiniSeekThumbDiameterDp(42, true), 0.001f)
+        assertEquals(25f, resolveMiniSeekThumbDiameterDp(22, true), 0.001f)
+        // 未启用头像时回退默认 14dp 圆点
+        assertEquals(14f, resolveMiniSeekThumbDiameterDp(42, false), 0.001f)
+        // 关闭拖动放大时回退到 (avatar - 2)
+        assertEquals(40f, resolveMiniSeekThumbDiameterDp(42, true, false), 0.001f)
+        assertEquals(14f, resolveMiniSeekThumbDiameterDp(0, false), 0.001f)
     }
 
     @Test

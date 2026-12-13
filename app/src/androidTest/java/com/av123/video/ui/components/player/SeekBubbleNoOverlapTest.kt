@@ -16,7 +16,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 未呼出-横屏：胶囊不得落入头像所在的 MiniSeekOverlay 区域，底边至少留一个安全间距。 */
+/** 未呼出-横屏：胶囊不得落入 MiniSeekOverlay 区域，底边至少留一个安全间距。 */
 @RunWith(AndroidJUnit4::class)
 class SeekBubbleNoOverlapTest {
 
@@ -27,7 +27,8 @@ class SeekBubbleNoOverlapTest {
     fun bubble_staysAboveMiniSeekOverlayWithSafeGap() {
         val durationMs = 120_000L
         val targetMs = 60_000L
-        val avatarSizeDp = 42
+        val avatarSizeDp = 0
+        val useAvatar = false
 
         composeRule.setContent {
             Box(Modifier.fillMaxSize()) {
@@ -39,7 +40,7 @@ class SeekBubbleNoOverlapTest {
                     MiniSeekOverlay(
                         progressState = PlaybackProgressState(initialDurationMs = durationMs),
                         overridePositionMs = targetMs,
-                        useActressAvatar = true,
+                        useActressAvatar = useAvatar,
                         avatarSizeDp = avatarSizeDp
                     )
                 }
@@ -49,10 +50,12 @@ class SeekBubbleNoOverlapTest {
                     progressState = PlaybackProgressState(initialDurationMs = durationMs),
                     isControllerVisible = false,
                     isFullscreen = true,
-                    useActressAvatar = true,
+                    useActressAvatar = useAvatar,
                     avatarSizeDp = avatarSizeDp,
-                    sliderContainerHeightDp = avatarSizeDp.toFloat(),
-                    miniOverlayHeightDp = resolveMiniSeekOverlayHeightDp(true, avatarSizeDp),
+                    sliderContainerHeightDp = 28f,
+                    miniOverlayHeightDp = resolveMiniSeekOverlayHeightDp(useAvatar, avatarSizeDp),
+                    trackInsetDp = resolveMiniSeekTrackInsetDp(),
+                    trackThumbDiameterDp = resolveMiniSeekThumbDiameterDp(avatarSizeDp, useAvatar),
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
@@ -62,7 +65,8 @@ class SeekBubbleNoOverlapTest {
         val bubbleBounds = composeRule.onNodeWithText("+1s").getUnclippedBoundsInRoot()
 
         assertTrue(
-            "胶囊底边 ${bubbleBounds.bottom} 应不高于细进度条顶边 ${overlayBounds.top} 减去 ${SEEK_BUBBLE_SAFE_GAP_DP}dp 安全间距",
+            "胶囊底边 ${bubbleBounds.bottom} 应不高于细进度条顶边 ${overlayBounds.top} " +
+                "减去 ${SEEK_BUBBLE_SAFE_GAP_DP}dp 安全间距",
             bubbleBounds.bottom <= overlayBounds.top - SEEK_BUBBLE_SAFE_GAP_DP.dp
         )
     }

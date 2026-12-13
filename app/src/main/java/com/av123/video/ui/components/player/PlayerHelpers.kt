@@ -48,6 +48,7 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
+import com.av123.video.data.prefs.MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP
 import com.av123.video.data.prefs.SeekGestureSensitivity
 import com.av123.video.ui.lock.LocalAppLockState
 import com.av123.video.ui.util.findActivity
@@ -862,8 +863,31 @@ internal const val SEEK_BUBBLE_SAFE_GAP_DP = 10
 /** 默认圆点半径（未启用头像时的滑块半径）；默认圆点直径 14dp */
 internal const val DEFAULT_PROGRESS_THUMB_RADIUS_DP = 7f
 
+/** 默认圆点直径（dp） */
+internal const val DEFAULT_PROGRESS_THUMB_DIAMETER_DP = DEFAULT_PROGRESS_THUMB_RADIUS_DP * 2f
+
+/** 头像指示点拖动放大系数：呼出态与未呼出细进度条共用 */
+internal const val AVATAR_THUMB_DRAG_SCALE = 1.25f
+
 /** 底部控制栏自身的底边内边距，供胶囊底距与控制栏布局共用 */
 internal const val PLAYER_CONTROLS_BOTTOM_INSET_DP = 8f
+
+/** 底部控制栏按钮行高度（dp）：进度条容器位于其上方，胶囊底距必须把它算进去 */
+internal const val PLAYER_CONTROLS_ACTION_ROW_HEIGHT_DP = 42f
+
+/** 播放器进度条左右安全内边距（dp） */
+internal const val PLAYER_SEEK_HORIZONTAL_INSET_DP = 12f
+
+/** 呼出态底部控制栏左右内边距（dp），胶囊与滑块必须共用 */
+internal const val PLAYER_CONTROLS_HORIZONTAL_INSET_FULLSCREEN_DP = 12f
+internal const val PLAYER_CONTROLS_HORIZONTAL_INSET_PORTRAIT_DP = 8f
+
+/** 未呼出-横屏细进度条两侧时间文本占位宽度（dp）：胶囊轨道必须与之共用，否则端点错位 */
+internal const val MINI_SEEK_SIDE_TIME_WIDTH_DP = 44f
+
+/** 未呼出-横屏细进度条轨道左右总内缩（dp） */
+internal fun resolveMiniSeekTrackInsetDp(): Float =
+    PLAYER_SEEK_HORIZONTAL_INSET_DP + MINI_SEEK_SIDE_TIME_WIDTH_DP
 
 /** 进度条滑块圆心半径（dp）：启用头像时取头像半径与默认圆点半径的较大值 */
 internal fun resolveThumbRadiusDp(avatarSizeDp: Int, useActressAvatar: Boolean): Float =
@@ -875,8 +899,23 @@ internal fun resolveMiniSeekOverlayHeightDp(useActressAvatar: Boolean, avatarSiz
     if (useActressAvatar) maxOf(54f, avatarSizeDp * 1.25f + 16f) else 54f
 
 /**
- * 横滑 Seek 胶囊底距（dp）：胶囊底边 = 滑块圆心 + max(圆点半径, 头像半径) + 安全间距。
- * - 呼出态：锚点 = 控制栏底部内边距 + 进度条容器高度 + 半径 + gap；
+ * 未呼出-横屏细进度条指示点直径（dp），与 `MiniSeekBar` 的 `rememberProgressThumbSize(isMiniBar=true)` 同公式。
+ * 胶囊圆心必须按这个直径映射，不能退化为 `avatarSizeDp / 2`，否则与真实滑块端点最多差 48dp。
+ */
+internal fun resolveMiniSeekThumbDiameterDp(
+    avatarSizeDp: Int,
+    showAvatar: Boolean,
+    dragZoomEnabled: Boolean = true
+): Float {
+    if (!showAvatar) return DEFAULT_PROGRESS_THUMB_DIAMETER_DP
+    val baseDp = (avatarSizeDp - 2).coerceAtLeast(MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP).toFloat()
+    return if (dragZoomEnabled) baseDp * AVATAR_THUMB_DRAG_SCALE else baseDp
+}
+
+/**
+ * 横滑 Seek 胶囊底距（dp）：
+ * - 呼出态：进度条容器在 42dp 按钮行之上，胶囊底边 = 底栏内边距 + 按钮行 + 容器半高 + 滑块半径 + gap，
+ *   这样胶囊整体落在滑块上方，不会盖住头像/圆点；
  * - 未呼出-横屏：锚点 = MiniSeekOverlay 整体高度 + gap；
  * - 未呼出-竖屏：保持 4dp 贴底。
  */
@@ -890,8 +929,10 @@ internal fun resolveHorizontalSeekBubbleBottomPaddingDp(
 ): Int {
     val thumbRadius = maxOf(DEFAULT_PROGRESS_THUMB_RADIUS_DP, avatarSizeDp / 2f)
     return when {
-        isControllerVisible ->
-            (controlsBottomInsetDp + sliderContainerHeightDp + thumbRadius + SEEK_BUBBLE_SAFE_GAP_DP).roundToInt()
+        isControllerVisible -> (
+            controlsBottomInsetDp + PLAYER_CONTROLS_ACTION_ROW_HEIGHT_DP +
+                sliderContainerHeightDp / 2f + thumbRadius + SEEK_BUBBLE_SAFE_GAP_DP
+            ).roundToInt()
         isFullscreen -> (miniOverlayHeightDp + SEEK_BUBBLE_SAFE_GAP_DP).roundToInt()
         else -> 4
     }

@@ -4,9 +4,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -17,8 +17,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * 未呼出-横屏：胶囊水平中心必须严格跟随 Material3 Slider 的滑块圆心，且两端不裁切。
- * 胶囊只有 delta 文本（"+1s"），其水平内边距对称，故文本中心即胶囊中心。
+ * 未呼出-横屏：胶囊水平中心必须严格跟随 MiniSeekBar 真实滑块圆心。
+ * 直接读取带 testTag 的滑块 bounds 做比对，避免测试复制实现公式而与实现一起错。
  */
 @RunWith(AndroidJUnit4::class)
 class SeekBubbleAlignmentTest {
@@ -26,47 +26,61 @@ class SeekBubbleAlignmentTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun assertAlignedAt(fraction: Float) {
+    private fun assertAlignedAt(fraction: Float, useAvatar: Boolean) {
         val durationMs = 120_000L
-        val avatarSizeDp = 42
         val targetMs = (durationMs * fraction).toLong()
+        val avatarSizeDp = if (useAvatar) 42 else 0
 
         composeRule.setContent {
             Box(Modifier.fillMaxSize()) {
+                MiniSeekOverlay(
+                    progressState = PlaybackProgressState(initialDurationMs = durationMs),
+                    overridePositionMs = targetMs,
+                    useActressAvatar = useAvatar,
+                    actressAvatarUrls = emptyList(),
+                    avatarSizeDp = avatarSizeDp
+                )
                 HorizontalSeekPreviewOverlay(
                     seekTargetMs = targetMs,
                     seekStartMs = targetMs - 1_000L,
                     progressState = PlaybackProgressState(initialDurationMs = durationMs),
                     isControllerVisible = false,
                     isFullscreen = true,
-                    useActressAvatar = true,
+                    useActressAvatar = useAvatar,
                     avatarSizeDp = avatarSizeDp,
-                    sliderContainerHeightDp = avatarSizeDp.toFloat(),
-                    miniOverlayHeightDp = resolveMiniSeekOverlayHeightDp(true, avatarSizeDp),
+                    sliderContainerHeightDp = 28f,
+                    miniOverlayHeightDp = resolveMiniSeekOverlayHeightDp(useAvatar, avatarSizeDp),
+                    trackInsetDp = resolveMiniSeekTrackInsetDp(),
+                    trackThumbDiameterDp = resolveMiniSeekThumbDiameterDp(avatarSizeDp, useAvatar),
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
         }
+        composeRule.waitForIdle()
 
-        val rootRight = composeRule.onRoot().getUnclippedBoundsInRoot().right
+        val thumbBounds = composeRule.onNodeWithTag(MINI_SEEK_THUMB_TEST_TAG)
+            .getUnclippedBoundsInRoot()
         val bubbleBounds = composeRule.onNodeWithText("+1s").getUnclippedBoundsInRoot()
-        val thumbRadius = resolveThumbRadiusDp(avatarSizeDp, true).dp
-        // 外层 12dp 水平 padding 与 MiniSeekOverlay 内边距对齐，轨道圆心 = r + f * (w - 2r)
-        val trackWidth = rootRight - 12.dp * 2f - thumbRadius * 2f
-        val expectedCenter = 12.dp + thumbRadius + trackWidth * fraction
-        val actualCenter = (bubbleBounds.left + bubbleBounds.right) / 2f
+        val thumbCenter = (thumbBounds.left + thumbBounds.right) / 2f
+        val bubbleCenter = (bubbleBounds.left + bubbleBounds.right) / 2f
 
-        assertEquals(expectedCenter.value, actualCenter.value, 1f)
-        assertTrue("胶囊左边界被裁切", bubbleBounds.left >= 0.dp)
-        assertTrue("胶囊右边界被裁切", bubbleBounds.right <= rootRight)
+        assertEquals(
+            "fraction=$fraction useAvatar=$useAvatar 胶囊中心 ${bubbleCenter.value}dp " +
+                "应贴合滑块中心 ${thumbCenter.value}dp",
+            thumbCenter.value,
+            bubbleCenter.value,
+            1f
+        )
+        assertTrue("fraction=$fraction 胶囊左侧被裁切", bubbleBounds.left.value >= 0f)
+        val rootRight = composeRule.onRoot().getUnclippedBoundsInRoot().right
+        assertTrue("fraction=$fraction 胶囊右侧被裁切", bubbleBounds.right <= rootRight)
     }
 
     @Test
-    fun bubble_alignsWithThumbAtStart() = assertAlignedAt(0f)
-
-    @Test
-    fun bubble_alignsWithThumbAtMiddle() = assertAlignedAt(0.5f)
-
-    @Test
-    fun bubble_alignsWithThumbAtEnd() = assertAlignedAt(1f)
+    fun bubble_centersOnMiniSeekThumb_atStartMiddleEnd() {
+        // 无头像：细进度条与胶囊必须同样按 12+44dp 内缩，这是之前错 48dp 的场景
+        assertAlignedAt(0f, useAvatar = false)
+        assertAlignedAt(0.5f, useAvatar = false)
+        assertAlignedAt(1f, useAvatar = false)
+    }
 }
