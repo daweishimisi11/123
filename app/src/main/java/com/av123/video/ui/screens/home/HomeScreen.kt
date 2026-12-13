@@ -541,7 +541,7 @@ private fun HomeContent(
                             totalPages = pager.totalPages,
                             enabled = !pageState.isLoading,
                             onPageSelected = onSelectPage,
-                            modifier = Modifier.excludeFromSiteSwipe(swipeGuard)
+                            swipeGuard = swipeGuard
                         )
                     }
                 }
@@ -604,12 +604,13 @@ private fun CategoryChips(
     onSelect: (CategoryFilter) -> Unit,
     swipeGuard: SiteSwipeGestureGuard
 ) {
-    // 用真实可滚动性而非条目数量判断：胶囊不满一屏时不标记，横滑应当切站而不是卡死。
+    // 用真实可滚动性判断（按下时求值）：胶囊不满一屏时不标记，横滑应当切站而不是卡死。
     val chipListState = rememberLazyListState()
-    val chipsCanScroll = chipListState.canScrollForward || chipListState.canScrollBackward
     LazyRow(
         state = chipListState,
-        modifier = Modifier.excludeFromSiteSwipe(swipeGuard, enabled = chipsCanScroll),
+        modifier = Modifier.excludeFromSiteSwipe(swipeGuard) {
+            chipListState.canScrollForward || chipListState.canScrollBackward
+        },
         contentPadding = PaddingValues(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -728,9 +729,8 @@ private fun FeaturedPager(
         }
     }
 
-    // 标记整个轮播语义区块（含下方指示点行）：内层 Pager 始终可横滑，
-    // 该区域内的手势一律归轮播，外层切站手势不再干预。
-    Column(modifier = Modifier.excludeFromSiteSwipe(swipeGuard)) {
+    // 只有轮播本体接管横滑（多页时），指示点行与单条数据时的留白都交还外层切站。
+    Column {
         // 聚焦式轮播：中心页全尺寸高亮，两侧页缩小、变暗从边缘探出（留间隙，不叠压中心卡）
         HorizontalPager(
             state = pagerState,
@@ -738,6 +738,7 @@ private fun FeaturedPager(
             beyondViewportPageCount = 1,
             modifier = Modifier
                 .fillMaxWidth()
+                .excludeFromSiteSwipe(swipeGuard) { featured.size > 1 }
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
@@ -813,14 +814,17 @@ private fun ContinueWatchingSection(
     onRecordLongClick: (WatchRecord) -> Unit,
     swipeGuard: SiteSwipeGestureGuard
 ) {
-    // 按真实可滚动性标记：只有一条/卡片没铺满时，横滑应交给外层切站，不能形成死区。
+    // 只有卡片行本身接管横滑；标题行不标记，横滑标题照样切站。
+    // 卡片行按「按下那一刻」的真实可滚动性判定：已滑到尽头或卡片没铺满时，
+    // 横滑交还给外层切站，不形成死区。
     val rowState = rememberLazyListState()
-    val canScroll = rowState.canScrollForward || rowState.canScrollBackward
-    Column(modifier = Modifier.excludeFromSiteSwipe(swipeGuard, enabled = canScroll)) {
+    Column {
         SectionHeader(title = stringResource(R.string.home_continue_watching))
         LazyRow(
             state = rowState,
-            modifier = Modifier.excludeFromSiteSwipe(swipeGuard, enabled = canScroll),
+            modifier = Modifier.excludeFromSiteSwipe(swipeGuard) {
+                rowState.canScrollForward || rowState.canScrollBackward
+            },
             contentPadding = PaddingValues(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {

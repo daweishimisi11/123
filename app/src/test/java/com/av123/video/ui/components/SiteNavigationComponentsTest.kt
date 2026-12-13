@@ -3,6 +3,7 @@ package com.av123.video.ui.components
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import androidx.compose.ui.input.pointer.PointerId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -55,6 +56,21 @@ class SiteNavigationComponentsTest {
         assertNull(
             resolveDirectionalSwipeSiteId(twoSites, DEFAULT_SITE_ID, deltaX = -71f, thresholdPx = 72f)
         )
+    }
+
+    @Test
+    fun siteSwipeGuard_releasesBlockedPointerOnlyForMatchingGesture() {
+        val guard = SiteSwipeGestureGuard()
+        val pointer = PointerId(0)
+
+        guard.blockedPointerId = pointer
+        // 别的指针请求释放时不能清掉当前标记
+        guard.release(PointerId(1))
+        assertEquals(pointer, guard.blockedPointerId)
+
+        // 手势结束必须释放：单指 PointerId 恒为 0，残留会让之后每一次切站手势都被误判
+        guard.release(pointer)
+        assertNull(guard.blockedPointerId)
     }
 
     @Test

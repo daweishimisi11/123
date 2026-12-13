@@ -25,8 +25,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -43,31 +45,59 @@ import kotlin.math.sign
 /**
  * 标记落在子级横向滚动区域（轮播/筛选胶囊/继续观看/分页条）内的触控指针，
  * 避免父级水平切站手势在边界或短列表时抢占事件。
+ *
+ * Android 单指手势的 [PointerId] 恒为 0，所以标记必须随手势结束释放：
+ * 只要残留一次，之后所有切站手势都会被误判成「落在子级横滚区」而永久失效。
  */
 internal class SiteSwipeGestureGuard {
     var blockedPointerId: PointerId? = null
+
+    /** 手势结束或组件被移出组合时释放标记；只在 ID 仍属于该次手势时才清除 */
+    fun release(pointerId: PointerId) {
+        if (blockedPointerId == pointerId) blockedPointerId = null
+    }
+}
+
+/** 记录 [down] 命中的子级横滚区，直到该指针抬起；取消/移出组合时也必须释放标记 */
+private suspend fun AwaitPointerEventScope.trackBlockedPointer(
+    guard: SiteSwipeGestureGuard,
+    down: PointerInputChange
+) {
+    guard.blockedPointerId = down.id
+    try {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull { it.id == down.id }
+            if (change == null || !change.pressed) break
+        }
+    } finally {
+        // 指针抬起、手势被系统取消、或组件在滑动途中被移出组合都要走到这里，
+        // 否则残留的 PointerId(0) 会让后续切站手势永久失效
+        guard.release(down.id)
+    }
 }
 
 /**
  * 标记子级横向滚动组件：在 Initial 阶段记录命中的指针 ID，
  * 让父级 [siteHorizontalSwipe] 或 [SiteHorizontalPager] 在 Main 阶段放行整次手势。
+ *
+ * [canScroll] 在「按下那一刻」求值，而不是组合期。横向列表是否可滚动要等布局完成
+ * 才准确：组合期取值时，数据刚到达的首帧 `canScrollForward` 仍是 false，横滑会被
+ * 误判成「内容没铺满」而直接切站；按下时求值也避免状态变化重建 pointerInput
+ * 而中断进行中的手势。
  */
+@Composable
 internal fun Modifier.excludeFromSiteSwipe(
     guard: SiteSwipeGestureGuard,
-    enabled: Boolean = true
-): Modifier = if (!enabled) this else pointerInput(guard, enabled) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        guard.blockedPointerId = down.id
-        while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            val change = event.changes.firstOrNull { it.id == down.id }
-            if (change == null || !change.pressed) {
-                if (guard.blockedPointerId == down.id) {
-                    guard.blockedPointerId = null
-                }
-                break
-            }
+    canScroll: () -> Boolean
+): Modifier {
+    val currentCanScroll by rememberUpdatedState(canScroll)
+    return pointerInput(guard) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            // 已滑到尽头 / 内容没铺满时不再抢手势，交给外层切站，避免形成死区
+            if (!currentCanScroll()) return@awaitEachGesture
+            trackBlockedPointer(guard, down)
         }
     }
 }
@@ -301,6 +331,9 @@ internal fun Modifier.siteHorizontalDragSwitch(
                     }
                 }
             } finally {
+                // 兜底释放子级横滚区标记：子级节点若在手势途中被移出组合，
+                // 残留的 PointerId 会让之后每一次切站手势都被误判为「落在子级横滚区」
+                guard.release(down.id)
                 // 多指/指针丢失等非正常退出也要放开落定监听，避免 onSwitchSite 永远不触发。
                 // 已消费过半页偏移的手势必须回弹，否则 Pager 会停在两页之间，
                 // settledPage 就近判定还可能触发一次非用户意图的切站。

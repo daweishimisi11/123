@@ -44,18 +44,23 @@ import com.av123.video.R
  * 仅当列表页解析到 .pager 分页结构时由调用方放置；[enabled] 为 false（翻页加载中）
  * 时所有控件禁用。页码只显示以当前页为中心的 5 页滑动窗口，不固定首尾页；
  * 长按任意页码弹出跳页对话框。整栏可横向滚动，页码位数较多时自动加宽不换行。
+ *
+ * [swipeGuard] 非空时（首页/分栏这类外层有左右切站的页面）在页码未铺满一屏时
+ * 把横滑交还外层切站，避免分页栏变成切站死区。
  */
 @Composable
-fun PaginationBar(
+internal fun PaginationBar(
     currentPage: Int,
     totalPages: Int,
     enabled: Boolean,
     onPageSelected: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    swipeGuard: SiteSwipeGestureGuard? = null
 ) {
     var showJumpDialog by remember { mutableStateOf(false) }
     val firstPageDescription = stringResource(R.string.pagination_first_page)
     val lastPageDescription = stringResource(R.string.pagination_last_page)
+    val pageScrollState = rememberScrollState()
 
     Box(
         modifier = modifier
@@ -64,7 +69,17 @@ fun PaginationBar(
         contentAlignment = Alignment.Center
     ) {
         Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            modifier = Modifier
+                .then(
+                    if (swipeGuard == null) {
+                        Modifier
+                    } else {
+                        Modifier.excludeFromSiteSwipe(swipeGuard) {
+                            pageScrollState.canScrollForward || pageScrollState.canScrollBackward
+                        }
+                    }
+                )
+                .horizontalScroll(pageScrollState),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
