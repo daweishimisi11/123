@@ -2,7 +2,6 @@ package com.av123.video.ui.components.player
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -20,6 +19,7 @@ import org.junit.runner.RunWith
 /**
  * 未呼出-横屏：胶囊水平中心必须严格跟随 MiniSeekBar 真实滑块圆心。
  * 直接读取带 testTag 的滑块 bounds 做比对，避免测试复制实现公式而与实现一起错。
+ * 三个位置各用独立测试，保证每个 ComposeTestRule 只 setContent 一次。
  */
 @RunWith(AndroidJUnit4::class)
 class SeekBubbleAlignmentTest {
@@ -28,18 +28,30 @@ class SeekBubbleAlignmentTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun bubble_centersOnMiniSeekThumb_atStartMiddleEnd() {
+    fun bubble_centersOnMiniSeekThumb_atStart() {
+        setContentAt(0f)
+        assertAlignedAt(0f, useAvatar = false)
+    }
+
+    @Test
+    fun bubble_centersOnMiniSeekThumb_atMiddle() {
+        setContentAt(0.5f)
+        assertAlignedAt(0.5f, useAvatar = false)
+    }
+
+    @Test
+    fun bubble_centersOnMiniSeekThumb_atEnd() {
+        setContentAt(1f)
+        assertAlignedAt(1f, useAvatar = false)
+    }
+
+    private fun setContentAt(fraction: Float) {
         val durationMs = 120_000L
-        val fractionState = mutableStateOf(0f)
-        val useAvatarState = mutableStateOf(false)
+        val targetMs = (durationMs * fraction).toLong()
+        val useAvatar = false
+        val avatarSizeDp = if (useAvatar) 42 else 0
 
-        // ComposeTestRule 每个测试只能 setContent 一次，切换场景靠状态更新。
         composeRule.setContent {
-            val fraction = fractionState.value
-            val useAvatar = useAvatarState.value
-            val targetMs = (durationMs * fraction).toLong()
-            val avatarSizeDp = if (useAvatar) 42 else 0
-
             Box(Modifier.fillMaxSize()) {
                 MiniSeekOverlay(
                     progressState = PlaybackProgressState(initialDurationMs = durationMs),
@@ -64,15 +76,7 @@ class SeekBubbleAlignmentTest {
                 )
             }
         }
-
-        listOf(0f, 0.5f, 1f).forEach { fraction ->
-            composeRule.runOnIdle {
-                fractionState.value = fraction
-                useAvatarState.value = false
-            }
-            composeRule.waitForIdle()
-            assertAlignedAt(fraction, useAvatar = false)
-        }
+        composeRule.waitForIdle()
     }
 
     private fun assertAlignedAt(fraction: Float, useAvatar: Boolean) {
