@@ -9,6 +9,15 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.7.2-test.6",
+        date = "2026-12-13 22:01",
+        highlights = listOf(
+            "横竖屏切换重做：点全屏后先把顶栏和正文淡出、播放区铺满，再请求横屏，顶栏不再跟着屏幕一起转；退出时也能先回到正常画面再恢复顶栏",
+            "播放区改为四边同步平滑过渡，中间过程画面保持原本比例、只收放黑边，不再出现先拉长再复原的变形帧",
+            "旋转过渡期间播放器按钮和浮层会暂时隐藏，等画面稳定后再出现，避免转屏途中闪一下；横屏按返回仍是先退出全屏而不是直接离开页面"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.7.2-test.5",
         date = "2026-12-13 21:30",
         highlights = listOf(
