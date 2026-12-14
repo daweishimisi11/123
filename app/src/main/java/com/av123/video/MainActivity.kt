@@ -195,7 +195,7 @@ class MainActivity : FragmentActivity() {
 
     private fun buildPipParams(
         eligible: Boolean,
-        includeActions: Boolean = eligible || isInPictureInPictureMode
+        includeActions: Boolean = eligible || isInPictureInPictureMode || isEnteringPipMode
     ): Pair<PictureInPictureParams, PipParamsSnapshot> {
         val rawRatio = pipAspectRatioProvider?.invoke()
         val aspectRatio = if (rawRatio != null && rawRatio.numerator > 0 && rawRatio.denominator > 0) {
@@ -208,8 +208,9 @@ class MainActivity : FragmentActivity() {
         } else {
             Rational(16, 9)
         }
-        // 已在 PiP 内时复用进入前的全屏源矩形，避免小窗自身尺寸反向覆盖退出动画起点
-        val sourceRect = if (isInPictureInPictureMode) {
+        // 已在 PiP 内或正在进入时复用进入前的全屏源矩形：
+        // 窗口缩成小窗后 pipSourceRectProvider 会返回小窗自身的矩形，不能拿它覆盖退出动画的起点
+        val sourceRect = if (isInPictureInPictureMode || isEnteringPipMode) {
             lastPipParamsSnapshot?.sourceRect?.let(::Rect)
         } else {
             pipSourceRectProvider?.invoke()?.let(::Rect)

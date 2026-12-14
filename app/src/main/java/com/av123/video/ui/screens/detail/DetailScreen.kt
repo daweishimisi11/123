@@ -202,6 +202,35 @@ internal fun resolvePlayerBounds(
     PlayerBounds(0.dp, 0.dp, containerWidth, containerWidth * 9f / 16f)
 }
 
+/**
+ * PiP 小窗宽高上限：手机 PiP 窗口约 180~340dp、平板约 300~500dp；
+ * 而整窗（竖屏高 ≥ 640dp / 横屏宽 ≥ 640dp）至少有一边超过该值，可据此区分「窗口已缩成小窗」
+ * 与「点了 PiP 按钮但系统还没开始缩窗」的整窗状态。
+ */
+private val PIP_WINDOW_MAX_DP = 600.dp
+
+/**
+ * 窗口是否已经缩成 PiP 小窗尺寸（宽高同时小于阈值）。
+ * 尺寸直接取自真实布局约束，系统 resize 同帧生效。
+ */
+internal fun isPipSizedWindow(width: Dp, height: Dp): Boolean =
+    width < PIP_WINDOW_MAX_DP && height < PIP_WINDOW_MAX_DP
+
+/**
+ * 是否按 PiP 小窗布局渲染（播放区铺满窗口、隐藏顶栏与正文）。
+ *
+ * 必须同时满足「处于/正在进入 PiP」与「窗口约束已缩成小窗」：
+ * - 点了 PiP 按钮但系统还没缩窗（整窗尺寸）→ false：保持正常页面，系统过渡从整页裁剪到视频区；
+ * - 已退出 PiP 但状态回调未到（窗口已恢复整窗尺寸）→ false：立即恢复内嵌布局，不出现上下黑边；
+ * - 分屏等普通多窗口（标记为 false）→ false：不会被小窗尺寸误判。
+ */
+internal fun resolvePipWindowLayout(
+    inPipMode: Boolean,
+    enteringPip: Boolean,
+    width: Dp,
+    height: Dp
+): Boolean = (inPipMode || enteringPip) && isPipSizedWindow(width, height)
+
 @androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -409,760 +438,774 @@ fun DetailScreen(
             )
         )
     }
-    val haptics = rememberAppHaptics()
-    var requestedFullscreen by remember(storageKey) { mutableStateOf(false) }
-    val isExpandedScreen = rememberIsExpandedScreen()
-    val hostContext = LocalContext.current
-    val hostActivity = remember(hostContext) { hostContext.findActivity() }
-    val isInMultiWindow = hostActivity?.isInMultiWindowMode == true
-    // 真实方向：LocalConfiguration 被 attachBaseContext 的配置覆盖钉死在启动方向，读不到旋转
-    val isLandscape = rememberRealLandscape()
-    val hostMainActivity = hostActivity as? MainActivity
-    // 已确认进入 PiP（窗口已经缩到小窗尺寸）：播放区直接铺满小窗，不再走任何过渡
-    val isInPipMode = hostMainActivity?.isInPipMode == true
-    // 刚点下 PiP、系统回调还没到：只提前隐藏顶栏与控件，绝不动播放区尺寸，
-    // 否则会先把 16:9 画面拉成竖屏满屏（上下巨大黑边）再缩进小窗，看起来就是黑一下
-    val isEnteringPip = hostMainActivity?.isEnteringPipMode == true
-    // 紧凑屏（手机）进出全屏都要等窗口真的转过去；展开屏 / 多窗口没有方向切换
-    val rotationRequired = !isExpandedScreen && !isInMultiWindow
-    // 退出全屏的过渡态：横屏下已请求竖屏，窗口转回竖屏前继续保持全屏形态
-    var exitRotationPending by remember(storageKey) { mutableStateOf(false) }
-    val fullscreenLayout = resolveEffectiveFullscreen(
-        requestedFullscreen = requestedFullscreen,
-        rotationRequired = rotationRequired,
-        isLandscape = isLandscape,
-        exitRotationPending = exitRotationPending
-    )
-    // 播放区铺满：全屏布局，或窗口本身就是小窗尺寸（PiP 已落地）
-    val fillPlayerInContainer = fullscreenLayout || isInPipMode
-    // 顶栏 / 系统栏 / 外壳让位：全部跟着「播放区是否铺满」走。
-    // 不在请求瞬间提前让位 —— 那样会在旋转开始前把正文上推、把状态栏抹掉，先抖一下再转。
-    val chromeHidden = fillPlayerInContainer || isEnteringPip
-    // 旋转门控：请求与窗口落地之间隐藏播放器控件，避免控件跟着窗口一起转
-    val isRotationTransitioning =
-        (rotationRequired && requestedFullscreen != fullscreenLayout) || exitRotationPending
+    // 用真实布局约束判断「窗口是否已缩成 PiP 小窗」：约束随系统 resize 同帧变化，
+    // 不依赖 onPictureInPictureModeChanged 回调的到达时机，避免 PiP 进出过渡中露出
+    // 「竖屏页面被压进小窗」或「小窗布局撑满整窗（上下大黑边）」的中间帧。
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val haptics = rememberAppHaptics()
+        var requestedFullscreen by remember(storageKey) { mutableStateOf(false) }
+        val isExpandedScreen = rememberIsExpandedScreen()
+        val hostContext = LocalContext.current
+        val hostActivity = remember(hostContext) { hostContext.findActivity() }
+        val isInMultiWindow = hostActivity?.isInMultiWindowMode == true
+        // 真实方向：LocalConfiguration 被 attachBaseContext 的配置覆盖钉死在启动方向，读不到旋转
+        val isLandscape = rememberRealLandscape()
+        val hostMainActivity = hostActivity as? MainActivity
+        // 已确认进入 PiP（窗口已经缩到小窗尺寸）
+        val isInPipMode = hostMainActivity?.isInPipMode == true
+        // 刚点下 PiP、系统回调还没到
+        val isEnteringPip = hostMainActivity?.isEnteringPipMode == true
+        // PiP 小窗布局：处于（或正在进入）PiP，且窗口约束已经缩到小窗尺寸。
+        // 尺寸取自真实布局约束，窗口 resize 的那一帧就切换，不依赖状态回调的到达时机。
+        val pipWindowLayout = resolvePipWindowLayout(
+            inPipMode = isInPipMode,
+            enteringPip = isEnteringPip,
+            width = maxWidth,
+            height = maxHeight
+        )
+        // 紧凑屏（手机）进出全屏都要等窗口真的转过去；展开屏 / 多窗口没有方向切换
+        val rotationRequired = !isExpandedScreen && !isInMultiWindow
+        // 退出全屏的过渡态：横屏下已请求竖屏，窗口转回竖屏前继续保持全屏形态
+        var exitRotationPending by remember(storageKey) { mutableStateOf(false) }
+        val fullscreenLayout = resolveEffectiveFullscreen(
+            requestedFullscreen = requestedFullscreen,
+            rotationRequired = rotationRequired,
+            isLandscape = isLandscape,
+            exitRotationPending = exitRotationPending
+        )
+        // 播放区铺满：全屏布局，或窗口本身已经是 PiP 小窗
+        val fillPlayerInContainer = fullscreenLayout || pipWindowLayout
+        // 顶栏 / 系统栏 / 外壳让位：只跟「播放区是否铺满」走。
+        // 进入 PiP 前不再提前把页面涂黑/隐藏正文：系统 PiP 过渡从整页开始裁剪到视频区（与 YouTube 一致），
+        // 窗口真正缩成小窗的那一帧才由 pipWindowLayout 同帧切成纯视频。
+        val chromeHidden = fillPlayerInContainer
+        // 旋转门控：请求与窗口落地之间隐藏播放器控件，避免控件跟着窗口一起转
+        val isRotationTransitioning =
+            (rotationRequired && requestedFullscreen != fullscreenLayout) || exitRotationPending
 
-    // 统一的全屏切换入口：紧凑屏在点下的同一帧就发方向请求，旋转立刻开始；
-    // 退出时先在横屏保持全屏形态，等窗口转回竖屏再落地，避免先闪白底顶栏。
-    val requestFullscreen: (Boolean) -> Unit = { want ->
-        if (want) {
-            exitRotationPending = false
-            requestedFullscreen = true
-            if (rotationRequired && !isLandscape) {
-                hostActivity?.let { requestFullscreenOrientation(it, landscape = true) }
+        // 统一的全屏切换入口：紧凑屏在点下的同一帧就发方向请求，旋转立刻开始；
+        // 退出时先在横屏保持全屏形态，等窗口转回竖屏再落地，避免先闪白底顶栏。
+        val requestFullscreen: (Boolean) -> Unit = { want ->
+            if (want) {
+                exitRotationPending = false
+                requestedFullscreen = true
+                if (rotationRequired && !isLandscape) {
+                    hostActivity?.let { requestFullscreenOrientation(it, landscape = true) }
+                }
+            } else {
+                // 退出时无条件请求竖屏：即使刚才的横屏请求还在路上，也能把窗口拉回竖屏，
+                // 避免「进入后立刻退出」把界面留在横屏内嵌态
+                exitRotationPending = rotationRequired && isLandscape
+                requestedFullscreen = false
+                if (rotationRequired) {
+                    hostActivity?.let { requestFullscreenOrientation(it, landscape = false) }
+                }
             }
-        } else {
-            // 退出时无条件请求竖屏：即使刚才的横屏请求还在路上，也能把窗口拉回竖屏，
-            // 避免「进入后立刻退出」把界面留在横屏内嵌态
-            exitRotationPending = rotationRequired && isLandscape
-            requestedFullscreen = false
-            if (rotationRequired) {
+        }
+
+        // 退出全屏：窗口转回竖屏后把全屏形态落地（同一帧播放区回到内嵌位置并恢复顶栏）
+        LaunchedEffect(isLandscape, exitRotationPending) {
+            if (exitRotationPending && !isLandscape) exitRotationPending = false
+        }
+
+        // 方向切换失败兜底：既不能卡在「全屏请求了但窗口没转」，也不能卡在退不出的全屏
+        LaunchedEffect(requestedFullscreen, exitRotationPending, isLandscape, rotationRequired) {
+            if (!rotationRequired) return@LaunchedEffect
+            val waitingForLandscape = requestedFullscreen && !isLandscape
+            if (!waitingForLandscape && !exitRotationPending) return@LaunchedEffect
+            delay(ROTATION_FALLBACK_MS)
+            if (requestedFullscreen && !isLandscape) {
+                // 横屏方向没生效：放弃全屏请求并把窗口拉回竖屏，避免停在「横屏内嵌」的错位状态
+                requestedFullscreen = false
                 hostActivity?.let { requestFullscreenOrientation(it, landscape = false) }
             }
+            if (exitRotationPending) exitRotationPending = false
         }
-    }
 
-    // 退出全屏：窗口转回竖屏后把全屏形态落地（同一帧播放区回到内嵌位置并恢复顶栏）
-    LaunchedEffect(isLandscape, exitRotationPending) {
-        if (exitRotationPending && !isLandscape) exitRotationPending = false
-    }
+        // 切集或重新抓流时 VideoPlayer 会短暂卸载，在详情页外层兜底全屏返回键，
+        // 防止返回事件直接穿透到导航栈退出整个详情页
+        FullscreenBackFallback(
+            isFullscreen = requestedFullscreen || fullscreenLayout,
+            onExitFullscreen = { requestFullscreen(false) }
+        )
 
-    // 方向切换失败兜底：既不能卡在「全屏请求了但窗口没转」，也不能卡在退不出的全屏
-    LaunchedEffect(requestedFullscreen, exitRotationPending, isLandscape, rotationRequired) {
-        if (!rotationRequired) return@LaunchedEffect
-        val waitingForLandscape = requestedFullscreen && !isLandscape
-        if (!waitingForLandscape && !exitRotationPending) return@LaunchedEffect
-        delay(ROTATION_FALLBACK_MS)
-        if (requestedFullscreen && !isLandscape) {
-            // 横屏方向没生效：放弃全屏请求并把窗口拉回竖屏，避免停在「横屏内嵌」的错位状态
-            requestedFullscreen = false
-            hostActivity?.let { requestFullscreenOrientation(it, landscape = false) }
-        }
-        if (exitRotationPending) exitRotationPending = false
-    }
-
-    // 切集或重新抓流时 VideoPlayer 会短暂卸载，在详情页外层兜底全屏返回键，
-    // 防止返回事件直接穿透到导航栈退出整个详情页
-    FullscreenBackFallback(
-        isFullscreen = requestedFullscreen || fullscreenLayout,
-        onExitFullscreen = { requestFullscreen(false) }
-    )
-
-    // 外壳层（CompactShell 撤去系统栏内边距 / ExpandedShell 收起左栏）跟随「播放区是否铺满」。
-    // 与播放区同一帧切换：提前撤内边距会让整页在旋转开始前先往上跳一段；
-    // 也不能跟着 PiP 预置标记走，否则小窗收缩前会再跳一次。
-    var lastReportedFullscreen by remember { mutableStateOf<Boolean?>(null) }
-    SideEffect {
-        if (lastReportedFullscreen != fillPlayerInContainer) {
-            lastReportedFullscreen = fillPlayerInContainer
-            onFullscreenStateChange?.invoke(fillPlayerInContainer)
-        }
-    }
-    DisposableEffect(Unit) {
-        onDispose {
-            onFullscreenStateChange?.invoke(false)
-        }
-    }
-
-    val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-    val resources = LocalResources.current
-    // 收藏分组弹层：详情页收藏按钮点开，可就地选择收藏夹或取消收藏
-    var showFavoritePicker by remember(storageKey) { mutableStateOf(false) }
-    var showOfflineSheet by remember(storageKey) { mutableStateOf(false) }
-    var showCopyTitleDialog by remember(storageKey) { mutableStateOf(false) }
-    var pendingCellularDownload by remember(storageKey) {
-        mutableStateOf<Triple<OfflineDownloadMode, Long?, Long?>?>(null)
-    }
-
-    val siteBaseUrl = remember(resolvedSiteId) {
-        container.siteRegistry.siteConfig(resolvedSiteId).baseUrl
-    }
-    val shareUrl = remember(video, siteBaseUrl) {
-        val v = video ?: return@remember null
-        when {
-            v.sourcePageUrl.isNotBlank() -> v.sourcePageUrl
-            v.detailPath.isNotBlank() -> when {
-                v.detailPath.startsWith("http") -> v.detailPath
-                v.detailPath.startsWith("/") ->
-                    siteBaseUrl.trimEnd('/') + v.detailPath
-                else -> siteBaseUrl.trimEnd('/') + "/" + v.detailPath
+        // 外壳层（CompactShell 撤去系统栏内边距 / ExpandedShell 收起左栏）跟随「播放区是否铺满」。
+        // 与播放区同一帧切换：提前撤内边距会让整页在旋转开始前先往上跳一段；
+        // 也不能跟着 PiP 预置标记走，否则小窗收缩前会再跳一次。
+        var lastReportedFullscreen by remember { mutableStateOf<Boolean?>(null) }
+        SideEffect {
+            if (lastReportedFullscreen != fillPlayerInContainer) {
+                lastReportedFullscreen = fillPlayerInContainer
+                onFullscreenStateChange?.invoke(fillPlayerInContainer)
             }
-            else -> null
         }
-    }
-    val resolvingAutoPlayText = stringResource(R.string.detail_resolving_autoplay)
-    val favoriteAddedText = stringResource(R.string.detail_favorite_added)
-    val favoriteRemovedText = stringResource(R.string.detail_favorite_removed)
-    val favoriteUpdatedText = stringResource(R.string.detail_favorite_updated)
-    val autoNextText = stringResource(R.string.detail_auto_next)
+        DisposableEffect(Unit) {
+            onDispose {
+                onFullscreenStateChange?.invoke(false)
+            }
+        }
 
-    // 收藏按钮：无论是否已收藏都打开分组弹层，支持首次收藏、原地换组及取消收藏
-    val onToggleFavorite: () -> Unit = {
-        haptics.tick()
-        showFavoritePicker = true
-    }
+        val snackbarHostState = remember { SnackbarHostState() }
+        val scope = rememberCoroutineScope()
+        val resources = LocalResources.current
+        // 收藏分组弹层：详情页收藏按钮点开，可就地选择收藏夹或取消收藏
+        var showFavoritePicker by remember(storageKey) { mutableStateOf(false) }
+        var showOfflineSheet by remember(storageKey) { mutableStateOf(false) }
+        var showCopyTitleDialog by remember(storageKey) { mutableStateOf(false) }
+        var pendingCellularDownload by remember(storageKey) {
+            mutableStateOf<Triple<OfflineDownloadMode, Long?, Long?>?>(null)
+        }
 
-    val onTogglePinCache: () -> Unit = {
-        haptics.tick()
-        scope.launch {
-            if (isCachePinned) {
-                val ok = container.cacheManager.unpinMediaVideo(storageKey, selectedEpisodeIndex)
-                if (ok) {
+        val siteBaseUrl = remember(resolvedSiteId) {
+            container.siteRegistry.siteConfig(resolvedSiteId).baseUrl
+        }
+        val shareUrl = remember(video, siteBaseUrl) {
+            val v = video ?: return@remember null
+            when {
+                v.sourcePageUrl.isNotBlank() -> v.sourcePageUrl
+                v.detailPath.isNotBlank() -> when {
+                    v.detailPath.startsWith("http") -> v.detailPath
+                    v.detailPath.startsWith("/") ->
+                        siteBaseUrl.trimEnd('/') + v.detailPath
+                    else -> siteBaseUrl.trimEnd('/') + "/" + v.detailPath
+                }
+                else -> null
+            }
+        }
+        val resolvingAutoPlayText = stringResource(R.string.detail_resolving_autoplay)
+        val favoriteAddedText = stringResource(R.string.detail_favorite_added)
+        val favoriteRemovedText = stringResource(R.string.detail_favorite_removed)
+        val favoriteUpdatedText = stringResource(R.string.detail_favorite_updated)
+        val autoNextText = stringResource(R.string.detail_auto_next)
+
+        // 收藏按钮：无论是否已收藏都打开分组弹层，支持首次收藏、原地换组及取消收藏
+        val onToggleFavorite: () -> Unit = {
+            haptics.tick()
+            showFavoritePicker = true
+        }
+
+        val onTogglePinCache: () -> Unit = {
+            haptics.tick()
+            scope.launch {
+                if (isCachePinned) {
+                    val ok = container.cacheManager.unpinMediaVideo(storageKey, selectedEpisodeIndex)
+                    if (ok) {
+                        isCachePinned = false
+                        if (currentEpisodeTask?.status == OfflineDownloadStatus.COMPLETED) {
+                            container.offlineDownloadManager.removeTask(storageKey, selectedEpisodeIndex)
+                        }
+                        container.offlineDownloadManager.notifyCacheChanged()
+                        snackbarHostState.showAppSnackbar(
+                            message = resources.getString(R.string.storage_media_unpinned_toast)
+                        )
+                    } else {
+                        snackbarHostState.showAppSnackbar(
+                            message = resources.getString(R.string.storage_media_unpin_failed),
+                            tone = SnackbarTone.Removal
+                        )
+                    }
+                } else {
+                    val ok = container.cacheManager.pinMediaVideo(storageKey, video, selectedEpisodeIndex)
+                    isCachePinned = withContext(Dispatchers.IO) {
+                        MediaCache.isEpisodePinned(appContext, storageKey, selectedEpisodeIndex)
+                    }
+                    container.offlineDownloadManager.notifyCacheChanged()
+                    if (ok) {
+                        detailViewModel.markDiskCacheCommitted()
+                        snackbarHostState.showAppSnackbar(
+                            message = resources.getString(R.string.storage_media_pinned_toast),
+                            tone = SnackbarTone.Success
+                        )
+                    } else {
+                        snackbarHostState.showAppSnackbar(
+                            message = resources.getString(R.string.detail_offline_pin_empty)
+                        )
+                    }
+                }
+            }
+        }
+
+        val onDeleteEpisodeCache: () -> Unit = {
+            haptics.confirm()
+            scope.launch {
+                val deleted = container.cacheManager.clearMediaVideo(
+                    videoId = storageKey,
+                    episodeIndex = selectedEpisodeIndex
+                )
+                if (deleted) {
+                    container.offlineDownloadManager.removeTask(storageKey, selectedEpisodeIndex)
                     isCachePinned = false
-                    if (currentEpisodeTask?.status == OfflineDownloadStatus.COMPLETED) {
-                        container.offlineDownloadManager.removeTask(storageKey, selectedEpisodeIndex)
+                    episodeCoverage = withContext(Dispatchers.IO) {
+                        MediaCache.getEpisodeCoverage(appContext, storageKey, selectedEpisodeIndex)
                     }
                     container.offlineDownloadManager.notifyCacheChanged()
                     snackbarHostState.showAppSnackbar(
-                        message = resources.getString(R.string.storage_media_unpinned_toast)
-                    )
-                } else {
-                    snackbarHostState.showAppSnackbar(
-                        message = resources.getString(R.string.storage_media_unpin_failed),
-                        tone = SnackbarTone.Removal
-                    )
-                }
-            } else {
-                val ok = container.cacheManager.pinMediaVideo(storageKey, video, selectedEpisodeIndex)
-                isCachePinned = withContext(Dispatchers.IO) {
-                    MediaCache.isEpisodePinned(appContext, storageKey, selectedEpisodeIndex)
-                }
-                container.offlineDownloadManager.notifyCacheChanged()
-                if (ok) {
-                    detailViewModel.markDiskCacheCommitted()
-                    snackbarHostState.showAppSnackbar(
-                        message = resources.getString(R.string.storage_media_pinned_toast),
+                        message = resources.getString(R.string.detail_offline_deleted_toast),
                         tone = SnackbarTone.Success
                     )
                 } else {
                     snackbarHostState.showAppSnackbar(
-                        message = resources.getString(R.string.detail_offline_pin_empty)
+                        message = resources.getString(R.string.storage_media_video_busy),
+                        tone = SnackbarTone.Error
                     )
                 }
             }
         }
-    }
 
-    val onDeleteEpisodeCache: () -> Unit = {
-        haptics.confirm()
-        scope.launch {
-            val deleted = container.cacheManager.clearMediaVideo(
-                videoId = storageKey,
-                episodeIndex = selectedEpisodeIndex
-            )
-            if (deleted) {
-                container.offlineDownloadManager.removeTask(storageKey, selectedEpisodeIndex)
-                isCachePinned = false
-                episodeCoverage = withContext(Dispatchers.IO) {
-                    MediaCache.getEpisodeCoverage(appContext, storageKey, selectedEpisodeIndex)
+        val startOfflineDownloadConfirmed: (OfflineDownloadMode, Long?, Long?) -> Unit =
+            { mode, rangeStartMs, rangeEndMs ->
+                val currentVideo = video
+                val source = playback
+                if (currentVideo != null && source != null) {
+                    container.offlineDownloadManager.startDownload(
+                        video = currentVideo,
+                        episodeIndex = selectedEpisodeIndex,
+                        source = source,
+                        mode = mode,
+                        rangeStartMs = rangeStartMs,
+                        rangeEndMs = rangeEndMs
+                    )
+                    detailViewModel.markDiskCacheCommitted()
+                    isCachePinned = true
                 }
-                container.offlineDownloadManager.notifyCacheChanged()
-                snackbarHostState.showAppSnackbar(
-                    message = resources.getString(R.string.detail_offline_deleted_toast),
-                    tone = SnackbarTone.Success
-                )
-            } else {
-                snackbarHostState.showAppSnackbar(
-                    message = resources.getString(R.string.storage_media_video_busy),
-                    tone = SnackbarTone.Error
-                )
             }
-        }
-    }
 
-    val startOfflineDownloadConfirmed: (OfflineDownloadMode, Long?, Long?) -> Unit =
-        { mode, rangeStartMs, rangeEndMs ->
-            val currentVideo = video
-            val source = playback
-            if (currentVideo != null && source != null) {
-                container.offlineDownloadManager.startDownload(
-                    video = currentVideo,
-                    episodeIndex = selectedEpisodeIndex,
-                    source = source,
-                    mode = mode,
-                    rangeStartMs = rangeStartMs,
-                    rangeEndMs = rangeEndMs
-                )
-                detailViewModel.markDiskCacheCommitted()
-                isCachePinned = true
+        val requestStartOfflineDownload: (OfflineDownloadMode, Long?, Long?) -> Unit =
+            { mode, rangeStartMs, rangeEndMs ->
+                if (appSettings.wifiOnlyOfflineDownload &&
+                    readBufferNetworkCategory(appContext) != BufferNetworkCategory.WIFI
+                ) {
+                    pendingCellularDownload = Triple(mode, rangeStartMs, rangeEndMs)
+                } else {
+                    startOfflineDownloadConfirmed(mode, rangeStartMs, rangeEndMs)
+                }
+            }
+
+        // 详情表「代码」行：长按复制编号
+        val clipboard = LocalContext.current
+            .getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val copiedText = stringResource(R.string.player_url_copied)
+        val onCopyValue: (String) -> Unit = { value ->
+            if (value.isNotBlank()) {
+                haptics.tick()
+                clipboard?.setPrimaryClip(ClipData.newPlainText(null, value))
+                scope.launch { snackbarHostState.showAppSnackbar(copiedText) }
             }
         }
 
-    val requestStartOfflineDownload: (OfflineDownloadMode, Long?, Long?) -> Unit =
-        { mode, rangeStartMs, rangeEndMs ->
-            if (appSettings.wifiOnlyOfflineDownload &&
-                readBufferNetworkCategory(appContext) != BufferNetworkCategory.WIFI
-            ) {
-                pendingCellularDownload = Triple(mode, rangeStartMs, rangeEndMs)
-            } else {
-                startOfflineDownloadConfirmed(mode, rangeStartMs, rangeEndMs)
-            }
+        val detailTextMetrics = rememberDetailTextMetrics()
+        // 页面底色跟随「播放区是否铺满」：退出全屏时窗口转回竖屏的同一帧就恢复页面底色，
+        // 旋转过程中始终是纯黑，不会先闪白。
+        // 只有展开屏需要颜色渐变；紧凑屏直接取纯色，不挂动画——否则每次旋转都会多跑一段
+        // 用不到的弹簧动画，白占新方向首帧的主线程时间。
+        val scaffoldContainerColor = if (isExpandedScreen) {
+            val animatedScaffoldColor by animateColorAsState(
+                targetValue = if (chromeHidden) Color.Black else MaterialTheme.colorScheme.background,
+                animationSpec = Motion.MorphColorSpring,
+                label = "detailScaffoldBg"
+            )
+            animatedScaffoldColor
+        } else if (chromeHidden) {
+            // 含「正在进入 PiP」：窗口还在竖屏尺寸时就要转黑，否则小窗收缩过程中
+            // 视频下方会露出一条白色页面
+            Color.Black
+        } else {
+            MaterialTheme.colorScheme.background
         }
 
-    // 详情表「代码」行：长按复制编号
-    val clipboard = LocalContext.current
-        .getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    val copiedText = stringResource(R.string.player_url_copied)
-    val onCopyValue: (String) -> Unit = { value ->
-        if (value.isNotBlank()) {
-            haptics.tick()
-            clipboard?.setPrimaryClip(ClipData.newPlainText(null, value))
-            scope.launch { snackbarHostState.showAppSnackbar(copiedText) }
+        val renderTopAppBar: @Composable () -> Unit = {
+            val headerTitle = video?.detailHeaderTitle().orEmpty()
+            val standardCodeToCopy = video?.detailStandardCodeForCopy().orEmpty()
+            TopAppBar(
+                expandedHeight = detailTextMetrics.topBarHeightDp.dp,
+                title = {
+                    Text(
+                        text = headerTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = detailTextMetrics.headerCodeFontSp.sp,
+                            lineHeight = detailTextMetrics.headerCodeLineHeightSp.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        maxLines = detailTextMetrics.headerMaxLines,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(AppShapes.Small)
+                            .then(
+                                if (standardCodeToCopy.isNotBlank()) {
+                                    Modifier.combinedClickable(
+                                        onClick = {},
+                                        onLongClick = {
+                                            haptics.tick()
+                                            clipboard?.setPrimaryClip(ClipData.newPlainText(null, standardCodeToCopy))
+                                            scope.launch {
+                                                snackbarHostState.showAppSnackbar(
+                                                    resources.getString(R.string.detail_copy_code_copied, standardCodeToCopy)
+                                                )
+                                            }
+                                        }
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    )
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = {
+                            haptics.tick()
+                            onBack()
+                        }
+                    ) {
+                        // 双栏右栏：关闭详情回到空态占位；紧凑态：返回上一页
+                        if (paneCloseButton) {
+                            Icon(
+                                AppIcons.Close,
+                                contentDescription = stringResource(R.string.detail_pane_close)
+                            )
+                        } else {
+                            Icon(
+                                AppIcons.ArrowBack,
+                                contentDescription = stringResource(R.string.detail_back)
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    // 系统分享：标题 + 详情页链接（纯文本，交给系统选择器）
+                    shareUrl?.let { url ->
+                        val shareDescription = stringResource(R.string.detail_share)
+                        val shareContext = LocalContext.current
+                        IconButton(onClick = {
+                            haptics.tick()
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(
+                                    Intent.EXTRA_TEXT,
+                                    "${video?.title.orEmpty()}\n$url"
+                                )
+                            }
+                            runCatching {
+                                shareContext.startActivity(
+                                    Intent.createChooser(intent, shareDescription)
+                                )
+                            }
+                        }) {
+                            Icon(
+                                imageVector = AppIcons.IosShare,
+                                contentDescription = shareDescription
+                            )
+                        }
+                    }
+                },
+                windowInsets = WindowInsets(0, 0, 0, 0)
+            )
         }
-    }
 
-    val detailTextMetrics = rememberDetailTextMetrics()
-    // 页面底色跟随「播放区是否铺满」：退出全屏时窗口转回竖屏的同一帧就恢复页面底色，
-    // 旋转过程中始终是纯黑，不会先闪白。
-    // 只有展开屏需要颜色渐变；紧凑屏直接取纯色，不挂动画——否则每次旋转都会多跑一段
-    // 用不到的弹簧动画，白占新方向首帧的主线程时间。
-    val scaffoldContainerColor = if (isExpandedScreen) {
-        val animatedScaffoldColor by animateColorAsState(
-            targetValue = if (chromeHidden) Color.Black else MaterialTheme.colorScheme.background,
-            animationSpec = Motion.MorphColorSpring,
-            label = "detailScaffoldBg"
-        )
-        animatedScaffoldColor
-    } else if (chromeHidden) {
-        // 含「正在进入 PiP」：窗口还在竖屏尺寸时就要转黑，否则小窗收缩过程中
-        // 视频下方会露出一条白色页面
-        Color.Black
-    } else {
-        MaterialTheme.colorScheme.background
-    }
-
-    val renderTopAppBar: @Composable () -> Unit = {
-        val headerTitle = video?.detailHeaderTitle().orEmpty()
-        val standardCodeToCopy = video?.detailStandardCodeForCopy().orEmpty()
-        TopAppBar(
-            expandedHeight = detailTextMetrics.topBarHeightDp.dp,
-            title = {
-                Text(
-                    text = headerTitle,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = detailTextMetrics.headerCodeFontSp.sp,
-                        lineHeight = detailTextMetrics.headerCodeLineHeightSp.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    maxLines = detailTextMetrics.headerMaxLines,
-                    overflow = TextOverflow.Ellipsis,
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = scaffoldContainerColor,
+            // 始终走同一个 Scaffold 分支：全屏切换只改播放区尺寸、不替换组合树，避免 PlayerView 销毁重建。
+            topBar = {
+                DetailTopBarSlot(
+                    isExpandedScreen = isExpandedScreen,
+                    chromeHidden = chromeHidden
+                ) {
+                    renderTopAppBar()
+                }
+            },
+            snackbarHost = {
+                // 详情页没有底栏，Scaffold 不会为提示让出手势条
+                AppSnackbarHost(
+                    snackbarHostState,
+                    modifier = Modifier.navigationBarsPadding()
+                )
+            },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        ) { padding ->
+            when {
+                // 有数据（含首页缓存条目）就立即渲染内容：封面/标题先出来，
+                // 详情字段在网络请求返回后同位置补全，避免整屏骨架/黑屏等待
+                video != null -> Box(
                     modifier = Modifier
-                        .clip(AppShapes.Small)
-                        .then(
-                            if (standardCodeToCopy.isNotBlank()) {
-                                Modifier.combinedClickable(
-                                    onClick = {},
-                                    onLongClick = {
-                                        haptics.tick()
-                                        clipboard?.setPrimaryClip(ClipData.newPlainText(null, standardCodeToCopy))
+                        .padding(padding)
+                        .fillMaxSize()
+                ) {
+                    val actressAvatarUrls = remember(video?.infoRows) {
+                        video?.let(::extractVideoActressAvatarUrls).orEmpty()
+                    }
+                    val playerUiConfig = remember(
+                        appSettings,
+                        episodeCoverage.slots,
+                        isCachePinned,
+                        actressAvatarUrls
+                    ) {
+                        PlayerUiConfig(
+                            pipEnabled = appSettings.pipEnabled,
+                            autoPlayNext = appSettings.autoPlayNext,
+                            flipToExitEnabled = appSettings.flipToExitEnabled,
+                            showBufferHealth = appSettings.showBufferHealth,
+                            wifiBufferSize = appSettings.wifiBufferSize,
+                            cellularBufferSize = appSettings.cellularBufferSize,
+                            backBufferSize = appSettings.backBufferSize,
+                            seekGestureSensitivity = appSettings.seekGestureSensitivity,
+                            showSpeedButton = appSettings.showSpeedButton,
+                            showEpisodeButton = appSettings.showEpisodeButton,
+                            showTrackButton = appSettings.showTrackButton,
+                            speedOptions = appSettings.speedOptions,
+                            progressBarActressAvatarEnabled = appSettings.progressBarActressAvatarEnabled,
+                            progressBarActressAvatarSizeDp = appSettings.progressBarActressAvatarSizeDp,
+                            progressBarActressAvatarDragZoomEnabled =
+                                appSettings.progressBarActressAvatarDragZoomEnabled,
+                            progressBarActressAvatarBorderDp =
+                                appSettings.progressBarActressAvatarBorderDp,
+                            actressAvatarUrls = actressAvatarUrls,
+                            cachedSlots = episodeCoverage.slots,
+                            isCachePinned = isCachePinned,
+                            memoryOnlySegmentCache = appSettings.memoryOnlySegmentCache
+                        )
+                    }
+                    val playerUiCallbacks = PlayerUiCallbacks(
+                        onFullscreenChange = requestFullscreen,
+                        onPlaybackReady = detailViewModel::onPlaybackReady,
+                        onPlaybackError = detailViewModel::onPlaybackError,
+                        onReResolve = { detailViewModel.retryResolve() },
+                        onSelectEpisode = detailViewModel::selectEpisode,
+                        onPlaybackProgress = { episodeIndex, positionMs, durationMs ->
+                            detailViewModel.savePlaybackProgress(episodeIndex, positionMs, durationMs)
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastCoverageRefreshMs >= 6_000L) {
+                                lastCoverageRefreshMs = nowMs
+                                container.offlineDownloadManager.notifyCacheChanged()
+                            }
+                            if (appSettings.autoPlayNext &&
+                                durationMs > 0L &&
+                                (durationMs - positionMs) in 1L..NEXT_EPISODE_PREFETCH_LEAD_MS
+                            ) {
+                                val nextIdx = episodeIndex + 1
+                                if (nextIdx < (video?.episodes?.size ?: 0) &&
+                                    nextEpisodePrefetchTarget != nextIdx
+                                ) {
+                                    nextEpisodePrefetchTarget = nextIdx
+                                }
+                            }
+                        },
+                        onPlayingElapsed = detailViewModel::onPlayingElapsed,
+                        onEpisodeEnded = {
+                            // 自动连播（可在"我的-播放设置"关闭）：存在下一集时切换，
+                            // 末集或开关关闭时不动作，播放器停留/显示重播
+                            val nextIndex = selectedEpisodeIndex + 1
+                            if (appSettings.autoPlayNext &&
+                                nextIndex < (video?.episodes?.size ?: 0)
+                            ) {
+                                detailViewModel.selectEpisode(nextIndex)
+                                scope.launch {
+                                    snackbarHostState.showAppSnackbar(autoNextText)
+                                }
+                            }
+                        },
+                        onAutoPlayNextChange = { enabled ->
+                            scope.launch { container.settingsStore.setAutoPlayNext(enabled) }
+                        },
+                        onFlipToExitChange = { enabled ->
+                            scope.launch { container.settingsStore.setFlipToExitEnabled(enabled) }
+                        },
+                        onShowBufferHealthChange = { enabled ->
+                            scope.launch { container.settingsStore.setShowBufferHealth(enabled) }
+                        },
+                        onWifiBufferSizeChange = { size ->
+                            scope.launch { container.settingsStore.setWifiBufferSize(size) }
+                        },
+                        onCellularBufferSizeChange = { size ->
+                            scope.launch { container.settingsStore.setCellularBufferSize(size) }
+                        },
+                        onBackBufferSizeChange = { size ->
+                            scope.launch { container.settingsStore.setBackBufferSize(size) }
+                        },
+                        onShowSpeedButtonChange = { enabled ->
+                            scope.launch { container.settingsStore.setShowSpeedButton(enabled) }
+                        },
+                        onShowEpisodeButtonChange = { enabled ->
+                            scope.launch { container.settingsStore.setShowEpisodeButton(enabled) }
+                        },
+                        onShowTrackButtonChange = { enabled ->
+                            scope.launch { container.settingsStore.setShowTrackButton(enabled) }
+                        },
+                        onSpeedOptionsChange = { speeds ->
+                            scope.launch { container.settingsStore.setSpeedOptions(speeds) }
+                        },
+                        onProgressBarActressAvatarChange = { enabled ->
+                            scope.launch {
+                                container.settingsStore.setProgressBarActressAvatarEnabled(enabled)
+                            }
+                        },
+                        onMemoryOnlySegmentCacheChange = { enabled ->
+                            MediaCache.setMemoryOnlySegmentCache(enabled)
+                            scope.launch {
+                                container.settingsStore.setMemoryOnlySegmentCache(enabled)
+                            }
+                        },
+                        onTogglePinCache = onTogglePinCache,
+                        onAbLoopChanged = { abLoopState = it }
+                    )
+                    DetailContent(
+                        video = video!!,
+                        playbackUrl = playback?.url.orEmpty(),
+                        playbackHeaders = playback?.headers.orEmpty(),
+                        playbackStarted = playbackStarted,
+                        playPending = playPending,
+                        resolveFailed = resolveFailed,
+                        resolveError = resolveError,
+                        isFullscreen = fullscreenLayout,
+                        fillPlayerInContainer = fillPlayerInContainer,
+                        showBody = !chromeHidden,
+                        // 黑底/系统栏跟随「播放区是否铺满」：窗口转到横屏的那一帧一起切换，
+                        // 退出时保持到窗口真的转回竖屏，旋转全程不会闪白底或状态栏
+                        fullscreenChrome = chromeHidden,
+                        isRotationTransitioning = isRotationTransitioning,
+                        // 紧凑屏的尺寸切换发生在窗口旋转/PiP resize 的那一帧，必须瞬时落位；
+                        // 展开屏/多窗口没有方向切换，保留四边插值的展开动画。
+                        animatePlayerBounds = !rotationRequired && !pipWindowLayout,
+                        animatePaneTransitions = isExpandedScreen,
+                        isFavorite = isFavorite,
+                        selectedEpisodeIndex = selectedEpisodeIndex,
+                        startPositionMs = startPositionMs,
+                        onSelectEpisode = detailViewModel::selectEpisode,
+                        onToggleFavorite = onToggleFavorite,
+                        onPlay = {
+                            when (resolveDetailPlayAction(playback != null, resolveFailed)) {
+                                DetailPlayClickAction.START_NOW -> {
+                                    playPending = false
+                                    detailViewModel.markPlaybackStartedState(true)
+                                }
+                                DetailPlayClickAction.RETRY_RESOLVE -> {
+                                    playPending = true
+                                    detailViewModel.retryResolve()
+                                }
+                                DetailPlayClickAction.QUEUE_PENDING -> {
+                                    if (!playPending) {
+                                        playPending = true
                                         scope.launch {
-                                            snackbarHostState.showAppSnackbar(
-                                                resources.getString(R.string.detail_copy_code_copied, standardCodeToCopy)
-                                            )
+                                            snackbarHostState.showAppSnackbar(resolvingAutoPlayText)
                                         }
                                     }
-                                )
-                            } else {
-                                Modifier
+                                }
                             }
-                        )
-                )
-            },
-            navigationIcon = {
-                IconButton(
-                    onClick = {
-                        haptics.tick()
-                        onBack()
-                    }
-                ) {
-                    // 双栏右栏：关闭详情回到空态占位；紧凑态：返回上一页
-                    if (paneCloseButton) {
-                        Icon(
-                            AppIcons.Close,
-                            contentDescription = stringResource(R.string.detail_pane_close)
-                        )
-                    } else {
-                        Icon(
-                            AppIcons.ArrowBack,
-                            contentDescription = stringResource(R.string.detail_back)
-                        )
-                    }
-                }
-            },
-            actions = {
-                // 系统分享：标题 + 详情页链接（纯文本，交给系统选择器）
-                shareUrl?.let { url ->
-                    val shareDescription = stringResource(R.string.detail_share)
-                    val shareContext = LocalContext.current
-                    IconButton(onClick = {
-                        haptics.tick()
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(
-                                Intent.EXTRA_TEXT,
-                                "${video?.title.orEmpty()}\n$url"
+                        },
+                        onRetry = { detailViewModel.retryResolve() },
+                        onChipClick = { chip ->
+                            onChannelClick(
+                                video!!.siteId.ifBlank { resolvedSiteId },
+                                chip.displayText(),
+                                chip.path
                             )
-                        }
-                        runCatching {
-                            shareContext.startActivity(
-                                Intent.createChooser(intent, shareDescription)
+                        },
+                        onCopyValue = onCopyValue,
+                        onTitleLongClick = { showCopyTitleDialog = true },
+                        relatedVideos = relatedVideos,
+                        relatedLoading = relatedLoading,
+                        canLoadMoreRelated = canLoadMoreRelated,
+                        onLoadMoreRelated = detailViewModel::loadMoreRelated,
+                        onVideoClick = onVideoClick,
+                        onSwitchVersion = { version ->
+                            // 切版本前同步落盘：新 entry 的 init 从历史读出位置后立即 seek，做到进页即续播。
+                            // 用应用级 IO 同步等待，避免 pop/切页时 viewModelScope 取消导致丢写。
+                            detailViewModel.persistProgressNow(blocking = true)
+                            // 同帧卸载播放器与待播意图；旧解码器在 onDispose 时释放，不跨版本保活
+                            playPending = false
+                            detailViewModel.markPlaybackStartedState(false)
+                            playerViewModel.requestReleaseOnDetach()
+                            val targetSite = version.siteId.ifBlank { resolvedSiteId }
+                            container.videoRepository.rememberDetailPath(
+                                version.videoId,
+                                version.path,
+                                targetSite
                             )
-                        }
-                    }) {
-                        Icon(
-                            imageVector = AppIcons.IosShare,
-                            contentDescription = shareDescription
-                        )
-                    }
-                }
-            },
-            windowInsets = WindowInsets(0, 0, 0, 0)
-        )
-    }
-
-    Scaffold(
-        containerColor = scaffoldContainerColor,
-        // 始终走同一个 Scaffold 分支：全屏切换只改播放区尺寸、不替换组合树，避免 PlayerView 销毁重建。
-        topBar = {
-            DetailTopBarSlot(
-                isExpandedScreen = isExpandedScreen,
-                chromeHidden = chromeHidden
-            ) {
-                renderTopAppBar()
-            }
-        },
-        snackbarHost = {
-            // 详情页没有底栏，Scaffold 不会为提示让出手势条
-            AppSnackbarHost(
-                snackbarHostState,
-                modifier = Modifier.navigationBarsPadding()
-            )
-        },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { padding ->
-        when {
-            // 有数据（含首页缓存条目）就立即渲染内容：封面/标题先出来，
-            // 详情字段在网络请求返回后同位置补全，避免整屏骨架/黑屏等待
-            video != null -> Box(
-                modifier = Modifier
-                    .padding(padding)
-                    .fillMaxSize()
-            ) {
-                val actressAvatarUrls = remember(video?.infoRows) {
-                    video?.let(::extractVideoActressAvatarUrls).orEmpty()
-                }
-                val playerUiConfig = remember(
-                    appSettings,
-                    episodeCoverage.slots,
-                    isCachePinned,
-                    actressAvatarUrls
-                ) {
-                    PlayerUiConfig(
-                        pipEnabled = appSettings.pipEnabled,
-                        autoPlayNext = appSettings.autoPlayNext,
-                        flipToExitEnabled = appSettings.flipToExitEnabled,
-                        showBufferHealth = appSettings.showBufferHealth,
-                        wifiBufferSize = appSettings.wifiBufferSize,
-                        cellularBufferSize = appSettings.cellularBufferSize,
-                        backBufferSize = appSettings.backBufferSize,
-                        seekGestureSensitivity = appSettings.seekGestureSensitivity,
-                        showSpeedButton = appSettings.showSpeedButton,
-                        showEpisodeButton = appSettings.showEpisodeButton,
-                        showTrackButton = appSettings.showTrackButton,
-                        speedOptions = appSettings.speedOptions,
-                        progressBarActressAvatarEnabled = appSettings.progressBarActressAvatarEnabled,
-                        progressBarActressAvatarSizeDp = appSettings.progressBarActressAvatarSizeDp,
-                        progressBarActressAvatarDragZoomEnabled =
-                            appSettings.progressBarActressAvatarDragZoomEnabled,
-                        progressBarActressAvatarBorderDp =
-                            appSettings.progressBarActressAvatarBorderDp,
-                        actressAvatarUrls = actressAvatarUrls,
-                        cachedSlots = episodeCoverage.slots,
-                        isCachePinned = isCachePinned,
-                        memoryOnlySegmentCache = appSettings.memoryOnlySegmentCache
+                            onSwitchVersionNavigate(targetSite, version.videoId)
+                        },
+                        playerUiConfig = playerUiConfig,
+                        playerUiCallbacks = playerUiCallbacks,
+                        episodeCoverage = episodeCoverage,
+                        offlineTask = currentEpisodeTask,
+                        onTogglePinCache = onTogglePinCache,
+                        onOpenOfflineSheet = { showOfflineSheet = true }
                     )
-                }
-                val playerUiCallbacks = PlayerUiCallbacks(
-                    onFullscreenChange = requestFullscreen,
-                    onPlaybackReady = detailViewModel::onPlaybackReady,
-                    onPlaybackError = detailViewModel::onPlaybackError,
-                    onReResolve = { detailViewModel.retryResolve() },
-                    onSelectEpisode = detailViewModel::selectEpisode,
-                    onPlaybackProgress = { episodeIndex, positionMs, durationMs ->
-                        detailViewModel.savePlaybackProgress(episodeIndex, positionMs, durationMs)
-                        val nowMs = System.currentTimeMillis()
-                        if (nowMs - lastCoverageRefreshMs >= 6_000L) {
-                            lastCoverageRefreshMs = nowMs
-                            container.offlineDownloadManager.notifyCacheChanged()
+                    if (!isLoading &&
+                        !directResolvePending &&
+                        !resolveFailed &&
+                        (playback == null || silentBackgroundCapture)
+                    ) {
+                        var captureReady by remember(storageKey) { mutableStateOf(false) }
+                        LaunchedEffect(storageKey) {
+                            kotlinx.coroutines.delay(CAPTURE_WEBVIEW_DELAY_MS.milliseconds)
+                            captureReady = true
                         }
-                        if (appSettings.autoPlayNext &&
-                            durationMs > 0L &&
-                            (durationMs - positionMs) in 1L..NEXT_EPISODE_PREFETCH_LEAD_MS
-                        ) {
-                            val nextIdx = episodeIndex + 1
-                            if (nextIdx < (video?.episodes?.size ?: 0) &&
-                                nextEpisodePrefetchTarget != nextIdx
-                            ) {
-                                nextEpisodePrefetchTarget = nextIdx
-                            }
-                        }
-                    },
-                    onPlayingElapsed = detailViewModel::onPlayingElapsed,
-                    onEpisodeEnded = {
-                        // 自动连播（可在"我的-播放设置"关闭）：存在下一集时切换，
-                        // 末集或开关关闭时不动作，播放器停留/显示重播
-                        val nextIndex = selectedEpisodeIndex + 1
-                        if (appSettings.autoPlayNext &&
-                            nextIndex < (video?.episodes?.size ?: 0)
-                        ) {
-                            detailViewModel.selectEpisode(nextIndex)
-                            scope.launch {
-                                snackbarHostState.showAppSnackbar(autoNextText)
-                            }
-                        }
-                    },
-                    onAutoPlayNextChange = { enabled ->
-                        scope.launch { container.settingsStore.setAutoPlayNext(enabled) }
-                    },
-                    onFlipToExitChange = { enabled ->
-                        scope.launch { container.settingsStore.setFlipToExitEnabled(enabled) }
-                    },
-                    onShowBufferHealthChange = { enabled ->
-                        scope.launch { container.settingsStore.setShowBufferHealth(enabled) }
-                    },
-                    onWifiBufferSizeChange = { size ->
-                        scope.launch { container.settingsStore.setWifiBufferSize(size) }
-                    },
-                    onCellularBufferSizeChange = { size ->
-                        scope.launch { container.settingsStore.setCellularBufferSize(size) }
-                    },
-                    onBackBufferSizeChange = { size ->
-                        scope.launch { container.settingsStore.setBackBufferSize(size) }
-                    },
-                    onShowSpeedButtonChange = { enabled ->
-                        scope.launch { container.settingsStore.setShowSpeedButton(enabled) }
-                    },
-                    onShowEpisodeButtonChange = { enabled ->
-                        scope.launch { container.settingsStore.setShowEpisodeButton(enabled) }
-                    },
-                    onShowTrackButtonChange = { enabled ->
-                        scope.launch { container.settingsStore.setShowTrackButton(enabled) }
-                    },
-                    onSpeedOptionsChange = { speeds ->
-                        scope.launch { container.settingsStore.setSpeedOptions(speeds) }
-                    },
-                    onProgressBarActressAvatarChange = { enabled ->
-                        scope.launch {
-                            container.settingsStore.setProgressBarActressAvatarEnabled(enabled)
-                        }
-                    },
-                    onMemoryOnlySegmentCacheChange = { enabled ->
-                        MediaCache.setMemoryOnlySegmentCache(enabled)
-                        scope.launch {
-                            container.settingsStore.setMemoryOnlySegmentCache(enabled)
-                        }
-                    },
-                    onTogglePinCache = onTogglePinCache,
-                    onAbLoopChanged = { abLoopState = it }
-                )
-                DetailContent(
-                    video = video!!,
-                    playbackUrl = playback?.url.orEmpty(),
-                    playbackHeaders = playback?.headers.orEmpty(),
-                    playbackStarted = playbackStarted,
-                    playPending = playPending,
-                    resolveFailed = resolveFailed,
-                    resolveError = resolveError,
-                    isFullscreen = fullscreenLayout,
-                    fillPlayerInContainer = fillPlayerInContainer,
-                    showBody = !chromeHidden,
-                    // 黑底/系统栏跟随「播放区是否铺满」：窗口转到横屏的那一帧一起切换，
-                    // 退出时保持到窗口真的转回竖屏，旋转全程不会闪白底或状态栏
-                    fullscreenChrome = chromeHidden,
-                    isRotationTransitioning = isRotationTransitioning,
-                    // 紧凑屏的尺寸切换发生在窗口旋转的那一帧，必须瞬时落位；
-                    // 展开屏/多窗口没有方向切换，保留四边插值的展开动画。
-                    animatePlayerBounds = !rotationRequired,
-                    animatePaneTransitions = isExpandedScreen,
-                    isFavorite = isFavorite,
-                    selectedEpisodeIndex = selectedEpisodeIndex,
-                    startPositionMs = startPositionMs,
-                    onSelectEpisode = detailViewModel::selectEpisode,
-                    onToggleFavorite = onToggleFavorite,
-                    onPlay = {
-                        when (resolveDetailPlayAction(playback != null, resolveFailed)) {
-                            DetailPlayClickAction.START_NOW -> {
-                                playPending = false
-                                detailViewModel.markPlaybackStartedState(true)
-                            }
-                            DetailPlayClickAction.RETRY_RESOLVE -> {
-                                playPending = true
-                                detailViewModel.retryResolve()
-                            }
-                            DetailPlayClickAction.QUEUE_PENDING -> {
-                                if (!playPending) {
-                                    playPending = true
-                                    scope.launch {
-                                        snackbarHostState.showAppSnackbar(resolvingAutoPlayText)
+                        if (captureReady) {
+                            // 无头隐藏 WebView：加载播放器 iframe 页，拦截真实 m3u8 地址。
+                            // captureEpoch 变化（重试/缓存失效后重抓）时 DisposableEffect 重建 WebView
+                            // 选中非首集时直连该集 iframe 播放页（首集传 null，
+                            // 沿用 embedUrl + 超时回退详情页整页的默认路径）
+                            val episodeTargetUrl = video!!.episodes
+                                .getOrNull(selectedEpisodeIndex)
+                                ?.url
+                                ?.takeIf { selectedEpisodeIndex > 0 }
+                            M3U8CaptureWebView(
+                                video = video!!,
+                                epoch = captureEpoch,
+                                onCaptured = detailViewModel::onPlaybackCaptured,
+                                onFailed = { entry ->
+                                    if (silentBackgroundCapture) {
+                                        detailViewModel.onSilentBackgroundCaptureFailed()
+                                    } else {
+                                        detailViewModel.onResolveFailed(entry)
                                     }
-                                }
-                            }
+                                },
+                                targetUrl = episodeTargetUrl
+                            )
                         }
-                    },
-                    onRetry = { detailViewModel.retryResolve() },
-                    onChipClick = { chip ->
-                        onChannelClick(
-                            video!!.siteId.ifBlank { resolvedSiteId },
-                            chip.displayText(),
-                            chip.path
-                        )
-                    },
-                    onCopyValue = onCopyValue,
-                    onTitleLongClick = { showCopyTitleDialog = true },
-                    relatedVideos = relatedVideos,
-                    relatedLoading = relatedLoading,
-                    canLoadMoreRelated = canLoadMoreRelated,
-                    onLoadMoreRelated = detailViewModel::loadMoreRelated,
-                    onVideoClick = onVideoClick,
-                    onSwitchVersion = { version ->
-                        // 切版本前同步落盘：新 entry 的 init 从历史读出位置后立即 seek，做到进页即续播。
-                        // 用应用级 IO 同步等待，避免 pop/切页时 viewModelScope 取消导致丢写。
-                        detailViewModel.persistProgressNow(blocking = true)
-                        // 同帧卸载播放器与待播意图；旧解码器在 onDispose 时释放，不跨版本保活
-                        playPending = false
-                        detailViewModel.markPlaybackStartedState(false)
-                        playerViewModel.requestReleaseOnDetach()
-                        val targetSite = version.siteId.ifBlank { resolvedSiteId }
-                        container.videoRepository.rememberDetailPath(
-                            version.videoId,
-                            version.path,
-                            targetSite
-                        )
-                        onSwitchVersionNavigate(targetSite, version.videoId)
-                    },
-                    playerUiConfig = playerUiConfig,
-                    playerUiCallbacks = playerUiCallbacks,
-                    episodeCoverage = episodeCoverage,
-                    offlineTask = currentEpisodeTask,
-                    onTogglePinCache = onTogglePinCache,
-                    onOpenOfflineSheet = { showOfflineSheet = true }
-                )
-                if (!isLoading &&
-                    !directResolvePending &&
-                    !resolveFailed &&
-                    (playback == null || silentBackgroundCapture)
-                ) {
-                    var captureReady by remember(storageKey) { mutableStateOf(false) }
-                    LaunchedEffect(storageKey) {
-                        kotlinx.coroutines.delay(CAPTURE_WEBVIEW_DELAY_MS.milliseconds)
-                        captureReady = true
                     }
-                    if (captureReady) {
-                        // 无头隐藏 WebView：加载播放器 iframe 页，拦截真实 m3u8 地址。
-                        // captureEpoch 变化（重试/缓存失效后重抓）时 DisposableEffect 重建 WebView
-                        // 选中非首集时直连该集 iframe 播放页（首集传 null，
-                        // 沿用 embedUrl + 超时回退详情页整页的默认路径）
-                        val episodeTargetUrl = video!!.episodes
-                            .getOrNull(selectedEpisodeIndex)
-                            ?.url
-                            ?.takeIf { selectedEpisodeIndex > 0 }
-                        M3U8CaptureWebView(
-                            video = video!!,
-                            epoch = captureEpoch,
-                            onCaptured = detailViewModel::onPlaybackCaptured,
-                            onFailed = { entry ->
-                                if (silentBackgroundCapture) {
-                                    detailViewModel.onSilentBackgroundCaptureFailed()
-                                } else {
-                                    detailViewModel.onResolveFailed(entry)
-                                }
-                            },
-                            targetUrl = episodeTargetUrl
+                    // 相关推荐：详情就绪后另起一个无头 WebView 真渲染详情页，
+                    // 提取前端动态渲染的 .card 推荐区；拿到结果后相关区显示、本组件卸载
+                    if (relatedLoading &&
+                        video!!.sourcePageUrl.isNotBlank() &&
+                        (playback != null || resolveFailed)
+                    ) {
+                        RelatedExtractWebView(
+                            pageUrl = video!!.sourcePageUrl,
+                            onExtracted = detailViewModel::onRelatedHtml,
+                            onFinished = detailViewModel::onRelatedFinished
                         )
                     }
                 }
-                // 相关推荐：详情就绪后另起一个无头 WebView 真渲染详情页，
-                // 提取前端动态渲染的 .card 推荐区；拿到结果后相关区显示、本组件卸载
-                if (relatedLoading &&
-                    video!!.sourcePageUrl.isNotBlank() &&
-                    (playback != null || resolveFailed)
+                isLoading -> LoadingState(
+                    Modifier.padding(padding).fillMaxSize(),
+                    variant = LoadingSkeleton.Detail
+                )
+                // 网络/解析失败且无缓存：错误态可重试，不再误报“内容不存在或已下线”
+                loadError != null -> ErrorState(
+                    message = appErrorText(loadError!!),
+                    onRetry = detailViewModel::loadDetail,
+                    modifier = Modifier
+                        .padding(padding)
+                        .fillMaxSize(),
+                    error = loadError
+                )
+                else -> Box(
+                    modifier = Modifier
+                        .padding(padding)
+                        .fillMaxSize(),
+                    contentAlignment = Alignment.Center
                 ) {
-                    RelatedExtractWebView(
-                        pageUrl = video!!.sourcePageUrl,
-                        onExtracted = detailViewModel::onRelatedHtml,
-                        onFinished = detailViewModel::onRelatedFinished
+                    Text(
+                        text = stringResource(R.string.detail_not_found),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            }
-            isLoading -> LoadingState(
-                Modifier.padding(padding).fillMaxSize(),
-                variant = LoadingSkeleton.Detail
-            )
-            // 网络/解析失败且无缓存：错误态可重试，不再误报“内容不存在或已下线”
-            loadError != null -> ErrorState(
-                message = appErrorText(loadError!!),
-                onRetry = detailViewModel::loadDetail,
-                modifier = Modifier
-                    .padding(padding)
-                    .fillMaxSize(),
-                error = loadError
-            )
-            else -> Box(
-                modifier = Modifier
-                    .padding(padding)
-                    .fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = stringResource(R.string.detail_not_found),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
-    }
 
-    if (showFavoritePicker) {
-        FavoritePickerSheet(
-            groups = favoriteGroups,
-            initialGroupIds = favoriteGroupIds,
-            isFavorite = isFavorite,
-            createGroup = { detailViewModel.createFavoriteGroup(it) },
-            onConfirm = { groupIds ->
-                val wasFavorite = isFavorite
-                detailViewModel.favoriteWithGroups(groupIds)
-                val singleGroupName = groupIds.singleOrNull()?.let { id ->
-                    favoriteGroups.firstOrNull { it.id == id }?.name
-                }
-                scope.launch {
-                    snackbarHostState.showAppSnackbar(
-                        message = when {
-                            singleGroupName != null ->
-                                resources.getString(R.string.detail_favorited_to, singleGroupName)
-                            wasFavorite -> favoriteUpdatedText
-                            else -> favoriteAddedText
-                        },
-                        tone = SnackbarTone.Success
-                    )
-                }
-            },
-            onRemoveFavorite = {
-                detailViewModel.removeFavorite()
-                scope.launch {
-                    snackbarHostState.showAppSnackbar(
-                        message = favoriteRemovedText,
-                        tone = SnackbarTone.Removal
-                    )
-                }
-            },
-            onDismiss = { showFavoritePicker = false }
-        )
-    }
-
-    if (showOfflineSheet && video != null) {
-        OfflineCacheSheet(
-            coverage = episodeCoverage,
-            isPinned = isCachePinned,
-            hasPlaybackSource = playback != null,
-            offlineTask = currentEpisodeTask,
-            abLoopState = abLoopState,
-            onDismiss = { showOfflineSheet = false },
-            onTogglePinWatched = onTogglePinCache,
-            onStartDownload = requestStartOfflineDownload,
-            onPauseTask = {
-                container.offlineDownloadManager.pauseDownload(storageKey, selectedEpisodeIndex)
-            },
-            onResumeTask = requestStartOfflineDownload,
-            onCancelTask = {
-                container.offlineDownloadManager.cancelDownload(storageKey, selectedEpisodeIndex)
-            },
-            onDeleteEpisodeCache = onDeleteEpisodeCache,
-            onOpenDownloads = onOpenDownloads
-        )
-    }
-
-    val currentVideo = video
-    if (showCopyTitleDialog && currentVideo != null) {
-        DetailCopyTitleDialog(
-            video = currentVideo,
-            loadingLocale = localeTitleLoading,
-            failedLocales = localeTitleFailed,
-            onRequestLocaleTitle = detailViewModel::ensureLocaleTitle,
-            onCopyAll = { textToCopy ->
-                showCopyTitleDialog = false
-                onCopyValue(textToCopy)
-            },
-            onDismiss = { showCopyTitleDialog = false }
-        )
-    }
-
-    val pendingDownload = pendingCellularDownload
-    if (pendingDownload != null) {
-        AppAlertDialog(
-            onDismissRequest = { pendingCellularDownload = null },
-            title = { Text(stringResource(R.string.detail_offline_wifi_warn_title)) },
-            text = { Text(stringResource(R.string.detail_offline_wifi_warn_body)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingCellularDownload = null
-                        startOfflineDownloadConfirmed(
-                            pendingDownload.first,
-                            pendingDownload.second,
-                            pendingDownload.third
+        if (showFavoritePicker) {
+            FavoritePickerSheet(
+                groups = favoriteGroups,
+                initialGroupIds = favoriteGroupIds,
+                isFavorite = isFavorite,
+                createGroup = { detailViewModel.createFavoriteGroup(it) },
+                onConfirm = { groupIds ->
+                    val wasFavorite = isFavorite
+                    detailViewModel.favoriteWithGroups(groupIds)
+                    val singleGroupName = groupIds.singleOrNull()?.let { id ->
+                        favoriteGroups.firstOrNull { it.id == id }?.name
+                    }
+                    scope.launch {
+                        snackbarHostState.showAppSnackbar(
+                            message = when {
+                                singleGroupName != null ->
+                                    resources.getString(R.string.detail_favorited_to, singleGroupName)
+                                wasFavorite -> favoriteUpdatedText
+                                else -> favoriteAddedText
+                            },
+                            tone = SnackbarTone.Success
                         )
                     }
-                ) {
-                    Text(stringResource(R.string.detail_offline_wifi_warn_confirm))
+                },
+                onRemoveFavorite = {
+                    detailViewModel.removeFavorite()
+                    scope.launch {
+                        snackbarHostState.showAppSnackbar(
+                            message = favoriteRemovedText,
+                            tone = SnackbarTone.Removal
+                        )
+                    }
+                },
+                onDismiss = { showFavoritePicker = false }
+            )
+        }
+
+        if (showOfflineSheet && video != null) {
+            OfflineCacheSheet(
+                coverage = episodeCoverage,
+                isPinned = isCachePinned,
+                hasPlaybackSource = playback != null,
+                offlineTask = currentEpisodeTask,
+                abLoopState = abLoopState,
+                onDismiss = { showOfflineSheet = false },
+                onTogglePinWatched = onTogglePinCache,
+                onStartDownload = requestStartOfflineDownload,
+                onPauseTask = {
+                    container.offlineDownloadManager.pauseDownload(storageKey, selectedEpisodeIndex)
+                },
+                onResumeTask = requestStartOfflineDownload,
+                onCancelTask = {
+                    container.offlineDownloadManager.cancelDownload(storageKey, selectedEpisodeIndex)
+                },
+                onDeleteEpisodeCache = onDeleteEpisodeCache,
+                onOpenDownloads = onOpenDownloads
+            )
+        }
+
+        val currentVideo = video
+        if (showCopyTitleDialog && currentVideo != null) {
+            DetailCopyTitleDialog(
+                video = currentVideo,
+                loadingLocale = localeTitleLoading,
+                failedLocales = localeTitleFailed,
+                onRequestLocaleTitle = detailViewModel::ensureLocaleTitle,
+                onCopyAll = { textToCopy ->
+                    showCopyTitleDialog = false
+                    onCopyValue(textToCopy)
+                },
+                onDismiss = { showCopyTitleDialog = false }
+            )
+        }
+
+        val pendingDownload = pendingCellularDownload
+        if (pendingDownload != null) {
+            AppAlertDialog(
+                onDismissRequest = { pendingCellularDownload = null },
+                title = { Text(stringResource(R.string.detail_offline_wifi_warn_title)) },
+                text = { Text(stringResource(R.string.detail_offline_wifi_warn_body)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            pendingCellularDownload = null
+                            startOfflineDownloadConfirmed(
+                                pendingDownload.first,
+                                pendingDownload.second,
+                                pendingDownload.third
+                            )
+                        }
+                    ) {
+                        Text(stringResource(R.string.detail_offline_wifi_warn_confirm))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingCellularDownload = null }) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingCellularDownload = null }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            }
-        )
+            )
+        }
     }
 }
 

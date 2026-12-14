@@ -829,7 +829,10 @@ fun VideoPlayer(
     ) {
         val pipLayoutListener = remember {
             View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                if (mainActivity?.isInPictureInPictureMode != true) {
+                // 进入/已在 PiP 时窗口已是小窗尺寸，不能再用小窗布局反推 sourceRectHint
+                if (mainActivity?.isInPictureInPictureMode != true &&
+                    mainActivity?.isEnteringPipMode != true
+                ) {
                     syncPipParams()
                 }
             }
