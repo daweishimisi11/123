@@ -112,7 +112,7 @@ class SiteSwitcherPillTest {
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(60.dp)
-                            .excludeFromSiteSwipe(guard)
+                            .excludeFromSiteSwipe(guard, canScroll = { true })
                             .testTag("protected_row")
                     ) {
                         items((1..10).toList()) { idx ->
@@ -206,7 +206,7 @@ class SiteSwitcherPillTest {
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(60.dp)
-                                    .excludeFromSiteSwipe(guard)
+                                    .excludeFromSiteSwipe(guard, canScroll = { true })
                                     .testTag("protected_row_${site.id}"),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
