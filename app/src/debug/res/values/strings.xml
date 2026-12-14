@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 仅 debug 变体：桌面名称加后缀，便于与同机安装的正式包区分 -->
+    <string name="app_name">123 Debug</string>
+</resources>

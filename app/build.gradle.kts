@@ -71,6 +71,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            // 调试包使用独立包名与版本名后缀：与正式包（release 签名）同时安装、互不覆盖，
+            // 便于在保留正式包数据的前提下真机验证新改动。
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
+
         release {
             // R8 代码混淆/优化 + 无用资源压缩：本项目无自研反射/JNI 依赖，
             // Jsoup/Media3/Coil 均自带 consumer rules，开启风险低
