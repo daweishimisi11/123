@@ -725,7 +725,8 @@ internal fun PlayerArea(
     resolveFailed: Boolean,
     resolveError: DiagnosticLogEntry? = null,
     isFullscreen: Boolean,
-    requestedFullscreen: Boolean = isFullscreen,
+    /** 是否保持全屏窗口样式（黑底 / 隐藏系统栏）：与「播放区铺满」同帧切换，退出时等窗口转回竖屏才恢复 */
+    fullscreenChrome: Boolean = isFullscreen,
     isRotationTransitioning: Boolean = false,
     selectedEpisodeIndex: Int,
     startPositionMs: Long,
@@ -739,7 +740,7 @@ internal fun PlayerArea(
 
     // 方向与系统栏同步挂在这一层：换集会清空 playbackUrl、VideoPlayer 会短暂离开组合，
     // 若同步写在 VideoPlayer 里，onDispose 会把全屏还原成竖屏，解析完再切回来
-    FullscreenSystemUiSync(requestedFullscreen)
+    FullscreenSystemUiSync(fullscreenChrome)
 
     if (playbackStarted && playbackUrl.isNotBlank()) {
         // 尺寸（竖屏 16:9 / 全屏 fillMaxSize）由调用方通过 modifier 显式给定，

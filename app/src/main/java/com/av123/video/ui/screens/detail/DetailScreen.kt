@@ -17,6 +17,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -65,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -124,21 +126,36 @@ import kotlin.time.Duration.Companion.milliseconds
 
 private const val NEXT_EPISODE_PREFETCH_LEAD_MS = 45_000L
 
-/** 顶栏/正文预淡出时长（与 Motion.Overlay 一致），结束后才请求横屏方向 */
-private const val CHROME_FADE_MS = Motion.OVERLAY_MS
-/** 播放器 bounds 四边插值时长（与 Motion.FadeThrough 一致） */
+/** 展开屏（平板/折叠屏）播放区 bounds 插值时长（与 Motion.FadeThrough 一致） */
 private const val ROTATION_BOUNDS_MS = Motion.FADE_THROUGH_MS
-/** 旋转与解码器出帧余量，期间保持控件隐藏 */
-private const val ROTATION_TRANSITION_SLACK_MS = 120L
+/** 方向切换兜底：窗口迟迟没转过去时放弃过渡，避免卡在「顶栏已隐藏但仍内嵌」 */
+private const val ROTATION_FALLBACK_MS = 1200L
 private val RotationBoundsSpec = tween<Dp>(ROTATION_BOUNDS_MS, easing = FastOutSlowInEasing)
 
 /**
- * 详情页顶栏的显隐宿主：紧凑屏与展开屏用不同的进出场动效，但都必须保证
- * 「淡出在请求横屏之前完成」——退出动画时长因此被钉在 [CHROME_FADE_MS]，
- * 而 [DetailScreen] 里的旋转门控正好等这么久才发方向请求。
+ * 详情页顶栏槽位：
+ * - 紧凑屏：顶栏跟着页面一起参与窗口旋转（与 YouTube 一致），只在旋转落地的那一帧
+ *   随全屏布局整体让位。提前淡出/塌陷会先抖一下再转，正是「顶栏先出现再旋转」的成因。
+ * - 展开屏：没有方向切换，随 Scaffold 收放动画让位。
+ */
+@Composable
+internal fun DetailTopBarSlot(
+    isExpandedScreen: Boolean,
+    chromeHidden: Boolean,
+    content: @Composable () -> Unit
+) {
+    if (isExpandedScreen) {
+        DetailTopBarHost(visible = !chromeHidden, isExpandedScreen = true, content = content)
+    } else if (!chromeHidden) {
+        content()
+    }
+}
+
+/**
+ * 详情页顶栏的显隐宿主（展开屏）：进入全屏时随整个 Scaffold 一起收放。
  *
- * 抽成独立 composable 是为了让仪器测试能直接挂载**生产实现**，
- * 而不是在测试里把 AnimatedVisibility 的参数再抄一遍（那样只验证了框架行为）。
+ * 紧凑屏不经过这里：顶栏要跟着页面一起参与窗口旋转（与 YouTube 一致），
+ * 旋转落地那一帧随全屏布局整体让位，提前淡出/塌陷都会在旋转开始前先抖一下。
  */
 @Composable
 internal fun DetailTopBarHost(
@@ -399,54 +416,82 @@ fun DetailScreen(
     val hostContext = LocalContext.current
     val hostActivity = remember(hostContext) { hostContext.findActivity() }
     val isInMultiWindow = hostActivity?.isInMultiWindowMode == true
-    val effectiveFullscreen = resolveEffectiveFullscreen(requestedFullscreen = requestedFullscreen)
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val hostMainActivity = hostActivity as? MainActivity
-    // 进入 PiP 前预置的标记让播放器与背景同帧切换，消除竖屏白边/顶栏残影
-    val isInPipMode = hostMainActivity?.isInPipMode == true ||
-        hostMainActivity?.isEnteringPipMode == true
-    val displayAsFullscreen = effectiveFullscreen || isInPipMode
-    var isRotationTransitioning by remember(storageKey) { mutableStateOf(false) }
-    // 紧凑屏：先淡出顶栏/正文并铺满播放区，再请求横屏；标志覆盖完整动画+出帧余量，
-    // 避免 VideoPlayer 的控件在旋转中途闪现。展开屏/多窗口/PiP 不旋转，无需门控。
-    LaunchedEffect(requestedFullscreen, isExpandedScreen, isInMultiWindow, isInPipMode) {
-        if (isExpandedScreen || isInMultiWindow || isInPipMode) {
-            isRotationTransitioning = false
-            return@LaunchedEffect
-        }
-        if (!requestedFullscreen) {
-            // 退出全屏时窗口可能仍在横屏：同样要门控到转回竖屏，
-            // 否则控制条会跟着窗口一起转、并出现半屏黑边。
-            if (hostActivity?.resources?.configuration?.orientation ==
-                Configuration.ORIENTATION_LANDSCAPE
-            ) {
-                isRotationTransitioning = true
-                delay(ROTATION_BOUNDS_MS.toLong() + ROTATION_TRANSITION_SLACK_MS)
+    // 已确认进入 PiP（窗口已经缩到小窗尺寸）：播放区直接铺满小窗，不再走任何过渡
+    val isInPipMode = hostMainActivity?.isInPipMode == true
+    // 刚点下 PiP、系统回调还没到：只提前隐藏顶栏与控件，绝不动播放区尺寸，
+    // 否则会先把 16:9 画面拉成竖屏满屏（上下巨大黑边）再缩进小窗，看起来就是黑一下
+    val isEnteringPip = hostMainActivity?.isEnteringPipMode == true
+    // 紧凑屏（手机）进出全屏都要等窗口真的转过去；展开屏 / 多窗口没有方向切换
+    val rotationRequired = !isExpandedScreen && !isInMultiWindow
+    // 退出全屏的过渡态：横屏下已请求竖屏，窗口转回竖屏前继续保持全屏形态
+    var exitRotationPending by remember(storageKey) { mutableStateOf(false) }
+    val fullscreenLayout = resolveEffectiveFullscreen(
+        requestedFullscreen = requestedFullscreen,
+        rotationRequired = rotationRequired,
+        isLandscape = isLandscape,
+        exitRotationPending = exitRotationPending
+    )
+    // 播放区铺满：全屏布局，或窗口本身就是小窗尺寸（PiP 已落地）
+    val fillPlayerInContainer = fullscreenLayout || isInPipMode
+    // 顶栏 / 系统栏 / 外壳让位：全部跟着「播放区是否铺满」走。
+    // 不在请求瞬间提前让位 —— 那样会在旋转开始前把正文上推、把状态栏抹掉，先抖一下再转。
+    val chromeHidden = fillPlayerInContainer || isEnteringPip
+    // 旋转门控：请求与窗口落地之间隐藏播放器控件，避免控件跟着窗口一起转
+    val isRotationTransitioning =
+        (rotationRequired && requestedFullscreen != fullscreenLayout) || exitRotationPending
+
+    // 统一的全屏切换入口：紧凑屏在点下的同一帧就发方向请求，旋转立刻开始；
+    // 退出时先在横屏保持全屏形态，等窗口转回竖屏再落地，避免先闪白底顶栏。
+    val requestFullscreen: (Boolean) -> Unit = { want ->
+        if (want) {
+            exitRotationPending = false
+            requestedFullscreen = true
+            if (rotationRequired && !isLandscape) {
+                hostActivity?.let { requestFullscreenOrientation(it, landscape = true) }
             }
-            isRotationTransitioning = false
-            return@LaunchedEffect
+        } else {
+            // 退出时无条件请求竖屏：即使刚才的横屏请求还在路上，也能把窗口拉回竖屏，
+            // 避免「进入后立刻退出」把界面留在横屏内嵌态
+            exitRotationPending = rotationRequired && isLandscape
+            requestedFullscreen = false
+            if (rotationRequired) {
+                hostActivity?.let { requestFullscreenOrientation(it, landscape = false) }
+            }
         }
-        isRotationTransitioning = true
-        delay(CHROME_FADE_MS.toLong())
-        hostActivity?.let {
-            requestFullscreenOrientation(it, landscape = true)
-        }
-        delay(ROTATION_BOUNDS_MS.toLong() + ROTATION_TRANSITION_SLACK_MS)
-        isRotationTransitioning = false
+    }
+
+    // 退出全屏：窗口转回竖屏后把全屏形态落地（同一帧播放区回到内嵌位置并恢复顶栏）
+    LaunchedEffect(isLandscape, exitRotationPending) {
+        if (exitRotationPending && !isLandscape) exitRotationPending = false
+    }
+
+    // 方向切换失败兜底：既不能卡在「全屏请求了但窗口没转」，也不能卡在退不出的全屏
+    LaunchedEffect(requestedFullscreen, exitRotationPending, isLandscape, rotationRequired) {
+        if (!rotationRequired) return@LaunchedEffect
+        val waitingForLandscape = requestedFullscreen && !isLandscape
+        if (!waitingForLandscape && !exitRotationPending) return@LaunchedEffect
+        delay(ROTATION_FALLBACK_MS)
+        if (requestedFullscreen && !isLandscape) requestedFullscreen = false
+        if (exitRotationPending) exitRotationPending = false
     }
 
     // 切集或重新抓流时 VideoPlayer 会短暂卸载，在详情页外层兜底全屏返回键，
     // 防止返回事件直接穿透到导航栈退出整个详情页
     FullscreenBackFallback(
-        isFullscreen = requestedFullscreen,
-        onExitFullscreen = { requestedFullscreen = false }
+        isFullscreen = requestedFullscreen || fullscreenLayout,
+        onExitFullscreen = { requestFullscreen(false) }
     )
 
-    // 外壳层（CompactShell 撤去系统栏内边距 / ExpandedShell 收起左栏）跟随实际视觉全屏或 PiP 态
+    // 外壳层（CompactShell 撤去系统栏内边距 / ExpandedShell 收起左栏）跟随「播放区是否铺满」。
+    // 与播放区同一帧切换：提前撤内边距会让整页在旋转开始前先往上跳一段；
+    // 也不能跟着 PiP 预置标记走，否则小窗收缩前会再跳一次。
     var lastReportedFullscreen by remember { mutableStateOf<Boolean?>(null) }
     SideEffect {
-        if (lastReportedFullscreen != displayAsFullscreen) {
-            lastReportedFullscreen = displayAsFullscreen
-            onFullscreenStateChange?.invoke(displayAsFullscreen)
+        if (lastReportedFullscreen != fillPlayerInContainer) {
+            lastReportedFullscreen = fillPlayerInContainer
+            onFullscreenStateChange?.invoke(fillPlayerInContainer)
         }
     }
     DisposableEffect(Unit) {
@@ -604,14 +649,18 @@ fun DetailScreen(
     }
 
     val detailTextMetrics = rememberDetailTextMetrics()
+    // 页面底色跟随「播放区是否铺满」：退出全屏时窗口转回竖屏的同一帧就恢复页面底色，
+    // 旋转过程中始终是纯黑，不会先闪白。
     val animatedScaffoldColor by animateColorAsState(
-        targetValue = if (displayAsFullscreen) Color.Black else MaterialTheme.colorScheme.background,
+        targetValue = if (chromeHidden) Color.Black else MaterialTheme.colorScheme.background,
         animationSpec = Motion.MorphColorSpring,
         label = "detailScaffoldBg"
     )
     val scaffoldContainerColor = if (isExpandedScreen) {
         animatedScaffoldColor
-    } else if (displayAsFullscreen) {
+    } else if (chromeHidden) {
+        // 含「正在进入 PiP」：窗口还在竖屏尺寸时就要转黑，否则小窗收缩过程中
+        // 视频下方会露出一条白色页面
         Color.Black
     } else {
         MaterialTheme.colorScheme.background
@@ -709,13 +758,10 @@ fun DetailScreen(
     Scaffold(
         containerColor = scaffoldContainerColor,
         // 始终走同一个 Scaffold 分支：全屏切换只改播放区尺寸、不替换组合树，避免 PlayerView 销毁重建。
-        // 紧凑屏在请求旋转之前先淡出顶栏，避免顶栏跟着整个 Activity 窗口一起转。
         topBar = {
-            // 始终走同一个 Scaffold 分支：全屏切换只改播放区尺寸、不替换组合树，避免 PlayerView 销毁重建。
-            // 紧凑屏在请求旋转之前先淡出顶栏，避免顶栏跟着整个 Activity 窗口一起转。
-            DetailTopBarHost(
-                visible = !displayAsFullscreen,
-                isExpandedScreen = isExpandedScreen
+            DetailTopBarSlot(
+                isExpandedScreen = isExpandedScreen,
+                chromeHidden = chromeHidden
             ) {
                 renderTopAppBar()
             }
@@ -772,7 +818,7 @@ fun DetailScreen(
                     )
                 }
                 val playerUiCallbacks = PlayerUiCallbacks(
-                    onFullscreenChange = { requestedFullscreen = it },
+                    onFullscreenChange = requestFullscreen,
                     onPlaybackReady = detailViewModel::onPlaybackReady,
                     onPlaybackError = detailViewModel::onPlaybackError,
                     onReResolve = { detailViewModel.retryResolve() },
@@ -862,10 +908,16 @@ fun DetailScreen(
                     playPending = playPending,
                     resolveFailed = resolveFailed,
                     resolveError = resolveError,
-                    isFullscreen = effectiveFullscreen,
-                    fillPlayerInContainer = displayAsFullscreen,
-                    requestedFullscreen = requestedFullscreen,
+                    isFullscreen = fullscreenLayout,
+                    fillPlayerInContainer = fillPlayerInContainer,
+                    showBody = !chromeHidden,
+                    // 黑底/系统栏跟随「播放区是否铺满」：窗口转到横屏的那一帧一起切换，
+                    // 退出时保持到窗口真的转回竖屏，旋转全程不会闪白底或状态栏
+                    fullscreenChrome = chromeHidden,
                     isRotationTransitioning = isRotationTransitioning,
+                    // 紧凑屏的尺寸切换发生在窗口旋转的那一帧，必须瞬时落位；
+                    // 展开屏/多窗口没有方向切换，保留四边插值的展开动画。
+                    animatePlayerBounds = !rotationRequired,
                     animatePaneTransitions = isExpandedScreen,
                     isFavorite = isFavorite,
                     selectedEpisodeIndex = selectedEpisodeIndex,
@@ -1168,8 +1220,11 @@ private fun DetailContent(
     resolveError: DiagnosticLogEntry? = null,
     isFullscreen: Boolean,
     fillPlayerInContainer: Boolean = isFullscreen,
-    requestedFullscreen: Boolean = isFullscreen,
+    /** 正文是否在场：PiP 进入时立刻退场，但播放区尺寸保持不变 */
+    showBody: Boolean = !fillPlayerInContainer,
+    fullscreenChrome: Boolean = isFullscreen,
     isRotationTransitioning: Boolean = false,
+    animatePlayerBounds: Boolean = true,
     animatePaneTransitions: Boolean = false,
     isFavorite: Boolean,
     selectedEpisodeIndex: Int,
@@ -1202,10 +1257,13 @@ private fun DetailContent(
         val targetBounds = resolvePlayerBounds(maxWidth, maxHeight, fillPlayerInContainer)
         // 红线：四条边用同一时长、同一 easing 同时插值，绝不分别 animate width / height，
         // 否则中间态比例失真。PlayerView 的 resize_mode=fit 保证内容比例不变，只有黑边收放。
-        val left by animateDpAsState(targetBounds.left, RotationBoundsSpec, label = "playerLeft")
-        val top by animateDpAsState(targetBounds.top, RotationBoundsSpec, label = "playerTop")
-        val right by animateDpAsState(targetBounds.right, RotationBoundsSpec, label = "playerRight")
-        val bottom by animateDpAsState(targetBounds.bottom, RotationBoundsSpec, label = "playerBottom")
+        // 紧凑屏的方向切换发生在窗口旋转那一帧，只能瞬时落位：从竖屏内嵌值插值到横屏满屏值
+        // 会在旋转结束后多出一段「从左上角长出来」的假动画。
+        val boundsSpec = if (animatePlayerBounds) RotationBoundsSpec else snap()
+        val left by animateDpAsState(targetBounds.left, boundsSpec, label = "playerLeft")
+        val top by animateDpAsState(targetBounds.top, boundsSpec, label = "playerTop")
+        val right by animateDpAsState(targetBounds.right, boundsSpec, label = "playerRight")
+        val bottom by animateDpAsState(targetBounds.bottom, boundsSpec, label = "playerBottom")
 
         // 播放区永远是第一个子节点：全屏切换只改尺寸、不换组合树，
         // 保证 AndroidView(PlayerView) 调用位置稳定，避免重建黑帧。
@@ -1218,7 +1276,7 @@ private fun DetailContent(
             resolveFailed = resolveFailed,
             resolveError = resolveError,
             isFullscreen = isFullscreen,
-            requestedFullscreen = requestedFullscreen,
+            fullscreenChrome = fullscreenChrome,
             isRotationTransitioning = isRotationTransitioning,
             selectedEpisodeIndex = selectedEpisodeIndex,
             startPositionMs = startPositionMs,
@@ -1265,9 +1323,9 @@ private fun DetailContent(
             }
         }
 
-        // 正文与顶栏同步预淡出：旋转请求发出前正文已退场，播放区独自铺满。
+        // 正文与顶栏同步让位：窗口转到横屏的那一帧一起退场，旋转过程只留播放区。
         AnimatedVisibility(
-            visible = !fillPlayerInContainer,
+            visible = showBody,
             enter = if (animatePaneTransitions) {
                 fadeIn(Motion.Overlay) + expandVertically(Motion.fadeThrough<IntSize>())
             } else {

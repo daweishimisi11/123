@@ -1,6 +1,7 @@
 package com.av123.video.ui.screens.detail
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.getValue
@@ -13,20 +14,18 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.av123.video.ui.theme.Motion
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * 09 包：紧凑屏点击全屏后，顶栏必须在方向请求之前完成淡出。
+ * 顶栏必须跟着页面一起参与窗口旋转，而不是在旋转前先消失再让正文跳上去。
  *
- * 这里直接挂载生产实现 [DetailTopBarHost]，而不是把 `AnimatedVisibility` 的参数在测试里抄一遍
- * ——抄一遍只能证明「Compose 的 AnimatedVisibility 会按给定时长移除节点」，
- * 生产的进出场动效被改坏时测试不会失败。
- *
- * 断言的不变量是：`DetailScreen` 的旋转门控在 `CHROME_FADE_MS`（== [Motion.OVERLAY_MS]）
- * 之后才请求横屏方向，因此顶栏的退出动画必须在此之前结束；同时它不能是瞬时的
- * （半程时节点仍应存在），否则就退化成"直接消失"，与设计不符。
+ * 这里挂载生产实现 [DetailTopBarSlot]：紧凑屏只在「播放区铺满」落地的那一帧让位，
+ * 请求全屏到窗口真正转成横屏之间，顶栏始终占着原来的位置（正文不上移）。
+ * 展开屏没有方向切换，仍走 Scaffold 的收放动画。
  */
 @RunWith(AndroidJUnit4::class)
 class RotationTopBarFadeTest {
@@ -35,20 +34,53 @@ class RotationTopBarFadeTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun compactScreenTopBarFinishesFadeOutBeforeOrientationRequest() {
-        assertFadeOutWithinChromeWindow(isExpandedScreen = false)
+    fun compactTopBarKeepsItsPlaceUntilFullscreenLayoutLands() {
+        var chromeHidden by mutableStateOf(false)
+        composeRule.setContent {
+            Column {
+                DetailTopBarSlot(isExpandedScreen = false, chromeHidden = chromeHidden) {
+                    Box(
+                        modifier = Modifier
+                            .testTag(TAG_TOP_BAR)
+                            .fillMaxWidth()
+                            .height(56.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .testTag(TAG_BODY)
+                        .fillMaxWidth()
+                        .height(120.dp)
+                )
+            }
+        }
+        composeRule.onNodeWithTag(TAG_TOP_BAR).assertExists()
+        val bodyTopBefore = composeRule.onNodeWithTag(TAG_BODY)
+            .fetchSemanticsNode().boundsInRoot.top
+
+        // 旋转进行中：窗口仍是竖屏，顶栏不能提前让位，正文位置也不能变
+        composeRule.runOnIdle { chromeHidden = false }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TAG_TOP_BAR).assertExists()
+        val bodyTopDuring = composeRule.onNodeWithTag(TAG_BODY)
+            .fetchSemanticsNode().boundsInRoot.top
+        assertEquals(bodyTopBefore, bodyTopDuring, 0.5f)
+
+        // 窗口落地横屏：顶栏随全屏布局整体让位
+        composeRule.runOnIdle { chromeHidden = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TAG_TOP_BAR).assertDoesNotExist()
+        val bodyTopAfter = composeRule.onNodeWithTag(TAG_BODY)
+            .fetchSemanticsNode().boundsInRoot.top
+        assertTrue("body must move up once the top bar gives way", bodyTopAfter < bodyTopDuring)
     }
 
     @Test
-    fun expandedScreenTopBarFinishesFadeOutBeforeOrientationRequest() {
-        assertFadeOutWithinChromeWindow(isExpandedScreen = true)
-    }
-
-    private fun assertFadeOutWithinChromeWindow(isExpandedScreen: Boolean) {
+    fun expandedScreenTopBarStillFadesOut() {
         composeRule.mainClock.autoAdvance = false
-        var visible by mutableStateOf(true)
+        var chromeHidden by mutableStateOf(false)
         composeRule.setContent {
-            DetailTopBarHost(visible = visible, isExpandedScreen = isExpandedScreen) {
+            DetailTopBarSlot(isExpandedScreen = true, chromeHidden = chromeHidden) {
                 Box(
                     modifier = Modifier
                         .testTag(TAG_TOP_BAR)
@@ -60,19 +92,18 @@ class RotationTopBarFadeTest {
         composeRule.mainClock.advanceTimeBy(Motion.OVERLAY_MS.toLong() + 64L)
         composeRule.onNodeWithTag(TAG_TOP_BAR).assertExists()
 
-        composeRule.runOnIdle { visible = false }
-
-        // 半程仍在淡出：证明不是瞬时消失（否则"旋转前淡出"就名存实亡）
+        composeRule.runOnIdle { chromeHidden = true }
         composeRule.mainClock.advanceTimeBy(Motion.OVERLAY_MS / 2L)
+        // 半程仍在淡出：不是瞬时消失
         composeRule.onNodeWithTag(TAG_TOP_BAR).assertExists()
 
-        // 越过旋转门控的等待时长：此时 DetailScreen 已发出横屏请求，顶栏必须已经不在了
-        composeRule.mainClock.advanceTimeBy(Motion.OVERLAY_MS / 2L + 16L)
+        composeRule.mainClock.advanceTimeBy(Motion.OVERLAY_MS.toLong())
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.onNodeWithTag(TAG_TOP_BAR).assertDoesNotExist()
     }
 
     private companion object {
         const val TAG_TOP_BAR = "rotation-top-bar"
+        const val TAG_BODY = "rotation-body"
     }
 }

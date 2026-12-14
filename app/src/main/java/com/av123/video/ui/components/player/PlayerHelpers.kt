@@ -3,7 +3,6 @@ package com.av123.video.ui.components.player
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
-import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.drawable.ColorDrawable
 import android.media.AudioManager
@@ -200,16 +199,23 @@ internal fun formatSeekDeltaSeconds(startPositionMs: Long, targetPositionMs: Lon
 
 
 /**
- * 是否以全屏形态渲染播放区。
+ * 是否以「播放区铺满」的全屏形态渲染。
  *
- * 新时序：点击全屏后立即进入展开态（播放器铺满当前窗口、顶栏/正文淡出、背景转黑），
- * 再延迟请求横屏方向；因此方向不再是判定条件。[isLandscape] 仅保留用于表达
- * "结果与实际方向无关"，不参与判定。
+ * 紧凑屏（手机）存在真实的窗口方向切换，时序必须跟着窗口走：
+ * - 进入全屏要等窗口真的转到横屏再铺满，否则 16:9 画面会先跳到竖屏正中、上下留巨大黑边，
+ *   整个屏幕随后才旋转，观感就是「画面先往下掉一下再横过来」；
+ * - 退出全屏时由 [exitRotationPending] 在横屏期间继续保持全屏形态，等窗口转回竖屏才落地，
+ *   否则旋转过程会先闪出白底顶栏与标题。
+ *
+ * 展开屏 / 多窗口没有方向切换，点击即生效。
  */
 internal fun resolveEffectiveFullscreen(
     requestedFullscreen: Boolean,
-    @Suppress("UNUSED_PARAMETER") isLandscape: Boolean = false
-): Boolean = requestedFullscreen
+    rotationRequired: Boolean = false,
+    isLandscape: Boolean = false,
+    exitRotationPending: Boolean = false
+): Boolean = (requestedFullscreen && (!rotationRequired || isLandscape)) ||
+    (exitRotationPending && rotationRequired && isLandscape)
 
 /**
  * 全屏窗口操作抽象：生产实现包装 Activity，JVM 单测用假实现验证
@@ -227,8 +233,8 @@ internal interface FullscreenWindowHost {
  * 根据全屏状态与屏幕方向同步 Activity 方向与系统栏。
  * 应用锁锁定期间暂停干预方向与系统栏（由 AppLockGate 统一保持），解锁后同帧立即接管。
  *
- * 进入全屏只做视觉预置（黑底 / 隐藏系统栏 / 刘海短边），方向请求由 DetailScreen
- * 在顶栏淡出结束后发起；退出全屏可以立即恢复样式与方向。
+ * 窗口样式（黑底 / 系统栏 / 刘海）必须在**绘制当前帧之前**落地：全屏布局与方向切换
+ * 发生在同一帧，晚一帧应用会闪出一帧状态栏或浅色窗口底。方向请求由 DetailScreen 负责。
  */
 @Composable
 internal fun FullscreenSystemUiSync(isFullscreen: Boolean) {
@@ -244,7 +250,18 @@ internal fun FullscreenSystemUiSync(isFullscreen: Boolean) {
         appLockState?.isFullscreenContentActive = isFullscreen
     }
 
-    // 全屏状态、屏幕方向或应用锁状态变化时，重新同步系统栏（锁屏与画中画期间不改动）
+    // 已应用的窗口样式：避免每次重组都重设 window 属性
+    val appliedChrome = remember { arrayOfNulls<Boolean>(1) }
+    SideEffect {
+        val host = activity ?: return@SideEffect
+        if (isAppLocked || host.isInPictureInPictureMode) return@SideEffect
+        if (appliedChrome[0] == isFullscreen) return@SideEffect
+        appliedChrome[0] = isFullscreen
+        applyFullscreenChrome(host, fullscreen = isFullscreen)
+    }
+
+    // 非全屏态补一次方向请求：退出全屏时调用方会把全屏形态保持到窗口转回竖屏，
+    // 这里只在真正落地后兜底请求竖屏（展开屏/多窗口会自动跳过）。
     LaunchedEffect(
         isFullscreen,
         configuration.orientation,
@@ -252,24 +269,15 @@ internal fun FullscreenSystemUiSync(isFullscreen: Boolean) {
         isExpandedScreen,
         isInMultiWindow
     ) {
-        if (isAppLocked) return@LaunchedEffect
+        if (isAppLocked || isFullscreen) return@LaunchedEffect
         activity?.let {
             if (!it.isInPictureInPictureMode) {
-                // 退出全屏时窗口可能还停在横屏：此刻立刻恢复系统栏会在旋转过程中闪一下状态栏。
-                // 紧凑屏横屏态只发方向请求，等 configuration 变竖屏后本 effect 重跑再恢复 chrome。
-                val awaitingPortrait = !isFullscreen && !isExpandedScreen && !isInMultiWindow &&
-                    configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                if (!awaitingPortrait) {
-                    applyFullscreenChrome(it, fullscreen = isFullscreen)
-                }
-                if (!isFullscreen) {
-                    requestFullscreenOrientation(
-                        activity = it,
-                        landscape = false,
-                        isExpandedScreen = isExpandedScreen,
-                        isInMultiWindow = isInMultiWindow
-                    )
-                }
+                requestFullscreenOrientation(
+                    activity = it,
+                    landscape = false,
+                    isExpandedScreen = isExpandedScreen,
+                    isInMultiWindow = isInMultiWindow
+                )
             }
         }
     }
