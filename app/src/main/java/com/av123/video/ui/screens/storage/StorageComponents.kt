@@ -11,7 +11,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -282,12 +284,11 @@ internal fun CacheDonut(
                 scaleY = scale
             }
             .pointerInput(breakdown) {
-                // 环带拖动旋转：最终停在放手角度，但带着手势速度做一次弹性收尾
+                // 环带拖动旋转：最终停在放手角度，但带着手势速度做一次弹性收尾。
+                // 只有按下点落在环带上才接管手势：环心（图例区）与环外的拖动一律不消费，
+                // 否则整张缓存卡会变成页面竖向滚动的死区（detectDragGestures 一过阈值就吞事件）。
                 val padPx = 8.dp.toPx()
                 val strokePx = 40.dp.toPx()
-                var lastAngle = 0f
-                var lastTime = 0L
-                var angularVelocity = 0f
                 var rotationJob: Job? = null
                 fun angleOf(offset: Offset): Float {
                     val dx = offset.x - size.width / 2f
@@ -301,52 +302,50 @@ internal fun CacheDonut(
                     val outer = size.width / 2f - padPx
                     return radius >= outer - strokePx && radius <= outer
                 }
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        isDragging = inRing(offset)
-                        if (isDragging) {
-                            rotationJob?.cancel()
-                            lastAngle = angleOf(offset)
-                            lastTime = System.nanoTime()
-                            angularVelocity = 0f
-                        }
-                    },
-                    onDrag = { change, _ ->
-                        if (isDragging) {
-                            change.consume()
-                            val current = angleOf(change.position)
-                            var delta = current - lastAngle
-                            if (delta > 180f) delta -= 360f
-                            if (delta < -180f) delta += 360f
-                            val now = System.nanoTime()
-                            val elapsed = (now - lastTime) / 1_000_000_000f
-                            if (elapsed > 0.0001f) angularVelocity = delta / elapsed
-                            lastTime = now
-                            rotationDeg += delta
-                            lastAngle = current
-                        }
-                    },
-                    onDragEnd = {
-                        if (isDragging) {
-                            isDragging = false
-                            val releaseAngle = rotationDeg
-                            val releaseVelocity = angularVelocity.coerceIn(-900f, 900f)
-                            // 目标就是放手角度：靠速度产生过冲再收回，不回 12 点
-                            rotationJob = scope.launch {
-                                animate(
-                                    initialValue = releaseAngle,
-                                    targetValue = releaseAngle,
-                                    initialVelocity = releaseVelocity,
-                                    animationSpec = spring(
-                                        dampingRatio = 0.42f,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
-                                ) { value, _ -> rotationDeg = value }
-                            }
-                        }
-                    },
-                    onDragCancel = { isDragging = false }
-                )
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!inRing(down.position)) return@awaitEachGesture
+                    // 先过触摸阈值再接管，短按仍然交给旁边的点击手势（点环带查看分类）
+                    val slop = awaitTouchSlopOrCancellation(down.id) { change, _ ->
+                        change.consume()
+                    } ?: return@awaitEachGesture
+                    rotationJob?.cancel()
+                    isDragging = true
+                    var lastAngle = angleOf(slop.position)
+                    var lastTime = System.nanoTime()
+                    var angularVelocity = 0f
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        change.consume()
+                        val current = angleOf(change.position)
+                        var delta = current - lastAngle
+                        if (delta > 180f) delta -= 360f
+                        if (delta < -180f) delta += 360f
+                        val now = System.nanoTime()
+                        val elapsed = (now - lastTime) / 1_000_000_000f
+                        if (elapsed > 0.0001f) angularVelocity = delta / elapsed
+                        lastTime = now
+                        rotationDeg += delta
+                        lastAngle = current
+                    }
+                    isDragging = false
+                    val releaseAngle = rotationDeg
+                    val releaseVelocity = angularVelocity.coerceIn(-900f, 900f)
+                    // 目标就是放手角度：靠速度产生过冲再收回，不回 12 点
+                    rotationJob = scope.launch {
+                        animate(
+                            initialValue = releaseAngle,
+                            targetValue = releaseAngle,
+                            initialVelocity = releaseVelocity,
+                            animationSpec = spring(
+                                dampingRatio = 0.42f,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        ) { value, _ -> rotationDeg = value }
+                    }
+                }
             }
             .pointerInput(breakdown) {
                 val padPx = 8.dp.toPx()

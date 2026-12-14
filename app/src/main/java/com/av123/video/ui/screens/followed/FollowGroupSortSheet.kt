@@ -19,6 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -70,7 +71,11 @@ internal fun <T> moveItemInList(list: List<T>, from: Int, to: Int): List<T> {
  * - 拖拽手势只挂在把手上：整行接管竖直手势会让面板彻底无法滚动，分组多于可视行时
  *   后面的分组永远够不到；
  * - 拖动到可视区外时按边缘自动滚动；
- * - 偏移按当前位次夹紧，避免拖到首尾后继续累积、反向拖要先"还债"。
+ * - 偏移按当前位次夹紧，避免拖到首尾后继续累积、反向拖要先"还债"；
+ * - 面板固定全展开（`skipPartiallyExpanded`）：否则内容高于半屏时停在半展开态，
+ *   上滑的语义会变成"把面板拉全"，与列表滚动抢同一个竖直手势。
+ *   全展开后遵循 Material 默认的嵌套滚动：列表能滚就滚列表，
+ *   滚到顶后继续下拉才收起面板，小横条/标题区同样可下拉收起。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,8 +93,12 @@ internal fun FollowGroupSortSheet(
     val rowPitchPx = with(density) { (GROUP_SORT_ROW_HEIGHT + GROUP_SORT_ROW_GAP).toPx() }
     val scrollState = rememberScrollState()
     var viewportHeightPx by remember { mutableFloatStateOf(0f) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    AppModalBottomSheet(onDismissRequest = onDismiss) {
+    AppModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -110,6 +119,9 @@ internal fun FollowGroupSortSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    // fill = false：内容少时面板自然变矮；屏幕矮时让列表先收缩，
+                    // 而不是把底部「完成」按钮顶出可视区
+                    .weight(1f, fill = false)
                     .heightIn(max = 420.dp)
                     .onSizeChanged { viewportHeightPx = it.height.toFloat() }
                     .verticalScroll(scrollState, enabled = draggingId == null)
