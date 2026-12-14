@@ -157,7 +157,7 @@ class LtxJavParsersTest {
         assertEquals("https://ltxjav.com/embed/snos-461", video.embedUrl)
         assertEquals("https://media6.ltxjav.com/poster/snos-461/cover.jpg", video.coverUrl)
         assertEquals(2026, video.year)
-        assertTrue(video.infoRows.any { it.label == "发行日期" && it.value == "2026-11-06" })
+        assertTrue(video.infoRows.any { it.label == "发布日期" && it.value == "2026-11-06" })
         assertTrue(video.infoRows.any { row ->
             row.label == "女优" && row.chips.any {
                 it.path == "/idol/kanna-seto" &&

@@ -1058,7 +1058,7 @@ internal object LtxJavParsers {
 
     private fun localizePropLabel(rawLabel: String): String = when (rawLabel.lowercase(Locale.ROOT)) {
         "code" -> "番号"
-        "released" -> "发行日期"
+        "released" -> "发布日期"
         "label" -> "厂牌"
         "director" -> "导演"
         "restored with" -> "修复引擎"

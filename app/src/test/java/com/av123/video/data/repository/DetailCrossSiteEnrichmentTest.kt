@@ -313,6 +313,125 @@ class DetailCrossSiteEnrichmentTest {
     }
 
     @Test
+    fun `enrichCrossSite fills LTX blank synopsis and release date from 123av peer page`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val cacheDao = InMemoryPageCacheDao()
+            val pageCacheStore = PageCacheStore(cacheDao)
+            val fetchedDetailPaths = mutableListOf<String>()
+
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                detailHandler = { ref ->
+                    fetchedDetailPaths += ref.detailPath
+                    if (ref.id == "snos-461") {
+                        VideoDetail(
+                            video = Video(
+                                id = "snos-461",
+                                code = "SNOS-461",
+                                title = "SNOS-461",
+                                category = "",
+                                synopsis = "来自 123 的简介",
+                                infoRows = listOf(
+                                    VideoInfoRow(label = "代码", value = "SNOS-461"),
+                                    VideoInfoRow(label = "发布日期", value = "2024-05-01")
+                                ),
+                                detailPath = ref.detailPath,
+                                siteId = DEFAULT_SITE_ID
+                            ),
+                            relatedStatic = emptyList()
+                        )
+                    } else {
+                        VideoDetail(null, emptyList())
+                    }
+                }
+            )
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                siteRegistry = registry,
+                crossSiteRateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            )
+
+            // LTX 详情页只有番号，简介 / 发布日期都缺：两项都从 123 补全
+            val result = repo.enrichCrossSite(
+                Video(
+                    id = "snos-461",
+                    code = "SNOS-461-L",
+                    title = "SNOS-461-L Title",
+                    category = "LTX Restored",
+                    durationText = "32:15",
+                    infoRows = listOf(VideoInfoRow(label = "番号", value = "SNOS-461-L")),
+                    siteId = LTXJAV_SITE_ID
+                )
+            )
+            assertEquals("来自 123 的简介", result.synopsis)
+            // 时长不参与跨站补全：保持 LTX 自己的角标时长
+            assertEquals("32:15", result.durationText)
+            // 发布日期插在番号行之后，番号行原样保留
+            assertEquals(listOf("番号", "发布日期"), result.infoRows.map { it.label })
+            assertEquals("2024-05-01", result.infoRows.last().value)
+            assertEquals(listOf("/cn/v/snos-461"), fetchedDetailPaths)
+
+            // 写回 LTX 详情缓存，下次进页无需再探测
+            val cached = pageCacheStore.getDetail("snos-461", LTXJAV_SITE_ID)?.first?.video
+            assertEquals("2024-05-01", cached?.infoRows?.last()?.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `enrichCrossSite keeps LTX own release date row and skips peer probe when nothing is missing`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val pageCacheStore = PageCacheStore(InMemoryPageCacheDao())
+            val fetchedDetailPaths = mutableListOf<String>()
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                detailHandler = { ref ->
+                    fetchedDetailPaths += ref.detailPath
+                    VideoDetail(null, emptyList())
+                }
+            )
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                siteRegistry = registry,
+                crossSiteRateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            )
+
+            val result = repo.enrichCrossSite(
+                Video(
+                    id = "ipx-589",
+                    code = "IPX-589-L",
+                    title = "IPX-589-L Title",
+                    category = "LTX Restored",
+                    synopsis = "已有简介",
+                    infoRows = listOf(
+                        VideoInfoRow(label = "番号", value = "IPX-589-L"),
+                        VideoInfoRow(label = "发布日期", value = "2024-04-11")
+                    ),
+                    siteId = LTXJAV_SITE_ID
+                )
+            )
+            // 本站字段齐全：一行都不改，也不再打对端请求
+            assertEquals(listOf("番号", "发布日期"), result.infoRows.map { it.label })
+            assertTrue(fetchedDetailPaths.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `enrichActressAvatars prioritizes local caches and falls back to actress page and cross-site`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {

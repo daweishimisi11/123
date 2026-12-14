@@ -25,6 +25,7 @@ import com.av123.video.data.repository.GroupEditResult
 import com.av123.video.data.repository.HistoryRepository
 import com.av123.video.data.repository.PlaybackSource
 import com.av123.video.data.repository.VideoRepository
+import com.av123.video.data.repository.mergePeerReleaseDateRow
 import com.av123.video.data.repository.watchDayKey
 import com.av123.video.data.source.isLtxActressAvatarUrl
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
@@ -706,10 +707,13 @@ internal class DetailViewModel(
         val mergedVersions = withAvatars.alternateVersions.ifEmpty { previous.alternateVersions }
         val mergedEnTitle = withAvatars.englishTitle.ifBlank { previous.englishTitle }
         val mergedJaTitle = withAvatars.japaneseTitle.ifBlank { previous.japaneseTitle }
+        // 静默刷新拉回的是站点原始详情：对端补全的发布日期不能因刷新而消失
+        val mergedInfoRows = mergePeerReleaseDateRow(withAvatars.infoRows, previous.infoRows)
         return if (mergedSynopsis == withAvatars.synopsis &&
             mergedVersions == withAvatars.alternateVersions &&
             mergedEnTitle == withAvatars.englishTitle &&
-            mergedJaTitle == withAvatars.japaneseTitle
+            mergedJaTitle == withAvatars.japaneseTitle &&
+            mergedInfoRows === withAvatars.infoRows
         ) {
             withAvatars
         } else {
@@ -717,7 +721,8 @@ internal class DetailViewModel(
                 synopsis = mergedSynopsis,
                 alternateVersions = mergedVersions,
                 englishTitle = mergedEnTitle,
-                japaneseTitle = mergedJaTitle
+                japaneseTitle = mergedJaTitle,
+                infoRows = mergedInfoRows
             )
         }
     }
@@ -727,7 +732,9 @@ internal class DetailViewModel(
         val withCover = CoverUrlPolicy.mergePreferBetterCover(current, enriched)
         return withCover.copy(
             alternateVersions = enriched.alternateVersions.ifEmpty { withCover.alternateVersions },
-            synopsis = withCover.synopsis.ifBlank { enriched.synopsis }
+            synopsis = withCover.synopsis.ifBlank { enriched.synopsis },
+            // 对端 123av 补全的发布日期：只填空缺，本站已有值一律保留
+            infoRows = mergePeerReleaseDateRow(withCover.infoRows, enriched.infoRows)
         )
     }
 

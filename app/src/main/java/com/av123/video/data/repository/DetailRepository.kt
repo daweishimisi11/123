@@ -152,7 +152,7 @@ class DetailRepository(
     /**
      * 异步跨站增强：
      * - LtxJav 尝试升级为同番号 123av 高清封面（详情页允许 search 兜底）
-     * - LtxJav 简介为空时按候选 slug 顺序读取/拉取同番号 123av 简介
+     * - LtxJav 缺少简介 / 发布日期时，按候选 slug 顺序读取/拉取同番号 123av 页面补齐
      * - 双向探测同番号跨站片源版本并聚合到 `alternateVersions`
      * 仅更新增强结果并回写详情磁盘缓存，失败静默降级。
      */
@@ -172,9 +172,9 @@ class DetailRepository(
                 runCatchingCancellable { it.resolveVersions(normalized) }.getOrNull()
             }
         }
-        val synopsisDeferred = async {
-            if (normalized.siteId == LTXJAV_SITE_ID && normalized.synopsis.isBlank()) {
-                runCatchingCancellable { resolvePeerSynopsisForLtx(normalized) }.getOrNull()
+        val peerDetailDeferred = async {
+            if (normalized.siteId == LTXJAV_SITE_ID && needsPeerDetail(normalized)) {
+                runCatchingCancellable { resolvePeerDetailForLtx(normalized) }.getOrNull()
             } else {
                 null
             }
@@ -182,11 +182,15 @@ class DetailRepository(
 
         val withCover = coverDeferred.await()
         val resolvedVersions = versionsDeferred.await()
-        val resolvedSynopsis = synopsisDeferred.await()
+        val peerDetail = peerDetailDeferred.await()
         val mergedCover = CoverUrlPolicy.mergePreferBetterCover(withCover, normalized)
         val enriched = mergedCover.copy(
             alternateVersions = resolvedVersions?.ifEmpty { mergedCover.alternateVersions } ?: mergedCover.alternateVersions,
-            synopsis = mergedCover.synopsis.ifBlank { resolvedSynopsis.orEmpty() }
+            synopsis = mergedCover.synopsis.ifBlank { peerDetail?.synopsis.orEmpty() },
+            infoRows = mergePeerReleaseDateRow(
+                current = mergedCover.infoRows,
+                peerRows = listOfNotNull(peerDetail?.releaseDateRow)
+            )
         )
         if (enriched != normalized) {
             runCatchingCancellable {
@@ -902,8 +906,19 @@ class DetailRepository(
         return config?.localePath?.trim('/')?.let { if (it.isBlank()) "" else "/$it" } ?: "/cn"
     }
 
-    private suspend fun resolvePeerSynopsisForLtx(video: Video): String? {
-        if (video.siteId != LTXJAV_SITE_ID || video.synopsis.isNotBlank()) return null
+    /**
+     * LTX 详情页缺少简介 / 发布日期时才去同番号 123 页面补齐。
+     */
+    private fun needsPeerDetail(video: Video): Boolean =
+        video.synopsis.isBlank() ||
+            video.infoRows.none(::isReleaseDateInfoRow)
+
+    /**
+     * 读取同番号 123 页面的简介 / 发布日期（与简介搬运同一路径）：
+     * 先读本地 123 详情缓存，未命中再按候选 slug 顺序请求 123 详情页。
+     */
+    private suspend fun resolvePeerDetailForLtx(video: Video): PeerDetailEnrichment? {
+        if (video.siteId != LTXJAV_SITE_ID) return null
         if (siteRegistry != null && !siteRegistry.hasSite(DEFAULT_SITE_ID)) return null
         val candidates = VideoCodeNormalizer.candidatePeerSlugs(video.id, video.code)
         if (candidates.isEmpty()) return null
@@ -918,8 +933,8 @@ class DetailRepository(
                 pageCacheStore.getDetail(candidateSlug, DEFAULT_SITE_ID)?.first?.video
             }.getOrNull()
             if (cached != null && matchesCurrentLocale(cached, localePrefix)) {
-                val cachedSynopsis = cached.synopsis.trim()
-                if (cachedSynopsis.isNotBlank()) return cachedSynopsis
+                val fromCache = peerDetailEnrichmentOf(cached)
+                if (!fromCache.isEmpty) return fromCache
                 continue
             }
 
@@ -940,12 +955,26 @@ class DetailRepository(
                     ?: fetchAction()
             }.getOrNull()
 
-            val fetchedSynopsis = fetched?.synopsis?.trim().orEmpty()
-            if (fetchedSynopsis.isNotBlank()) {
-                return fetchedSynopsis
-            }
+            val fromNetwork = fetched?.let(::peerDetailEnrichmentOf)
+            if (fromNetwork != null && !fromNetwork.isEmpty) return fromNetwork
         }
         return null
+    }
+
+    /** 从对端 123 条目中提取可补全到 LTX 详情页的字段（空值一律丢弃，避免覆盖本站内容） */
+    private fun peerDetailEnrichmentOf(peer: Video): PeerDetailEnrichment =
+        PeerDetailEnrichment(
+            synopsis = peer.synopsis.trim(),
+            releaseDateRow = peer.infoRows.firstOrNull(::isReleaseDateInfoRow)
+        )
+
+    /** LTX 详情页从同番号 123av 页面补全的字段 */
+    private data class PeerDetailEnrichment(
+        val synopsis: String = "",
+        val releaseDateRow: VideoInfoRow? = null
+    ) {
+        val isEmpty: Boolean
+            get() = synopsis.isBlank() && releaseDateRow == null
     }
 
     private fun matchesCurrentLocale(cached: Video, localePrefix: String): Boolean {
@@ -1305,4 +1334,24 @@ fun dedupRelated(videos: List<Video>, currentVideoId: String, limit: Int = 6): L
         if (result.size >= limit) break
     }
     return result
+}
+
+/** 详情信息行中的「发布日期」行 */
+internal fun isReleaseDateInfoRow(row: VideoInfoRow): Boolean =
+    row.value.isNotBlank() && row.label.trim() == "发布日期"
+
+/**
+ * 把 123 的「发布日期」行补进 LTX 信息区：
+ * - 本站已有日期行时不动，避免出现两行日期；
+ * - 插到「番号/代码」行之后，与网页信息区顺序一致。
+ */
+internal fun mergePeerReleaseDateRow(
+    current: List<VideoInfoRow>,
+    peerRows: List<VideoInfoRow>
+): List<VideoInfoRow> {
+    if (peerRows.isEmpty() || current.any(::isReleaseDateInfoRow)) return current
+    val peerRow = peerRows.firstOrNull(::isReleaseDateInfoRow) ?: return current
+    val codeIndex = current.indexOfFirst { it.label.trim() == "番号" || it.label.trim() == "代码" }
+    val insertAt = if (codeIndex >= 0) codeIndex + 1 else current.size
+    return current.toMutableList().apply { add(insertAt, peerRow) }
 }
