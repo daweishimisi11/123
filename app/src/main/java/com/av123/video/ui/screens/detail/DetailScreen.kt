@@ -66,7 +66,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -118,6 +117,7 @@ import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.findActivity
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.rememberIsExpandedScreen
+import com.av123.video.ui.util.rememberRealLandscape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -129,7 +129,7 @@ private const val NEXT_EPISODE_PREFETCH_LEAD_MS = 45_000L
 /** 展开屏（平板/折叠屏）播放区 bounds 插值时长（与 Motion.FadeThrough 一致） */
 private const val ROTATION_BOUNDS_MS = Motion.FADE_THROUGH_MS
 /** 方向切换兜底：窗口迟迟没转过去时放弃过渡，避免卡在「顶栏已隐藏但仍内嵌」 */
-private const val ROTATION_FALLBACK_MS = 1200L
+private const val ROTATION_FALLBACK_MS = 2000L
 private val RotationBoundsSpec = tween<Dp>(ROTATION_BOUNDS_MS, easing = FastOutSlowInEasing)
 
 /**
@@ -416,7 +416,8 @@ fun DetailScreen(
     val hostContext = LocalContext.current
     val hostActivity = remember(hostContext) { hostContext.findActivity() }
     val isInMultiWindow = hostActivity?.isInMultiWindowMode == true
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // 真实方向：LocalConfiguration 被 attachBaseContext 的配置覆盖钉死在启动方向，读不到旋转
+    val isLandscape = rememberRealLandscape()
     val hostMainActivity = hostActivity as? MainActivity
     // 已确认进入 PiP（窗口已经缩到小窗尺寸）：播放区直接铺满小窗，不再走任何过渡
     val isInPipMode = hostMainActivity?.isInPipMode == true
@@ -473,7 +474,11 @@ fun DetailScreen(
         val waitingForLandscape = requestedFullscreen && !isLandscape
         if (!waitingForLandscape && !exitRotationPending) return@LaunchedEffect
         delay(ROTATION_FALLBACK_MS)
-        if (requestedFullscreen && !isLandscape) requestedFullscreen = false
+        if (requestedFullscreen && !isLandscape) {
+            // 横屏方向没生效：放弃全屏请求并把窗口拉回竖屏，避免停在「横屏内嵌」的错位状态
+            requestedFullscreen = false
+            hostActivity?.let { requestFullscreenOrientation(it, landscape = false) }
+        }
         if (exitRotationPending) exitRotationPending = false
     }
 
