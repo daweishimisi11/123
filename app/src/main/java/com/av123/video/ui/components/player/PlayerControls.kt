@@ -297,8 +297,10 @@ internal fun PlayerControls(
         }
 
         // 底部控制栏：进度条置顶，按钮紧凑排列。
-        // 渐变顶部保留约 40dp 透明带：居中的中央按钮即使与控制栏区域重叠，
-        // 落在透明带内也不会被遮暗；深色段集中在进度条与按钮行所在的下半部分
+        // 渐变顶部保留一段透明带：居中的中央按钮即使与控制栏区域重叠，
+        // 落在透明带内也不会被遮暗；深色段集中在进度条与按钮行所在的下半部分。
+        // 终点跟随实际栏高（不写死 120dp）：竖屏控制栏压缩后高度不足 120dp，
+        // 写死会让渐变在底部还没到最深就被截断，时间文字在亮画面上发灰。
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -310,9 +312,7 @@ internal fun PlayerControls(
                             0.34f to Color.Black.copy(alpha = 0.12f),
                             0.67f to Color.Black.copy(alpha = 0.55f),
                             1f to Color.Black.copy(alpha = 0.85f)
-                        ),
-                        startY = 0f,
-                        endY = with(LocalDensity.current) { 120.dp.toPx() }
+                        )
                     )
                 )
                 .padding(
@@ -321,13 +321,18 @@ internal fun PlayerControls(
                     } else {
                         PLAYER_CONTROLS_HORIZONTAL_INSET_PORTRAIT_DP
                     }).dp,
-                    top = 36.dp,
+                    top = if (isFullscreen) 36.dp else 20.dp,
                     end = (if (isFullscreen) {
                         PLAYER_CONTROLS_HORIZONTAL_INSET_FULLSCREEN_DP
                     } else {
                         PLAYER_CONTROLS_HORIZONTAL_INSET_PORTRAIT_DP
                     }).dp,
-                    bottom = PLAYER_CONTROLS_BOTTOM_INSET_DP.dp
+                    // 竖屏整体下移：画面矮，控制栏贴住播放器下沿，时间行才不会被顶在画面中间
+                    bottom = (if (isFullscreen) {
+                        PLAYER_CONTROLS_BOTTOM_INSET_DP
+                    } else {
+                        PLAYER_CONTROLS_BOTTOM_INSET_PORTRAIT_DP
+                    }).dp
                 )
         ) {
             val resolvedAvatarSizeDp = if (isFullscreen) {
@@ -351,16 +356,26 @@ internal fun PlayerControls(
                 actressAvatarUrls = uiConfig.actressAvatarUrls,
                 avatarSizeDp = resolvedAvatarSizeDp,
                 avatarDragZoomEnabled = uiConfig.progressBarActressAvatarDragZoomEnabled,
-                avatarBorderWidthDp = resolvedBorderWidthDp
+                avatarBorderWidthDp = resolvedBorderWidthDp,
+                minContainerHeightDp = if (isFullscreen) {
+                    PLAYER_SLIDER_CONTAINER_MIN_HEIGHT_DP.dp
+                } else {
+                    PLAYER_SLIDER_CONTAINER_MIN_HEIGHT_PORTRAIT_DP.dp
+                }
             )
 
             val bottomIconButtonSize = if (isFullscreen) 36.dp else 32.dp
             val bottomPillGap = if (isFullscreen) 8.dp else 5.dp
+            val actionRowHeight = if (isFullscreen) {
+                PLAYER_CONTROLS_ACTION_ROW_HEIGHT_DP
+            } else {
+                PLAYER_CONTROLS_ACTION_ROW_HEIGHT_PORTRAIT_DP
+            }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(PLAYER_CONTROLS_ACTION_ROW_HEIGHT_DP.dp),
+                    .height(actionRowHeight.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(

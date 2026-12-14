@@ -909,8 +909,13 @@ internal fun extractVideoActressAvatarUrls(video: Video): List<String> =
 internal fun resolvePortraitAvatarSizeDp(fullscreenSizeDp: Int): Int =
     kotlin.math.ceil(fullscreenSizeDp * 9.0 / 16.0).toInt().coerceAtLeast(1)
 
-/** 胶囊与滑块/头像之间固定安全间距 */
-internal const val SEEK_BUBBLE_SAFE_GAP_DP = 10
+/**
+ * 胶囊底边与滑块（女优头像或默认圆点）**上边缘**之间的固定间距（dp）。
+ *
+ * 呼出态进度条气泡（`PlayerProgressSlider` 的 `bubbleGap`）与未呼出态小胶囊共用同一个值，
+ * 保证两种场景下胶囊与圆点的贴合关系完全一致；改这里必须同步 `bubbleGap`。
+ */
+internal const val SEEK_BUBBLE_THUMB_GAP_DP = 4f
 
 /** 默认圆点半径（未启用头像时的滑块半径）；默认圆点直径 14dp */
 internal const val DEFAULT_PROGRESS_THUMB_RADIUS_DP = 7f
@@ -921,11 +926,32 @@ internal const val DEFAULT_PROGRESS_THUMB_DIAMETER_DP = DEFAULT_PROGRESS_THUMB_R
 /** 头像指示点拖动放大系数：呼出态与未呼出细进度条共用 */
 internal const val AVATAR_THUMB_DRAG_SCALE = 1.25f
 
-/** 底部控制栏自身的底边内边距，供胶囊底距与控制栏布局共用 */
+/** 底部控制栏自身的底边内边距，供胶囊底距与控制栏布局共用（全屏基准） */
 internal const val PLAYER_CONTROLS_BOTTOM_INSET_DP = 8f
 
-/** 底部控制栏按钮行高度（dp）：进度条容器位于其上方，胶囊底距必须把它算进去 */
+/**
+ * 竖屏内嵌播放器的底边内边距（dp）：画面本身不高，控制栏整体下移贴住播放器下沿，
+ * 时间行才不会被顶在画面中间。必须与 [PlayerControls] 的 Column padding 共用。
+ */
+internal const val PLAYER_CONTROLS_BOTTOM_INSET_PORTRAIT_DP = 3f
+
+/** 底部控制栏按钮行高度（dp）：进度条容器位于其上方，胶囊底距必须把它算进去（全屏基准） */
 internal const val PLAYER_CONTROLS_ACTION_ROW_HEIGHT_DP = 42f
+
+/** 竖屏按钮行高度（dp）：与底边内边距一起压缩，使时间行更靠近下沿 */
+internal const val PLAYER_CONTROLS_ACTION_ROW_HEIGHT_PORTRAIT_DP = 34f
+
+/** 进度条容器最小高度（dp，全屏基准）：容纳头像/圆点与上下留白 */
+internal const val PLAYER_SLIDER_CONTAINER_MIN_HEIGHT_DP = 28f
+
+/** 竖屏进度条容器最小高度（dp）：压缩轨道到时间行的空白，让进度条更贴近下方时间 */
+internal const val PLAYER_SLIDER_CONTAINER_MIN_HEIGHT_PORTRAIT_DP = 22f
+
+/**
+ * 竖屏未呼出态贴底细进度条高度（dp）：无圆点、无渐变、无两侧时间，只留一条贴在播放器下沿的轨道。
+ * 胶囊底距按「该高度 + 固定间距」贴着它上沿显示。
+ */
+internal const val PORTRAIT_MINI_SEEK_HEIGHT_DP = 3f
 
 /** 播放器进度条左右安全内边距（dp） */
 internal const val PLAYER_SEEK_HORIZONTAL_INSET_DP = 12f
@@ -946,7 +972,10 @@ internal fun resolveMiniSeekTrackInsetDp(): Float =
  *
  * [hasActressAvatar] 必须是「这条影片真的有可用头像 URL」的判定结果，**不能**直接传设置开关。
  * 设置开着但该片没有演员头像时，真实滑块会退回 14dp 圆点；若此处仍按头像高度预留，
- * 胶囊就会浮在圆点上方一截、端点也对不上（与 [resolveMiniSeekThumbDiameterDp] 的 `showAvatar` 同源）。
+ * 细进度条会比真实滑块高出一截（与 [resolveMiniSeekThumbDiameterDp] 的 `showAvatar` 同源）。
+ *
+ * 该高度只决定细进度条渐变带与指示点圆心位置，胶囊底距由
+ * [resolveHorizontalSeekBubbleBottomPaddingDp] 按真实滑块半径现算，不再依赖它兜底。
  */
 internal fun resolveMiniSeekOverlayHeightDp(hasActressAvatar: Boolean, avatarSizeDp: Int): Float =
     if (hasActressAvatar) maxOf(54f, avatarSizeDp * 1.25f + 16f) else 54f
@@ -984,27 +1013,39 @@ internal fun PlayerView.applyPlaybackSurfaceConfig(
 }
 
 /**
- * 横滑 Seek 胶囊底距（dp）：
- * - 呼出态：进度条容器在 42dp 按钮行之上，胶囊底边 = 底栏内边距 + 按钮行 + 容器半高 + 滑块半径 + gap，
- *   这样胶囊整体落在滑块上方，不会盖住头像/圆点；
- * - 未呼出-横屏：锚点 = MiniSeekOverlay 整体高度 + gap；
- * - 未呼出-竖屏：保持 4dp 贴底。
+ * 横滑 Seek 胶囊底距（dp）。锚点统一为「**真实滑块上沿 + 固定间距**」，而不是写死的浮层高度：
+ * - 呼出态：底栏内边距 + 按钮行高 + 进度条容器半高 + 滑块半径 + gap（竖屏用更紧凑的一套值）；
+ * - 未呼出-横屏：细进度条整体高度的一半（指示点圆心正好在浮层垂直中心）+ 滑块半径 + gap；
+ * - 未呼出-竖屏：贴在贴底细进度条（[PORTRAIT_MINI_SEEK_HEIGHT_DP]）上沿 + gap。
+ *
+ * [thumbDiameterDp] 必须是**这一帧真实滑块直径**：头像 16~42dp 可调、拖动时会放大 1.25 倍，
+ * 用设置值或固定高度都会让胶囊与圆点上沿的间距随尺寸漂移（22dp 头像时曾高出一个头像的差距）。
  */
 internal fun resolveHorizontalSeekBubbleBottomPaddingDp(
     isControllerVisible: Boolean,
     isFullscreen: Boolean,
-    avatarSizeDp: Int,
+    thumbDiameterDp: Float,
     sliderContainerHeightDp: Float,
-    controlsBottomInsetDp: Float = PLAYER_CONTROLS_BOTTOM_INSET_DP,
-    miniOverlayHeightDp: Float = 0f
+    controlsBottomInsetDp: Float = if (isFullscreen) {
+        PLAYER_CONTROLS_BOTTOM_INSET_DP
+    } else {
+        PLAYER_CONTROLS_BOTTOM_INSET_PORTRAIT_DP
+    },
+    actionRowHeightDp: Float = if (isFullscreen) {
+        PLAYER_CONTROLS_ACTION_ROW_HEIGHT_DP
+    } else {
+        PLAYER_CONTROLS_ACTION_ROW_HEIGHT_PORTRAIT_DP
+    },
+    miniOverlayHeightDp: Float = 0f,
+    gapDp: Float = SEEK_BUBBLE_THUMB_GAP_DP
 ): Int {
-    val thumbRadius = maxOf(DEFAULT_PROGRESS_THUMB_RADIUS_DP, avatarSizeDp / 2f)
+    val thumbRadius = thumbDiameterDp.coerceAtLeast(1f) / 2f
     return when {
         isControllerVisible -> (
-            controlsBottomInsetDp + PLAYER_CONTROLS_ACTION_ROW_HEIGHT_DP +
-                sliderContainerHeightDp / 2f + thumbRadius + SEEK_BUBBLE_SAFE_GAP_DP
+            controlsBottomInsetDp + actionRowHeightDp +
+                sliderContainerHeightDp / 2f + thumbRadius + gapDp
             ).roundToInt()
-        isFullscreen -> (miniOverlayHeightDp + SEEK_BUBBLE_SAFE_GAP_DP).roundToInt()
-        else -> 4
+        isFullscreen -> (miniOverlayHeightDp / 2f + thumbRadius + gapDp).roundToInt()
+        else -> (PORTRAIT_MINI_SEEK_HEIGHT_DP + gapDp).roundToInt()
     }
 }

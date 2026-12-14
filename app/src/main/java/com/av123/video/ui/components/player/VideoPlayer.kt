@@ -918,6 +918,20 @@ fun VideoPlayer(
             )
         }
 
+        // 竖屏未呼出时横滑：贴播放器下沿浮出一条无圆点的细轨道，与时间胶囊一起显示
+        AnimatedVisibility(
+            visible = !isFullscreen && isSeeking && !isControllerVisible && !isRotationTransitioning,
+            enter = fadeIn(Motion.Overlay),
+            exit = fadeOut(Motion.Overlay),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            PortraitMiniSeekBar(
+                progressState = progressState,
+                overridePositionMs = seekPreviewTargetMs,
+                cachedSlots = uiConfig.cachedSlots
+            )
+        }
+
         // 双击左右半屏快退/快进的动画反馈（顶部居中，和长按 2× 提示同位置，避免被手指遮挡）
         val feedback = doubleSeekFeedback
         if (feedback != null && !isRotationTransitioning) {
@@ -1051,17 +1065,20 @@ fun VideoPlayer(
                 progressState = progressState,
                 isControllerVisible = isControllerVisible,
                 isFullscreen = isFullscreen,
-                // 必须用「真的有头像 URL」的判定：设置开着但该片没有演员头像时，
-                // 真实滑块退回 14dp 圆点，按头像尺寸算底距会把胶囊抬高一截、端点对不上。
-                useActressAvatar = showSeekAvatar,
-                avatarSizeDp = if (showSeekAvatar) effectiveAvatarDp else 0,
+                // 胶囊底距按「真实滑块上沿 + 固定间距」现算：这里必须是这一帧真实直径
+                // （无头像 URL 时 14dp 圆点、有头像时按设置直径、未呼出态还含 1.25 倍拖动放大）。
+                thumbDiameterDp = seekThumbDiameterDp,
                 sliderContainerHeightDp = maxOf(
-                    28f,
+                    if (isFullscreen) {
+                        PLAYER_SLIDER_CONTAINER_MIN_HEIGHT_DP
+                    } else {
+                        PLAYER_SLIDER_CONTAINER_MIN_HEIGHT_PORTRAIT_DP
+                    },
                     if (showSeekAvatar) effectiveAvatarDp.toFloat() else 14f
                 ),
                 miniOverlayHeightDp = resolveMiniSeekOverlayHeightDp(
                     // 与上面 thumb 直径用同一个 showSeekAvatar：设置开着但没有头像时，
-                    // 真实滑块是 14dp 圆点，此处若按设置预留头像高度，胶囊会浮高一截。
+                    // 真实滑块是 14dp 圆点，此处若按设置预留头像高度，细进度条会比圆点高一截。
                     hasActressAvatar = showSeekAvatar,
                     avatarSizeDp = uiConfig.progressBarActressAvatarSizeDp
                 ),
@@ -1218,8 +1235,7 @@ internal fun HorizontalSeekPreviewOverlay(
     progressState: PlaybackProgressState,
     isControllerVisible: Boolean,
     isFullscreen: Boolean,
-    useActressAvatar: Boolean = false,
-    avatarSizeDp: Int = 0,
+    thumbDiameterDp: Float = DEFAULT_PROGRESS_THUMB_DIAMETER_DP,
     sliderContainerHeightDp: Float = 28f,
     miniOverlayHeightDp: Float = 0f,
     trackInsetDp: Float = PLAYER_SEEK_HORIZONTAL_INSET_DP,
@@ -1232,15 +1248,16 @@ internal fun HorizontalSeekPreviewOverlay(
     val bottomPadding = resolveHorizontalSeekBubbleBottomPaddingDp(
         isControllerVisible = isControllerVisible,
         isFullscreen = isFullscreen,
-        avatarSizeDp = avatarSizeDp,
+        thumbDiameterDp = thumbDiameterDp,
         sliderContainerHeightDp = sliderContainerHeightDp,
         miniOverlayHeightDp = miniOverlayHeightDp
     ).dp
     Layout(
         content = {
             SeekTimeBubble(
-                // 横屏底栏已有同步时间，胶囊只显示相对起点的秒数；竖屏保持现状
-                timeText = if (isFullscreen) null else formatDuration(seekTargetMs),
+                // 左下角（呼出态）/贴底细进度条两侧已有绝对时间，胶囊只显示相对起点的秒数，
+                // 横竖屏统一，避免同屏出现两份时间
+                timeText = null,
                 deltaText = formatSeekDeltaSeconds(seekStartMs, seekTargetMs)
             )
         },
@@ -1433,6 +1450,45 @@ private fun MiniSeekBar(
 
 /** 仪器测试用：未呼出-全屏细进度条头像/圆点，供胶囊对齐断言读取真实 bounds */
 internal const val MINI_SEEK_THUMB_TEST_TAG = "mini-seek-thumb"
+
+/**
+ * 竖屏未呼出时贴播放器下沿的细进度条：无圆点、无渐变、无两侧时间，只保留轨道与缓存分段，
+ * 与横滑时间胶囊共同出现，让「未呼出也能看到拖到哪」在竖屏成立。
+ */
+@Composable
+private fun PortraitMiniSeekBar(
+    progressState: PlaybackProgressState,
+    overridePositionMs: Long?,
+    cachedSlots: List<SegmentCacheState> = emptyList(),
+    modifier: Modifier = Modifier
+) {
+    val safeDuration = progressState.durationMs.coerceAtLeast(1L)
+    val position = overridePositionMs ?: progressState.positionMs
+    val fraction = (position.toFloat() / safeDuration).coerceIn(0f, 1f)
+    val buffered = (progressState.bufferedPositionMs.toFloat() / safeDuration).coerceIn(0f, 1f)
+    val cacheColor = rememberPlayerCacheSegmentColor()
+    val primaryColor = MaterialTheme.colorScheme.primary
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(PORTRAIT_MINI_SEEK_HEIGHT_DP.dp)
+    ) {
+        drawRect(color = Color.White.copy(alpha = 0.24f))
+        if (fraction > 0f) {
+            drawRect(
+                color = primaryColor,
+                topLeft = Offset.Zero,
+                size = Size(width = fraction * size.width, height = size.height)
+            )
+        }
+        drawPlayerTrackOverlays(
+            playFrac = fraction,
+            bufferedFraction = buffered,
+            cachedSlots = cachedSlots,
+            cacheColor = cacheColor
+        )
+    }
+}
 
 /** 全屏锁定键：锁定时是唯一可点目标，点一下解锁 */
 @Composable

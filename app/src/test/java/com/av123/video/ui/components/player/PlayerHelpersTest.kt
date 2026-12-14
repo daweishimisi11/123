@@ -7,6 +7,7 @@ import com.av123.video.data.model.InfoChip
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoInfoRow
 import com.av123.video.data.prefs.SeekGestureSensitivity
+import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -502,59 +503,108 @@ class PlayerHelpersTest {
     }
 
     @Test
-    fun `resolveHorizontalSeekBubbleBottomPaddingDp derives from slider and overlay geometry`() {
-        // 呼出态：8（底栏内边距）+ 42（按钮行）+ 21（容器半高）+ 21（头像半径）+ 10（安全间距）
-        // 胶囊底边落在滑块上沿之上，避免盖住头像/圆点
+    fun `resolveHorizontalSeekBubbleBottomPaddingDp anchors to thumb top edge with fixed gap`() {
+        // 呼出态：底栏内边距 + 按钮行高 + 容器半高 + 滑块半径 + 固定间距。
+        // 胶囊底边永远落在滑块上沿之上同一距离，与头像直径无关；竖屏用更紧凑的一套控制栏尺寸
+        listOf(16, 22, 42).forEach { avatarDp ->
+            val fullscreenContainer = maxOf(PLAYER_SLIDER_CONTAINER_MIN_HEIGHT_DP, avatarDp.toFloat())
+            val portraitContainer =
+                maxOf(PLAYER_SLIDER_CONTAINER_MIN_HEIGHT_PORTRAIT_DP, avatarDp.toFloat())
+            val thumbDiameter = avatarDp.toFloat()
+            val fullscreenExpected = (
+                PLAYER_CONTROLS_BOTTOM_INSET_DP + PLAYER_CONTROLS_ACTION_ROW_HEIGHT_DP +
+                    fullscreenContainer / 2f + thumbDiameter / 2f + SEEK_BUBBLE_THUMB_GAP_DP
+                ).roundToInt()
+            val portraitExpected = (
+                PLAYER_CONTROLS_BOTTOM_INSET_PORTRAIT_DP +
+                    PLAYER_CONTROLS_ACTION_ROW_HEIGHT_PORTRAIT_DP +
+                    portraitContainer / 2f + thumbDiameter / 2f + SEEK_BUBBLE_THUMB_GAP_DP
+                ).roundToInt()
+            assertEquals(
+                "avatar=$avatarDp 呼出-横屏胶囊底距应贴合滑块上沿",
+                fullscreenExpected,
+                resolveHorizontalSeekBubbleBottomPaddingDp(
+                    isControllerVisible = true,
+                    isFullscreen = true,
+                    thumbDiameterDp = thumbDiameter,
+                    sliderContainerHeightDp = fullscreenContainer
+                )
+            )
+            assertEquals(
+                "avatar=$avatarDp 呼出-竖屏胶囊底距应贴合滑块上沿",
+                portraitExpected,
+                resolveHorizontalSeekBubbleBottomPaddingDp(
+                    isControllerVisible = true,
+                    isFullscreen = false,
+                    thumbDiameterDp = thumbDiameter,
+                    sliderContainerHeightDp = portraitContainer
+                )
+            )
+            // 竖屏控制栏更紧凑：胶囊整体比全屏低
+            assertTrue(portraitExpected < fullscreenExpected)
+        }
+
+        // 未呼出-横屏：指示点圆心在细进度条浮层的垂直中心，
+        // 胶囊底边 = 浮层半高 + 滑块半径 + 固定间距（自适应头像尺寸，不再吃 54dp 固定高度）
+        listOf(16, 22, 42).forEach { avatarDp ->
+            val overlayHeight = resolveMiniSeekOverlayHeightDp(true, avatarDp)
+            val thumbDiameter = resolveMiniSeekThumbDiameterDp(avatarDp, showAvatar = true)
+            val expected = (
+                overlayHeight / 2f + thumbDiameter / 2f + SEEK_BUBBLE_THUMB_GAP_DP
+                ).roundToInt()
+            assertEquals(
+                "avatar=$avatarDp 未呼出胶囊底距应贴合细进度条头像上沿",
+                expected,
+                resolveHorizontalSeekBubbleBottomPaddingDp(
+                    isControllerVisible = false,
+                    isFullscreen = true,
+                    thumbDiameterDp = thumbDiameter,
+                    sliderContainerHeightDp = overlayHeight,
+                    miniOverlayHeightDp = overlayHeight
+                )
+            )
+        }
+
+        // 未呼出-竖屏：贴在贴底细进度条上沿 + 固定间距
         assertEquals(
-            102,
+            (PORTRAIT_MINI_SEEK_HEIGHT_DP + SEEK_BUBBLE_THUMB_GAP_DP).roundToInt(),
             resolveHorizontalSeekBubbleBottomPaddingDp(
-                isControllerVisible = true,
+                isControllerVisible = false,
                 isFullscreen = false,
-                avatarSizeDp = 42,
-                sliderContainerHeightDp = 42f
+                thumbDiameterDp = 14f,
+                sliderContainerHeightDp = 22f,
+                miniOverlayHeightDp = 0f
             )
         )
-        assertEquals(
-            102,
-            resolveHorizontalSeekBubbleBottomPaddingDp(
-                isControllerVisible = true,
-                isFullscreen = true,
-                avatarSizeDp = 42,
-                sliderContainerHeightDp = 42f
-            )
-        )
-        // 未呼出-横屏：68.5（MiniSeekOverlay 高度）+ 10 → 79
-        assertEquals(
-            79,
+    }
+
+    /**
+     * 回归：胶囊底距必须是「滑块上沿 + 固定间距」的**自适应**结果。
+     * 之前未呼出态写成 `MiniSeekOverlay 高度 + 10`，22dp 头像时浮层被 54dp 下限撑住，
+     * 胶囊离头像上沿足足 24.5dp，看起来像挂在固定高度上。
+     */
+    @Test
+    fun `mini seek bubble bottom padding grows with avatar size instead of staying fixed`() {
+        val paddings = listOf(16, 22, 32, 42).map { avatarDp ->
+            val overlayHeight = resolveMiniSeekOverlayHeightDp(true, avatarDp)
+            val thumbDiameter = resolveMiniSeekThumbDiameterDp(avatarDp, showAvatar = true)
             resolveHorizontalSeekBubbleBottomPaddingDp(
                 isControllerVisible = false,
                 isFullscreen = true,
-                avatarSizeDp = 42,
-                sliderContainerHeightDp = 42f,
-                miniOverlayHeightDp = 68.5f
-            )
-        )
-        // 未呼出-竖屏：贴底 4dp
-        assertEquals(
-            4,
-            resolveHorizontalSeekBubbleBottomPaddingDp(
-                isControllerVisible = false,
-                isFullscreen = false,
-                avatarSizeDp = 42,
-                sliderContainerHeightDp = 42f,
-                miniOverlayHeightDp = 68.5f
-            )
-        )
-        // 头像 16dp：thumbRadius = max(7, 8) = 8，容器半高仍为 21
-        assertEquals(
-            89,
-            resolveHorizontalSeekBubbleBottomPaddingDp(
-                isControllerVisible = true,
-                isFullscreen = false,
-                avatarSizeDp = 16,
-                sliderContainerHeightDp = 42f
-            )
-        )
+                thumbDiameterDp = thumbDiameter,
+                sliderContainerHeightDp = overlayHeight,
+                miniOverlayHeightDp = overlayHeight
+            ) to (overlayHeight / 2f + thumbDiameter / 2f)
+        }
+        paddings.zipWithNext().forEach { (small, large) ->
+            assertTrue("胶囊底距必须随头像变大而上移：$small -> $large", large.first > small.first)
+        }
+        // 底距减去滑块上沿后恒等于固定间距（允许 1dp 的取整误差）
+        paddings.forEach { (padding, thumbTop) ->
+            assertEquals(SEEK_BUBBLE_THUMB_GAP_DP, padding - thumbTop, 1f)
+        }
+        // 22dp 头像的实际间距远小于旧的 24.5dp
+        assertTrue(paddings[1].first < 54 + 10)
     }
 
     @Test

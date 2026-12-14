@@ -308,6 +308,8 @@ internal fun PlayerProgressSlider(
     avatarSizeDp: Int = DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP,
     avatarDragZoomEnabled: Boolean = true,
     avatarBorderWidthDp: Float = DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP,
+    /** 容器最小高度：竖屏传更小的值让轨道贴近下方时间行 */
+    minContainerHeightDp: Dp = PLAYER_SLIDER_CONTAINER_MIN_HEIGHT_DP.dp,
     previewAvatarContent: (@Composable (Modifier) -> Unit)? = null
 ) {
     val position = overridePositionMs ?: progressState.positionMs
@@ -363,10 +365,11 @@ internal fun PlayerProgressSlider(
     }
 
     // 气泡与进度条之间的间距、当前指示点半径（随默认圆点或女优头像实时同步）
-    val bubbleGap = 6.dp
+    // 间距与未呼出态小胶囊共用同一常量：两处都固定「滑块上沿 + 同一 gap」，视觉才一致
+    val bubbleGap = SEEK_BUBBLE_THUMB_GAP_DP.dp
     val thumbRadius = thumbSize / 2f
     val containerHeight = maxOf(
-        28.dp,
+        minContainerHeightDp,
         if (showingAvatar) avatarSizeDp.dp else DEFAULT_PROGRESS_THUMB_SIZE
     )
 
@@ -524,9 +527,11 @@ internal fun PlayerProgressSlider(
                         val maxBubbleX = (sliderPlaceable.width - bubble.width).coerceAtLeast(0)
                         val bubbleX = (centerX.roundToInt() - bubble.width / 2)
                             .coerceIn(0, maxBubbleX)
-                        val thumbOverflowTopPx =
-                            ((thumbSize - containerHeight).coerceAtLeast(0.dp) / 2f).roundToPx()
-                        val bubbleY = -bubble.height - bubbleGap.roundToPx() - thumbOverflowTopPx
+                        // 胶囊底边固定贴在滑块（头像/圆点）**上沿**上方 gap 处：
+                        // 容器顶部到滑块上沿的距离随容器高度与头像直径变化，写死 -height - gap
+                        // 会让小头像时几乎贴住、更小时直接盖住圆点。
+                        val thumbTopPx = (containerHeight / 2f - thumbRadius).roundToPx()
+                        val bubbleY = thumbTopPx - bubbleGap.roundToPx() - bubble.height
                         bubble.placeRelative(bubbleX, bubbleY)
                     }
                 }
