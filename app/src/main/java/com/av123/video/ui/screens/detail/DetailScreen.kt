@@ -17,7 +17,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -656,12 +655,14 @@ fun DetailScreen(
     val detailTextMetrics = rememberDetailTextMetrics()
     // 页面底色跟随「播放区是否铺满」：退出全屏时窗口转回竖屏的同一帧就恢复页面底色，
     // 旋转过程中始终是纯黑，不会先闪白。
-    val animatedScaffoldColor by animateColorAsState(
-        targetValue = if (chromeHidden) Color.Black else MaterialTheme.colorScheme.background,
-        animationSpec = Motion.MorphColorSpring,
-        label = "detailScaffoldBg"
-    )
+    // 只有展开屏需要颜色渐变；紧凑屏直接取纯色，不挂动画——否则每次旋转都会多跑一段
+    // 用不到的弹簧动画，白占新方向首帧的主线程时间。
     val scaffoldContainerColor = if (isExpandedScreen) {
+        val animatedScaffoldColor by animateColorAsState(
+            targetValue = if (chromeHidden) Color.Black else MaterialTheme.colorScheme.background,
+            animationSpec = Motion.MorphColorSpring,
+            label = "detailScaffoldBg"
+        )
         animatedScaffoldColor
     } else if (chromeHidden) {
         // 含「正在进入 PiP」：窗口还在竖屏尺寸时就要转黑，否则小窗收缩过程中
@@ -1262,13 +1263,17 @@ private fun DetailContent(
         val targetBounds = resolvePlayerBounds(maxWidth, maxHeight, fillPlayerInContainer)
         // 红线：四条边用同一时长、同一 easing 同时插值，绝不分别 animate width / height，
         // 否则中间态比例失真。PlayerView 的 resize_mode=fit 保证内容比例不变，只有黑边收放。
-        // 紧凑屏的方向切换发生在窗口旋转那一帧，只能瞬时落位：从竖屏内嵌值插值到横屏满屏值
-        // 会在旋转结束后多出一段「从左上角长出来」的假动画。
-        val boundsSpec = if (animatePlayerBounds) RotationBoundsSpec else snap()
-        val left by animateDpAsState(targetBounds.left, boundsSpec, label = "playerLeft")
-        val top by animateDpAsState(targetBounds.top, boundsSpec, label = "playerTop")
-        val right by animateDpAsState(targetBounds.right, boundsSpec, label = "playerRight")
-        val bottom by animateDpAsState(targetBounds.bottom, boundsSpec, label = "playerBottom")
+        // 紧凑屏的方向切换发生在窗口旋转那一帧，直接使用目标值：连 animateDpAsState(snap)
+        // 都不挂——snap 仍要经 SideEffect→Channel→协程 调度，会多拖一帧才落位。
+        val bounds = if (animatePlayerBounds) {
+            val left by animateDpAsState(targetBounds.left, RotationBoundsSpec, label = "playerLeft")
+            val top by animateDpAsState(targetBounds.top, RotationBoundsSpec, label = "playerTop")
+            val right by animateDpAsState(targetBounds.right, RotationBoundsSpec, label = "playerRight")
+            val bottom by animateDpAsState(targetBounds.bottom, RotationBoundsSpec, label = "playerBottom")
+            PlayerBounds(left, top, right, bottom)
+        } else {
+            targetBounds
+        }
 
         // 播放区永远是第一个子节点：全屏切换只改尺寸、不换组合树，
         // 保证 AndroidView(PlayerView) 调用位置稳定，避免重建黑帧。
@@ -1290,10 +1295,10 @@ private fun DetailContent(
             playerUiConfig = playerUiConfig,
             playerUiCallbacks = playerUiCallbacks,
             modifier = Modifier
-                .offset(left, top)
+                .offset(bounds.left, bounds.top)
                 .size(
-                    width = (right - left).coerceAtLeast(0.dp),
-                    height = (bottom - top).coerceAtLeast(0.dp)
+                    width = bounds.width.coerceAtLeast(0.dp),
+                    height = bounds.height.coerceAtLeast(0.dp)
                 )
         )
 
@@ -1328,25 +1333,28 @@ private fun DetailContent(
             }
         }
 
-        // 正文与顶栏同步让位：窗口转到横屏的那一帧一起退场，旋转过程只留播放区。
-        AnimatedVisibility(
-            visible = showBody,
-            enter = if (animatePaneTransitions) {
-                fadeIn(Motion.Overlay) + expandVertically(Motion.fadeThrough<IntSize>())
-            } else {
-                fadeIn(Motion.FadeThrough) + slideInVertically { -it / 6 }
-            },
-            exit = if (animatePaneTransitions) {
-                fadeOut(Motion.Overlay) + shrinkVertically(Motion.overlay<IntSize>())
-            } else {
-                fadeOut(Motion.Overlay) + slideOutVertically { -it / 6 }
-            },
-            modifier = Modifier
-                .offset(y = bottom)
-                .fillMaxWidth()
-                .height((maxHeight - bottom).coerceAtLeast(0.dp))
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+        val bodyModifier = Modifier
+            .offset(y = bounds.bottom)
+            .fillMaxWidth()
+            .height((maxHeight - bounds.bottom).coerceAtLeast(0.dp))
+
+        if (animatePaneTransitions) {
+            // 展开屏没有方向切换：正文随 Scaffold 的收放动画让位
+            AnimatedVisibility(
+                visible = showBody,
+                enter = fadeIn(Motion.Overlay) + expandVertically(Motion.fadeThrough<IntSize>()),
+                exit = fadeOut(Motion.Overlay) + shrinkVertically(Motion.overlay<IntSize>()),
+                modifier = bodyModifier
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    renderDetailBody()
+                }
+            }
+        } else if (showBody) {
+            // 紧凑屏：正文不挂退场动画，窗口转到横屏的那一帧直接退出组合。
+            // 若保留退场动画，整个 LazyColumn 会在旋转期间继续组合并逐帧动画，
+            // 拖慢新方向首帧；系统的旋转动画要等应用画出新方向首帧才开始，表现为点完按钮顿一下。
+            Box(modifier = bodyModifier) {
                 renderDetailBody()
             }
         }

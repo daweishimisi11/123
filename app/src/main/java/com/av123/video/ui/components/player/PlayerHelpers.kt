@@ -398,11 +398,13 @@ internal fun requestFullscreenOrientation(
     isExpandedScreen: Boolean = false,
     isInMultiWindow: Boolean = false
 ) {
+    // 横屏请求固定走 SENSOR_LANDSCAPE，与系统自动旋转开关无关：
+    // 跳过 Settings 同步查询，点击路径上少一次 IPC
     val orientation = resolveFullscreenOrientation(
         landscape = landscape,
         isExpandedScreen = isExpandedScreen,
         isInMultiWindow = isInMultiWindow,
-        autoRotateEnabled = host.isAutoRotateEnabled()
+        autoRotateEnabled = if (landscape) false else host.isAutoRotateEnabled()
     ) ?: return
     host.setRequestedOrientation(orientation)
 }
