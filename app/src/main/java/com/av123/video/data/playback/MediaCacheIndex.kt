@@ -147,6 +147,7 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var loaded = false
+    private var indexLoadFailed = false
     private var dirty = false
     private var debounceJob: Job? = null
     private val videos = LinkedHashMap<String, StoredMediaVideoEntry>()
@@ -678,7 +679,9 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         // 删除边界：索引里一条影片都没有、两个池却都有存活分片时，更可能是索引丢失/损坏，
         // 而不是"这些分片真的没有归属"。此时宁可让它们暂时以未归类状态占位，
         // 也不能把用户手动下载的内容一起物理删除。
-        if (videos.isEmpty()) return OrphanCacheKeyReconcileResult()
+        // 索引加载失败（损坏/读取异常）时，旧分片归属不可信；即使之后新播放写入记录，
+        // 本次会话也必须保持“禁止判孤儿”的保守策略，避免误删用户离线池内容。
+        if (videos.isEmpty() || indexLoadFailed) return OrphanCacheKeyReconcileResult()
 
         val ownerByManifestKey = HashMap<String, Pair<String, Int>>()
         for ((videoId, entry) in videos) {
@@ -1143,6 +1146,8 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
             keyToVideo.putAll(snapshot.keyToVideo)
             keyToEpisode.putAll(snapshot.keyToEpisode)
             migratedKindsV1 = snapshot.migratedKindsV1
+        }.onFailure {
+            indexLoadFailed = true
         }
     }
 
