@@ -13,8 +13,8 @@
 
 | 指标 | 基线（main @ 0081013） | 修复后（audit/deep-review-fixes） | 变化 |
 | --- | --- | --- | --- |
-| Debug 单元测试类数 | 74 | 91 | +17 |
-| Debug 单元测试用例数 | 400 | 471 | +71 |
+| Debug 单元测试类数 | 74 | 92 | +18 |
+| Debug 单元测试用例数 | 400 | 476 | +76 |
 | 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
 | `compileDebugAndroidTestKotlin` | 通过 | 通过 | — |
 | `compileReleaseKotlin` | 通过 | 通过 | — |
@@ -27,14 +27,14 @@
 ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug --console=plain --max-workers=2
 ```
 
-结果：`BUILD SUCCESSFUL`（约 2m17s，91 个测试类 / 471 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
+结果：`BUILD SUCCESSFUL`（约 2m17s，92 个测试类 / 476 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
 
 > 说明：Lint 的 `MissingOnRenderProcessGone` 从 12 条降至 6 条，剩余 6 条仍指向已实现 `onRenderProcessGone` 的匿名 `WebViewClient`（含销毁用的安全空客户端），属 Lint 检测器对 Kotlin 匿名对象回调的误报，已人工核对回调存在且返回 `true`。
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：29 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
-- **手动决策（红名单）**：P0 0 项、P1 1 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
+- **自动修复（绿名单）**：30 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
+- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
 - **回滚降级**：本轮无业务修复因编译失败或既有测试变红而回滚（所有绿名单修复均在 1~2 轮内收敛）。仅对 `onRenderProcessGone` 参数可空性做过一次消除 Lint 误报的尝试，确认无效后已回滚，不涉及业务逻辑。
 
 ### 3. Top 5 系统性风险
@@ -47,7 +47,7 @@
 
 ---
 
-## 二、绿名单：自动修复清单（29 项）
+## 二、绿名单：自动修复清单（30 项）
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
@@ -80,6 +80,7 @@
 | 27 | `7df7453` | P1 | `ui/screens/detail/DetailViewModel.kt:115-160,231-232,385,959-988`、`DetailScreen.kt:287,321-325,883-884,1031`、`ui/components/player/VideoPlayer.kt:195,220,675`、`PlayerViewModel.kt:129`、`PlayerUiModels.kt:50` | 切集命中缓存时直接替换 `_playback`，旧实例仅在 `onDispose` 上报进度且与新集初始化顺序不定，旧集进度可能丢失或覆盖新集；回调缺少选集代次校验 | `DetailEpisodeSwitchProgressTest`（5 用例：缓存命中切集先报旧集进度、缓存未命中仍落盘旧集、快速连续切集拒绝过期代次、旧实例迟到进度不覆盖新集/不写错集、状态机先上报再递增代次）：红（编译）→绿 |
 | 28 | `a973f50` | P1 | `ui/screens/detail/DetailViewModel.kt:149-152,1172,1281,1324-1329`、`DetailScreen.kt:1071-1075`、`PlaybackResolver.kt:136-141,181-308,500`、`M3U8CaptureWebView.kt:20-48` | `retryResolve` 在刷新详情完成后才递增 `_captureEpoch`，期间旧抓流 WebView 尚未 dispose，旧页面回调可覆盖新地址或回写失败态；回调缺少 epoch 且异步校验期间不校验代次 | `DetailCaptureEpochTest`（6 用例：epoch 门控兼容、旧代次成功回调丢弃、旧代次失败回调丢弃、当前代次成功落库、异步校验跨代次丢弃、retryResolve 启动即递增代次）：红（编译）→绿 |
 | 29 | `e3bbee1` | P1 | `data/playback/MediaCacheIndex.kt:146-154,269-299,1202-1218`、`data/repository/PlaybackCache.kt:45-58,137-165`、`data/repository/VideoRepository.kt:113-133`、`data/source/SiteConfigStore.kt:89-135,276`、`VideoHubApp.kt:224-228`、`ui/screens/detail/DetailViewModel.kt:168,347,521-543`、`DetailScreen.kt:285-289,1028-1047` | 播放进度每 5s 回调在调用线程同步全量序列化并写索引；`PlaybackCache` 首次 `get` 同步读盘；`SiteConfigStore` 构造期主线程读文件；详情页低内存/切版本用 `runBlocking` 阻塞主线程 | `MediaCacheIndexAsyncPersistTest`（2 用例：进度在专用 writer 线程合并落盘、flush 后重载读到最新进度）、`PlaybackCacheWarmupTest`（1 用例）、`SiteConfigAsyncHydrationTest`（1 用例）、`DetailProgressPersistAsyncTest`（1 用例）：红（编译）→绿 |
+| 30 | `e8eeafc` | P1 | `data/playback/OfflineDownloadManager.kt:105-136,378-419`、`data/playback/OfflineDownloadTaskCoordinator.kt:30-275` | 下载任务基线键、回滚意图、状态更新与 finally 清理按 taskKey 共享，替换任务时旧任务晚到 catch/finally 会清理新任务基线、回滚新任务升格状态或覆盖新任务状态，且未等待旧任务终态 | `OfflineDownloadReplacementRaceTest`（5 用例：旧任务晚到取消/清理不清新基线、旧任务失败晚到不回滚覆盖新任务、旧任务回滚不回退新任务 download 状态、替换后新任务保持 download/COMPLETED、旧任务 finally 不删新句柄）：红（编译）→绿 |
 
 ---
 
@@ -93,12 +94,7 @@
 
 ### P1
 
-#### R5. 离线下载任务替换竞态导致回滚新下载
-- **定位**：`data/playback/OfflineDownloadManager.kt:360-372,412-472`
-- **根因与触发**：`activeJobs.put(key, job)?.cancel()` 后旧任务 `finally` 仍执行 `jobBaselineKeys`/`rollbackManualKind` 清理，可能把新任务的基线键或已升格状态回滚。
-- **影响**：重新下载同一集时新任务被旧任务回滚，下载完成但索引仍为普通缓存或被清理。
-- **修复方案**：任务身份令牌（generation/jobId）贯穿 `finally`，仅当 `activeJobs[key] === currentJob` 才允许清理/回滚；取消旧任务后等待其终态再启动新任务。
-- **回归验证**：用可控 `CoroutineDispatcher` 构造“取消旧任务后立即启动新任务”单测，断言新任务索引保持 `download`。
+- 无（R1~R5 已全部修复并移入绿名单）。
 
 ### P2
 
@@ -182,7 +178,7 @@
 | B：DetailViewModel → DetailRepository → CrossSite*Resolver → Room | 已修版本探测瞬时失败负缓存、标准封面缓存回填、封面存活保护、URL 解析容错、配置回写异常；仍存 `PageCacheStore` 写异常逃逸与多表事务缺失（R6/R11） | 跨站解析器多为 60KB+，需拆分 |
 | C：PlaybackResolver/RelatedResolver → WebViewSecurity → HostAllowlist → HttpClient | 已修非规范 IPv4 绕过、渲染进程崩溃、日志脱敏、抓流代次门控；`HostAllowlist` 其余重定向/编码边界经反证未发现可绕过路径 | 建议补充 fuzz/边界单测 |
 | D：MainActivity → AppLockGate → VideoPlayer → WatchTimeAccumulator | 已修 PiP 关闭误判、AppLock 凭据移除锁死；仍存观看时长落盘时机（R21） | 主状态机改动需真机验证 |
-| E：StorageScreen → CacheManager → MediaCache/OfflineDownloadManager/CoverCacheManager | 已修钉住缓存假删除、索引损坏守卫、落盘失败重试、下载封面保护；仍存下载任务替换竞态与删除全部无确认（R5/R15） | 存储语义最复杂，建议先补状态机单测 |
+| E：StorageScreen → CacheManager → MediaCache/OfflineDownloadManager/CoverCacheManager | 已修钉住缓存假删除、索引损坏守卫、落盘失败重试、下载封面保护、下载任务替换竞态；仍存删除全部无确认（R15） | 存储语义最复杂，建议先补状态机单测 |
 
 ### 2. 大文件热点与增量拆分路线图（按风险/收益排序）
 
