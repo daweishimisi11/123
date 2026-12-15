@@ -129,6 +129,11 @@ class PlayerViewModel : ViewModel() {
         persistProgressCallback()
     }
 
+    /** 仅让播放器上报当前帧（不落盘），供调用方先刷新最新进度再同步阻塞写库 */
+    fun reportCurrentProgress() {
+        progressReporter?.invoke()
+    }
+
     /**
      * 记录"因导航离开而 detach"：仅当传入实例仍是当前播放器时才生效，
      * 避免换源后旧组合的 onDispose 污染新实例的续播状态。

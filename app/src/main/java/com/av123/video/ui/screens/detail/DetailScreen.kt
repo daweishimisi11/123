@@ -284,6 +284,7 @@ fun DetailScreen(
             override fun onConfigurationChanged(newConfig: Configuration) = Unit
             @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
             override fun onLowMemory() {
+                playerViewModel.reportCurrentProgress()
                 detailViewModel.persistProgressNow(blocking = true)
                 playerViewModel.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
             }
@@ -1008,8 +1009,10 @@ fun DetailScreen(
                         onLoadMoreRelated = detailViewModel::loadMoreRelated,
                         onVideoClick = onVideoClick,
                         onSwitchVersion = { version ->
-                            // 切版本前同步落盘：新 entry 的 init 从历史读出位置后立即 seek，做到进页即续播。
+                            // 切版本前同步落盘：先让播放器上报当前帧，避免用最多 5s 前的轮询位置；
+                            // 新 entry 的 init 从历史读出位置后立即 seek，做到进页即续播。
                             // 用应用级 IO 同步等待，避免 pop/切页时 viewModelScope 取消导致丢写。
+                            playerViewModel.reportCurrentProgress()
                             detailViewModel.persistProgressNow(blocking = true)
                             // 同帧卸载播放器与待播意图；旧解码器在 onDispose 时释放，不跨版本保活
                             playPending = false
