@@ -94,10 +94,33 @@ internal class HostAllowlist(
         if (REBINDING_HOST_SUFFIXES.any { host == it || host.endsWith(".$it") }) {
             return true
         }
-        val isIpLiteral = host.contains(':') || IPV4_REGEX.matches(host)
+        val isIpv4Literal = looksLikeIpv4Literal(host)
+        if (isIpv4Literal && !IPV4_REGEX.matches(host)) {
+            // 非规范 IPv4（127.1 / 2130706433 / 0x7f000001 / 0177.0.0.1 等）会被系统解析为
+            // 回环或私网地址，无法安全判断归属时一律按本地地址拒绝，避免动态媒体白名单被绕过。
+            return true
+        }
+        val isIpLiteral = isIpv4Literal || host.contains(':')
         if (!isIpLiteral) return false
 
         val address = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return true
+        return isNonPublicAddress(address)
+    }
+
+    private fun looksLikeIpv4Literal(host: String): Boolean {
+        val labels = host.split('.').let { parts ->
+            if (parts.size > 1 && parts.last().isEmpty()) parts.dropLast(1) else parts
+        }
+        if (labels.isEmpty()) return false
+        val last = labels.last()
+        if (last.isEmpty()) return true
+        if (last.all(Char::isDigit)) return true
+        return last.length > 2 &&
+            last.startsWith("0x", ignoreCase = true) &&
+            last.substring(2).all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
+    }
+
+    private fun isNonPublicAddress(address: InetAddress): Boolean {
         if (address.isAnyLocalAddress ||
             address.isLoopbackAddress ||
             address.isLinkLocalAddress ||
