@@ -9,7 +9,9 @@ import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.Video
 import com.av123.video.data.prefs.DEFAULT_PAGE_CACHE_ENTRIES
 import com.av123.video.data.prefs.clampPageCacheMaxEntries
+import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.VideoCodeNormalizer
+import com.av123.video.ui.util.AppLog
 import kotlinx.serialization.Serializable
 
 /** 页面缓存构成：首页 / 列表页 / 详情页各自的条数与字节数 */
@@ -70,16 +72,20 @@ class PageCacheStore(private val dao: PageCacheDao) {
     /** 详情缓存按最近使用保留上限，淘汰更早的条目 */
     suspend fun pruneDetailCache(maxEntries: Int = DETAIL_CACHE_MAX_ENTRIES) {
         if (maxEntries <= 0) return
-        val staleKeys = dao.detailKeysBeyond(maxEntries)
-        if (staleKeys.isNotEmpty()) dao.deleteByKeys(staleKeys)
+        runCatchingCancellable {
+            val staleKeys = dao.detailKeysBeyond(maxEntries)
+            if (staleKeys.isNotEmpty()) dao.deleteByKeys(staleKeys)
+        }.onFailure { logWriteFailure("pruneDetailCache", it) }
     }
 
     /** 页面缓存（首页/列表/详情 JSON）按最近写入时间保留 [limit] 条，淘汰超限旧记录 */
     suspend fun pruneToLimit(limit: Int = maxEntries): Int {
         if (limit <= 0) return 0
-        val staleKeys = dao.allKeysBeyond(limit)
-        if (staleKeys.isNotEmpty()) dao.deleteByKeys(staleKeys)
-        return staleKeys.size
+        return runCatchingCancellable {
+            val staleKeys = dao.allKeysBeyond(limit)
+            if (staleKeys.isNotEmpty()) dao.deleteByKeys(staleKeys)
+            staleKeys.size
+        }.onFailure { logWriteFailure("pruneToLimit", it) }.getOrDefault(0)
     }
 
     /** 缓存载荷占用字节数（用于设置页展示） */
@@ -121,7 +127,10 @@ class PageCacheStore(private val dao: PageCacheDao) {
     }
 
     /** 清空首页/列表/详情缓存 */
-    suspend fun clearAll() = dao.clear()
+    suspend fun clearAll() {
+        runCatchingCancellable { dao.clear() }
+            .onFailure { logWriteFailure("clearAll", it) }
+    }
 
     suspend fun getFeed(siteId: String = DEFAULT_SITE_ID): HomeFeed? =
         (dao.get(feedKey(siteId)) ?: if (normalizeSite(siteId) == DEFAULT_SITE_ID) dao.get(FEED_KEY) else null)
@@ -133,14 +142,16 @@ class PageCacheStore(private val dao: PageCacheDao) {
             ?.let(::normalizeHomeFeed)
 
     suspend fun putFeed(feed: HomeFeed) {
-        dao.upsert(
-            PageCacheEntity(
-                cacheKey = feedKey(feed.siteId),
-                payloadJson = AppJson.encodeToString(HomeFeed.serializer(), feed),
-                cachedAt = System.currentTimeMillis()
+        runCatchingCancellable {
+            dao.upsert(
+                PageCacheEntity(
+                    cacheKey = feedKey(feed.siteId),
+                    payloadJson = AppJson.encodeToString(HomeFeed.serializer(), feed),
+                    cachedAt = System.currentTimeMillis()
+                )
             )
-        )
-        pruneToLimit()
+            pruneToLimit()
+        }.onFailure { logWriteFailure("putFeed", it) }
     }
 
     internal suspend fun getList(cacheKey: String): Pair<CachedListPage, Long>? =
@@ -169,20 +180,23 @@ class PageCacheStore(private val dao: PageCacheDao) {
             page.searchField == null &&
             page.actressProfile == null
         if (isEffectivelyEmpty) {
-            dao.delete(cacheKey)
+            runCatchingCancellable { dao.delete(cacheKey) }
+                .onFailure { logWriteFailure("putList-empty-delete", it) }
             return
         }
-        dao.upsert(
-            PageCacheEntity(
-                cacheKey = cacheKey,
-                payloadJson = AppJson.encodeToString(
-                    CachedListPage.serializer(),
-                    CachedListPage(label = label, page = page)
-                ),
-                cachedAt = System.currentTimeMillis()
+        runCatchingCancellable {
+            dao.upsert(
+                PageCacheEntity(
+                    cacheKey = cacheKey,
+                    payloadJson = AppJson.encodeToString(
+                        CachedListPage.serializer(),
+                        CachedListPage(label = label, page = page)
+                    ),
+                    cachedAt = System.currentTimeMillis()
+                )
             )
-        )
-        pruneToLimit()
+            pruneToLimit()
+        }.onFailure { logWriteFailure("putList", it) }
     }
 
     // —— 详情页缓存 ——
@@ -226,20 +240,31 @@ class PageCacheStore(private val dao: PageCacheDao) {
         related: List<Video>,
         siteId: String = video.siteId
     ) {
-        dao.upsert(
-            PageCacheEntity(
-                cacheKey = detailKey(videoId, siteId),
-                payloadJson = AppJson.encodeToString(
-                    CachedDetail.serializer(),
-                    CachedDetail(video, related)
-                ),
-                cachedAt = System.currentTimeMillis()
+        runCatchingCancellable {
+            dao.upsert(
+                PageCacheEntity(
+                    cacheKey = detailKey(videoId, siteId),
+                    payloadJson = AppJson.encodeToString(
+                        CachedDetail.serializer(),
+                        CachedDetail(video, related)
+                    ),
+                    cachedAt = System.currentTimeMillis()
+                )
             )
-        )
-        pruneToLimit()
+            pruneToLimit()
+        }.onFailure { logWriteFailure("putDetail", it) }
+    }
+
+    /** 缓存写入失败只记录日志，不向上抛出，避免磁盘满/SQLite 异常导致进程崩溃 */
+    private fun logWriteFailure(operation: String, error: Throwable) {
+        runCatching {
+            AppLog.w(TAG, "页面缓存写入失败($operation): ${error.javaClass.simpleName}: ${error.message}")
+        }
     }
 
     companion object {
+        private const val TAG = "PageCacheStore"
+
         const val FEED_KEY = "feed"
         const val CAT_KEY_PREFIX = "cat:"
         const val CH_KEY_PREFIX = "ch:"
