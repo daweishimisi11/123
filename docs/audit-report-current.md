@@ -13,8 +13,8 @@
 
 | 指标 | 基线（main @ 0081013） | 修复后（audit/deep-review-fixes） | 变化 |
 | --- | --- | --- | --- |
-| Debug 单元测试类数 | 74 | 94 | +20 |
-| Debug 单元测试用例数 | 400 | 496 | +96 |
+| Debug 单元测试类数 | 74 | 95 | +21 |
+| Debug 单元测试用例数 | 400 | 500 | +100 |
 | 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
 | `compileDebugAndroidTestKotlin` | 通过 | 通过 | — |
 | `compileReleaseKotlin` | 通过 | 通过 | — |
@@ -27,14 +27,14 @@
 ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug --console=plain --max-workers=2
 ```
 
-结果：`BUILD SUCCESSFUL`（约 2m57s，94 个测试类 / 496 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
+结果：`BUILD SUCCESSFUL`（约 2m57s，95 个测试类 / 500 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
 
 > 说明：Lint 的 `MissingOnRenderProcessGone` 从 12 条降至 6 条，剩余 6 条仍指向已实现 `onRenderProcessGone` 的匿名 `WebViewClient`（含销毁用的安全空客户端），属 Lint 检测器对 Kotlin 匿名对象回调的误报，已人工核对回调存在且返回 `true`。其余 96 条 Warning 已完成分级：需排期处理项见红名单 R22~R25，已核对为误报或无需改动的项不再单列。
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：32 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
-- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
+- **自动修复（绿名单）**：33 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
+- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 8 项、P3 若干（合并列出），仅输出方案，未自动修改。
 - **回滚降级**：本轮无业务修复因编译失败或既有测试变红而回滚（所有绿名单修复均在 1~2 轮内收敛）。R4 全量门禁暴露既有 `SiteFeedAndCategoryIsolationTest` 初始化时序回归，已由 `d2448f3` 前向修复并复跑全量门禁通过；仅对 `onRenderProcessGone` 参数可空性做过一次消除 Lint 误报的尝试，确认无效后已回滚，不涉及业务逻辑。
 
 ### 3. Top 5 系统性风险
@@ -47,7 +47,7 @@
 
 ---
 
-## 二、绿名单：自动修复清单（32 项）
+## 二、绿名单：自动修复清单（33 项）
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
@@ -83,6 +83,7 @@
 | 30 | `e8eeafc` | P1 | `data/playback/OfflineDownloadManager.kt:105-136,378-419`、`data/playback/OfflineDownloadTaskCoordinator.kt:30-275` | 下载任务基线键、回滚意图、状态更新与 finally 清理按 taskKey 共享，替换任务时旧任务晚到 catch/finally 会清理新任务基线、回滚新任务升格状态或覆盖新任务状态，且未等待旧任务终态 | `OfflineDownloadReplacementRaceTest`（5 用例：旧任务晚到取消/清理不清新基线、旧任务失败晚到不回滚覆盖新任务、旧任务回滚不回退新任务 download 状态、替换后新任务保持 download/COMPLETED、旧任务 finally 不删新句柄）：红（编译）→绿 |
 | 31 | `3c3148f` | P2 | `data/repository/FavoriteRepository.kt:49,102-129,228-255`、`data/repository/FollowedActressRepository.kt:121,179-180,224-226,381-406`、`data/repository/HistoryRepository.kt:28,39-87,112-120`、`data/repository/SearchHistoryRepository.kt:16,26-37`、`data/repository/ActressOverrideRepository.kt:204,337-707`、`data/db/DbTransactionRunner.kt:1-22`、`VideoHubApp.kt:219,285,308-321` | 多表/多步写入缺少事务包裹，中途异常或进程被杀会留下半写状态（收藏恢复只写主表、关注取关跨三表、历史 upsert+trim 等）；现通过可注入的 `DbTransactionRunner`（生产走 `RoomDatabase.withTransaction`）统一包裹 | `RepositoryTransactionRollbackTest`（10 用例：收藏 restore/replaceVideoGroups、关注 unfollow/followWithGroups/replaceActressGroups、历史 addRecord/addPlayTime、搜索历史 add、创作者覆盖 merge/saveCustomAvatar 故障注入回滚）：红（编译）→绿 |
 | 32 | `e9dbb87` | P2 | `ui/components/player/PlayerViewModel.kt:37-115,198-202`、`ui/components/player/VideoPlayer.kt:642-661` | 保活返回时同实例仍按 1.5s 容差用旧历史 `startPositionMs` 重复 seek，覆盖实际播放位置；新增 `initialSeekAllowed` 标记与 `resolvePlayerResumeAction` 纯决策，保活接回跳过历史 seek，仅新建实例首次挂载应用初始进度 | `PlayerKeepAliveResumeTest`（10 用例：新实例首次挂载/历史晚到仍 seek、保活在播/暂停/容差内/外不重复 seek、超容差不 seek、锁屏不续播不 seek、释放重建重置、requestRelease 清理、resume 只消费一次）：红（编译）→绿 |
+| 33 | `4e937c2` | P2 | `ui/screens/detail/DetailViewModel.kt:341,400-429,455-464,530-568` | 非阻塞写入进入单线程 `persistScope` 队列，阻塞写入却另起 `Dispatchers.IO` 的 `runBlocking` 并发执行，阻塞写先完成后队列中旧位置随后覆盖新位置；`savePlaybackProgress`/`commitHistoryNow` 也绕过队列直接写历史。现将所有进度/历史落盘统一入队 `enqueuePersist`（单线程 `persistScope`），阻塞/挂起路径 join 等待队列排空，并用递增版本号丢弃队列中过期旧快照 | `DetailProgressWriteOrderingTest`（4 用例：非阻塞旧写+阻塞新写最终新位置、阻塞旧写+非阻塞新写最终最新、挂起写等待队列排空、onCleared 阻塞写等待队列且最终位置正确）：红→绿 |
 
 ---
 
@@ -106,13 +107,6 @@
 - **影响**：创作者匹配召回不足。
 - **修复方案**：明确阈值（如主名精确匹配数/总候选数 ≥ N 才提前结束，或仅当命中精确名称且数量 ≥ 3），并保留配额上限；属业务取舍需产品确认阈值。
 - **回归验证**：MockWebServer 测试：首轮仅 1 条候选时仍请求第二变体；首轮足量时不请求。
-
-#### R13. 进度/历史写入并发乱序
-- **定位**：`ui/screens/detail/DetailViewModel.kt:447-470`（`persistScope` 与 `runBlocking` 双路径）、`PlayerViewModel` 历史写回
-- **根因与触发**：非阻塞写入进入单线程 `persistScope` 队列，阻塞写入另起 `Dispatchers.IO` 并发执行；阻塞写入先完成时，队列中旧位置随后覆盖新位置。
-- **影响**：退出/切版本后历史位置偶发回退。
-- **修复方案**：所有进度写入统一走同一串行队列，阻塞路径等待队列排空（或使用带版本号的写入丢弃过期任务）。
-- **回归验证**：`DetailProgressPersistTest` 增加并发顺序用例（先非阻塞后阻塞/相反顺序）断言最终位置最大。
 
 #### R14. 保活 detach 期间低内存回调被注销
 - **定位**：`ui/components/player/VideoPlayer.kt:271,482,595`
