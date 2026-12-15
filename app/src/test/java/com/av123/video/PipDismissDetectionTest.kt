@@ -68,6 +68,19 @@ class PipDismissDetectionTest {
     }
 
     @Test
+    fun `退出 PiP 回全屏后再次 Home 离开不误判为 PiP 关闭`() {
+        val detector = PipDismissDetector()
+        detector.onPipModeChanged(true)
+        detector.onPipModeChanged(false)
+        detector.onResume(isCurrentlyInPip = false)
+
+        detector.onStop()
+
+        assertFalse(detector.pipDismissedOnStop)
+        assertTrue(detector.shouldMarkBackground(isCurrentlyInPip = false))
+    }
+
+    @Test
     fun `处于 PiP 的 onStop 不标记后台`() {
         val detector = PipDismissDetector()
         detector.onPipModeChanged(true)
