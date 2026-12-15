@@ -1072,11 +1072,11 @@ fun DetailScreen(
                                 video = video!!,
                                 epoch = captureEpoch,
                                 onCaptured = detailViewModel::onPlaybackCaptured,
-                                onFailed = { entry ->
+                                onFailed = { entry, epoch ->
                                     if (silentBackgroundCapture) {
-                                        detailViewModel.onSilentBackgroundCaptureFailed()
+                                        detailViewModel.onSilentBackgroundCaptureFailed(epoch)
                                     } else {
-                                        detailViewModel.onResolveFailed(entry)
+                                        detailViewModel.onResolveFailed(entry, epoch)
                                     }
                                 },
                                 targetUrl = episodeTargetUrl

@@ -20,8 +20,8 @@ internal const val CAPTURE_WEBVIEW_DELAY_MS = 500L
 internal fun M3U8CaptureWebView(
     video: Video,
     epoch: Int,
-    onCaptured: (url: String, headers: Map<String, String>) -> Unit,
-    onFailed: (DiagnosticLogEntry?) -> Unit,
+    onCaptured: (url: String, headers: Map<String, String>, epoch: Int) -> Unit,
+    onFailed: (DiagnosticLogEntry?, epoch: Int) -> Unit,
     targetUrl: String? = null
 ) {
     val context = LocalContext.current
@@ -29,7 +29,16 @@ internal fun M3U8CaptureWebView(
     val allowlist = remember(siteConfig) {
         HostAllowlist.fromConfig(siteConfig)
     }
-    val resolver = remember(video.siteId, video.id, epoch, targetUrl, allowlist, siteConfig.sendSiteReferer) {
+    val resolver = remember(
+        video.siteId,
+        video.id,
+        video.embedUrl,
+        video.sourcePageUrl,
+        epoch,
+        targetUrl,
+        allowlist,
+        siteConfig.sendSiteReferer
+    ) {
         PlaybackResolver(
             context = context.applicationContext,
             video = video,
