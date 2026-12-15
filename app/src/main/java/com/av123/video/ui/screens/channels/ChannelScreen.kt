@@ -180,6 +180,8 @@ class ChannelViewModel(
     private var lastManualUnbindAtMs = 0L
     private var manualBindJob: Job? = null
     private var manualBindAvatarEnrichJob: Job? = null
+    private var tpdbSearchJob: Job? = null
+    private var tpdbSearchGeneration = 0L
 
     init {
         if (autoRefresh) {
@@ -499,6 +501,7 @@ class ChannelViewModel(
 
     fun openTpdbMatchSheet() {
         val profile = state.value.actressProfile ?: return
+        cancelTpdbSearch()
         val initialQuery = profile.name.ifBlank { profile.japaneseName }
         _tpdbSheetState.value = TpdbMatchSheetState(
             query = initialQuery,
@@ -532,21 +535,25 @@ class ChannelViewModel(
         }
     }
 
-    private fun searchTpdbDefault(
-        name: String,
-        japaneseName: String,
-        explicitToken: String? = null
-    ) {
-        val client = tpdbClient ?: return
-        val token = (explicitToken ?: tokenProvider()).trim()
-        if (token.isBlank()) return
-        viewModelScope.launch {
+    private fun cancelTpdbSearch() {
+        tpdbSearchGeneration++
+        tpdbSearchJob?.cancel()
+        tpdbSearchJob = null
+    }
+
+    /** 序列化 TPDB 搜索：新请求取消旧 Job，并仅允许当前代次写回状态 */
+    private fun launchTpdbSearch(request: suspend () -> List<TpdbPerformerCandidate>) {
+        tpdbSearchJob?.cancel()
+        val generation = ++tpdbSearchGeneration
+        tpdbSearchJob = viewModelScope.launch {
+            if (generation != tpdbSearchGeneration) return@launch
             _tpdbSheetState.update {
                 it.copy(isLoading = true, errorMessage = null, hasSearched = true)
             }
             runCatchingCancellable {
-                client.searchPerformersMultiVariant(name, japaneseName, token)
+                request()
             }.onSuccess { list ->
+                if (generation != tpdbSearchGeneration) return@onSuccess
                 _tpdbSheetState.update {
                     it.copy(
                         isLoading = false,
@@ -556,10 +563,24 @@ class ChannelViewModel(
                     )
                 }
             }.onFailure { e ->
+                if (generation != tpdbSearchGeneration) return@onFailure
                 _tpdbSheetState.update {
                     it.copy(isLoading = false, errorMessage = mapTpdbErrorMessage(e))
                 }
             }
+        }
+    }
+
+    private fun searchTpdbDefault(
+        name: String,
+        japaneseName: String,
+        explicitToken: String? = null
+    ) {
+        val client = tpdbClient ?: return
+        val token = (explicitToken ?: tokenProvider()).trim()
+        if (token.isBlank()) return
+        launchTpdbSearch {
+            client.searchPerformersMultiVariant(name, japaneseName, token)
         }
     }
 
@@ -578,26 +599,8 @@ class ChannelViewModel(
         lastTpdbQueryKey = cacheKey
         lastTpdbQueryTimeMs = now
 
-        viewModelScope.launch {
-            _tpdbSheetState.update {
-                it.copy(isLoading = true, errorMessage = null, hasSearched = true)
-            }
-            runCatchingCancellable {
-                client.searchPerformers(cleanQuery, token)
-            }.onSuccess { list ->
-                _tpdbSheetState.update {
-                    it.copy(
-                        isLoading = false,
-                        candidates = list,
-                        selectedCandidateId = list.firstOrNull()?.id,
-                        errorMessage = null
-                    )
-                }
-            }.onFailure { e ->
-                _tpdbSheetState.update {
-                    it.copy(isLoading = false, errorMessage = mapTpdbErrorMessage(e))
-                }
-            }
+        launchTpdbSearch {
+            client.searchPerformers(cleanQuery, token)
         }
     }
 
@@ -616,26 +619,8 @@ class ChannelViewModel(
         lastTpdbQueryKey = cacheKey
         lastTpdbQueryTimeMs = now
 
-        viewModelScope.launch {
-            _tpdbSheetState.update {
-                it.copy(isLoading = true, errorMessage = null, hasSearched = true)
-            }
-            runCatchingCancellable {
-                client.lookupPerformersByCode(cleanCode, token)
-            }.onSuccess { list ->
-                _tpdbSheetState.update {
-                    it.copy(
-                        isLoading = false,
-                        candidates = list,
-                        selectedCandidateId = list.firstOrNull()?.id,
-                        errorMessage = null
-                    )
-                }
-            }.onFailure { e ->
-                _tpdbSheetState.update {
-                    it.copy(isLoading = false, errorMessage = mapTpdbErrorMessage(e))
-                }
-            }
+        launchTpdbSearch {
+            client.lookupPerformersByCode(cleanCode, token)
         }
     }
 
