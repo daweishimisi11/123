@@ -144,6 +144,13 @@ internal class EpisodeSwitchStateMachine(
     fun acceptsProgress(epoch: Int?): Boolean = epoch == null || epoch == currentEpoch
 }
 
+/**
+ * 抓流回调代次门控（纯逻辑，便于单测）：携带 epoch 的回调必须等于当前抓流代次，
+ * 未携带 epoch 的旧调用保持兼容。
+ */
+internal fun isCaptureEpochCurrent(currentEpoch: Int, callbackEpoch: Int?): Boolean =
+    callbackEpoch == null || callbackEpoch == currentEpoch
+
 @OptIn(UnstableApi::class)
 internal class DetailViewModel(
     private val videoRepository: VideoRepository,
@@ -153,7 +160,10 @@ internal class DetailViewModel(
     appContext: Context? = null,
     private val onDiskCacheCommitted: () -> Unit = {},
     private val siteId: String = DEFAULT_SITE_ID,
-    private val progressSink: PlaybackProgressSink? = null
+    private val progressSink: PlaybackProgressSink? = null,
+    private val playbackValidator: suspend (url: String, headers: Map<String, String>) -> Boolean = { url, headers ->
+        PlaybackValidator.isPlayable(url, headers)
+    }
 ) : ViewModel() {
 
     private data class PendingProgress(
@@ -888,17 +898,22 @@ internal class DetailViewModel(
         }
     }
 
-    private fun tryResolveDirectPlayback(video: Video, episodeIndex: Int) {
+    private fun tryResolveDirectPlayback(
+        video: Video,
+        episodeIndex: Int,
+        epoch: Int = _captureEpoch.value
+    ) {
         directResolveJob?.cancel()
         _directResolvePending.value = true
         directResolveJob = viewModelScope.launch {
             try {
                 val direct = videoRepository.resolveDirectPlayback(video, episodeIndex)
                 if (direct != null &&
+                    isCaptureEpochCurrent(_captureEpoch.value, epoch) &&
                     _selectedEpisodeIndex.value == episodeIndex &&
                     _playback.value == null
                 ) {
-                    onPlaybackCaptured(direct.url, direct.headers)
+                    onPlaybackCaptured(direct.url, direct.headers, epoch)
                 }
             } finally {
                 _directResolvePending.value = false
@@ -1010,11 +1025,11 @@ internal class DetailViewModel(
             } else {
                 playbackFromCache = false
                 _playback.value = null
+                _captureEpoch.value += 1
                 val currentVideo = _video.value
                 if (currentVideo != null) {
-                    tryResolveDirectPlayback(currentVideo, index)
+                    tryResolveDirectPlayback(currentVideo, index, _captureEpoch.value)
                 }
-                _captureEpoch.value += 1
             }
         }
     }
@@ -1100,13 +1115,14 @@ internal class DetailViewModel(
                 _playback.value = null
                 _resolveFailed.value = false
                 _resolveError.value = null
-                tryResolveDirectPlayback(currentVideo, episodeIndex)
                 _captureEpoch.value += 1
+                tryResolveDirectPlayback(currentVideo, episodeIndex, _captureEpoch.value)
             }
         }
     }
 
-    fun onSilentBackgroundCaptureFailed() {
+    fun onSilentBackgroundCaptureFailed(epoch: Int? = null) {
+        if (!isCaptureEpochCurrent(_captureEpoch.value, epoch)) return
         awaitingSilentReplacement = false
         _silentBackgroundCapture.value = false
     }
@@ -1153,15 +1169,21 @@ internal class DetailViewModel(
      * 后续的码率/分片清单忽略；若已有地址缺少请求头而新回调带完整头，则补全；
      * 若正处于本地缓存播着、后台静默重抓替换阶段，则校验可用后无缝替换。
      */
-    fun onPlaybackCaptured(url: String, headers: Map<String, String>) {
+    fun onPlaybackCaptured(url: String, headers: Map<String, String>, epoch: Int? = null) {
         if (url.isBlank()) return
+        // 旧抓流页面/旧 resolver 的迟到回调直接丢弃，不触碰任何状态与缓存
+        if (!isCaptureEpochCurrent(_captureEpoch.value, epoch)) return
+        val capturedEpoch = _captureEpoch.value
         // 抓到新地址说明走的不是缓存那条路，兜底计时作废
         cachedPlaybackWatchdog?.cancel()
         val capturedIndex = _selectedEpisodeIndex.value
         if (awaitingSilentReplacement) {
             viewModelScope.launch {
-                if (!PlaybackValidator.isPlayable(url, headers)) return@launch
-                if (_selectedEpisodeIndex.value != capturedIndex || !awaitingSilentReplacement) {
+                if (!playbackValidator(url, headers)) return@launch
+                if (!isCaptureEpochCurrent(_captureEpoch.value, capturedEpoch) ||
+                    _selectedEpisodeIndex.value != capturedIndex ||
+                    !awaitingSilentReplacement
+                ) {
                     return@launch
                 }
                 awaitingSilentReplacement = false
@@ -1192,9 +1214,12 @@ internal class DetailViewModel(
         if (_playback.value?.url != url) return
         viewModelScope.launch {
             // 轻量校验：取清单前 2KB，200 + #EXTM3U 才算可用；不点播放也能缓存
-            if (!PlaybackValidator.isPlayable(url, headers)) return@launch
-            // 校验期间可能已切集或换了地址，只在仍是这条时落库
-            if (_playback.value?.url != url || _selectedEpisodeIndex.value != capturedIndex) {
+            if (!playbackValidator(url, headers)) return@launch
+            // 校验期间可能已切集、重试或换了地址，只在代次与当前地址仍匹配时落库
+            if (!isCaptureEpochCurrent(_captureEpoch.value, capturedEpoch) ||
+                _playback.value?.url != url ||
+                _selectedEpisodeIndex.value != capturedIndex
+            ) {
                 return@launch
             }
             videoRepository.savePlayback(
@@ -1253,7 +1278,8 @@ internal class DetailViewModel(
      * 拦截超时（嵌入页回退详情页后仍未抓到）或播放页主帧加载失败时回调。
      * 已抓到地址则忽略，避免网络慢时的误报。
      */
-    fun onResolveFailed(entry: DiagnosticLogEntry? = null) {
+    fun onResolveFailed(entry: DiagnosticLogEntry? = null, epoch: Int? = null) {
+        if (!isCaptureEpochCurrent(_captureEpoch.value, epoch)) return
         if (_playback.value == null) {
             _resolveFailed.value = true
             _resolveError.value = entry ?: DiagnosticLogStore.latestFor(videoId = videoId)
@@ -1298,8 +1324,12 @@ internal class DetailViewModel(
     fun retryResolve() {
         if (retryInFlight) return
         retryInFlight = true
+        // 先递增抓流代次：旧 WebView key 立即变化触发重建/dispose，
+        // 且旧 resolver 的迟到回调因 epoch 过期被门控丢弃
+        _captureEpoch.value += 1
         cachedPlaybackWatchdog?.cancel()
         silentValidationJob?.cancel()
+        directResolveJob?.cancel()
         awaitingSilentReplacement = false
         _silentBackgroundCapture.value = false
         _resolveFailed.value = false
@@ -1319,9 +1349,12 @@ internal class DetailViewModel(
                 }
                 val current = _video.value
                 if (current != null && _playback.value == null) {
-                    tryResolveDirectPlayback(current, _selectedEpisodeIndex.value)
+                    tryResolveDirectPlayback(
+                        current,
+                        _selectedEpisodeIndex.value,
+                        _captureEpoch.value
+                    )
                 }
-                _captureEpoch.value += 1
             } finally {
                 retryInFlight = false
             }

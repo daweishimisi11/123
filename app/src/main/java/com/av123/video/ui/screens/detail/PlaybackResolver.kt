@@ -137,8 +137,8 @@ internal class PlaybackResolver(
     private val context: Context,
     private val video: Video,
     private val epoch: Int,
-    private val onCaptured: (url: String, headers: Map<String, String>) -> Unit,
-    private val onFailed: (DiagnosticLogEntry?) -> Unit,
+    private val onCaptured: (url: String, headers: Map<String, String>, epoch: Int) -> Unit,
+    private val onFailed: (entry: DiagnosticLogEntry?, epoch: Int) -> Unit,
     private val allowlist: HostAllowlist,
     private val targetUrl: String? = null,
     private val sendSiteReferer: Boolean = true
@@ -178,7 +178,7 @@ internal class PlaybackResolver(
                 videoId = video.id,
                 pageUrl = detailUrl
             )
-            onFailed(entry)
+            onFailed(entry, epoch)
             return
         }
         val primaryAllowed = if (targetUrl != null) {
@@ -196,7 +196,7 @@ internal class PlaybackResolver(
                 requestUrl = primaryUrl,
                 pageUrl = detailUrl
             )
-            onFailed(entry)
+            onFailed(entry, epoch)
             return
         }
         DiagnosticsMetrics.recordCaptureAttempt()
@@ -233,7 +233,7 @@ internal class PlaybackResolver(
                     httpCode = lastHttpStatus,
                     responseSnippet = pageTrace.joinToString("\n")
                 )
-                postCallback { onFailed(entry) }
+                postCallback { onFailed(entry, epoch) }
             }
         }
 
@@ -305,7 +305,7 @@ internal class PlaybackResolver(
                     M3U8_TAG,
                     "JS hook 抓到的播放地址回调 Media3/ExoPlayer: $url\n请求头: $capturedHeaders"
                 )
-                postCallback { onCaptured(url, capturedHeaders) }
+                postCallback { onCaptured(url, capturedHeaders, epoch) }
             }
 
             fun fallbackToDetailPage(reason: String) {
@@ -497,7 +497,7 @@ internal class PlaybackResolver(
                         if (reported.compareAndSet(false, true)) {
                             val capturedHeaders = buildCapturedHeaders(userAgent, request?.requestHeaders)
                             AppLog.i(M3U8_TAG, "播放地址回调 Media3/ExoPlayer，请求头: $capturedHeaders")
-                            postCallback { onCaptured(url, capturedHeaders) }
+                            postCallback { onCaptured(url, capturedHeaders, epoch) }
                         }
                     }
                     return null
