@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -242,7 +242,13 @@ fun ChannelsScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(20.dp)
                         ) {
-                            items(pageUi.groups, key = { "${site.id}_${it.title ?: "__quick__"}" }) { group ->
+                            // 组名可能重复（多个无标题下拉都会兜底为“更多”），键必须带下标避免 LazyColumn 崩溃
+                            itemsIndexed(
+                                items = pageUi.groups,
+                                key = { index, group ->
+                                    "${site.id}_${index}_${group.title ?: "__quick__"}"
+                                }
+                            ) { _, group ->
                                 ChannelGroupSection(
                                     group = group,
                                     onChannelClick = { title, path ->
