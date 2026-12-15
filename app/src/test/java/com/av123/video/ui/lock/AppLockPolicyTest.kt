@@ -169,6 +169,86 @@ class AppLockPolicyTest {
     }
 
     @Test
+    fun `resolveAppLockUnavailableAction covers enabled unlocked credential and prompt matrix`() {
+        // 未启用或已解锁：不进入凭据不可用兜底
+        assertEquals(
+            AppLockUnavailableAction.NONE,
+            resolveAppLockUnavailableAction(
+                enabled = false,
+                unlocked = false,
+                canAuthenticate = false,
+                isPromptShowing = false
+            )
+        )
+        assertEquals(
+            AppLockUnavailableAction.NONE,
+            resolveAppLockUnavailableAction(
+                enabled = false,
+                unlocked = false,
+                canAuthenticate = false,
+                isPromptShowing = true
+            )
+        )
+        assertEquals(
+            AppLockUnavailableAction.NONE,
+            resolveAppLockUnavailableAction(
+                enabled = true,
+                unlocked = true,
+                canAuthenticate = false,
+                isPromptShowing = false
+            )
+        )
+        assertEquals(
+            AppLockUnavailableAction.NONE,
+            resolveAppLockUnavailableAction(
+                enabled = true,
+                unlocked = true,
+                canAuthenticate = true,
+                isPromptShowing = false
+            )
+        )
+        // 已启用、锁定中且凭据可用：走正常解锁流程
+        assertEquals(
+            AppLockUnavailableAction.NONE,
+            resolveAppLockUnavailableAction(
+                enabled = true,
+                unlocked = false,
+                canAuthenticate = true,
+                isPromptShowing = false
+            )
+        )
+        assertEquals(
+            AppLockUnavailableAction.NONE,
+            resolveAppLockUnavailableAction(
+                enabled = true,
+                unlocked = false,
+                canAuthenticate = true,
+                isPromptShowing = true
+            )
+        )
+        // 已启用、锁定中且凭据不可用：展示兜底说明与出口
+        assertEquals(
+            AppLockUnavailableAction.SHOW_FALLBACK,
+            resolveAppLockUnavailableAction(
+                enabled = true,
+                unlocked = false,
+                canAuthenticate = false,
+                isPromptShowing = false
+            )
+        )
+        // 凭据不可用但系统验证弹窗仍在展示：先关闭弹窗再进入兜底
+        assertEquals(
+            AppLockUnavailableAction.DISMISS_PROMPT_AND_SHOW_FALLBACK,
+            resolveAppLockUnavailableAction(
+                enabled = true,
+                unlocked = false,
+                canAuthenticate = false,
+                isPromptShowing = true
+            )
+        )
+    }
+
+    @Test
     fun `shouldDelayAutoPromptForLandscapeRestore waits only while fullscreen activity is settling back to landscape`() {
         assertTrue(
             shouldDelayAutoPromptForLandscapeRestore(
