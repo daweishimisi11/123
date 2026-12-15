@@ -16,9 +16,11 @@ import com.av123.video.data.source.SiteConfigBundle
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoSite
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 视频仓库 facade：统一协调多站点首页、分类/分栏列表、搜索、详情与跨站增强。
@@ -108,7 +110,10 @@ class VideoRepository(
         onEvictLtxAvatar = onEvictLtxAvatar
     )
 
-    private val playbackCache = PlaybackCache(persistFile = playbackCacheFile)
+    private val playbackCache = PlaybackCache(
+        persistFile = playbackCacheFile,
+        loadSynchronously = false
+    )
 
     val activeSiteId: StateFlow<String> = feedRepository.activeSiteId
     val feed: StateFlow<HomeFeed?> = feedRepository.feed
@@ -125,7 +130,7 @@ class VideoRepository(
 
     init {
         scope.launch {
-            playbackCache.warmUp()
+            withContext(Dispatchers.IO) { playbackCache.warmUp() }
             val cached = pageCacheStore.getForHydration()
             val feedCachedAt = feedRepository.hydrateWithLocalCovers(cached)
             categoryRepository.hydrateWithLocalCovers(cached)

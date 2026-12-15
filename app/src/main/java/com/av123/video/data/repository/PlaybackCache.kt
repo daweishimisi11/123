@@ -45,7 +45,8 @@ private data class PersistedPlaybackSnapshot(
 class PlaybackCache(
     private val persistFile: File? = null,
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
-    private val clockMs: () -> Long = System::currentTimeMillis
+    private val clockMs: () -> Long = System::currentTimeMillis,
+    private val loadSynchronously: Boolean = true
 ) {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val entries = LinkedHashMap<String, PersistedPlaybackEntry>(32, 0.75f, true)
@@ -54,7 +55,7 @@ class PlaybackCache(
 
     fun warmUp() {
         synchronized(this) {
-            ensureLoadedLocked()
+            loadFromDiskLocked()
         }
     }
 
@@ -135,6 +136,13 @@ class PlaybackCache(
 
     private fun ensureLoadedLocked() {
         if (loaded) return
+        // 关闭同步加载时，get/put 不再触发磁盘读取；由调用方在 IO 线程显式 warmUp()
+        if (!loadSynchronously) return
+        loadFromDiskLocked()
+    }
+
+    private fun loadFromDiskLocked() {
+        if (loaded) return
         loaded = true
         val file = persistFile ?: return
         if (!file.isFile || file.length() <= 0L) return
@@ -153,7 +161,10 @@ class PlaybackCache(
                 droppedExpired = true
                 continue
             }
-            entries[item.key] = item
+            // 异步预热前可能已有新写入条目，保留内存中的更新值
+            if (!entries.containsKey(item.key)) {
+                entries[item.key] = item
+            }
         }
         trimToMaxEntriesLocked()
         if (droppedExpired) {

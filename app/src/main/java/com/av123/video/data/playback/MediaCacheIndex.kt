@@ -5,6 +5,7 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.VideoCodeNormalizer
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -142,9 +143,13 @@ private data class MediaCacheIndexSnapshot(
  * 持久化 `cacheKey -> (videoId, episodeIndex)`、`videoId -> 影片元数据/清单/分集进度/离线快照` 的统一索引，
  * 自动跟随自动缓存池 (`exo-media`) 与离线保护池 (`offline-media`) 的真实存活分片淘汰过期映射。
  */
-internal class MediaCacheIndexStore(private val indexFile: File) {
+internal class MediaCacheIndexStore(
+    private val indexFile: File,
+    persistDispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1),
+    private val progressPersistDebounceMs: Long = RECORD_PERSIST_DEBOUNCE_MS
+) {
 
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ioScope = CoroutineScope(SupervisorJob() + persistDispatcher)
 
     private var loaded = false
     private var indexLoadFailed = false
@@ -288,7 +293,10 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
             updatedAt = nowMs
         )
         videos[videoId] = existing.copy(episodeProgress = updated)
-        persistLocked()
+        dirty = true
+        // 播放进度每 5s 回调一次：只标记脏并合并到单线程 IO writer 防抖落盘，
+        // 避免在调用线程（播放器/主线程回调）同步全量序列化并重写整份索引 JSON。
+        scheduleDebouncedPersistLocked()
     }
 
     @Synchronized
@@ -1194,9 +1202,16 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     private fun scheduleDebouncedPersistLocked() {
         if (debounceJob?.isActive == true) return
         debounceJob = ioScope.launch {
-            delay(RECORD_PERSIST_DEBOUNCE_MS)
-            flushIfDirty()
+            delay(progressPersistDebounceMs)
+            flushFromDebounce()
         }
+    }
+
+    @Synchronized
+    private fun flushFromDebounce() {
+        debounceJob = null
+        if (!dirty) return
+        persistLocked()
     }
 
     private fun persistLocked() {

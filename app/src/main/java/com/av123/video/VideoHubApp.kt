@@ -223,7 +223,8 @@ class AppContainer(context: Context) {
     /** 内置 → 本地缓存 → 代码兜底的多站点配置包；启动 2s 后按 TTL 静默刷新远程配置 */
     val siteConfigStore: SiteConfigStore = SiteConfigStore(
         bundledBundle = SiteConfigLoader.loadBundledBundle(appContext),
-        cacheFile = java.io.File(appContext.filesDir, "site-config-cache.json")
+        cacheFile = java.io.File(appContext.filesDir, "site-config-cache.json"),
+        hydrateAsync = true
     )
 
     /** 多站点注册中心 */
