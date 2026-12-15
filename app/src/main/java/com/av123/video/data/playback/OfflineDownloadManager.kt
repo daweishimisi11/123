@@ -15,7 +15,6 @@ import com.av123.video.data.repository.PlaybackSource
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -28,7 +27,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.ConcurrentHashMap
@@ -102,15 +100,27 @@ class OfflineDownloadManager(
     )
 
     private val appContext = context.applicationContext
-    private val activeJobs = ConcurrentHashMap<String, Job>()
     private val jobParams = ConcurrentHashMap<String, DownloadJobParams>()
-    private val jobBaselineKeys = ConcurrentHashMap<String, Set<String>>()
-    /** 显式取消/移除任务时才回滚本次写入；暂停保留半成品以支持断点续传 */
-    private val rollbackRequested = ConcurrentHashMap.newKeySet<String>()
     private val jobLock = Any()
+    private val downloadCoordinator = OfflineDownloadTaskCoordinator(
+        scope = scope,
+        dispatcher = Dispatchers.IO,
+        onRollback = { request ->
+            MediaCache.rollbackManualDownload(
+                context = appContext,
+                videoId = request.videoId,
+                episodeIndex = request.episodeIndex,
+                baselineOfflineKeys = request.baselineOfflineKeys
+            )
+        },
+        onPromote = { task ->
+            // 全部目标分片落盘后才升格；进行中 kind 保持 cache
+            MediaCache.markAsManualDownload(appContext, task.videoId, setOf(task.episodeIndex))
+        },
+        onRevisionChanged = { notifyCacheChanged() }
+    )
 
-    private val _tasks = MutableStateFlow<Map<String, OfflineDownloadTask>>(emptyMap())
-    val tasks: StateFlow<Map<String, OfflineDownloadTask>> = _tasks.asStateFlow()
+    val tasks: StateFlow<Map<String, OfflineDownloadTask>> = downloadCoordinator.tasks
 
     /**
      * 递增刷新版本号：任何离线写入/锁定/解锁/清理完成后自增，
@@ -155,221 +165,179 @@ class OfflineDownloadManager(
             fallbackCoverUrl = video.fallbackCoverUrl,
             isCoverResolvedFromPeer = video.isCoverResolvedFromPeer
         )
-        jobParams[key] = DownloadJobParams(
-            video = video,
-            episodeIndex = episodeIndex,
-            source = source,
-            mode = mode,
-            rangeStartMs = rangeStartMs,
-            rangeEndMs = rangeEndMs
-        )
-
-        val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
-            try {
-                val meta = MediaCacheVideoMeta(
-                    videoId = storageId,
-                    episodeIndex = episodeIndex,
-                    title = video.title,
-                    code = video.code,
-                    coverUrl = video.coverUrl
-                )
-                MediaCache.markDiskCacheUnlocked(storageId)
-                // 开始前记录离线池基线：取消时只回滚本次写入，不触碰用户已有离线分片
-                val baselineKeys = MediaCache.baselineOfflineKeysForEpisode(
-                    context = appContext,
-                    videoId = storageId,
-                    episodeIndex = episodeIndex
-                )
-                jobBaselineKeys[key] = baselineKeys
-                // 下载中不置 pin/kind：杜绝「半成品却全保护」，完成时才升格为 download
-                MediaCache.saveOfflineVideo(
-                    context = appContext,
-                    video = video,
-                    pinned = false,
-                    episodeIndex = episodeIndex
-                )
-                MediaCache.ensureOfflineCoversCached(
-                    context = appContext,
-                    primaryCoverUrl = video.coverUrl,
-                    fallbackCoverUrl = video.fallbackCoverUrl,
-                    normalizedCode = video.code.ifBlank { video.id },
-                    siteId = video.siteId,
-                    isCoverResolvedFromPeer = video.isCoverResolvedFromPeer
-                )
-                val resolved = MediaCache.resolveAndSnapshotManifest(
-                    context = appContext,
-                    url = source.url,
-                    headers = source.headers,
-                    videoMeta = meta
-                ) ?: throw IllegalStateException("无法解析媒体清单")
-
-                val allSegments = resolved.mediaPlaylist.segments
-                val indices = when (mode) {
-                    OfflineDownloadMode.FULL_EPISODE -> allSegments.indices.toList()
-                    OfflineDownloadMode.TIME_RANGE -> selectSegmentIndicesInRange(
-                        segmentDurationsMs = resolved.snapshot.segmentDurationsMs,
-                        startMs = rangeStartMs ?: 0L,
-                        endMs = rangeEndMs ?: resolved.snapshot.totalDurationMs
-                    )
-                }
-                if (indices.isEmpty()) throw IllegalStateException("所选区间没有可缓存分片")
-
-                val selectedSegments = indices.map { allSegments[it] }
-                val playlistSpecs = MediaCache.buildHlsDataSpecs(
-                    mediaPlaylistUri = resolved.mediaPlaylistUri,
-                    baseUri = resolved.mediaPlaylist.baseUri,
-                    segments = emptyList(),
-                    includePlaylist = true
-                )
-                val segmentSpecs = MediaCache.buildHlsDataSpecs(
-                    mediaPlaylistUri = resolved.mediaPlaylistUri,
-                    baseUri = resolved.mediaPlaylist.baseUri,
-                    segments = selectedSegments,
-                    includePlaylist = false
-                )
-
-                val totalCount = selectedSegments.size
-                _tasks.update { map ->
-                    val current = map[key] ?: return@update map
-                    map + (key to current.copy(totalSegments = totalCount))
-                }
-
-                val routedHeaders = com.av123.video.data.net.HttpClient.siteHeaderRouter
-                    ?.invoke(source.url)
-                    .orEmpty()
-                val effectiveHeaders = buildMap {
-                    putAll(routedHeaders)
-                    putAll(source.headers)
-                }
-                val httpFactory = DefaultHttpDataSource.Factory()
-                    .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(TIMEOUT_MS)
-                    .setReadTimeoutMs(TIMEOUT_MS)
-                    .setUserAgent(
-                        effectiveHeaders["User-Agent"]
-                            ?: com.av123.video.data.net.HttpClient.DEFAULT_USER_AGENT
-                    )
-                    .setDefaultRequestProperties(effectiveHeaders)
-                val dataSourceFactory = MediaCache.offlineWriteDataSourceFactory(
-                    context = appContext,
-                    upstreamFactory = httpFactory,
-                    videoMeta = meta
-                )
-                // 收集命中自动池的 key，全部落盘成功后一次性删除原件：
-                // 既避免逐片调用 getKeys() 的重复扫描，也保证取消/失败时自动池原件不被提前删掉。
-                val autoKeysToRemove = ConcurrentHashMap.newKeySet<String>()
-
-                // 先把媒体清单本身写入 offlineCache
-                playlistSpecs.forEach { spec ->
-                    cacheSpecWithRetry(dataSourceFactory = dataSourceFactory, spec = spec)
-                    autoKeysToRemove += MediaCache.mediaCacheKeyFor(meta, spec)
-                }
-
-                // 并发拉取目标分片（上限 3 并发），跳过已有分片实现断点续传
-                val doneCounter = AtomicInteger(0)
-                val bytesCounter = AtomicLong(0L)
-                val lastNotifyMs = AtomicLong(0L)
-                val semaphore = Semaphore(CONCURRENCY)
-
-                coroutineScope {
-                    segmentSpecs.map { spec ->
-                        async {
-                            semaphore.withPermit {
-                                cacheSpecWithRetry(
-                                    dataSourceFactory = dataSourceFactory,
-                                    spec = spec
-                                ) { newBytes ->
-                                    bytesCounter.addAndGet(newBytes)
-                                }
-                                autoKeysToRemove += MediaCache.mediaCacheKeyFor(meta, spec)
-                                val done = doneCounter.incrementAndGet().coerceAtMost(totalCount)
-                                val totalBytes = bytesCounter.get()
-                                _tasks.update { map ->
-                                    val current = map[key] ?: return@update map
-                                    map + (key to current.copy(
-                                        completedSegments = done,
-                                        bytesDownloaded = totalBytes
-                                    ))
-                                }
-                                val now = System.currentTimeMillis()
-                                val prev = lastNotifyMs.get()
-                                if (now - prev >= NOTIFY_THROTTLE_MS &&
-                                    lastNotifyMs.compareAndSet(prev, now)
-                                ) {
-                                    notifyCacheChanged()
-                                }
-                            }
-                        }
-                    }.awaitAll()
-                }
-
-                // 全部目标分片落盘成功后，统一删除本次命中的自动池原件，避免双份占用。
-                // 若中途取消/失败，这里不会执行，自动池原件保留，回滚离线池写入也不会丢数据。
-                MediaCache.removeAutoOriginals(appContext, autoKeysToRemove)
-
-                // 全部目标分片落盘后才升格；进行中 kind 保持 cache
-                MediaCache.markAsManualDownload(appContext, storageId, setOf(episodeIndex))
-                _tasks.update { map ->
-                    val current = map[key] ?: return@update map
-                    map + (key to current.copy(
-                        completedSegments = totalCount,
-                        status = OfflineDownloadStatus.COMPLETED
-                    ))
-                }
-                notifyCacheChanged()
-            } catch (ce: CancellationException) {
-                if (rollbackRequested.remove(key)) {
-                    MediaCache.rollbackManualDownload(
-                        context = appContext,
+        synchronized(jobLock) {
+            jobParams[key] = DownloadJobParams(
+                video = video,
+                episodeIndex = episodeIndex,
+                source = source,
+                mode = mode,
+                rangeStartMs = rangeStartMs,
+                rangeEndMs = rangeEndMs
+            )
+            downloadCoordinator.start(key, initial) { handle ->
+                try {
+                    val meta = MediaCacheVideoMeta(
                         videoId = storageId,
                         episodeIndex = episodeIndex,
-                        baselineOfflineKeys = jobBaselineKeys[key].orEmpty()
+                        title = video.title,
+                        code = video.code,
+                        coverUrl = video.coverUrl
                     )
-                }
-                throw ce
-            } catch (t: Throwable) {
-                MediaCache.rollbackManualDownload(
-                    context = appContext,
-                    videoId = storageId,
-                    episodeIndex = episodeIndex,
-                    baselineOfflineKeys = jobBaselineKeys[key].orEmpty()
-                )
-                val appErr = AppError.from(t)
-                DiagnosticLogStore.record(
-                    stage = DiagnosticStage.OFFLINE_DOWNLOAD,
-                    summary = "离线缓存失败: ${appErr.detailMessage ?: t.message ?: appErr.kind.name}",
-                    siteId = video.siteId,
-                    videoId = video.id,
-                    episodeIndex = episodeIndex,
-                    requestUrl = appErr.requestUrl ?: source.url,
-                    httpCode = appErr.httpCode,
-                    errorCodeName = appErr.exceptionName.orEmpty(),
-                    requestHeaders = source.headers,
-                    responseSnippet = appErr.responseSnippet.orEmpty(),
-                    stackTrace = appErr.stackTrace.orEmpty()
-                )
-                _tasks.update { map ->
-                    val current = map[key] ?: return@update map
-                    map + (key to current.copy(
-                        status = OfflineDownloadStatus.FAILED,
-                        errorMessage = t.message ?: "缓存失败"
-                    ))
-                }
-                notifyCacheChanged()
-            } finally {
-                jobBaselineKeys.remove(key)
-                val currentJob = coroutineContext[Job]
-                if (currentJob != null) {
-                    activeJobs.remove(key, currentJob)
+                    MediaCache.markDiskCacheUnlocked(storageId)
+                    // 开始前记录离线池基线：取消时只回滚本次写入，不触碰用户已有离线分片
+                    val baselineKeys = MediaCache.baselineOfflineKeysForEpisode(
+                        context = appContext,
+                        videoId = storageId,
+                        episodeIndex = episodeIndex
+                    )
+                    if (!downloadCoordinator.recordBaseline(handle, baselineKeys)) {
+                        throw CancellationException("离线下载任务已被替换")
+                    }
+                    // 下载中不置 pin/kind：杜绝「半成品却全保护」，完成时才升格为 download
+                    MediaCache.saveOfflineVideo(
+                        context = appContext,
+                        video = video,
+                        pinned = false,
+                        episodeIndex = episodeIndex
+                    )
+                    MediaCache.ensureOfflineCoversCached(
+                        context = appContext,
+                        primaryCoverUrl = video.coverUrl,
+                        fallbackCoverUrl = video.fallbackCoverUrl,
+                        normalizedCode = video.code.ifBlank { video.id },
+                        siteId = video.siteId,
+                        isCoverResolvedFromPeer = video.isCoverResolvedFromPeer
+                    )
+                    val resolved = MediaCache.resolveAndSnapshotManifest(
+                        context = appContext,
+                        url = source.url,
+                        headers = source.headers,
+                        videoMeta = meta
+                    ) ?: throw IllegalStateException("无法解析媒体清单")
+
+                    val allSegments = resolved.mediaPlaylist.segments
+                    val indices = when (mode) {
+                        OfflineDownloadMode.FULL_EPISODE -> allSegments.indices.toList()
+                        OfflineDownloadMode.TIME_RANGE -> selectSegmentIndicesInRange(
+                            segmentDurationsMs = resolved.snapshot.segmentDurationsMs,
+                            startMs = rangeStartMs ?: 0L,
+                            endMs = rangeEndMs ?: resolved.snapshot.totalDurationMs
+                        )
+                    }
+                    if (indices.isEmpty()) throw IllegalStateException("所选区间没有可缓存分片")
+
+                    val selectedSegments = indices.map { allSegments[it] }
+                    val playlistSpecs = MediaCache.buildHlsDataSpecs(
+                        mediaPlaylistUri = resolved.mediaPlaylistUri,
+                        baseUri = resolved.mediaPlaylist.baseUri,
+                        segments = emptyList(),
+                        includePlaylist = true
+                    )
+                    val segmentSpecs = MediaCache.buildHlsDataSpecs(
+                        mediaPlaylistUri = resolved.mediaPlaylistUri,
+                        baseUri = resolved.mediaPlaylist.baseUri,
+                        segments = selectedSegments,
+                        includePlaylist = false
+                    )
+
+                    val totalCount = selectedSegments.size
+                    downloadCoordinator.updateTask(handle) { current ->
+                        current.copy(totalSegments = totalCount)
+                    }
+
+                    val routedHeaders = com.av123.video.data.net.HttpClient.siteHeaderRouter
+                        ?.invoke(source.url)
+                        .orEmpty()
+                    val effectiveHeaders = buildMap {
+                        putAll(routedHeaders)
+                        putAll(source.headers)
+                    }
+                    val httpFactory = DefaultHttpDataSource.Factory()
+                        .setAllowCrossProtocolRedirects(true)
+                        .setConnectTimeoutMs(TIMEOUT_MS)
+                        .setReadTimeoutMs(TIMEOUT_MS)
+                        .setUserAgent(
+                            effectiveHeaders["User-Agent"]
+                                ?: com.av123.video.data.net.HttpClient.DEFAULT_USER_AGENT
+                        )
+                        .setDefaultRequestProperties(effectiveHeaders)
+                    val dataSourceFactory = MediaCache.offlineWriteDataSourceFactory(
+                        context = appContext,
+                        upstreamFactory = httpFactory,
+                        videoMeta = meta
+                    )
+                    // 收集命中自动池的 key，全部落盘成功后一次性删除原件：
+                    // 既避免逐片调用 getKeys() 的重复扫描，也保证取消/失败时自动池原件不被提前删掉。
+                    val autoKeysToRemove = ConcurrentHashMap.newKeySet<String>()
+
+                    // 先把媒体清单本身写入 offlineCache
+                    playlistSpecs.forEach { spec ->
+                        cacheSpecWithRetry(dataSourceFactory = dataSourceFactory, spec = spec)
+                        autoKeysToRemove += MediaCache.mediaCacheKeyFor(meta, spec)
+                    }
+
+                    // 并发拉取目标分片（上限 3 并发），跳过已有分片实现断点续传
+                    val doneCounter = AtomicInteger(0)
+                    val bytesCounter = AtomicLong(0L)
+                    val lastNotifyMs = AtomicLong(0L)
+                    val semaphore = Semaphore(CONCURRENCY)
+
+                    coroutineScope {
+                        segmentSpecs.map { spec ->
+                            async {
+                                semaphore.withPermit {
+                                    cacheSpecWithRetry(
+                                        dataSourceFactory = dataSourceFactory,
+                                        spec = spec
+                                    ) { newBytes ->
+                                        bytesCounter.addAndGet(newBytes)
+                                    }
+                                    autoKeysToRemove += MediaCache.mediaCacheKeyFor(meta, spec)
+                                    val done = doneCounter.incrementAndGet().coerceAtMost(totalCount)
+                                    val totalBytes = bytesCounter.get()
+                                    downloadCoordinator.updateTask(handle) { current ->
+                                        current.copy(
+                                            completedSegments = done,
+                                            bytesDownloaded = totalBytes
+                                        )
+                                    }
+                                    val now = System.currentTimeMillis()
+                                    val prev = lastNotifyMs.get()
+                                    if (now - prev >= NOTIFY_THROTTLE_MS &&
+                                        lastNotifyMs.compareAndSet(prev, now) &&
+                                        downloadCoordinator.isCurrent(handle)
+                                    ) {
+                                        notifyCacheChanged()
+                                    }
+                                }
+                            }
+                        }.awaitAll()
+                    }
+
+                    // 全部目标分片落盘成功后，统一删除本次命中的自动池原件，避免双份占用。
+                    // 若中途取消/失败，这里不会执行，自动池原件保留，回滚离线池写入也不会丢数据。
+                    MediaCache.removeAutoOriginals(appContext, autoKeysToRemove)
+                    // 全部目标分片落盘后才升格；进行中 kind 保持 cache（由 coordinator 身份门控执行）
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    val appErr = AppError.from(t)
+                    DiagnosticLogStore.record(
+                        stage = DiagnosticStage.OFFLINE_DOWNLOAD,
+                        summary = "离线缓存失败: ${appErr.detailMessage ?: t.message ?: appErr.kind.name}",
+                        siteId = video.siteId,
+                        videoId = video.id,
+                        episodeIndex = episodeIndex,
+                        requestUrl = appErr.requestUrl ?: source.url,
+                        httpCode = appErr.httpCode,
+                        errorCodeName = appErr.exceptionName.orEmpty(),
+                        requestHeaders = source.headers,
+                        responseSnippet = appErr.responseSnippet.orEmpty(),
+                        stackTrace = appErr.stackTrace.orEmpty()
+                    )
+                    throw t
                 }
             }
-        }
-        synchronized(jobLock) {
-            // 重新启动视为新任务，清掉上一次取消留下的回滚意图
-            rollbackRequested.remove(key)
-            _tasks.update { it + (key to initial) }
-            activeJobs.put(key, job)?.cancel()
-            job.start()
         }
     }
 
@@ -409,17 +377,7 @@ class OfflineDownloadManager(
 
     fun pauseDownload(videoId: String, episodeIndex: Int) {
         val key = taskKey(videoId, episodeIndex)
-        synchronized(jobLock) {
-            activeJobs.remove(key)?.cancel()
-            _tasks.update { map ->
-                val current = map[key] ?: return@update map
-                if (current.status == OfflineDownloadStatus.DOWNLOADING) {
-                    map + (key to current.copy(status = OfflineDownloadStatus.PAUSED))
-                } else {
-                    map
-                }
-            }
-        }
+        downloadCoordinator.pause(key)
     }
 
     fun resumeDownload(videoId: String, episodeIndex: Int): Boolean {
@@ -436,7 +394,7 @@ class OfflineDownloadManager(
             )
             return true
         }
-        val task = _tasks.value[key] ?: return false
+        val task = downloadCoordinator.tasks.value[key] ?: return false
         val video = MediaCache.getOfflineVideoSnapshot(appContext, videoId) ?: return false
         val source = MediaCache.getOfflinePlaybackSource(appContext, videoId, episodeIndex) ?: return false
         startDownload(
@@ -453,13 +411,8 @@ class OfflineDownloadManager(
     fun cancelDownload(videoId: String, episodeIndex: Int) {
         val key = taskKey(videoId, episodeIndex)
         synchronized(jobLock) {
-            rollbackRequested.add(key)
-            activeJobs.remove(key)?.cancel()
+            downloadCoordinator.cancel(key)
             jobParams.remove(key)
-            _tasks.update { map ->
-                val current = map[key] ?: return@update map
-                map + (key to current.copy(status = OfflineDownloadStatus.CANCELLED))
-            }
         }
     }
 
@@ -467,20 +420,14 @@ class OfflineDownloadManager(
         synchronized(jobLock) {
             if (episodeIndex != null) {
                 val key = taskKey(videoId, episodeIndex)
-                rollbackRequested.add(key)
-                activeJobs.remove(key)?.cancel()
+                downloadCoordinator.remove(key)
                 jobParams.remove(key)
-                _tasks.update { it - key }
             } else {
                 val prefix = "$videoId#"
-                val keys = _tasks.value.keys.filter { it.startsWith(prefix) }
+                val keys = downloadCoordinator.tasks.value.keys.filter { it.startsWith(prefix) }
                 keys.forEach { key ->
-                    rollbackRequested.add(key)
-                    activeJobs.remove(key)?.cancel()
+                    downloadCoordinator.remove(key)
                     jobParams.remove(key)
-                }
-                if (keys.isNotEmpty()) {
-                    _tasks.update { it - keys.toSet() }
                 }
             }
         }
