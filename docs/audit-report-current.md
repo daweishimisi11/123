@@ -13,8 +13,8 @@
 
 | 指标 | 基线（main @ 0081013） | 修复后（audit/deep-review-fixes） | 变化 |
 | --- | --- | --- | --- |
-| Debug 单元测试类数 | 74 | 85 | +11 |
-| Debug 单元测试用例数 | 400 | 455 | +55 |
+| Debug 单元测试类数 | 74 | 86 | +12 |
+| Debug 单元测试用例数 | 400 | 460 | +60 |
 | 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
 | `compileDebugAndroidTestKotlin` | 通过 | 通过 | — |
 | `compileReleaseKotlin` | 通过 | 通过 | — |
@@ -27,14 +27,14 @@
 ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug --console=plain --max-workers=2
 ```
 
-结果：`BUILD SUCCESSFUL`（约 2m17s，85 个测试类 / 455 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
+结果：`BUILD SUCCESSFUL`（约 2m17s，86 个测试类 / 460 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
 
 > 说明：Lint 的 `MissingOnRenderProcessGone` 从 12 条降至 6 条，剩余 6 条仍指向已实现 `onRenderProcessGone` 的匿名 `WebViewClient`（含销毁用的安全空客户端），属 Lint 检测器对 Kotlin 匿名对象回调的误报，已人工核对回调存在且返回 `true`。
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：26 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
-- **手动决策（红名单）**：P0 0 项、P1 4 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
+- **自动修复（绿名单）**：27 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
+- **手动决策（红名单）**：P0 0 项、P1 3 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
 - **回滚降级**：本轮无业务修复因编译失败或既有测试变红而回滚（所有绿名单修复均在 1~2 轮内收敛）。仅对 `onRenderProcessGone` 参数可空性做过一次消除 Lint 误报的尝试，确认无效后已回滚，不涉及业务逻辑。
 
 ### 3. Top 5 系统性风险
@@ -47,7 +47,7 @@
 
 ---
 
-## 二、绿名单：自动修复清单（26 项）
+## 二、绿名单：自动修复清单（27 项）
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
@@ -77,6 +77,7 @@
 | 24 | `957c816` | P1 | `data/repository/PageCacheStore.kt:72-89,130-137,144-197,243-263` | `putFeed`/`putList`/`putDetail`/`prune*`/`clearAll` 直接调用 DAO，磁盘满/SQLite 异常从仓库 `onSuccess` 回调逃逸并导致进程崩溃 | `PageCacheStoreWriteFailureTest`（12 用例：各写入口 DAO 抛异常不逃逸、空页删除分支、prune 返回 0、CancellationException 仍向上传播）：红→绿 |
 | 25 | `689840e` | P1 | `VideoHubApp.kt:173-208,326-390`、`data/db/LegacyDataMigrator.kt:19-36` | 启动期 `appScope.launch` 内迁移/设置限额收集/配置刷新/DataStore 写入缺少异常收敛，非取消异常冒泡为未捕获异常致崩溃；迁移失败无诊断且重试语义未显式收敛 | `StartupCoroutineSafetyTest`（6 用例：非取消异常被捕获记录、取消继续传播且不报业务失败、appScope 兜底 handler、迁移失败返回 false 且下次重试成功、成功返回 true、迁移取消传播）：红→绿 |
 | 26 | `7534deb` | P1 | `ui/lock/AppLockGate.kt:169-192,416,477,543,601-691`、`MainActivity.kt:463-475`、`res/values/strings.xml` | 应用锁开启后若用户在系统设置移除锁屏密码/生物识别，`canAuthenticateAppLock` 恒为 false 且界面无可用出口，应用被永久锁死 | `AppLockPolicyTest.resolveAppLockUnavailableAction covers enabled unlocked credential and prompt matrix`：红→绿 |
+| 27 | `7df7453` | P1 | `ui/screens/detail/DetailViewModel.kt:115-160,231-232,385,959-988`、`DetailScreen.kt:287,321-325,883-884,1031`、`ui/components/player/VideoPlayer.kt:195,220,675`、`PlayerViewModel.kt:129`、`PlayerUiModels.kt:50` | 切集命中缓存时直接替换 `_playback`，旧实例仅在 `onDispose` 上报进度且与新集初始化顺序不定，旧集进度可能丢失或覆盖新集；回调缺少选集代次校验 | `DetailEpisodeSwitchProgressTest`（5 用例：缓存命中切集先报旧集进度、缓存未命中仍落盘旧集、快速连续切集拒绝过期代次、旧实例迟到进度不覆盖新集/不写错集、状态机先上报再递增代次）：红（编译）→绿 |
 
 ---
 
@@ -89,13 +90,6 @@
 - 无。
 
 ### P1
-
-#### R2. 切集命中缓存时旧集进度丢失/回退
-- **定位**：`ui/screens/detail/DetailViewModel.kt:893-928`、`ui/components/player/VideoPlayer.kt:170,510-595`
-- **根因与触发**：`switchEpisode` 命中缓存后直接替换 `_playback`，播放器 `remember(player/url)` 重建时旧实例在 `onDispose` 才上报进度，新集初始化与旧集 `onDispose` 顺序不确定，旧集进度可能被新集位置覆盖或丢失。
-- **影响**：多集影片切集后“继续观看”位置错乱。
-- **修复方案**：切集前先同步 `playerViewModel.reportCurrentProgress()` 并把旧集 `episodeIndex` 绑定到进度写入；播放器进度回调携带实例身份/选集代次，`DetailViewModel.savePlaybackProgress` 拒绝过期代次写入；将切集流程抽成可测状态机。
-- **回归验证**：新增 `DetailEpisodeSwitchProgressTest`（缓存命中/未命中、快速连续切集、旧集 onDispose 晚到）；真机验证切集后退出再进入。
 
 #### R3. `retryResolve` 未门控与旧页面抓流回写
 - **定位**：`ui/screens/detail/DetailViewModel.kt:1201-1235`、`ui/screens/detail/DetailScreen.kt:1048-1060`
@@ -196,7 +190,7 @@
 
 | 链路 | 结论 | 备注 |
 | --- | --- | --- |
-| A：DetailScreen/ViewModel → PlaybackResolver → VideoPlayer → MediaCache | 已修 `onPlaybackReady` 缓存标记、切版本当前帧上报、WebView 渲染崩溃；仍存切集进度竞态与主线程索引写（R2/R4/R13） | 播放器与详情状态耦合在 80KB 级文件中 |
+| A：DetailScreen/ViewModel → PlaybackResolver → VideoPlayer → MediaCache | 已修 `onPlaybackReady` 缓存标记、切版本当前帧上报、WebView 渲染崩溃、切集进度竞态；仍存主线程索引写与进度/历史写入并发乱序（R4/R13） | 播放器与详情状态耦合在 80KB 级文件中 |
 | B：DetailViewModel → DetailRepository → CrossSite*Resolver → Room | 已修版本探测瞬时失败负缓存、标准封面缓存回填、封面存活保护、URL 解析容错、配置回写异常；仍存 `PageCacheStore` 写异常逃逸与多表事务缺失（R6/R11） | 跨站解析器多为 60KB+，需拆分 |
 | C：PlaybackResolver/RelatedResolver → WebViewSecurity → HostAllowlist → HttpClient | 已修非规范 IPv4 绕过、渲染进程崩溃、日志脱敏；`HostAllowlist` 其余重定向/编码边界经反证未发现可绕过路径 | 建议补充 fuzz/边界单测 |
 | D：MainActivity → AppLockGate → VideoPlayer → WatchTimeAccumulator | 已修 PiP 关闭误判、AppLock 凭据移除锁死；仍存观看时长落盘时机（R21） | 主状态机改动需真机验证 |
