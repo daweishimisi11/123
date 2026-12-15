@@ -16,6 +16,7 @@ import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.crosssite.CrossSiteRateLimiter
 import com.av123.video.data.crosssite.CrossSiteVersionResolver
 import com.av123.video.data.db.LegacyDataMigrator
+import com.av123.video.data.db.runLegacyMigrationSafely
 import com.av123.video.data.db.VideoHubDatabase
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.net.DataSourceProbe
@@ -48,8 +49,12 @@ import com.av123.video.data.source.SiteConfigStore
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoSite
 import com.av123.video.data.tpdb.TpdbClient
+import com.av123.video.data.runCatchingCancellable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
@@ -165,13 +170,44 @@ data class AppSettingsState(
     val loaded: Boolean = false
 )
 
+/**
+ * 启动期长期协程统一异常收敛：
+ * - 非取消异常记录日志后吞掉，避免沿 SupervisorJob 冒泡为未捕获异常导致进程崩溃；
+ * - CancellationException 继续传播，不当作业务失败上报。
+ */
+internal fun startupExceptionHandler(
+    onError: (String, Throwable) -> Unit = { message, error ->
+        android.util.Log.e("VideoHubApp", message, error)
+    }
+): CoroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+    if (throwable is CancellationException) return@CoroutineExceptionHandler
+    onError("appScope 未捕获异常", throwable)
+}
+
+/**
+ * 安全启动长期任务：捕获非取消异常并回调记录，取消继续传播。
+ */
+internal fun CoroutineScope.launchStartupTask(
+    tag: String,
+    onError: (String, Throwable) -> Unit = { message, error ->
+        android.util.Log.e("VideoHubApp", message, error)
+    },
+    block: suspend CoroutineScope.() -> Unit
+): Job = launch {
+    runCatchingCancellable { block() }.onFailure { error ->
+        onError(tag, error)
+    }
+}
+
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class AppContainer(context: Context) {
 
     private val appContext = context.applicationContext.also {
         com.av123.video.data.diagnostics.DiagnosticLogStore.init(it)
     }
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val appScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + startupExceptionHandler()
+    )
 
     val settingsStore: SettingsStore = SettingsStore(appContext)
     private val startupSettings = settingsStore.readStartupSettings().also {
@@ -288,7 +324,7 @@ class AppContainer(context: Context) {
     fun switchActiveSite(siteId: String) {
         val target = siteRegistry.normalizeSiteId(siteId)
         videoRepository.switchActiveSite(target)
-        appScope.launch {
+        appScope.launchStartupTask("switchActiveSite") {
             settingsStore.setActiveSiteId(target)
         }
     }
@@ -319,17 +355,19 @@ class AppContainer(context: Context) {
         viewKey: String,
         preference: com.av123.video.data.prefs.FollowedSitePreference
     ) {
-        appScope.launch {
+        appScope.launchStartupTask("setFollowedViewSitePreference") {
             settingsStore.setFollowedViewSitePreference(viewKey, preference)
         }
     }
 
     init {
-        appScope.launch {
-            // 旧 DataStore 历史/收藏/搜索词一次性迁入 Room（幂等）
-            LegacyDataMigrator(appContext, database).migrateIfNeeded()
+        appScope.launchStartupTask("legacyDataMigration") {
+            // 旧 DataStore 历史/收藏/搜索词一次性迁入 Room（幂等，失败不写标记下次重试）
+            runLegacyMigrationSafely(
+                migrate = { LegacyDataMigrator(appContext, database).migrateIfNeeded() }
+            )
         }
-        appScope.launch {
+        appScope.launchStartupTask("categoryCacheLimits") {
             // 错开首页首帧与图片加载，避免启动期扫盘争抢 I/O
             delay(1_500)
             // 按用户设置的分类缓存上限下发（并在设置变化时同步更新）
@@ -346,7 +384,7 @@ class AppContainer(context: Context) {
                     cacheManager.applyCategoryLimits(limits)
                 }
         }
-        appScope.launch {
+        appScope.launchStartupTask("siteConfigRefresh") {
             // 错开首页首帧与抓取；远程配置只落缓存，下次冷启动生效
             delay(2_000)
             siteConfigStore.refreshFromNetwork(BuildConfig.SITE_CONFIG_URL)

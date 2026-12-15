@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
 // 旧版本三个 DataStore 文件名（与重写前的仓库一致），迁移完成后清空
@@ -14,6 +15,25 @@ private val Context.legacyHistoryDataStore by preferencesDataStore(name = "watch
 private val Context.legacyFavoritesDataStore by preferencesDataStore(name = "favorite_videos")
 private val Context.legacySearchDataStore by preferencesDataStore(name = "search_history")
 private val Context.migrationStateDataStore by preferencesDataStore(name = "app_state")
+
+/**
+ * 安全执行旧数据迁移：非取消异常记录日志并收敛为 false（不写完成标记，下次启动重试），
+ * CancellationException 继续传播。
+ */
+internal suspend fun runLegacyMigrationSafely(
+    migrate: suspend () -> Unit,
+    onError: (Throwable) -> Unit = { error ->
+        android.util.Log.e("LegacyDataMigrator", "旧版数据迁移失败，未写入完成标记，下次启动将重试", error)
+    }
+): Boolean = try {
+    migrate()
+    true
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Throwable) {
+    onError(e)
+    false
+}
 
 /**
  * 把旧版 DataStore 中以 "|" 拼接字符串存储的观看历史/收藏/搜索词
