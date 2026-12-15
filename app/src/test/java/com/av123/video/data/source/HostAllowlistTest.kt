@@ -86,6 +86,22 @@ class HostAllowlistTest {
     }
 
     @Test
+    fun dynamicMedia_blocksNonCanonicalIpv4LoopbackAndPrivateForms() {
+        val trusted = "https://sadie-shop.site"
+
+        // 非规范 IPv4：Chromium/InetAddress 会按十进制/八进制/简写解析成回环或私网地址，
+        // 不能因为不符合标准四段点分十进制就当作普通域名放行。
+        assertFalse(dynamicAllowlist.isAllowedMedia("https://127.1/a.m3u8", trusted))
+        assertFalse(dynamicAllowlist.isAllowedMedia("https://2130706433/a.m3u8", trusted))
+        assertFalse(dynamicAllowlist.isAllowedMedia("https://0x7f000001/a.m3u8", trusted))
+        assertFalse(dynamicAllowlist.isAllowedMedia("https://0177.0.0.1/a.m3u8", trusted))
+        assertFalse(dynamicAllowlist.isAllowedMedia("https://0x7f.0.0.1/a.m3u8", trusted))
+        // 规范公网 IP 与普通域名仍正常放行
+        assertTrue(dynamicAllowlist.isAllowedMedia("https://8.8.8.8/a.m3u8", trusted))
+        assertTrue(dynamicAllowlist.isAllowedMedia("https://new-cdn.example/a.m3u8", trusted))
+    }
+
+    @Test
     fun dynamicMedia_blocksDnsRebindingAndReservedHosts() {
         val trusted = "https://sadie-shop.site"
 
