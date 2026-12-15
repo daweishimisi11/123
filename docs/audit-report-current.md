@@ -13,8 +13,8 @@
 
 | 指标 | 基线（main @ 0081013） | 修复后（audit/deep-review-fixes） | 变化 |
 | --- | --- | --- | --- |
-| Debug 单元测试类数 | 74 | 84 | +10 |
-| Debug 单元测试用例数 | 400 | 448 | +48 |
+| Debug 单元测试类数 | 74 | 85 | +11 |
+| Debug 单元测试用例数 | 400 | 454 | +54 |
 | 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
 | `compileDebugAndroidTestKotlin` | 通过 | 通过 | — |
 | `compileReleaseKotlin` | 通过 | 通过 | — |
@@ -33,8 +33,8 @@
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：24 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
-- **手动决策（红名单）**：P0 0 项、P1 6 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
+- **自动修复（绿名单）**：25 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
+- **手动决策（红名单）**：P0 0 项、P1 5 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
 - **回滚降级**：本轮无业务修复因编译失败或既有测试变红而回滚（所有绿名单修复均在 1~2 轮内收敛）。仅对 `onRenderProcessGone` 参数可空性做过一次消除 Lint 误报的尝试，确认无效后已回滚，不涉及业务逻辑。
 
 ### 3. Top 5 系统性风险
@@ -47,7 +47,7 @@
 
 ---
 
-## 二、绿名单：自动修复清单（24 项）
+## 二、绿名单：自动修复清单（25 项）
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
@@ -75,6 +75,7 @@
 | 22 | `bc741fb` | P2 | `ui/screens/detail/DetailViewModel.kt:247-253,514-520,625-643,1195-1220` | 无静态推荐时依赖 `RelatedExtractWebView` 收尾，但 `sourcePageUrl` 空白时 WebView 不会挂载，`relatedLoading` 永久 true；回调缺少完成态幂等守卫，迟到/重复 html 会重复解析 | `DetailRelatedLoadingTest`（4 用例：空白地址快速收尾、非空地址继续等待、空白与完成后迟到 html 忽略、重复相同 html 仅解析一次）：红→绿 |
 | 23 | `f738b58` | P2 | `data/source/SiteConfigStore.kt:42-48,156-204,275-335` | v1 单站 `accept` 合并后 `bundle.version = max(当前, site.version)`，等版本时缓存与内置版本相同，冷启动 `hydrateFromCache` 走 `==` 分支选内置配置，远程单站更新被丢弃 | `SiteConfigStoreTest` 新增 5 用例（等版本单站更新跨冷启动保留、保留其他内置站、多次单站更新累积、旧缓存站点不回滚新内置、无标记同版本缓存仍回退 BUNDLED）：红→绿 |
 | 24 | `957c816` | P1 | `data/repository/PageCacheStore.kt:72-89,130-137,144-197,243-263` | `putFeed`/`putList`/`putDetail`/`prune*`/`clearAll` 直接调用 DAO，磁盘满/SQLite 异常从仓库 `onSuccess` 回调逃逸并导致进程崩溃 | `PageCacheStoreWriteFailureTest`（12 用例：各写入口 DAO 抛异常不逃逸、空页删除分支、prune 返回 0、CancellationException 仍向上传播）：红→绿 |
+| 25 | `689840e` | P1 | `VideoHubApp.kt:173-208,326-390`、`data/db/LegacyDataMigrator.kt:19-36` | 启动期 `appScope.launch` 内迁移/设置限额收集/配置刷新/DataStore 写入缺少异常收敛，非取消异常冒泡为未捕获异常致崩溃；迁移失败无诊断且重试语义未显式收敛 | `StartupCoroutineSafetyTest`（6 用例：非取消异常被捕获记录、取消继续传播且不报业务失败、appScope 兜底 handler、迁移失败返回 false 且下次重试成功、成功返回 true、迁移取消传播）：红→绿 |
 
 ---
 
@@ -122,13 +123,6 @@
 - **影响**：重新下载同一集时新任务被旧任务回滚，下载完成但索引仍为普通缓存或被清理。
 - **修复方案**：任务身份令牌（generation/jobId）贯穿 `finally`，仅当 `activeJobs[key] === currentJob` 才允许清理/回滚；取消旧任务后等待其终态再启动新任务。
 - **回归验证**：用可控 `CoroutineDispatcher` 构造“取消旧任务后立即启动新任务”单测，断言新任务索引保持 `download`。
-
-#### R7. 启动期 `appScope` 未捕获异常
-- **定位**：`VideoHubApp.kt:291-349`（设置/限额收集、迁移协程）、`LegacyDataMigrator`
-- **根因与触发**：`appScope.launch` 内 `collect`/迁移/配置写缓存无 `try/catch`，单次异常沿 `SupervisorJob` 子协程冒泡为未捕获异常导致进程崩溃（`SiteConfigStore.markChecked` 已修，其余仍在）。
-- **影响**：冷启动偶发崩溃。
-- **修复方案**：为启动期每个长期协程加 `CoroutineExceptionHandler` 或 `runCatchingCancellable`，保留取消传播；迁移失败记录诊断并可重试。
-- **回归验证**：注入抛异常的 settings/migrator 单测 + 启动冒烟。
 
 ### P2
 
