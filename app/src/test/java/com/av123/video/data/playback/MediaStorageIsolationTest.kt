@@ -80,4 +80,27 @@ class MediaStorageIsolationTest {
         )
         assertTrue(store.keysForVideo("cache", setOf("cache#0:/s0.ts")).isEmpty())
     }
+    @Test
+    fun `manual download entry keeps its cover alive for other deletions`() {
+        val store = MediaCacheIndexStore(File(tempFolder.root, "cover-download-index.json"))
+        store.record(
+            cacheKey = "download#0:/s0.ts",
+            meta = MediaCacheVideoMeta(
+                videoId = "download",
+                episodeIndex = 0,
+                title = "手动下载",
+                coverUrl = "https://img.example/download.jpg"
+            ),
+            nowMs = 1_000L
+        )
+        store.markAsManualDownload("download", setOf(0))
+
+        assertTrue(
+            store.isCoverStillPinned(
+                coverUrl = "https://img.example/download.jpg",
+                excludeVideoId = "other-video"
+            )
+        )
+    }
+
 }

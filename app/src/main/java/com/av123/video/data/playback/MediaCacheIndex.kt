@@ -475,7 +475,11 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
         ensureLoadedLocked()
         return videos.any { (id, entry) ->
             if (id == excludeVideoId) return@any false
-            if (!entry.pinned && entry.pinnedEpisodes.isEmpty()) return@any false
+            // 手动下载（kind=download）与钉住缓存同样受保护，其封面不能被其他条目的清理误删
+            val protected = entry.pinned ||
+                entry.pinnedEpisodes.isNotEmpty() ||
+                entry.kind == KIND_DOWNLOAD
+            if (!protected) return@any false
             val matchesUrl = coverUrl.isNotBlank() && entry.coverUrl == coverUrl
             val matchesCode = if (normalizedCode.isNotBlank()) {
                 val (_, rawId) = MediaStorageKeys.parseStorageKey(id)
