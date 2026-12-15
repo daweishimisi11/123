@@ -79,11 +79,14 @@ data class DiagnosticLogEntry(
             }.joinToString(" / ")
             appendLine("错误码: $codeText")
         }
-        if (requestUrl.isNotBlank()) appendLine("请求URL: $requestUrl")
-        if (pageUrl.isNotBlank() && pageUrl != requestUrl) appendLine("页面URL: $pageUrl")
-        if (requestHeaders.isNotEmpty()) {
+        val safeRequestUrl = redactSensitiveUrl(requestUrl)
+        val safePageUrl = redactSensitiveUrl(pageUrl)
+        val safeHeaders = sanitizeRequestHeaders(requestHeaders)
+        if (safeRequestUrl.isNotBlank()) appendLine("请求URL: $safeRequestUrl")
+        if (safePageUrl.isNotBlank() && safePageUrl != safeRequestUrl) appendLine("页面URL: $safePageUrl")
+        if (safeHeaders.isNotEmpty()) {
             appendLine("请求头:")
-            requestHeaders.entries.sortedBy { it.key.lowercase(Locale.ROOT) }.forEach { (k, v) ->
+            safeHeaders.entries.sortedBy { it.key.lowercase(Locale.ROOT) }.forEach { (k, v) ->
                 appendLine("  $k: $v")
             }
         }
@@ -107,6 +110,11 @@ object DiagnosticLogStore {
     private const val MAX_ENTRIES = 30
     private const val MAX_SNIPPET_CHARS = 600
     private const val MAX_STACK_TRACE_CHARS = 2_400
+    private const val MAX_SUMMARY_CHARS = 500
+    private const val MAX_URL_CHARS = 1_024
+    private const val MAX_HEADERS = 20
+    private const val MAX_HEADER_KEY_CHARS = 64
+    private const val MAX_HEADER_VALUE_CHARS = 256
 
     private val idGenerator = AtomicLong(0L)
     private val lock = Any()
@@ -140,15 +148,15 @@ object DiagnosticLogStore {
             id = idGenerator.incrementAndGet(),
             timestampMs = System.currentTimeMillis(),
             stage = stage,
-            summary = summary.trim().ifBlank { "未知错误" },
+            summary = summary.trim().ifBlank { "未知错误" }.take(MAX_SUMMARY_CHARS),
             siteId = siteId.trim(),
             videoId = videoId.trim(),
             episodeIndex = episodeIndex,
-            requestUrl = requestUrl.trim(),
-            pageUrl = pageUrl.trim(),
+            requestUrl = redactSensitiveUrl(requestUrl),
+            pageUrl = redactSensitiveUrl(pageUrl),
             httpCode = httpCode,
             errorCodeName = errorCodeName.trim(),
-            requestHeaders = requestHeaders.toMap(),
+            requestHeaders = sanitizeRequestHeaders(requestHeaders),
             responseSnippet = sanitizeSnippet(responseSnippet),
             stackTrace = stackTrace.trim().take(MAX_STACK_TRACE_CHARS),
             networkSummary = resolvedNet,
@@ -266,6 +274,62 @@ object DiagnosticLogStore {
         .replace(Regex("""[\u0000-\u0008\u000B\u000C\u000E-\u001F]"""), " ")
         .trim()
         .take(MAX_SNIPPET_CHARS)
+}
+
+private val SENSITIVE_HEADER_NAMES = setOf(
+    "cookie", "set-cookie", "authorization", "proxy-authorization",
+    "x-api-key", "x-auth-token", "x-session-id", "token"
+)
+
+private val SENSITIVE_QUERY_NAMES = setOf(
+    "token", "access_token", "refresh_token", "auth", "authorization",
+    "key", "api_key", "apikey", "signature", "sig", "password", "passwd",
+    "pwd", "cookie", "session", "sessionid", "sid", "jwt"
+)
+
+private fun sanitizeRequestHeaders(headers: Map<String, String>): Map<String, String> {
+    if (headers.isEmpty()) return emptyMap()
+    val result = LinkedHashMap<String, String>()
+    for ((rawKey, rawValue) in headers) {
+        if (result.size >= 20) break
+        val key = rawKey.trim().take(64)
+        if (key.isEmpty()) continue
+        val value = if (key.lowercase(Locale.ROOT) in SENSITIVE_HEADER_NAMES) {
+            "***"
+        } else {
+            rawValue.trim().take(256)
+        }
+        result[key] = value
+    }
+    return result
+}
+
+private fun redactSensitiveUrl(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    var url = trimmed.take(1_024)
+    // 隐藏 URL 中可能携带的 user:password@ 凭据
+    url = url.replace(Regex("""(?<=://)[^/@\s]+@"""), "***@")
+    val queryIndex = url.indexOf('?')
+    if (queryIndex < 0) return url
+    val base = url.substring(0, queryIndex)
+    val rest = url.substring(queryIndex + 1)
+    val fragmentIndex = rest.indexOf('#')
+    val query = if (fragmentIndex >= 0) rest.substring(0, fragmentIndex) else rest
+    val fragment = if (fragmentIndex >= 0) rest.substring(fragmentIndex) else ""
+    val redactedQuery = query.split('&').joinToString("&") { pair ->
+        val eq = pair.indexOf('=')
+        if (eq < 0) {
+            pair
+        } else {
+            val key = pair.substring(0, eq)
+            val decodedKey = runCatching {
+                java.net.URLDecoder.decode(key, "UTF-8")
+            }.getOrDefault(key).lowercase(Locale.ROOT)
+            if (decodedKey in SENSITIVE_QUERY_NAMES) "$key=***" else pair
+        }
+    }
+    return "$base?$redactedQuery$fragment"
 }
 
 private fun extractHost(url: String): String {

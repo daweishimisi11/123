@@ -6,6 +6,7 @@ import com.av123.video.data.net.HttpRequestException
 import com.av123.video.data.net.HttpStatusException
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -83,6 +84,32 @@ class DiagnosticLogStoreTest {
         assertTrue(text.contains("Referer: https://ltxjav.com/embed/snos-461"))
         assertTrue(text.contains("Sorry, you have been blocked"))
         assertNotNull(DiagnosticLogStore.latestFor(stage = DiagnosticStage.PLAYBACK_PLAYER, videoId = "snos-461"))
+    }
+
+    @Test
+    fun recordAndFormatForCopy_redactsSensitiveHeadersAndQueryParams() {
+        val entry = DiagnosticLogStore.record(
+            stage = DiagnosticStage.PLAYBACK_PLAYER,
+            summary = "请求被拒绝",
+            requestUrl = "https://media.example/video.m3u8?token=secret-token&foo=bar&auth=secret-auth",
+            requestHeaders = mapOf(
+                "Referer" to "https://ltxjav.com/embed/snos-461",
+                "Cookie" to "session=secret-cookie",
+                "Authorization" to "Bearer secret-jwt",
+                "X-Api-Key" to "secret-api-key"
+            )
+        )
+
+        val text = entry.formatForCopy()
+        assertTrue(text.contains("Referer: https://ltxjav.com/embed/snos-461"))
+        assertTrue(text.contains("foo=bar"))
+        assertTrue(text.contains("token=***"))
+        assertFalse(text.contains("secret-token"))
+        assertFalse(text.contains("secret-auth"))
+        assertFalse(text.contains("secret-cookie"))
+        assertFalse(text.contains("secret-jwt"))
+        assertFalse(text.contains("secret-api-key"))
+        assertFalse(entry.requestHeaders.values.any { it.contains("secret") })
     }
 
     @Test
