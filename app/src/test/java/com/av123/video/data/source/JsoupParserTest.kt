@@ -307,6 +307,30 @@ class JsoupParserTest {
     }
 
     @Test
+    fun parseDetailDocument_resolvesProtocolRelativeAndRelativeEpisodeUrls() {
+        val playerPayload = """[{\u0022url\u0022:\u0022https:\/\/123av.com\/e\/1\u0022,\u0022name\u0022:\u0022第1集\u0022},{\u0022url\u0022:\u0022\/\/123av.com\/e\/2\u0022,\u0022name\u0022:\u0022第2集\u0022},{\u0022url\u0022:\u0022\/e\/3\u0022,\u0022name\u0022:\u0022第3集\u0022}]"""
+        val html = """
+            <html><body>
+            <h1 class="watch__title">SIRO-5733 相对地址测试</h1>
+            <div x-data="player(JSON.parse('$playerPayload'), 42, 'SIRO-5733')"></div>
+            </body></html>
+        """.trimIndent()
+
+        val detail = source.parseDetailDocument(
+            Jsoup.parse(html, "https://123av.com/"),
+            Video(id = "siro-5733", title = "SIRO-5733", category = ""),
+            resolvedUrl = "https://123av.com/cn/v/siro-5733"
+        )
+
+        requireNotNull(detail)
+        assertEquals(3, detail.episodes.size)
+        assertEquals("https://123av.com/e/1", detail.episodes[0].url)
+        assertEquals("https://123av.com/e/2", detail.episodes[1].url)
+        assertEquals("https://123av.com/e/3", detail.episodes[2].url)
+        assertEquals("https://123av.com/e/1", detail.embedUrl)
+    }
+
+    @Test
     fun parseDetailDocument_extractsAlternateCensoredAndUncensoredVersionsOnlyFromDetailArea() {
         val html = """
             <html><body>

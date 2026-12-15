@@ -106,8 +106,14 @@ internal fun JsoupVideoDataSource.parseDetailDocument(
         }
 
     val alternateVersions = parseAlternateVersions(doc, resolvedUrl, reference.id)
+    // 播放页地址统一绝对化：真实站点可能返回 `//123av.com/e/2` 或 `/e/3`，
+    // 交给 PlaybackResolver 前必须是带 https scheme 的完整地址，否则会被白名单拒绝。
+    val episodeBaseUrl = SiteUrls.origin(resolvedUrl).ifBlank { resolvedUrl }
+    val resolvedEpisodes = player.episodes.map { episode ->
+        episode.copy(url = SiteUrls.resolve(episodeBaseUrl, episode.url))
+    }
 
-    if (title.isBlank() && rows.isEmpty() && player.episodes.isEmpty()) return null
+    if (title.isBlank() && rows.isEmpty() && resolvedEpisodes.isEmpty()) return null
     return VideoCodeNormalizer.normalizeVideoPresentation(
         Video(
             id = reference.id,
@@ -116,16 +122,16 @@ internal fun JsoupVideoDataSource.parseDetailDocument(
             coverUrl = cover,
             sourcePageUrl = resolvedUrl,
             // 首集 iframe 播放页地址：真实 m3u8 由该页 JS 发起请求，交给 WebView 拦截
-            embedUrl = player.episodes.firstOrNull()?.url.orEmpty(),
+            embedUrl = resolvedEpisodes.firstOrNull()?.url.orEmpty(),
             // 全部选集（集名 + 各集 iframe 播放页），供详情页选集切换；首集与 embedUrl 相同
-            episodes = player.episodes.map { Episode(it.name, it.url) },
+            episodes = resolvedEpisodes.map { Episode(it.name, it.url) },
             detailPath = reference.detailPath,
             code = code,
             year = year,
             synopsis = synopsis,
             infoRows = rows,
             alternateVersions = alternateVersions,
-            episodeCount = player.episodes.size.coerceAtLeast(1),
+            episodeCount = resolvedEpisodes.size.coerceAtLeast(1),
             durationText = reference.durationText,
             views = JsoupVideoDataSource.parseViews(viewsText),
             viewsText = viewsText?.trim().orEmpty(),
