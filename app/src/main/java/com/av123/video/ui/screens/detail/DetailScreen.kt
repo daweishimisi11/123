@@ -317,6 +317,14 @@ fun DetailScreen(
     val startPositionMs by detailViewModel.startPositionMs.collectAsStateWithLifecycle()
     // 当前选中的选集下标：驱动芯片高亮与抓流目标页切换
     val selectedEpisodeIndex by detailViewModel.selectedEpisodeIndex.collectAsStateWithLifecycle()
+    // 选集代次：随切集递增，随进度回调下发给 ViewModel 过滤旧播放器迟到进度
+    val playbackEpoch by detailViewModel.playbackEpoch.collectAsStateWithLifecycle()
+    // 切集统一入口：先让当前播放器同步上报旧集当前帧（仍绑定旧集下标/旧代次），再切换选集
+    val requestEpisodeSwitch: (Int) -> Unit = { index ->
+        detailViewModel.selectEpisode(index) {
+            playerViewModel.reportCurrentProgress()
+        }
+    }
     // 详情页相关推荐（无头 WebView 渲染后解析，空列表时整区隐藏）
     val relatedVideos by detailViewModel.related.collectAsStateWithLifecycle()
     val relatedLoading by detailViewModel.relatedLoading.collectAsStateWithLifecycle()
@@ -871,23 +879,31 @@ fun DetailScreen(
                         onPlaybackReady = detailViewModel::onPlaybackReady,
                         onPlaybackError = detailViewModel::onPlaybackError,
                         onReResolve = { detailViewModel.retryResolve() },
-                        onSelectEpisode = detailViewModel::selectEpisode,
-                        onPlaybackProgress = { episodeIndex, positionMs, durationMs ->
-                            detailViewModel.savePlaybackProgress(episodeIndex, positionMs, durationMs)
-                            val nowMs = System.currentTimeMillis()
-                            if (nowMs - lastCoverageRefreshMs >= 6_000L) {
-                                lastCoverageRefreshMs = nowMs
-                                container.offlineDownloadManager.notifyCacheChanged()
-                            }
-                            if (appSettings.autoPlayNext &&
-                                durationMs > 0L &&
-                                (durationMs - positionMs) in 1L..NEXT_EPISODE_PREFETCH_LEAD_MS
+                        onSelectEpisode = requestEpisodeSwitch,
+                        playbackEpoch = playbackEpoch,
+                        onPlaybackProgress = { episodeIndex, positionMs, durationMs, epoch ->
+                            if (detailViewModel.savePlaybackProgress(
+                                    episodeIndex,
+                                    positionMs,
+                                    durationMs,
+                                    epoch
+                                )
                             ) {
-                                val nextIdx = episodeIndex + 1
-                                if (nextIdx < (video?.episodes?.size ?: 0) &&
-                                    nextEpisodePrefetchTarget != nextIdx
+                                val nowMs = System.currentTimeMillis()
+                                if (nowMs - lastCoverageRefreshMs >= 6_000L) {
+                                    lastCoverageRefreshMs = nowMs
+                                    container.offlineDownloadManager.notifyCacheChanged()
+                                }
+                                if (appSettings.autoPlayNext &&
+                                    durationMs > 0L &&
+                                    (durationMs - positionMs) in 1L..NEXT_EPISODE_PREFETCH_LEAD_MS
                                 ) {
-                                    nextEpisodePrefetchTarget = nextIdx
+                                    val nextIdx = episodeIndex + 1
+                                    if (nextIdx < (video?.episodes?.size ?: 0) &&
+                                        nextEpisodePrefetchTarget != nextIdx
+                                    ) {
+                                        nextEpisodePrefetchTarget = nextIdx
+                                    }
                                 }
                             }
                         },
@@ -899,7 +915,7 @@ fun DetailScreen(
                             if (appSettings.autoPlayNext &&
                                 nextIndex < (video?.episodes?.size ?: 0)
                             ) {
-                                detailViewModel.selectEpisode(nextIndex)
+                                requestEpisodeSwitch(nextIndex)
                                 scope.launch {
                                     snackbarHostState.showAppSnackbar(autoNextText)
                                 }
@@ -971,7 +987,7 @@ fun DetailScreen(
                         isFavorite = isFavorite,
                         selectedEpisodeIndex = selectedEpisodeIndex,
                         startPositionMs = startPositionMs,
-                        onSelectEpisode = detailViewModel::selectEpisode,
+                        onSelectEpisode = requestEpisodeSwitch,
                         onToggleFavorite = onToggleFavorite,
                         onPlay = {
                             when (resolveDetailPlayAction(playback != null, resolveFailed)) {
