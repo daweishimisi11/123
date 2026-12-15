@@ -13,8 +13,8 @@
 
 | 指标 | 基线（main @ 0081013） | 修复后（audit/deep-review-fixes） | 变化 |
 | --- | --- | --- | --- |
-| Debug 单元测试类数 | 74 | 80 | +6 |
-| Debug 单元测试用例数 | 400 | 422 | +22 |
+| Debug 单元测试类数 | 74 | 81 | +7 |
+| Debug 单元测试用例数 | 400 | 423 | +23 |
 | 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
 | `compileDebugAndroidTestKotlin` | 通过 | 通过 | — |
 | `compileReleaseKotlin` | 通过 | 通过 | — |
@@ -33,8 +33,8 @@
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：19 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
-- **手动决策（红名单）**：P0 0 项、P1 8 项、P2 12 项、P3 若干（合并列出），仅输出方案，未自动修改。
+- **自动修复（绿名单）**：20 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
+- **手动决策（红名单）**：P0 0 项、P1 7 项、P2 12 项、P3 若干（合并列出），仅输出方案，未自动修改。
 - **回滚降级**：本轮无业务修复因编译失败或既有测试变红而回滚（所有绿名单修复均在 1~2 轮内收敛）。仅对 `onRenderProcessGone` 参数可空性做过一次消除 Lint 误报的尝试，确认无效后已回滚，不涉及业务逻辑。
 
 ### 3. Top 5 系统性风险
@@ -47,7 +47,7 @@
 
 ---
 
-## 二、绿名单：自动修复清单（19 项）
+## 二、绿名单：自动修复清单（20 项）
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
@@ -70,6 +70,7 @@
 | 17 | `669925d` | P1 | `ui/screens/channels/ChannelsScreen.kt:246` | 分组列表键仅用 `siteId + title`，多个无标题下拉组都兜底为“更多”时产生重复键，`LazyColumn` 直接抛异常崩溃 | 无新增单测（Compose 键）；`compileDebugKotlin` 通过 |
 | 18 | `8e1eada` | P1 | `ui/screens/favorites/FavoritesSelection.kt:10-28`、`FavoritesScreen.kt:181,184,208` | 多选与搜索过滤叠加时：全选态用 `selectedIds.size == visibleRecords.size` 误判；全选会清掉隐藏已选项；删除只从 `visibleRecords` 收集记录，撤销无法恢复被搜索隐藏的已删项 | `FavoritesSelectionTest`（3 用例）：红（编译）→绿 |
 | 19 | `9549486` | P2 | `data/playback/MediaCacheIndex.kt:469-482` | `isCoverStillPinned` 只把 `pinned/pinnedEpisodes` 当保护态，忽略 `kind=download` 条目，清理其他条目时可能误删仍被手动下载使用的离线封面 | `MediaStorageIsolationTest.manual download entry keeps its cover alive for other deletions`：红→绿 |
+| 20 | `ef5108b` | P1 | `.github/workflows/ci.yml:33-34` | CI 仅运行 `lintDebug testDebugUnitTest assembleDebug`，PR 不编译 androidTest 与 release 专用代码，测试代码或 release 破坏不会在合并前暴露 | `CiWorkflowConfigTest`（1 用例）：红→绿；`compileDebugAndroidTestKotlin`、`compileReleaseKotlin` 通过 |
 
 ---
 
@@ -131,13 +132,6 @@
 - **影响**：冷启动偶发崩溃。
 - **修复方案**：为启动期每个长期协程加 `CoroutineExceptionHandler` 或 `runCatchingCancellable`，保留取消传播；迁移失败记录诊断并可重试。
 - **回归验证**：注入抛异常的 settings/migrator 单测 + 启动冒烟。
-
-#### R8. CI 门禁缺口
-- **定位**：`.github/workflows/ci.yml`（仅 `lintDebug testDebugUnitTest assembleDebug`）
-- **根因与触发**：PR 不编译 `androidTest`、不跑 `compileReleaseKotlin`/R8，测试代码或 release 专用代码破坏不会在合并前暴露。
-- **影响**：主分支/发版分支可能在 release 或设备测试阶段才爆红。
-- **修复方案**：CI 增加 `:app:compileDebugAndroidTestKotlin` 与 `:app:compileReleaseKotlin`（必要时 `assembleRelease`），缓存 Gradle；与 `release.yml` 对齐。
-- **回归验证**：故意提交 androidTest 编译错误验证 CI 拦截；观察一次完整 PR 流水线。
 
 ### P2
 
