@@ -1,6 +1,7 @@
 package com.av123.video.ui.lock
 
 import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.util.AppHaptics
 import com.av123.video.ui.util.rememberAppHaptics
 
 import com.av123.video.ui.theme.AppShapes
@@ -17,6 +18,7 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -41,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -68,6 +71,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -122,7 +126,7 @@ internal fun authenticateAppLock(
     subtitle: String,
     onSuccess: () -> Unit,
     onError: (Int, String) -> Unit
-) {
+): BiometricPrompt {
     val executor = ContextCompat.getMainExecutor(activity)
     val prompt = BiometricPrompt(
         activity,
@@ -143,6 +147,7 @@ internal fun authenticateAppLock(
         .setAllowedAuthenticators(LOCK_AUTHENTICATORS)
         .build()
     prompt.authenticate(info)
+    return prompt
 }
 
 internal enum class AppLockToggleAction {
@@ -159,6 +164,32 @@ internal fun resolveAppLockToggleAction(
     canAuthenticate -> AppLockToggleAction.REQUIRE_AUTH
     targetEnabled -> AppLockToggleAction.SHOW_UNAVAILABLE
     else -> AppLockToggleAction.DISABLE_DIRECT
+}
+
+internal enum class AppLockUnavailableAction {
+    /** 未启用、已解锁或凭据可用：按正常流程处理 */
+    NONE,
+    /** 已启用、仍锁定且系统凭据不可用：展示凭据不可用兜底界面 */
+    SHOW_FALLBACK,
+    /** 凭据不可用但系统验证弹窗仍在展示：关闭弹窗标志并转入兜底界面 */
+    DISMISS_PROMPT_AND_SHOW_FALLBACK
+}
+
+/**
+ * 应用锁凭据不可用兜底决策：
+ * - 仅当应用锁启用、当前仍锁定且系统凭据不可用时进入兜底，避免永久锁死；
+ * - 已解锁时不打断内容使用，凭据恢复后回到正常解锁流程；
+ * - 若此时仍有验证弹窗在展示，先标记关闭弹窗再展示兜底说明。
+ */
+internal fun resolveAppLockUnavailableAction(
+    enabled: Boolean,
+    unlocked: Boolean,
+    canAuthenticate: Boolean,
+    isPromptShowing: Boolean
+): AppLockUnavailableAction = when {
+    !enabled || unlocked || canAuthenticate -> AppLockUnavailableAction.NONE
+    isPromptShowing -> AppLockUnavailableAction.DISMISS_PROMPT_AND_SHOW_FALLBACK
+    else -> AppLockUnavailableAction.SHOW_FALLBACK
 }
 
 /** 计算离开后台时长是否达到重新锁定阈值 */
@@ -382,6 +413,7 @@ class AppLockState internal constructor(
 fun AppLockGate(
     enabled: Boolean,
     relockAfterMs: Long,
+    onDisableAppLock: () -> Unit = {},
     lockState: AppLockState = remember {
         AppLockState(initialUnlocked = !enabled, relockAfterMs = relockAfterMs)
     },
@@ -409,6 +441,7 @@ fun AppLockGate(
     }
 
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext }
     val hostActivity = remember(context) { context.findActivity() }
     val activity = hostActivity as? FragmentActivity
     val mainActivity = hostActivity as? MainActivity
@@ -439,6 +472,11 @@ fun AppLockGate(
     var suppressAutoPromptUntilBackground by remember { mutableStateOf(false) }
     var appliedLockWindowState by remember { mutableStateOf(false) }
     var landscapeWaitElapsed by remember { mutableStateOf(false) }
+    // 系统凭据可用性：冷启动时检测，并在每次 ON_RESUME 复检（用户可能去系统设置移除/恢复锁屏或生物识别）
+    var credentialAvailable by remember(appContext) {
+        mutableStateOf(canAuthenticateAppLock(appContext))
+    }
+    var activePrompt by remember { mutableStateOf<BiometricPrompt?>(null) }
 
     val isLocked = !lockState.unlocked
     LaunchedEffect(isLocked, lockState.isFullscreenContentActive, isLandscape) {
@@ -502,9 +540,10 @@ fun AppLockGate(
 
                 Lifecycle.Event.ON_RESUME -> {
                     isResumed = true
+                    credentialAvailable = canAuthenticateAppLock(appContext)
                     if (lockState.evaluateOnResume()) {
                         suppressAutoPromptUntilBackground = false
-                        promptTick++
+                        if (credentialAvailable) promptTick++
                     }
                 }
 
@@ -515,7 +554,6 @@ fun AppLockGate(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val appContext = remember(context) { context.applicationContext }
     DisposableEffect(appContext, activity, lockState) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -560,15 +598,27 @@ fun AppLockGate(
 
     val title = stringResource(R.string.app_lock_prompt_title)
     val subtitle = stringResource(R.string.app_lock_unlock)
+    val unavailableAction = resolveAppLockUnavailableAction(
+        enabled = enabled,
+        unlocked = lockState.unlocked,
+        canAuthenticate = credentialAvailable,
+        isPromptShowing = isPromptShowing
+    )
+    val credentialUnavailable = unavailableAction != AppLockUnavailableAction.NONE
     val launchPrompt: (Boolean) -> Unit = { manual ->
         val act = activity
         if (manual) {
             suppressAutoPromptUntilBackground = false
         }
         val allowed = if (manual) {
-            act != null && !lockState.unlocked && !isPromptShowing && isDeviceReadyForPrompt(act)
+            act != null &&
+                credentialAvailable &&
+                !lockState.unlocked &&
+                !isPromptShowing &&
+                isDeviceReadyForPrompt(act)
         } else {
             act != null &&
+                credentialAvailable &&
                 !shouldDelayAutoPromptForLandscapeRestore(
                     isFullscreenContentActive = lockState.isFullscreenContentActive,
                     isLandscape = isLandscape,
@@ -585,23 +635,60 @@ fun AppLockGate(
         }
         if (allowed && act != null) {
             isPromptShowing = true
-            authenticateAppLock(
+            activePrompt = authenticateAppLock(
                 activity = act,
                 title = title,
                 subtitle = subtitle,
                 onSuccess = {
                     isPromptShowing = false
+                    activePrompt = null
                     suppressAutoPromptUntilBackground = false
                     lockState.unlock()
                 },
                 onError = { _, _ ->
                     isPromptShowing = false
+                    activePrompt = null
                     suppressAutoPromptUntilBackground = true
-                    // 取消/报错：切到后台，避免停留在未验证界面；回前台自动重弹
-                    act.moveTaskToBack(true)
+                    // 取消/报错：切到后台，避免停留在未验证界面；回前台自动重弹；
+                    // 若系统凭据已被移除则停留在兜底界面，不再退后台
+                    if (credentialAvailable) {
+                        act.moveTaskToBack(true)
+                    }
                 }
             )
         }
+    }
+
+    // 凭据在验证弹窗展示期间被移除：取消系统弹窗并切到凭据不可用兜底态
+    LaunchedEffect(unavailableAction) {
+        if (unavailableAction == AppLockUnavailableAction.DISMISS_PROMPT_AND_SHOW_FALLBACK) {
+            activePrompt?.cancelAuthentication()
+            activePrompt = null
+            isPromptShowing = false
+            suppressAutoPromptUntilBackground = false
+        }
+    }
+
+    val openSystemSettings: () -> Unit = {
+        val intent = Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { appContext.startActivity(intent) }
+            .recoverCatching {
+                appContext.startActivity(
+                    Intent(Settings.ACTION_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
+    }
+    val disableAppLock: () -> Unit = {
+        isPromptShowing = false
+        suppressAutoPromptUntilBackground = false
+        activePrompt?.cancelAuthentication()
+        activePrompt = null
+        lockState.unlock()
+        onDisableAppLock()
     }
 
     // 计数变化、窗口重新获焦或横屏恢复就绪（冷启动、超时回前台、锁屏后再解锁）自动弹系统验证
@@ -612,9 +699,10 @@ fun AppLockGate(
         isResumed,
         isWindowFocused,
         isLandscape,
-        landscapeWaitElapsed
+        landscapeWaitElapsed,
+        credentialAvailable
     ) {
-        if (isResumed && isWindowFocused) launchPrompt(false)
+        if (isResumed && isWindowFocused && credentialAvailable) launchPrompt(false)
     }
 
     CompositionLocalProvider(LocalAppLockState provides lockState) {
@@ -661,7 +749,10 @@ fun AppLockGate(
                     BackHandler(enabled = true, onBack = handleBack)
                     AppLockOverlay(
                         onUnlockClick = { launchPrompt(true) },
-                        modifier = blockTouchModifier
+                        modifier = blockTouchModifier,
+                        credentialUnavailable = credentialUnavailable,
+                        onOpenSystemSettings = openSystemSettings,
+                        onDisableAppLock = disableAppLock
                     )
                 } else {
                     // 宿主窗口首帧即铺满不透明遮罩并吞掉触控，随后由独立全屏 Dialog 窗口压在所有 Dialog / Sheet / Popup 之上
@@ -676,7 +767,10 @@ fun AppLockGate(
                         preserveLandscapeFullscreen = lockState.isFullscreenContentActive,
                         onWindowFocusChanged = { isDialogWindowFocused = it },
                         onBack = handleBack,
-                        onUnlockClick = { launchPrompt(true) }
+                        onUnlockClick = { launchPrompt(true) },
+                        credentialUnavailable = credentialUnavailable,
+                        onOpenSystemSettings = openSystemSettings,
+                        onDisableAppLock = disableAppLock
                     )
                 }
             }
@@ -695,7 +789,10 @@ private fun AppLockDialog(
     preserveLandscapeFullscreen: Boolean,
     onWindowFocusChanged: (Boolean) -> Unit,
     onBack: () -> Unit,
-    onUnlockClick: () -> Unit
+    onUnlockClick: () -> Unit,
+    credentialUnavailable: Boolean,
+    onOpenSystemSettings: () -> Unit,
+    onDisableAppLock: () -> Unit
 ) {
     Dialog(
         onDismissRequest = {},
@@ -762,22 +859,36 @@ private fun AppLockDialog(
                         event.changes.forEach { it.consume() }
                     }
                 }
-            }
+            },
+            credentialUnavailable = credentialUnavailable,
+            onOpenSystemSettings = onOpenSystemSettings,
+            onDisableAppLock = onDisableAppLock
         )
     }
 }
 
-/** 品牌锁屏：渐变图标 + 标题 + 手动解锁按钮（自适应竖屏与横屏紧凑高度） */
+/** 品牌锁屏：渐变图标 + 标题 + 手动解锁按钮（自适应竖屏与横屏紧凑高度）；凭据不可用时展示兜底说明与出口 */
 @Composable
 private fun AppLockOverlay(
     onUnlockClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    credentialUnavailable: Boolean = false,
+    onOpenSystemSettings: () -> Unit = {},
+    onDisableAppLock: () -> Unit = {}
 ) {
     Surface(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
         val haptics = rememberAppHaptics()
+        val titleText = stringResource(
+            if (credentialUnavailable) R.string.app_lock_credential_unavailable_title
+            else R.string.app_lock_title
+        )
+        val subtitleText = stringResource(
+            if (credentialUnavailable) R.string.app_lock_credential_unavailable_msg
+            else R.string.app_lock_unlock
+        )
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
@@ -807,26 +918,26 @@ private fun AppLockOverlay(
                         BrandLogo(style = MaterialTheme.typography.headlineSmall)
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = stringResource(R.string.app_lock_title),
+                            text = titleText,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = stringResource(R.string.app_lock_unlock),
+                            text = subtitleText,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(16.dp))
-                        Button(
-                            onClick = {
-                                haptics.confirm()
-                                onUnlockClick()
-                            }
-                        ) {
-                            Text(stringResource(R.string.app_lock_unlock_button))
-                        }
+                        AppLockActionButtons(
+                            credentialUnavailable = credentialUnavailable,
+                            onUnlockClick = onUnlockClick,
+                            onOpenSystemSettings = onOpenSystemSettings,
+                            onDisableAppLock = onDisableAppLock,
+                            vertical = false,
+                            haptics = haptics
+                        )
                     }
                 }
             } else {
@@ -855,27 +966,91 @@ private fun AppLockOverlay(
                     }
                     Spacer(Modifier.height(20.dp))
                     Text(
-                        text = stringResource(R.string.app_lock_title),
+                        text = titleText,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = stringResource(R.string.app_lock_unlock),
+                        text = subtitleText,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = if (credentialUnavailable) TextAlign.Center else TextAlign.Start
                     )
                     Spacer(Modifier.height(28.dp))
-                    Button(
-                        onClick = {
-                            haptics.confirm()
-                            onUnlockClick()
-                        }
-                    ) {
-                        Text(stringResource(R.string.app_lock_unlock_button))
-                    }
+                    AppLockActionButtons(
+                        credentialUnavailable = credentialUnavailable,
+                        onUnlockClick = onUnlockClick,
+                        onOpenSystemSettings = onOpenSystemSettings,
+                        onDisableAppLock = onDisableAppLock,
+                        vertical = true,
+                        haptics = haptics
+                    )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppLockActionButtons(
+    credentialUnavailable: Boolean,
+    onUnlockClick: () -> Unit,
+    onOpenSystemSettings: () -> Unit,
+    onDisableAppLock: () -> Unit,
+    vertical: Boolean,
+    haptics: AppHaptics
+) {
+    if (!credentialUnavailable) {
+        Button(
+            onClick = {
+                haptics.confirm()
+                onUnlockClick()
+            }
+        ) {
+            Text(stringResource(R.string.app_lock_unlock_button))
+        }
+        return
+    }
+    if (vertical) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Button(
+                onClick = {
+                    haptics.confirm()
+                    onOpenSystemSettings()
+                }
+            ) {
+                Text(stringResource(R.string.app_lock_open_settings))
+            }
+            Spacer(Modifier.height(8.dp))
+            TextButton(
+                onClick = {
+                    haptics.confirm()
+                    onDisableAppLock()
+                }
+            ) {
+                Text(stringResource(R.string.app_lock_disable_button))
+            }
+        }
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Button(
+                onClick = {
+                    haptics.confirm()
+                    onOpenSystemSettings()
+                }
+            ) {
+                Text(stringResource(R.string.app_lock_open_settings))
+            }
+            Spacer(Modifier.width(12.dp))
+            TextButton(
+                onClick = {
+                    haptics.confirm()
+                    onDisableAppLock()
+                }
+            ) {
+                Text(stringResource(R.string.app_lock_disable_button))
             }
         }
     }

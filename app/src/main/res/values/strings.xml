@@ -549,6 +549,10 @@
     <string name="app_lock_no_credential">无法开启应用锁</string>
     <string name="app_lock_no_credential_msg">设备尚未设置屏幕锁定或录入生物识别，请先到系统设置中开启</string>
     <string name="app_lock_no_credential_got_it">知道了</string>
+    <string name="app_lock_credential_unavailable_title">系统锁屏凭据不可用</string>
+    <string name="app_lock_credential_unavailable_msg">应用锁已开启，但设备已移除锁屏密码或生物识别，无法完成验证。请前往系统设置重新设置锁屏/生物识别，或关闭应用锁。</string>
+    <string name="app_lock_open_settings">去系统设置</string>
+    <string name="app_lock_disable_button">关闭应用锁</string>
     <!-- 网络诊断页 -->
     <string name="diagnostics_title">网络诊断</string>
     <string name="diagnostics_back">返回</string>

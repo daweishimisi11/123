@@ -36,6 +36,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -50,6 +51,7 @@ import com.av123.video.ui.navigation.VideoHubApp
 import com.av123.video.ui.theme.VideoHubTheme
 import com.av123.video.ui.util.AppLog
 import com.av123.video.ui.util.findActivity
+import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FragmentActivity() {
@@ -425,6 +427,7 @@ class MainActivity : FragmentActivity() {
             CompositionLocalProvider(LocalAppContainer provides container) {
                 val settingsState by container.appSettingsState.collectAsStateWithLifecycle()
                 val settings = settingsState.settings
+                val scope = rememberCoroutineScope()
 
                 // 注意：attachBaseContext 为防启动闪烁强制覆盖了 Activity 的 uiMode，
                 // 故 isSystemInDarkTheme() 读到的是被覆盖后的配置，不能用于“跟随系统”。
@@ -462,7 +465,12 @@ class MainActivity : FragmentActivity() {
                             // 响应运行时开关变化：开启或关闭应用锁立即生效，无需强杀进程重启
                             AppLockGate(
                                 enabled = settings.appLockEnabled,
-                                relockAfterMs = settings.appLockTimeout.millis
+                                relockAfterMs = settings.appLockTimeout.millis,
+                                onDisableAppLock = {
+                                    scope.launch {
+                                        container.settingsStore.setAppLockEnabled(false)
+                                    }
+                                }
                             ) {
                                 VideoHubApp()
                             }
