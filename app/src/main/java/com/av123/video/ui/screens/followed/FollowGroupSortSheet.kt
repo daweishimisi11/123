@@ -31,7 +31,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -64,6 +68,21 @@ internal fun <T> moveItemInList(list: List<T>, from: Int, to: Int): List<T> {
 }
 
 /**
+ * 列表区独占竖直手势：列表自身滚动后剩下的位移就地吃掉，不再上抛给面板。
+ *
+ * 面板（`ModalBottomSheet`）默认把子级滚动后剩余的位移交给自身收放，于是列表滚到顶
+ * 继续下拉、或内容不足一屏时，在列表区域上下滑会把面板一起拉动。列表区只允许滚列表，
+ * 面板收放只由顶部小横条/标题等非列表区域触发。
+ */
+private object ListAreaVerticalScrollBlocker : NestedScrollConnection {
+    override fun onPostScroll(
+        consumed: Offset,
+        available: Offset,
+        source: NestedScrollSource
+    ): Offset = available
+}
+
+/**
  * 分组顺序编辑面板：按住右侧把手上下拖动换位，完成后一次性写回完整顺序。
  *
  * 关键约束（均为线上问题回归）：
@@ -73,9 +92,10 @@ internal fun <T> moveItemInList(list: List<T>, from: Int, to: Int): List<T> {
  * - 拖动到可视区外时按边缘自动滚动；
  * - 偏移按当前位次夹紧，避免拖到首尾后继续累积、反向拖要先"还债"；
  * - 面板固定全展开（`skipPartiallyExpanded`）：否则内容高于半屏时停在半展开态，
- *   上滑的语义会变成"把面板拉全"，与列表滚动抢同一个竖直手势。
- *   全展开后遵循 Material 默认的嵌套滚动：列表能滚就滚列表，
- *   滚到顶后继续下拉才收起面板，小横条/标题区同样可下拉收起。
+ *   上滑的语义会变成"把面板拉全"，与列表滚动抢同一个竖直手势；
+ * - 列表区只滚列表：列表滚动后的剩余位移在列表子树内截断，列表能滚时上下滑不会拉动面板，
+ *   面板收放只由顶部小横条/标题等非列表区域触发；
+ * - 收起面板（小横条下拉、遮罩、返回键）默认保存当前顺序，与点「完成」等价。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,9 +114,14 @@ internal fun FollowGroupSortSheet(
     val scrollState = rememberScrollState()
     var viewportHeightPx by remember { mutableFloatStateOf(0f) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val saveAndDismiss = {
+        onConfirm(ordered.map { it.id })
+        onDismiss()
+    }
 
     AppModalBottomSheet(
-        onDismissRequest = onDismiss,
+        // 收起面板默认保存更改，避免误触小横条/遮罩/返回键后丢失排序结果
+        onDismissRequest = saveAndDismiss,
         sheetState = sheetState
     ) {
         Column(
@@ -123,6 +148,8 @@ internal fun FollowGroupSortSheet(
                     // 而不是把底部「完成」按钮顶出可视区
                     .weight(1f, fill = false)
                     .heightIn(max = 420.dp)
+                    // 必须在 verticalScroll 之外：列表消费不完的位移在这里截断，面板才不会跟着走
+                    .nestedScroll(ListAreaVerticalScrollBlocker)
                     .onSizeChanged { viewportHeightPx = it.height.toFloat() }
                     .verticalScroll(scrollState, enabled = draggingId == null)
             ) {
@@ -202,10 +229,7 @@ internal fun FollowGroupSortSheet(
             }
             Spacer(Modifier.height(12.dp))
             Button(
-                onClick = {
-                    onConfirm(ordered.map { it.id })
-                    onDismiss()
-                },
+                onClick = saveAndDismiss,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(stringResource(R.string.followed_group_sort_done))
