@@ -350,7 +350,7 @@ class CrossSiteCoverResolver(
             }
             return if (preferred.isNotBlank() &&
                 preferred != video.coverUrl &&
-                CoverUrlPolicy.sameResizableCoverOrEqual(preferred, video.coverUrl)
+                (video.coverUrl.isBlank() || CoverUrlPolicy.sameResizableCoverOrEqual(preferred, video.coverUrl))
             ) {
                 video.copy(coverUrl = preferred)
             } else {

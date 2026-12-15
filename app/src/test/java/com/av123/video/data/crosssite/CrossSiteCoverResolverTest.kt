@@ -690,4 +690,43 @@ class CrossSiteCoverResolverTest {
             scope.cancel()
         }
     }
+    @Test
+    fun `standard 123av slug with blank cover applies cached positive cover without network`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeCoverMappingDao()
+            dao.upsert(
+                CoverMappingEntity(
+                    normalizedCode = "SNOS-461",
+                    canonicalSlug = "snos-461",
+                    coverUrl123av = "https://img.123.example/snos-461.jpg",
+                    isNegativeHit = false,
+                    expiresAt = Long.MAX_VALUE,
+                    updatedAt = 1L
+                )
+            )
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url -> error("cached cover must not trigger network: $url") }
+            )
+
+            val resolved = resolver.resolveCover(
+                Video(
+                    id = "snos-461",
+                    code = "SNOS-461",
+                    title = "SNOS-461",
+                    category = "",
+                    coverUrl = "",
+                    siteId = DEFAULT_SITE_ID
+                )
+            )
+
+            assertEquals("https://img.123.example/snos-461.jpg", resolved.coverUrl)
+        } finally {
+            scope.cancel()
+        }
+    }
+
 }
