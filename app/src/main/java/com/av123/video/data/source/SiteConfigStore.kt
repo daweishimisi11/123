@@ -228,7 +228,8 @@ class SiteConfigStore(
     private fun markChecked() {
         val now = System.currentTimeMillis()
         readCache()?.let { cached ->
-            writeCache(cached.copy(lastCheckedAt = now))
+            // 回写缓存失败（磁盘满/目录被占）不能中断刷新流程，内存状态仍要记录检查时间
+            runCatching { writeCache(cached.copy(lastCheckedAt = now)) }
         }
         _state.value = _state.value.copy(lastCheckedAt = now)
     }
