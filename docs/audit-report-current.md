@@ -27,7 +27,7 @@
 ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug --console=plain --max-workers=2
 ```
 
-结果：`BUILD SUCCESSFUL`（约 2m17s，92 个测试类 / 476 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
+结果：`BUILD SUCCESSFUL`（约 2m57s，92 个测试类 / 476 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
 
 > 说明：Lint 的 `MissingOnRenderProcessGone` 从 12 条降至 6 条，剩余 6 条仍指向已实现 `onRenderProcessGone` 的匿名 `WebViewClient`（含销毁用的安全空客户端），属 Lint 检测器对 Kotlin 匿名对象回调的误报，已人工核对回调存在且返回 `true`。
 
@@ -35,7 +35,7 @@
 
 - **自动修复（绿名单）**：30 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
 - **手动决策（红名单）**：P0 0 项、P1 0 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
-- **回滚降级**：本轮无业务修复因编译失败或既有测试变红而回滚（所有绿名单修复均在 1~2 轮内收敛）。仅对 `onRenderProcessGone` 参数可空性做过一次消除 Lint 误报的尝试，确认无效后已回滚，不涉及业务逻辑。
+- **回滚降级**：本轮无业务修复因编译失败或既有测试变红而回滚（所有绿名单修复均在 1~2 轮内收敛）。R4 全量门禁暴露既有 `SiteFeedAndCategoryIsolationTest` 初始化时序回归，已由 `d2448f3` 前向修复并复跑全量门禁通过；仅对 `onRenderProcessGone` 参数可空性做过一次消除 Lint 误报的尝试，确认无效后已回滚，不涉及业务逻辑。
 
 ### 3. Top 5 系统性风险
 
@@ -79,7 +79,7 @@
 | 26 | `7534deb` | P1 | `ui/lock/AppLockGate.kt:169-192,416,477,543,601-691`、`MainActivity.kt:463-475`、`res/values/strings.xml` | 应用锁开启后若用户在系统设置移除锁屏密码/生物识别，`canAuthenticateAppLock` 恒为 false 且界面无可用出口，应用被永久锁死 | `AppLockPolicyTest.resolveAppLockUnavailableAction covers enabled unlocked credential and prompt matrix`：红→绿 |
 | 27 | `7df7453` | P1 | `ui/screens/detail/DetailViewModel.kt:115-160,231-232,385,959-988`、`DetailScreen.kt:287,321-325,883-884,1031`、`ui/components/player/VideoPlayer.kt:195,220,675`、`PlayerViewModel.kt:129`、`PlayerUiModels.kt:50` | 切集命中缓存时直接替换 `_playback`，旧实例仅在 `onDispose` 上报进度且与新集初始化顺序不定，旧集进度可能丢失或覆盖新集；回调缺少选集代次校验 | `DetailEpisodeSwitchProgressTest`（5 用例：缓存命中切集先报旧集进度、缓存未命中仍落盘旧集、快速连续切集拒绝过期代次、旧实例迟到进度不覆盖新集/不写错集、状态机先上报再递增代次）：红（编译）→绿 |
 | 28 | `a973f50` | P1 | `ui/screens/detail/DetailViewModel.kt:149-152,1172,1281,1324-1329`、`DetailScreen.kt:1071-1075`、`PlaybackResolver.kt:136-141,181-308,500`、`M3U8CaptureWebView.kt:20-48` | `retryResolve` 在刷新详情完成后才递增 `_captureEpoch`，期间旧抓流 WebView 尚未 dispose，旧页面回调可覆盖新地址或回写失败态；回调缺少 epoch 且异步校验期间不校验代次 | `DetailCaptureEpochTest`（6 用例：epoch 门控兼容、旧代次成功回调丢弃、旧代次失败回调丢弃、当前代次成功落库、异步校验跨代次丢弃、retryResolve 启动即递增代次）：红（编译）→绿 |
-| 29 | `e3bbee1` | P1 | `data/playback/MediaCacheIndex.kt:146-154,269-299,1202-1218`、`data/repository/PlaybackCache.kt:45-58,137-165`、`data/repository/VideoRepository.kt:113-133`、`data/source/SiteConfigStore.kt:89-135,276`、`VideoHubApp.kt:224-228`、`ui/screens/detail/DetailViewModel.kt:168,347,521-543`、`DetailScreen.kt:285-289,1028-1047` | 播放进度每 5s 回调在调用线程同步全量序列化并写索引；`PlaybackCache` 首次 `get` 同步读盘；`SiteConfigStore` 构造期主线程读文件；详情页低内存/切版本用 `runBlocking` 阻塞主线程 | `MediaCacheIndexAsyncPersistTest`（2 用例：进度在专用 writer 线程合并落盘、flush 后重载读到最新进度）、`PlaybackCacheWarmupTest`（1 用例）、`SiteConfigAsyncHydrationTest`（1 用例）、`DetailProgressPersistAsyncTest`（1 用例）：红（编译）→绿 |
+| 29 | `e3bbee1`、`d2448f3` | P1 | `data/playback/MediaCacheIndex.kt:146-154,269-299,1202-1218`、`data/repository/PlaybackCache.kt:45-58,137-165`、`data/repository/VideoRepository.kt:113-135`、`data/source/SiteConfigStore.kt:89-135,276`、`VideoHubApp.kt:224-228`、`ui/screens/detail/DetailViewModel.kt:168,347,521-543`、`DetailScreen.kt:285-289,1028-1047` | 播放进度每 5s 回调在调用线程同步全量序列化并写索引；`PlaybackCache` 首次 `get` 同步读盘；`SiteConfigStore` 构造期主线程读文件；详情页低内存/切版本用 `runBlocking` 阻塞主线程 | `MediaCacheIndexAsyncPersistTest`（2 用例：进度在专用 writer 线程合并落盘、flush 后重载读到最新进度）、`PlaybackCacheWarmupTest`（1 用例）、`SiteConfigAsyncHydrationTest`（1 用例）、`DetailProgressPersistAsyncTest`（1 用例）：红（编译）→绿；`d2448f3` 修复异步预热阻塞初始化时序回归（`SiteFeedAndCategoryIsolationTest` 复绿） |
 | 30 | `e8eeafc` | P1 | `data/playback/OfflineDownloadManager.kt:105-136,378-419`、`data/playback/OfflineDownloadTaskCoordinator.kt:30-275` | 下载任务基线键、回滚意图、状态更新与 finally 清理按 taskKey 共享，替换任务时旧任务晚到 catch/finally 会清理新任务基线、回滚新任务升格状态或覆盖新任务状态，且未等待旧任务终态 | `OfflineDownloadReplacementRaceTest`（5 用例：旧任务晚到取消/清理不清新基线、旧任务失败晚到不回滚覆盖新任务、旧任务回滚不回退新任务 download 状态、替换后新任务保持 download/COMPLETED、旧任务 finally 不删新句柄）：红（编译）→绿 |
 
 ---
