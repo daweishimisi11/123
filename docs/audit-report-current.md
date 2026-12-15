@@ -13,8 +13,8 @@
 
 | 指标 | 基线（main @ 0081013） | 修复后（audit/deep-review-fixes） | 变化 |
 | --- | --- | --- | --- |
-| Debug 单元测试类数 | 74 | 81 | +7 |
-| Debug 单元测试用例数 | 400 | 423 | +23 |
+| Debug 单元测试类数 | 74 | 82 | +8 |
+| Debug 单元测试用例数 | 400 | 427 | +27 |
 | 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
 | `compileDebugAndroidTestKotlin` | 通过 | 通过 | — |
 | `compileReleaseKotlin` | 通过 | 通过 | — |
@@ -33,8 +33,8 @@
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：20 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
-- **手动决策（红名单）**：P0 0 项、P1 7 项、P2 12 项、P3 若干（合并列出），仅输出方案，未自动修改。
+- **自动修复（绿名单）**：21 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
+- **手动决策（红名单）**：P0 0 项、P1 7 项、P2 11 项、P3 若干（合并列出），仅输出方案，未自动修改。
 - **回滚降级**：本轮无业务修复因编译失败或既有测试变红而回滚（所有绿名单修复均在 1~2 轮内收敛）。仅对 `onRenderProcessGone` 参数可空性做过一次消除 Lint 误报的尝试，确认无效后已回滚，不涉及业务逻辑。
 
 ### 3. Top 5 系统性风险
@@ -47,7 +47,7 @@
 
 ---
 
-## 二、绿名单：自动修复清单（20 项）
+## 二、绿名单：自动修复清单（21 项）
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
@@ -71,6 +71,7 @@
 | 18 | `8e1eada` | P1 | `ui/screens/favorites/FavoritesSelection.kt:10-28`、`FavoritesScreen.kt:181,184,208` | 多选与搜索过滤叠加时：全选态用 `selectedIds.size == visibleRecords.size` 误判；全选会清掉隐藏已选项；删除只从 `visibleRecords` 收集记录，撤销无法恢复被搜索隐藏的已删项 | `FavoritesSelectionTest`（3 用例）：红（编译）→绿 |
 | 19 | `9549486` | P2 | `data/playback/MediaCacheIndex.kt:469-482` | `isCoverStillPinned` 只把 `pinned/pinnedEpisodes` 当保护态，忽略 `kind=download` 条目，清理其他条目时可能误删仍被手动下载使用的离线封面 | `MediaStorageIsolationTest.manual download entry keeps its cover alive for other deletions`：红→绿 |
 | 20 | `ef5108b` | P1 | `.github/workflows/ci.yml:33-34` | CI 仅运行 `lintDebug testDebugUnitTest assembleDebug`，PR 不编译 androidTest 与 release 专用代码，测试代码或 release 破坏不会在合并前暴露 | `CiWorkflowConfigTest`（1 用例）：红→绿；`compileDebugAndroidTestKotlin`、`compileReleaseKotlin` 通过 |
+| 21 | `5f268ac` | P2 | `ui/screens/channels/ChannelScreen.kt:178-183,535-630` | TPDB 搜索/编号反查每次点击各自 `viewModelScope.launch`，旧请求晚到会覆盖新查询的 `tpdbSheetState`；重置面板也不取消在途请求 | `ChannelTpdbSearchTest`（4 用例：旧搜索晚到不覆盖新候选、旧失败不覆盖新成功、编号反查旧响应不覆盖、打开面板取消在途搜索）：红→绿 |
 
 ---
 
@@ -183,13 +184,6 @@
 - **影响**：内存峰值风险；误触清空全部手动下载。
 - **修复方案**：封面读取加最大字节限制（如 8MB）与尺寸校验；删除全部复用 `AppAlertDialog` 二次确认。
 - **回归验证**：单测超大文件返回 null；UI 手工验证确认弹窗。
-
-#### R16. 频道页 TPDB 搜索任务未取消/序列化
-- **定位**：`ui/screens/channels/ChannelScreen.kt:540-620`
-- **根因与触发**：多次点击匹配/搜索各自 `viewModelScope.launch`，旧请求晚到会覆盖新查询的 `tpdbSheetState`。
-- **影响**：搜索框结果与关键词不一致、加载态闪烁。
-- **修复方案**：保存 `searchJob`，新请求前 `cancel()` 并校验请求序号/关键词再写状态。
-- **回归验证**：可控 dispatcher 单测验证旧响应被丢弃。
 
 #### R17. Compose 稳定性与副作用细节
 - **定位**：`data/repository/FollowedActressRepository.kt:164`（`isFollowed` 每次重组创建 Flow）、`ui/screens/home/HomeScreen.kt:753`（`@FrequentlyChangingValue` 在组合中读取）、`ui/screens/followed/FollowGroupPickerSheet.kt:79` 及调用方 Lazy item 内状态、`VideoPreviewDialog` 初始动画、`FollowedScreen.kt:433` `viewModel(key=activeSiteId)` 残留实例
