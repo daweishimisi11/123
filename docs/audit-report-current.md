@@ -13,8 +13,8 @@
 
 | 指标 | 基线（main @ 0081013） | 修复后（audit/deep-review-fixes） | 变化 |
 | --- | --- | --- | --- |
-| Debug 单元测试类数 | 74 | 93 | +19 |
-| Debug 单元测试用例数 | 400 | 486 | +86 |
+| Debug 单元测试类数 | 74 | 94 | +20 |
+| Debug 单元测试用例数 | 400 | 496 | +96 |
 | 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
 | `compileDebugAndroidTestKotlin` | 通过 | 通过 | — |
 | `compileReleaseKotlin` | 通过 | 通过 | — |
@@ -27,14 +27,14 @@
 ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug --console=plain --max-workers=2
 ```
 
-结果：`BUILD SUCCESSFUL`（约 2m57s，93 个测试类 / 486 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
+结果：`BUILD SUCCESSFUL`（约 2m57s，94 个测试类 / 496 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
 
 > 说明：Lint 的 `MissingOnRenderProcessGone` 从 12 条降至 6 条，剩余 6 条仍指向已实现 `onRenderProcessGone` 的匿名 `WebViewClient`（含销毁用的安全空客户端），属 Lint 检测器对 Kotlin 匿名对象回调的误报，已人工核对回调存在且返回 `true`。其余 96 条 Warning 已完成分级：需排期处理项见红名单 R22~R25，已核对为误报或无需改动的项不再单列。
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：31 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
-- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 10 项、P3 若干（合并列出），仅输出方案，未自动修改。
+- **自动修复（绿名单）**：32 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
+- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
 - **回滚降级**：本轮无业务修复因编译失败或既有测试变红而回滚（所有绿名单修复均在 1~2 轮内收敛）。R4 全量门禁暴露既有 `SiteFeedAndCategoryIsolationTest` 初始化时序回归，已由 `d2448f3` 前向修复并复跑全量门禁通过；仅对 `onRenderProcessGone` 参数可空性做过一次消除 Lint 误报的尝试，确认无效后已回滚，不涉及业务逻辑。
 
 ### 3. Top 5 系统性风险
@@ -47,7 +47,7 @@
 
 ---
 
-## 二、绿名单：自动修复清单（31 项）
+## 二、绿名单：自动修复清单（32 项）
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
@@ -82,6 +82,7 @@
 | 29 | `e3bbee1`、`d2448f3` | P1 | `data/playback/MediaCacheIndex.kt:146-154,269-299,1202-1218`、`data/repository/PlaybackCache.kt:45-58,137-165`、`data/repository/VideoRepository.kt:113-135`、`data/source/SiteConfigStore.kt:89-135,276`、`VideoHubApp.kt:224-228`、`ui/screens/detail/DetailViewModel.kt:168,347,521-543`、`DetailScreen.kt:285-289,1028-1047` | 播放进度每 5s 回调在调用线程同步全量序列化并写索引；`PlaybackCache` 首次 `get` 同步读盘；`SiteConfigStore` 构造期主线程读文件；详情页低内存/切版本用 `runBlocking` 阻塞主线程 | `MediaCacheIndexAsyncPersistTest`（2 用例：进度在专用 writer 线程合并落盘、flush 后重载读到最新进度）、`PlaybackCacheWarmupTest`（1 用例）、`SiteConfigAsyncHydrationTest`（1 用例）、`DetailProgressPersistAsyncTest`（1 用例）：红（编译）→绿；`d2448f3` 修复异步预热阻塞初始化时序回归（`SiteFeedAndCategoryIsolationTest` 复绿） |
 | 30 | `e8eeafc` | P1 | `data/playback/OfflineDownloadManager.kt:105-136,378-419`、`data/playback/OfflineDownloadTaskCoordinator.kt:30-275` | 下载任务基线键、回滚意图、状态更新与 finally 清理按 taskKey 共享，替换任务时旧任务晚到 catch/finally 会清理新任务基线、回滚新任务升格状态或覆盖新任务状态，且未等待旧任务终态 | `OfflineDownloadReplacementRaceTest`（5 用例：旧任务晚到取消/清理不清新基线、旧任务失败晚到不回滚覆盖新任务、旧任务回滚不回退新任务 download 状态、替换后新任务保持 download/COMPLETED、旧任务 finally 不删新句柄）：红（编译）→绿 |
 | 31 | `3c3148f` | P2 | `data/repository/FavoriteRepository.kt:49,102-129,228-255`、`data/repository/FollowedActressRepository.kt:121,179-180,224-226,381-406`、`data/repository/HistoryRepository.kt:28,39-87,112-120`、`data/repository/SearchHistoryRepository.kt:16,26-37`、`data/repository/ActressOverrideRepository.kt:204,337-707`、`data/db/DbTransactionRunner.kt:1-22`、`VideoHubApp.kt:219,285,308-321` | 多表/多步写入缺少事务包裹，中途异常或进程被杀会留下半写状态（收藏恢复只写主表、关注取关跨三表、历史 upsert+trim 等）；现通过可注入的 `DbTransactionRunner`（生产走 `RoomDatabase.withTransaction`）统一包裹 | `RepositoryTransactionRollbackTest`（10 用例：收藏 restore/replaceVideoGroups、关注 unfollow/followWithGroups/replaceActressGroups、历史 addRecord/addPlayTime、搜索历史 add、创作者覆盖 merge/saveCustomAvatar 故障注入回滚）：红（编译）→绿 |
+| 32 | `e9dbb87` | P2 | `ui/components/player/PlayerViewModel.kt:37-115,198-202`、`ui/components/player/VideoPlayer.kt:642-661` | 保活返回时同实例仍按 1.5s 容差用旧历史 `startPositionMs` 重复 seek，覆盖实际播放位置；新增 `initialSeekAllowed` 标记与 `resolvePlayerResumeAction` 纯决策，保活接回跳过历史 seek，仅新建实例首次挂载应用初始进度 | `PlayerKeepAliveResumeTest`（10 用例：新实例首次挂载/历史晚到仍 seek、保活在播/暂停/容差内/外不重复 seek、超容差不 seek、锁屏不续播不 seek、释放重建重置、requestRelease 清理、resume 只消费一次）：红（编译）→绿 |
 
 ---
 
@@ -105,13 +106,6 @@
 - **影响**：创作者匹配召回不足。
 - **修复方案**：明确阈值（如主名精确匹配数/总候选数 ≥ N 才提前结束，或仅当命中精确名称且数量 ≥ 3），并保留配额上限；属业务取舍需产品确认阈值。
 - **回归验证**：MockWebServer 测试：首轮仅 1 条候选时仍请求第二变体；首轮足量时不请求。
-
-#### R12. 播放器保活返回 1.5s 内按旧历史位置重复 seek
-- **定位**：`ui/components/player/VideoPlayer.kt`（保活返回 seek 逻辑）、`ui/screens/detail/DetailScreen.kt`（resume/startPosition 使用）
-- **根因与触发**：从演员页/标签页返回详情时，播放器实例保活但 UI 重新读取历史位置并在 1.5s 窗口内 seek，覆盖当前实际播放位置。
-- **影响**：返回后进度跳回旧位置。
-- **修复方案**：保活接回时跳过首次历史 seek，改由播放器当前 `currentPosition` 驱动；引入“同实例已就绪”标记。
-- **回归验证**：状态机单测 + 真机返回路径验证。
 
 #### R13. 进度/历史写入并发乱序
 - **定位**：`ui/screens/detail/DetailViewModel.kt:447-470`（`persistScope` 与 `runBlocking` 双路径）、`PlayerViewModel` 历史写回
