@@ -1198,8 +1198,7 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
     private fun persistLocked() {
         debounceJob?.cancel()
         debounceJob = null
-        dirty = false
-        runCatching {
+        val written = runCatching {
             indexFile.parentFile?.mkdirs()
             val temp = File(indexFile.parentFile, "${indexFile.name}.tmp")
             val payload = AppJson.encodeToString(
@@ -1216,7 +1215,10 @@ internal class MediaCacheIndexStore(private val indexFile: File) {
                 indexFile.writeText(payload)
                 temp.delete()
             }
-        }
+        }.isSuccess
+        // 落盘失败（磁盘满/临时路径被占）时保留脏标记，下一次 flush 或变更时重试，
+        // 否则内存里的最新索引会永远丢失，重启后变成孤儿分片。
+        dirty = !written
     }
 
     private companion object {
