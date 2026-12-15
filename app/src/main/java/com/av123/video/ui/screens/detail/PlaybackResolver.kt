@@ -8,6 +8,7 @@ import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
 import android.webkit.ConsoleMessage
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -121,6 +122,11 @@ private val STRIP_REQUEST_HEADERS = setOf(
 )
 private val M3U8_URL_REGEX = Regex("""https?://[^\s"'<>()\\]+""")
 private val RESP_SOURCE_URL_REGEX = Regex("""^(?:xhr|fetch)-resp\((https?://.+)\)$""")
+
+/** 销毁前替换用的安全空客户端：必须自行处理渲染进程崩溃，避免销毁阶段触发应用崩溃 */
+private val NOOP_WEB_VIEW_CLIENT = object : WebViewClient() {
+    override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean = true
+}
 
 /**
  * P3.1 播放抓流服务：拥有无头 WebView 与完整状态机，Composable 只负责
@@ -389,6 +395,17 @@ internal class PlaybackResolver(
             }
 
             webViewClient = object : WebViewClient() {
+                override fun onRenderProcessGone(
+                    view: WebView?,
+                    detail: RenderProcessGoneDetail?
+                ): Boolean {
+                    AppLog.w(M3U8_TAG, "WebView 渲染进程异常退出，降级为解析失败")
+                    reportFailed("WebView 渲染进程异常退出")
+                    // 先让 reportFailed 的失败回调入队，再销毁 WebView，避免回调被清理掉
+                    mainHandler.post { dispose() }
+                    return true
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?
@@ -551,7 +568,7 @@ internal class PlaybackResolver(
             view.stopLoading()
             view.onPause()
             view.webChromeClient = null
-            view.webViewClient = WebViewClient()
+            view.webViewClient = NOOP_WEB_VIEW_CLIENT
             view.destroy()
         }
         webView = null
