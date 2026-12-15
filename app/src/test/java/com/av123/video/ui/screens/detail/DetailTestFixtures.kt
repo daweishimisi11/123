@@ -237,18 +237,19 @@ internal fun createDetailViewModel(
     video: Video,
     historyDao: FakeHistoryDao = FakeHistoryDao(),
     sink: PlaybackProgressSink? = null,
-    siteId: String = video.siteId
+    siteId: String = video.siteId,
+    videoRepository: VideoRepository? = null
 ): DetailViewModel {
     val scope = CoroutineScope(Dispatchers.Default)
     val pageCacheDao = FakePageCacheDao()
-    val videoRepository = VideoRepository(
+    val resolvedRepository = videoRepository ?: VideoRepository(
         FakeVideoDataSource(siteId, video),
         scope,
         ErrorReporter(),
         PageCacheStore(pageCacheDao)
     )
     return DetailViewModel(
-        videoRepository = videoRepository,
+        videoRepository = resolvedRepository,
         historyRepository = HistoryRepository(historyDao, FakeWatchDailyDao(), scope),
         favoriteRepository = FavoriteRepository(FakeFavoriteDao(), FakeFavoriteGroupDao()),
         videoId = video.id,
