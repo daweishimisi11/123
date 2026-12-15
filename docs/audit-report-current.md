@@ -13,8 +13,8 @@
 
 | 指标 | 基线（main @ 0081013） | 修复后（audit/deep-review-fixes） | 变化 |
 | --- | --- | --- | --- |
-| Debug 单元测试类数 | 74 | 83 | +9 |
-| Debug 单元测试用例数 | 400 | 436 | +36 |
+| Debug 单元测试类数 | 74 | 84 | +10 |
+| Debug 单元测试用例数 | 400 | 448 | +48 |
 | 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
 | `compileDebugAndroidTestKotlin` | 通过 | 通过 | — |
 | `compileReleaseKotlin` | 通过 | 通过 | — |
@@ -33,8 +33,8 @@
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：23 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
-- **手动决策（红名单）**：P0 0 项、P1 7 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
+- **自动修复（绿名单）**：24 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
+- **手动决策（红名单）**：P0 0 项、P1 6 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
 - **回滚降级**：本轮无业务修复因编译失败或既有测试变红而回滚（所有绿名单修复均在 1~2 轮内收敛）。仅对 `onRenderProcessGone` 参数可空性做过一次消除 Lint 误报的尝试，确认无效后已回滚，不涉及业务逻辑。
 
 ### 3. Top 5 系统性风险
@@ -47,7 +47,7 @@
 
 ---
 
-## 二、绿名单：自动修复清单（23 项）
+## 二、绿名单：自动修复清单（24 项）
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
@@ -74,6 +74,7 @@
 | 21 | `5f268ac` | P2 | `ui/screens/channels/ChannelScreen.kt:178-183,535-630` | TPDB 搜索/编号反查每次点击各自 `viewModelScope.launch`，旧请求晚到会覆盖新查询的 `tpdbSheetState`；重置面板也不取消在途请求 | `ChannelTpdbSearchTest`（4 用例：旧搜索晚到不覆盖新候选、旧失败不覆盖新成功、编号反查旧响应不覆盖、打开面板取消在途搜索）：红→绿 |
 | 22 | `bc741fb` | P2 | `ui/screens/detail/DetailViewModel.kt:247-253,514-520,625-643,1195-1220` | 无静态推荐时依赖 `RelatedExtractWebView` 收尾，但 `sourcePageUrl` 空白时 WebView 不会挂载，`relatedLoading` 永久 true；回调缺少完成态幂等守卫，迟到/重复 html 会重复解析 | `DetailRelatedLoadingTest`（4 用例：空白地址快速收尾、非空地址继续等待、空白与完成后迟到 html 忽略、重复相同 html 仅解析一次）：红→绿 |
 | 23 | `f738b58` | P2 | `data/source/SiteConfigStore.kt:42-48,156-204,275-335` | v1 单站 `accept` 合并后 `bundle.version = max(当前, site.version)`，等版本时缓存与内置版本相同，冷启动 `hydrateFromCache` 走 `==` 分支选内置配置，远程单站更新被丢弃 | `SiteConfigStoreTest` 新增 5 用例（等版本单站更新跨冷启动保留、保留其他内置站、多次单站更新累积、旧缓存站点不回滚新内置、无标记同版本缓存仍回退 BUNDLED）：红→绿 |
+| 24 | `957c816` | P1 | `data/repository/PageCacheStore.kt:72-89,130-137,144-197,243-263` | `putFeed`/`putList`/`putDetail`/`prune*`/`clearAll` 直接调用 DAO，磁盘满/SQLite 异常从仓库 `onSuccess` 回调逃逸并导致进程崩溃 | `PageCacheStoreWriteFailureTest`（12 用例：各写入口 DAO 抛异常不逃逸、空页删除分支、prune 返回 0、CancellationException 仍向上传播）：红→绿 |
 
 ---
 
@@ -121,13 +122,6 @@
 - **影响**：重新下载同一集时新任务被旧任务回滚，下载完成但索引仍为普通缓存或被清理。
 - **修复方案**：任务身份令牌（generation/jobId）贯穿 `finally`，仅当 `activeJobs[key] === currentJob` 才允许清理/回滚；取消旧任务后等待其终态再启动新任务。
 - **回归验证**：用可控 `CoroutineDispatcher` 构造“取消旧任务后立即启动新任务”单测，断言新任务索引保持 `download`。
-
-#### R6. 页面缓存写入异常逃逸导致进程崩溃
-- **定位**：`data/repository/DetailRepository.kt:1119`、`data/repository/FeedRepository.kt:240-267`、`data/repository/CategoryRepository.kt:370-396,765-822,884-921`、`data/crosssite/CrossSiteCoverResolver.kt:325,639`
-- **根因与触发**：`PageCacheStore.put*` 内部 `dao.upsert` 未捕获异常，仓库层在 `Result.onSuccess { pageCacheStore.putDetail(...) }` 中直接调用，磁盘满/SQLite 异常会从协程抛出并杀死进程（非 CancellationException）。
-- **影响**：缓存写失败时应用闪退。
-- **修复方案**：在 `PageCacheStore` 写入口统一 `runCatchingCancellable` 并记录诊断日志（保留 `CancellationException` 重抛），或在仓库层用 `runCatchingCancellable` 包裹缓存写入；统一收敛到 `PageCacheStore` 一处。
-- **回归验证**：新增 Fake DAO 抛 `SQLiteException` 的单测，断言详情/列表加载仍成功且不抛异常。
 
 #### R7. 启动期 `appScope` 未捕获异常
 - **定位**：`VideoHubApp.kt:291-349`（设置/限额收集、迁移协程）、`LegacyDataMigrator`
