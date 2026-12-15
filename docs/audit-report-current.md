@@ -14,7 +14,7 @@
 | 指标 | 基线（main @ 0081013） | 修复后（audit/deep-review-fixes） | 变化 |
 | --- | --- | --- | --- |
 | Debug 单元测试类数 | 74 | 85 | +11 |
-| Debug 单元测试用例数 | 400 | 454 | +54 |
+| Debug 单元测试用例数 | 400 | 455 | +55 |
 | 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
 | `compileDebugAndroidTestKotlin` | 通过 | 通过 | — |
 | `compileReleaseKotlin` | 通过 | 通过 | — |
@@ -27,14 +27,14 @@
 ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug --console=plain --max-workers=2
 ```
 
-结果：`BUILD SUCCESSFUL`（约 2m17s，85 个测试类 / 454 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
+结果：`BUILD SUCCESSFUL`（约 2m17s，85 个测试类 / 455 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
 
 > 说明：Lint 的 `MissingOnRenderProcessGone` 从 12 条降至 6 条，剩余 6 条仍指向已实现 `onRenderProcessGone` 的匿名 `WebViewClient`（含销毁用的安全空客户端），属 Lint 检测器对 Kotlin 匿名对象回调的误报，已人工核对回调存在且返回 `true`。
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：25 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
-- **手动决策（红名单）**：P0 0 项、P1 5 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
+- **自动修复（绿名单）**：26 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
+- **手动决策（红名单）**：P0 0 项、P1 4 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
 - **回滚降级**：本轮无业务修复因编译失败或既有测试变红而回滚（所有绿名单修复均在 1~2 轮内收敛）。仅对 `onRenderProcessGone` 参数可空性做过一次消除 Lint 误报的尝试，确认无效后已回滚，不涉及业务逻辑。
 
 ### 3. Top 5 系统性风险
@@ -47,7 +47,7 @@
 
 ---
 
-## 二、绿名单：自动修复清单（25 项）
+## 二、绿名单：自动修复清单（26 项）
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
@@ -76,6 +76,7 @@
 | 23 | `f738b58` | P2 | `data/source/SiteConfigStore.kt:42-48,156-204,275-335` | v1 单站 `accept` 合并后 `bundle.version = max(当前, site.version)`，等版本时缓存与内置版本相同，冷启动 `hydrateFromCache` 走 `==` 分支选内置配置，远程单站更新被丢弃 | `SiteConfigStoreTest` 新增 5 用例（等版本单站更新跨冷启动保留、保留其他内置站、多次单站更新累积、旧缓存站点不回滚新内置、无标记同版本缓存仍回退 BUNDLED）：红→绿 |
 | 24 | `957c816` | P1 | `data/repository/PageCacheStore.kt:72-89,130-137,144-197,243-263` | `putFeed`/`putList`/`putDetail`/`prune*`/`clearAll` 直接调用 DAO，磁盘满/SQLite 异常从仓库 `onSuccess` 回调逃逸并导致进程崩溃 | `PageCacheStoreWriteFailureTest`（12 用例：各写入口 DAO 抛异常不逃逸、空页删除分支、prune 返回 0、CancellationException 仍向上传播）：红→绿 |
 | 25 | `689840e` | P1 | `VideoHubApp.kt:173-208,326-390`、`data/db/LegacyDataMigrator.kt:19-36` | 启动期 `appScope.launch` 内迁移/设置限额收集/配置刷新/DataStore 写入缺少异常收敛，非取消异常冒泡为未捕获异常致崩溃；迁移失败无诊断且重试语义未显式收敛 | `StartupCoroutineSafetyTest`（6 用例：非取消异常被捕获记录、取消继续传播且不报业务失败、appScope 兜底 handler、迁移失败返回 false 且下次重试成功、成功返回 true、迁移取消传播）：红→绿 |
+| 26 | `7534deb` | P1 | `ui/lock/AppLockGate.kt:169-192,416,477,543,601-691`、`MainActivity.kt:463-475`、`res/values/strings.xml` | 应用锁开启后若用户在系统设置移除锁屏密码/生物识别，`canAuthenticateAppLock` 恒为 false 且界面无可用出口，应用被永久锁死 | `AppLockPolicyTest.resolveAppLockUnavailableAction covers enabled unlocked credential and prompt matrix`：红→绿 |
 
 ---
 
@@ -88,13 +89,6 @@
 - 无。
 
 ### P1
-
-#### R1. AppLock 在系统凭据被移除后无法逃逸
-- **定位**：`ui/lock/AppLockGate.kt:98,382-404,577-598`
-- **根因与触发**：`appLockEnabled` 持久化为 `true`，但用户随后在系统设置移除锁屏密码/生物识别，`canAuthenticateAppLock` 变为 false，`authenticateAppLock` 无法完成，`AppLockGate` 仍保持锁定遮罩，应用无法进入也无法关闭应用锁。
-- **影响**：用户被永久锁在门外，只能清数据/重装。
-- **修复方案**：在 `AppLockGate` 增加“凭据不可用”兜底态：检测到 `enabled && !canAuthenticateAppLock` 时展示说明并提供“重新验证设备凭据/关闭应用锁（需一次成功认证或引导到系统设置）”出口；同时在设置页开启应用锁时记录凭据可用性并在 `onResume` 复检。
-- **回归验证**：补充纯逻辑单测（`resolveAppLockUnavailableAction` 状态矩阵）+ 真机/模拟器手工验证：开启应用锁→移除系统密码→冷启动/回前台。
 
 #### R2. 切集命中缓存时旧集进度丢失/回退
 - **定位**：`ui/screens/detail/DetailViewModel.kt:893-928`、`ui/components/player/VideoPlayer.kt:170,510-595`
@@ -205,7 +199,7 @@
 | A：DetailScreen/ViewModel → PlaybackResolver → VideoPlayer → MediaCache | 已修 `onPlaybackReady` 缓存标记、切版本当前帧上报、WebView 渲染崩溃；仍存切集进度竞态与主线程索引写（R2/R4/R13） | 播放器与详情状态耦合在 80KB 级文件中 |
 | B：DetailViewModel → DetailRepository → CrossSite*Resolver → Room | 已修版本探测瞬时失败负缓存、标准封面缓存回填、封面存活保护、URL 解析容错、配置回写异常；仍存 `PageCacheStore` 写异常逃逸与多表事务缺失（R6/R11） | 跨站解析器多为 60KB+，需拆分 |
 | C：PlaybackResolver/RelatedResolver → WebViewSecurity → HostAllowlist → HttpClient | 已修非规范 IPv4 绕过、渲染进程崩溃、日志脱敏；`HostAllowlist` 其余重定向/编码边界经反证未发现可绕过路径 | 建议补充 fuzz/边界单测 |
-| D：MainActivity → AppLockGate → VideoPlayer → WatchTimeAccumulator | 已修 PiP 关闭误判；仍存 AppLock 凭据移除锁死与观看时长落盘时机（R1/R21） | 主状态机改动需真机验证，保持红名单 |
+| D：MainActivity → AppLockGate → VideoPlayer → WatchTimeAccumulator | 已修 PiP 关闭误判、AppLock 凭据移除锁死；仍存观看时长落盘时机（R21） | 主状态机改动需真机验证 |
 | E：StorageScreen → CacheManager → MediaCache/OfflineDownloadManager/CoverCacheManager | 已修钉住缓存假删除、索引损坏守卫、落盘失败重试、下载封面保护；仍存下载任务替换竞态与删除全部无确认（R5/R15） | 存储语义最复杂，建议先补状态机单测 |
 
 ### 2. 大文件热点与增量拆分路线图（按风险/收益排序）
@@ -227,7 +221,7 @@
 | 13 | `ui/screens/storage/StorageDetailScreen.kt` | 49KB | 列表/弹窗/删除/置顶逻辑 | 拆 `StorageMediaList`、`StorageDeleteActions`、`StorageSummary` |
 | 14 | `data/source/LtxJavParsers.kt` | 48KB | 多页面解析器 + 名称/路径工具 | 拆 `LtxListParsers`、`LtxDetailParsers`、`LtxPathUtils`；解析器输出纯数据便于 fixture 测试 |
 | 15 | `ui/screens/downloads/DownloadsScreen.kt` / `PlayerHelpers.kt` / `StorageScreen.kt` / `PlayerControls.kt` | 44/43/43/40KB | 中等 | 按“纯工具先行、UI 区块随后”的同一策略逐步拆分 |
-| 16 | `HomeScreen.kt` / `FollowedViewModel.kt` / `AppLockGate.kt` / `PlayerControlComponents.kt` / `FollowedScreen.kt` | 37-39KB | 含 R1/R17 等状态机问题 | 与对应红名单项一起重构，避免二次返工 |
+| 16 | `HomeScreen.kt` / `FollowedViewModel.kt` / `AppLockGate.kt` / `PlayerControlComponents.kt` / `FollowedScreen.kt` | 37-39KB | 含 R17 等状态机问题 | 与对应红名单项一起重构，避免二次返工 |
 
 **实施原则**：每一步只做“移动 + 可见性调整 + 保持公开 API/行为不变”，先提取纯逻辑并补单测，再拆 UI/副作用；每个提交独立通过 `:app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug`；不触碰 `app/schemas/` 与历史 Migration。
 
