@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -22,6 +23,11 @@ private const val POLL_INTERVAL_MS = 600L
 private const val POLL_DEADLINE_MS = 9_000L
 private const val START_DELAY_MS = 2_500L
 private const val TOTAL_TIMEOUT_MS = START_DELAY_MS + POLL_DEADLINE_MS + 6_000L
+
+/** 销毁前替换用的安全空客户端：必须自行处理渲染进程崩溃，避免销毁阶段触发应用崩溃 */
+private val NOOP_RELATED_WEB_VIEW_CLIENT = object : WebViewClient() {
+    override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean = true
+}
 
 private const val EXTRACT_CARDS_JS = """
 (function() {
@@ -153,6 +159,16 @@ internal class RelatedResolver(
             }
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
+                override fun onRenderProcessGone(
+                    view: WebView?,
+                    detail: RenderProcessGoneDetail?
+                ): Boolean {
+                    AppLog.w(RELATED_TAG, "WebView 渲染进程异常退出，静默放弃相关推荐提取")
+                    reportFinished()
+                    mainHandler.post { dispose() }
+                    return true
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?
@@ -218,7 +234,7 @@ internal class RelatedResolver(
             view.stopLoading()
             view.onPause()
             view.webChromeClient = null
-            view.webViewClient = WebViewClient()
+            view.webViewClient = NOOP_RELATED_WEB_VIEW_CLIENT
             view.destroy()
         }
         webView = null
