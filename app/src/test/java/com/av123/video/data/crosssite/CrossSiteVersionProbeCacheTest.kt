@@ -209,6 +209,39 @@ class CrossSiteVersionProbeCacheTest {
     }
 
     @Test
+    fun `transient detail failure does not cache empty probe result`() = runBlocking {
+        var detailCalls = 0
+        var searchCalls = 0
+        val avSite = FakeVideoSite(
+            config = AV_CONFIG,
+            detailHandler = {
+                detailCalls += 1
+                throw IOException("temporary detail failure")
+            },
+            searchHandler = { _, page ->
+                searchCalls += 1
+                CategoryPage(
+                    videos = emptyList(),
+                    pagination = Pagination(page, 1),
+                    siteId = DEFAULT_SITE_ID
+                )
+            }
+        )
+        val resolver = CrossSiteVersionResolver(siteRegistry = registry(avSite, FakeVideoSite(LTX_CONFIG)))
+        resolver.clearVersionProbeCacheForTest()
+
+        assertTrue(resolver.resolveVersions(ltxVideo()).isEmpty())
+        val firstDetailCalls = detailCalls
+        val firstSearchCalls = searchCalls
+        assertTrue(firstDetailCalls > 0)
+
+        // 详情瞬时失败 + 搜索空结果不能当作“确认不存在”写 10 分钟空缓存
+        assertTrue(resolver.resolveVersions(ltxVideo()).isEmpty())
+        assertTrue("第二次应重新探测详情", detailCalls > firstDetailCalls)
+        assertTrue("第二次应重新探测搜索", searchCalls > firstSearchCalls)
+    }
+
+    @Test
     fun `network exception is not cached and next call retries`() = runBlocking {
         var failSearch = true
         var searchCalls = 0

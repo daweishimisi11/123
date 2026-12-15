@@ -7,6 +7,7 @@ import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoCodeNormalizer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -137,7 +138,12 @@ class CrossSiteVersionResolver(
             probeCacheMutex.withLock { versionProbeCache.remove(key) }
         }
 
-        val result = probePeerVersionsUncached(sourceVideo, normSlug, peerSiteId)
+        val result = try {
+            probePeerVersionsUncached(sourceVideo, normSlug, peerSiteId)
+        } catch (_: TransientProbeFailure) {
+            // 详情页瞬时失败且搜索无命中：不能当作“确认无此版本”写入 TTL 缓存
+            return emptyList()
+        }
         probeCacheMutex.withLock {
             versionProbeCache[key] = CachedVersionProbe(
                 versions = result,
@@ -157,7 +163,8 @@ class CrossSiteVersionResolver(
 
         if (peerSiteId == LTXJAV_SITE_ID) {
             val directPath = "/video/$normSlug"
-            val directHit = runCatchingCancellable {
+            var transientFailure = false
+            val directHit = try {
                 peerSite.fetchVideoDetail(
                     Video(
                         id = normSlug,
@@ -167,7 +174,12 @@ class CrossSiteVersionResolver(
                         siteId = LTXJAV_SITE_ID
                     )
                 ).video
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                transientFailure = true
+                null
+            }
 
             if (directHit != null) {
                 return listOf(
@@ -187,7 +199,11 @@ class CrossSiteVersionResolver(
                         VideoCodeNormalizer.normalizeSlug(candidate.id) == normSlug ||
                             VideoCodeNormalizer.normalizeSlug(candidate.code) == normSlug
                     }
-            }.getOrThrow() ?: return emptyList()
+            }.getOrThrow()
+            if (searchHit == null) {
+                if (transientFailure) throw TransientProbeFailure()
+                return emptyList()
+            }
 
             return listOf(
                 VideoVersionLink(
@@ -204,9 +220,10 @@ class CrossSiteVersionResolver(
         val videoSeg = peerConfig.videoPathSegment.trim('/').ifBlank { "v" }
         val candidates = VideoCodeNormalizer.candidatePeerSlugs(sourceVideo.id, sourceVideo.code)
 
+        var transientFailure = false
         for (candidateSlug in candidates) {
             val detailPath = "$localePrefix/$videoSeg/$candidateSlug"
-            val hit = runCatchingCancellable {
+            val hit = try {
                 peerSite.fetchVideoDetail(
                     Video(
                         id = candidateSlug,
@@ -216,7 +233,12 @@ class CrossSiteVersionResolver(
                         siteId = peerSiteId
                     )
                 ).video
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                transientFailure = true
+                null
+            }
 
             if (hit != null) {
                 val primaryLink = VideoVersionLink(
@@ -253,6 +275,7 @@ class CrossSiteVersionResolver(
                 }
                 .take(2)
         }.getOrThrow()
+        if (searchHits.isEmpty() && transientFailure) throw TransientProbeFailure()
 
         return searchHits.map { hit ->
             VideoVersionLink(
@@ -275,6 +298,9 @@ class CrossSiteVersionResolver(
     ): List<VideoVersionLink> = links
         .filter { !(it.siteId == currentSiteId && it.videoId == currentVideoId) }
         .distinctBy { "${it.siteId}:${it.videoId}" }
+
+    /** 探测过程中出现瞬时网络/解析失败且未找到明确结果：本次返回空，但不写入 TTL 缓存 */
+    private class TransientProbeFailure : Exception()
 
     companion object {
         internal const val VERSION_PROBE_TTL_MS = 10 * 60 * 1000L
