@@ -319,4 +319,27 @@ class MediaCacheIndexTest {
             store.keysForVideo("manual", setOf("manual#0:/seg0.ts"))
         )
     }
+    @Test
+    fun `failed persist keeps dirty so later flush can retry writing index`() {
+        val indexFile = File(tempFolder.root, "retry-index.json")
+        // 用目录占住临时文件路径，强制首次立即落盘失败
+        val blocker = File(tempFolder.root, "retry-index.json.tmp")
+        assertTrue(blocker.mkdirs())
+        val store = MediaCacheIndexStore(indexFile)
+
+        store.record(
+            cacheKey = "v1#0:/seg0.ts",
+            meta = MediaCacheVideoMeta(videoId = "v1", episodeIndex = 0, title = "写入失败重试"),
+            nowMs = 1_000L
+        )
+        assertFalse(indexFile.exists())
+
+        assertTrue(blocker.delete())
+        store.flushIfDirty()
+
+        assertTrue(indexFile.exists())
+        val reloaded = MediaCacheIndexStore(indexFile)
+        assertEquals(listOf("v1#0:/seg0.ts"), reloaded.keysForVideo("v1", setOf("v1#0:/seg0.ts")))
+    }
+
 }
