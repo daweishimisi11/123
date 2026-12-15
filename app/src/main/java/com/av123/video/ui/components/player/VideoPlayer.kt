@@ -642,12 +642,21 @@ fun VideoPlayer(
     // - 因导航离开前正在播放的，接回 surface 后自动续播（应用锁锁定/待重锁期间不续）。
     LaunchedEffect(player, startPositionMs) {
         val resumeOnAttach = playerViewModel.consumeResumeOnAttach()
-        if (resumeOnAttach && appLockState?.isLockedOrPendingRelock() != true) {
-            player.playWhenReady = true
-        } else if (player.currentPosition <= RESUME_SEEK_TOLERANCE_MS && startPositionMs > 0L) {
+        when (
+            resolvePlayerResumeAction(
+                resumeOnAttach = resumeOnAttach,
+                appLocked = appLockState?.isLockedOrPendingRelock() == true,
+                initialSeekAllowed = playerViewModel.shouldApplyInitialSeek(),
+                currentPositionMs = player.currentPosition,
+                startPositionMs = startPositionMs,
+                toleranceMs = RESUME_SEEK_TOLERANCE_MS
+            )
+        ) {
+            PlayerResumeAction.RESUME_PLAY -> player.playWhenReady = true
             // 缓存源会先起播、历史进度后到：只认「严格等于 0」会漏掉已经播了几百毫秒的情况，
             // 表现为续播位置被忽略、从 0 重看。给一个短容差，用户手动 seek 不会落在这个窗口内。
-            player.seekTo(startPositionMs)
+            PlayerResumeAction.SEEK_INITIAL -> player.seekTo(startPositionMs)
+            PlayerResumeAction.NONE -> Unit
         }
     }
 
