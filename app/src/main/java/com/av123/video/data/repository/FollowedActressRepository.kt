@@ -1,6 +1,7 @@
 package com.av123.video.data.repository
 
 import com.av123.video.data.db.AppJson
+import com.av123.video.data.db.DbTransactionRunner
 import com.av123.video.data.db.FollowedActressDao
 import com.av123.video.data.db.FollowedActressEntity
 import com.av123.video.data.db.FollowedActressFeedDao
@@ -116,7 +117,8 @@ class FollowedActressRepository(
     private val groupDao: FollowedActressGroupDao? = null,
     private val feedDao: FollowedActressFeedDao? = null,
     private val ltxBaseUrlProvider: () -> String = { "" },
-    private val onEvictLtxAvatar: (String) -> Unit = {}
+    private val onEvictLtxAvatar: (String) -> Unit = {},
+    private val transactionRunner: DbTransactionRunner = DbTransactionRunner.Direct
 ) {
 
     val actresses: Flow<List<FollowedActress>> =
@@ -175,8 +177,10 @@ class FollowedActressRepository(
 
     /** 关注并同步设定所属分组（仅用于未分组或同时选定 0..n 个分组） */
     suspend fun followWithGroups(actress: FollowedActress, targetGroupIds: Set<Long>) {
-        val canonicalPath = upsertFollowInternal(actress)
-        replaceActressGroups(canonicalPath, targetGroupIds, actress.japaneseName)
+        transactionRunner.run {
+            val canonicalPath = upsertFollowInternal(actress)
+            replaceActressGroupsInternal(canonicalPath, targetGroupIds)
+        }
     }
 
     private suspend fun upsertFollowInternal(actress: FollowedActress): String {
@@ -218,11 +222,13 @@ class FollowedActressRepository(
     }
 
     suspend fun unfollow(path: String, japaneseName: String = "", name: String = "") {
-        val existing = findExisting(path, japaneseName, name)
-        val targetPath = existing?.path ?: path
-        dao.delete(targetPath)
-        groupDao?.deleteItemsForActress(targetPath)
-        feedDao?.deleteByActress(targetPath)
+        transactionRunner.run {
+            val existing = findExisting(path, japaneseName, name)
+            val targetPath = existing?.path ?: path
+            dao.delete(targetPath)
+            groupDao?.deleteItemsForActress(targetPath)
+            feedDao?.deleteByActress(targetPath)
+        }
     }
 
     /** 跨站匹配成功后补充另一站的路径映射与缺失日文原名 */
@@ -378,8 +384,19 @@ class FollowedActressRepository(
         japaneseName: String = "",
         name: String = ""
     ) {
-        val gDao = groupDao ?: return
+        if (groupDao == null) return
         val canonicalPath = findExisting(actressPath, japaneseName, name)?.path ?: actressPath
+        if (canonicalPath.isBlank()) return
+        transactionRunner.run {
+            replaceActressGroupsInternal(canonicalPath, targetGroupIds)
+        }
+    }
+
+    private suspend fun replaceActressGroupsInternal(
+        canonicalPath: String,
+        targetGroupIds: Set<Long>
+    ) {
+        val gDao = groupDao ?: return
         if (canonicalPath.isBlank()) return
         val currentIds = gDao.getAllItems()
             .asSequence()

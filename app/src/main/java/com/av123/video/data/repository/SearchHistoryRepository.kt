@@ -1,5 +1,6 @@
 package com.av123.video.data.repository
 
+import com.av123.video.data.db.DbTransactionRunner
 import com.av123.video.data.db.SearchKeywordDao
 import com.av123.video.data.db.SearchKeywordEntity
 import kotlinx.coroutines.flow.Flow
@@ -10,7 +11,10 @@ import kotlinx.coroutines.flow.map
  * 重复搜索同一关键词（忽略大小写、首尾空白）时删除旧记录后重新置顶，
  * 历史总数上限 [MAX_HISTORY]，超出后淘汰最旧记录。
  */
-class SearchHistoryRepository(private val searchKeywordDao: SearchKeywordDao) {
+class SearchHistoryRepository(
+    private val searchKeywordDao: SearchKeywordDao,
+    private val transactionRunner: DbTransactionRunner = DbTransactionRunner.Direct
+) {
 
     /** 搜索关键词列表，按搜索时间倒序（最近在前） */
     val keywords: Flow<List<String>> =
@@ -22,17 +26,19 @@ class SearchHistoryRepository(private val searchKeywordDao: SearchKeywordDao) {
     suspend fun add(keyword: String) {
         val normalized = keyword.trim().replace(WHITESPACE, " ")
         if (normalized.isEmpty()) return
-        // 删除已存在的同词记录（忽略大小写），再置顶插入
-        searchKeywordDao.deleteIgnoreCase(normalized)
-        searchKeywordDao.upsert(
-            SearchKeywordEntity(
-                keyword = normalized,
-                searchedAt = System.currentTimeMillis()
+        transactionRunner.run {
+            // 删除已存在的同词记录（忽略大小写），再置顶插入
+            searchKeywordDao.deleteIgnoreCase(normalized)
+            searchKeywordDao.upsert(
+                SearchKeywordEntity(
+                    keyword = normalized,
+                    searchedAt = System.currentTimeMillis()
+                )
             )
-        )
-        val count = searchKeywordDao.count()
-        if (count > MAX_HISTORY) {
-            searchKeywordDao.deleteOldest(count - MAX_HISTORY)
+            val count = searchKeywordDao.count()
+            if (count > MAX_HISTORY) {
+                searchKeywordDao.deleteOldest(count - MAX_HISTORY)
+            }
         }
     }
 
