@@ -29,12 +29,12 @@
 
 结果：`BUILD SUCCESSFUL`（约 2m57s，92 个测试类 / 476 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
 
-> 说明：Lint 的 `MissingOnRenderProcessGone` 从 12 条降至 6 条，剩余 6 条仍指向已实现 `onRenderProcessGone` 的匿名 `WebViewClient`（含销毁用的安全空客户端），属 Lint 检测器对 Kotlin 匿名对象回调的误报，已人工核对回调存在且返回 `true`。
+> 说明：Lint 的 `MissingOnRenderProcessGone` 从 12 条降至 6 条，剩余 6 条仍指向已实现 `onRenderProcessGone` 的匿名 `WebViewClient`（含销毁用的安全空客户端），属 Lint 检测器对 Kotlin 匿名对象回调的误报，已人工核对回调存在且返回 `true`。其余 96 条 Warning 已完成分级：需排期处理项见红名单 R22~R25，已核对为误报或无需改动的项不再单列。
 
 ### 2. 分级结果统计
 
 - **自动修复（绿名单）**：30 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
-- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
+- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 11 项、P3 若干（合并列出），仅输出方案，未自动修改。
 - **回滚降级**：本轮无业务修复因编译失败或既有测试变红而回滚（所有绿名单修复均在 1~2 轮内收敛）。R4 全量门禁暴露既有 `SiteFeedAndCategoryIsolationTest` 初始化时序回归，已由 `d2448f3` 前向修复并复跑全量门禁通过；仅对 `onRenderProcessGone` 参数可空性做过一次消除 Lint 误报的尝试，确认无效后已回滚，不涉及业务逻辑。
 
 ### 3. Top 5 系统性风险
@@ -86,7 +86,7 @@
 
 ## 三、红名单：手动决策清单（按 P0 → P1 → P2 → P3）
 
-> 以下问题均涉及架构/状态机重写、跨模块业务取舍、需要真机/动态验证或改动高风险公共契约，未自动修改。
+> 以下问题均涉及架构/状态机重写、跨模块业务取舍、需要真机/动态验证或改动高风险公共契约，以及需排期处理的 Lint Warning，未自动修改。
 
 ### P0
 
@@ -161,9 +161,26 @@
 - **修复方案**：统一导入导出 DTO 校验；本地文件路径必须解析后位于允许目录内（`canonicalPath.startsWith`）。
 - **回归验证**：`BackupCodecTest` 增加越界路径与字段不一致用例。
 
+#### R22. Lint 性能类告警：高频状态读取与非 lambda offset 重载
+- **定位**：`ui/screens/home/HomeScreen.kt:753`（`FrequentlyChangingValue`，已并入 R17 范围）、`ui/navigation/AppBottomBar.kt:141`、`androidTest/.../RotationNoStretchTest.kt:68`（`UseOfNonLambdaOffsetOverload`）
+- **根因与触发**：在组合阶段直接读取高频变化的 Pager 偏移/状态值，以及使用 `Modifier.offset(x, y)` 非 lambda 重载，状态每次变化都会触发组合阶段读取或额外重组。
+- **影响**：首页轮播与底栏动画滚动时可能掉帧，属于性能与体验问题，不影响正确性。
+- **修复方案**：高频值改用 `derivedStateOf` 或下沉到 lambda/绘制阶段读取；`Modifier.offset` 改用 lambda 重载 `offset { IntOffset(...) }`，与 R17 一并处理。
+- **回归验证**：对应 Compose Lint Warning 清零 + 滚动帧率对比 + 相关 UI 测试。
+
+#### R23. 窗口宽度读取使用 `Configuration.screenWidthDp` 而非容器尺寸
+- **定位**：`ui/screens/detail/DetailComponents.kt:570-571`、`ui/util/WindowSize.kt:34`、`androidTest/.../ActressHeroCardTest.kt:104`（`ConfigurationScreenWidthHeight` 4 条）
+- **根因与触发**：使用 `Configuration.screenWidthDp/screenHeightDp` 获取尺寸，它反映整块屏幕配置而非当前窗口容器；在折叠屏展开、分屏、小窗、画中画等场景下与实际可用宽度不一致。
+- **影响**：窗口尺寸断点、卡片/弹层宽度计算在折叠屏与多窗口模式下可能失准。
+- **修复方案**：统一改用 `LocalWindowInfo.current.containerSize` 或 `BoxWithConstraints` 的容器约束计算当前窗口尺寸，并修正测试中的同类读取。
+- **回归验证**：窗口尺寸工具单测 + 折叠屏/分屏/小窗手工或 instrumentation 验证。
+
 ### P3
 
 - **R21**：`StorageDetailScreen.kt:214` 删除全部手动下载无二次确认（见 R15）；`MediaCache.kt:237-250` `pendingOfflineUnpinKeys` 并发 `remove`/读写竞态；`MainActivity.kt:320+` PiP 进入失败后控制器隐藏状态未恢复；`DetailViewModel.kt:493` 观看时长仅 `onCleared` 刷盘（进程被杀丢时长）；`PlayerViewModel` 运行期修改 `backBufferSize` 未下发；`CrossSiteActressResolver` 预算耗尽写入 12h 负缓存、123av slug 未剥离 `?/#`、头像负缓存上限非严格；`OfflineCoverStore` 过期负缓存清理；`ChannelScreen` 进度回调并发；`FollowedScreen` 残留 ViewModel；`HomeScreen`/`ChannelScreen` 其他可访问性/稳定性细节。
+- **R24（P3）依赖与 targetSdk 升级**：`GradleDependency` 9 条、`NewerVersionAvailable` 7 条、`AndroidGradlePluginVersion` 2 条、`OldTargetApi` 2 条（`gradle/libs.versions.toml`、`app/build.gradle.kts:55`）。**影响**：不升级不影响当前构建与功能，但会错过依赖安全修复与新系统兼容适配；`targetSdk` 落后时新系统可能启用兼容模式。**方案**：单独开升级分支，分批升级 AGP/Kotlin/Compose BOM/AndroidX 与 `targetSdk`，每批跑全量门禁并做真机回归。
+- **R25（P3）低风险 Lint 清理批次**：`UnusedResources` 28 条（未使用资源，仅包体/维护噪音）、`UseKtx` 14 条、`ModifierParameter` 12 条、`DiscouragedApi` 1 条（`PlayerHelpers.kt:134` 资源反射）、`ConstantLocale` 2 条（`TimeFormat.kt:12-13` 类加载时固定 Locale）、`Typos` 1 条、`EmptySuperCall` 1 条、`ObsoleteSdkInt` 1 条；`RequiresFeature` 2 条已有 `webMessageSupported` 判断，可顺手补显式 Feature 守卫。**影响**：基本无运行时风险，主要是代码整洁、包体与可维护性。**方案**：按资源清理、KTX/Compose 规范、零散修复分小步提交，每步跑单测与 `lintDebug` 对比 Warning 数。
+- **无需处理（已核对误报/非问题）**：`MissingOnRenderProcessGone` 6 条（匿名 `WebViewClient` 已实现回调）、`StaticFieldLeak` 1 条（持有 `applicationContext`，不泄漏 Activity）。
 - **统一建议**：按“纯逻辑提取 → 单测覆盖 → 小步提交”处理，不与 P1 修复混在同一提交。
 
 ---
