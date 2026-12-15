@@ -42,7 +42,7 @@ class CrossSiteRateLimiter(
             if (prev != null) {
                 return prev.await() as T
             }
-            scope.launch {
+            val job = scope.launch {
                 try {
                     val result = runWithPermit(block)
                     created.complete(result)
@@ -52,6 +52,16 @@ class CrossSiteRateLimiter(
                     created.completeExceptionally(t)
                 } finally {
                     inFlight.remove(key, created)
+                }
+            }
+            // 若 scope 在启动前已取消（或任务被取消且未进入协程体），launch 的协程体不会执行，
+            // 必须兜底完成 created 并清理 inFlight，否则等待方会永久挂起。
+            job.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    inFlight.remove(key, created)
+                    if (!created.isCompleted) {
+                        created.completeExceptionally(cause)
+                    }
                 }
             }
             return created.await() as T
