@@ -1120,9 +1120,11 @@ internal class DetailViewModel(
      * 再次进入该影片即可直接起播、无需重新抓流。
      */
     fun onPlaybackReady() {
-        // 地址已被播放器验证可用，缓存兜底计时作废
+        // 地址已被播放器验证可用，缓存兜底计时作废；同时摘掉“来自缓存”标记，
+        // 避免后续 markPlaybackStarted 再次按缓存地址启动看门狗把已验证缓存清掉。
         cachedPlaybackWatchdog?.cancel()
         val current = _playback.value ?: return
+        playbackFromCache = false
         videoRepository.savePlayback(
             videoId,
             _selectedEpisodeIndex.value,
