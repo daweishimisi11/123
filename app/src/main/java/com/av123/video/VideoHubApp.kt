@@ -15,8 +15,10 @@ import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.crosssite.CrossSiteRateLimiter
 import com.av123.video.data.crosssite.CrossSiteVersionResolver
+import com.av123.video.data.db.DbTransactionRunner
 import com.av123.video.data.db.LegacyDataMigrator
 import com.av123.video.data.db.runLegacyMigrationSafely
+import com.av123.video.data.db.transactionRunner
 import com.av123.video.data.db.VideoHubDatabase
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.net.DataSourceProbe
@@ -216,6 +218,7 @@ class AppContainer(context: Context) {
 
     /** Room 数据库 + 首页/列表磁盘缓存 */
     val database = VideoHubDatabase.get(appContext)
+    private val dbTransactionRunner: DbTransactionRunner = database.transactionRunner()
     val pageCacheStore = PageCacheStore(database.pageCacheDao()).apply {
         setMaxEntries(startupSettings.pageCacheMaxEntries)
     }
@@ -279,7 +282,8 @@ class AppContainer(context: Context) {
         },
         onDeleteLocalAvatar = { url ->
             com.av123.video.data.repository.ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, url)
-        }
+        },
+        transactionRunner = dbTransactionRunner
     )
 
     val videoRepository: VideoRepository = VideoRepository(
@@ -301,9 +305,9 @@ class AppContainer(context: Context) {
     val backupRepository: BackupRepository by lazy { BackupRepository(database, appContext) }
     val cacheManager: CacheManager = CacheManager(appContext, pageCacheStore)
     val historyRepository: HistoryRepository =
-        HistoryRepository(database.historyDao(), database.watchDailyDao(), appScope)
+        HistoryRepository(database.historyDao(), database.watchDailyDao(), appScope, dbTransactionRunner)
     val favoriteRepository: FavoriteRepository =
-        FavoriteRepository(database.favoriteDao(), database.favoriteGroupDao())
+        FavoriteRepository(database.favoriteDao(), database.favoriteGroupDao(), dbTransactionRunner)
     val followedActressRepository: FollowedActressRepository = FollowedActressRepository(
         dao = database.followedActressDao(),
         groupDao = database.followedActressGroupDao(),
@@ -311,10 +315,11 @@ class AppContainer(context: Context) {
         ltxBaseUrlProvider = {
             if (siteRegistry.hasSite(LTXJAV_SITE_ID)) siteRegistry.siteConfig(LTXJAV_SITE_ID).baseUrl else ""
         },
-        onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) }
+        onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) },
+        transactionRunner = dbTransactionRunner
     )
     val searchHistoryRepository: SearchHistoryRepository =
-        SearchHistoryRepository(database.searchKeywordDao())
+        SearchHistoryRepository(database.searchKeywordDao(), dbTransactionRunner)
     val dataSourceProbe: DataSourceProbe by lazy {
         DataSourceProbe(siteUrl = siteRegistry.siteConfig(DEFAULT_SITE_ID).baseUrl)
     }

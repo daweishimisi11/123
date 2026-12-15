@@ -1,6 +1,7 @@
 package com.av123.video.data.repository
 
 import com.av123.video.data.db.AppJson
+import com.av123.video.data.db.DbTransactionRunner
 import com.av123.video.data.db.FavoriteDao
 import com.av123.video.data.db.FavoriteEntity
 import com.av123.video.data.db.FavoriteGroupDao
@@ -44,7 +45,8 @@ sealed interface GroupEditResult {
  */
 class FavoriteRepository(
     private val favoriteDao: FavoriteDao,
-    private val groupDao: FavoriteGroupDao
+    private val groupDao: FavoriteGroupDao,
+    private val transactionRunner: DbTransactionRunner = DbTransactionRunner.Direct
 ) {
 
     val favorites: Flow<List<FavoriteRecord>> =
@@ -102,29 +104,29 @@ class FavoriteRepository(
         groupItems: List<FavoriteGroupItem> = emptyList()
     ) {
         if (records.isEmpty()) return
-        favoriteDao.upsertAll(
-            records.map { record ->
-                val siteId = record.video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
-                val normalized = if (record.video.siteId == siteId) record.video else record.video.copy(siteId = siteId)
-                FavoriteEntity(
-                    siteId = siteId,
-                    videoId = normalized.id,
-                    videoJson = normalized.toJson(),
-                    favoritedAt = record.favoritedAt
-                )
-            }
-        )
-        if (groupItems.isNotEmpty()) {
-            groupDao.upsertItems(
-                groupItems.map {
-                    FavoriteGroupItemEntity(
-                        groupId = it.groupId,
-                        siteId = it.siteId.ifBlank { DEFAULT_SITE_ID },
-                        videoId = it.videoId,
-                        addedAt = it.addedAt
-                    )
-                }
+        val favoriteEntities = records.map { record ->
+            val siteId = record.video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
+            val normalized = if (record.video.siteId == siteId) record.video else record.video.copy(siteId = siteId)
+            FavoriteEntity(
+                siteId = siteId,
+                videoId = normalized.id,
+                videoJson = normalized.toJson(),
+                favoritedAt = record.favoritedAt
             )
+        }
+        val groupItemEntities = groupItems.map {
+            FavoriteGroupItemEntity(
+                groupId = it.groupId,
+                siteId = it.siteId.ifBlank { DEFAULT_SITE_ID },
+                videoId = it.videoId,
+                addedAt = it.addedAt
+            )
+        }
+        transactionRunner.run {
+            favoriteDao.upsertAll(favoriteEntities)
+            if (groupItemEntities.isNotEmpty()) {
+                groupDao.upsertItems(groupItemEntities)
+            }
         }
     }
 
@@ -229,28 +231,30 @@ class FavoriteRepository(
         siteId: String = DEFAULT_SITE_ID
     ) {
         val normalizedSite = siteId.trim().ifBlank { DEFAULT_SITE_ID }
-        val currentIds = groupDao.getAllItems()
-            .asSequence()
-            .filter { it.videoId == videoId && it.siteId.ifBlank { DEFAULT_SITE_ID } == normalizedSite }
-            .map { it.groupId }
-            .toSet()
-        val toRemove = currentIds - targetGroupIds
-        val toAdd = targetGroupIds - currentIds
-        toRemove.forEach { groupId ->
-            groupDao.removeItems(groupId, listOf(normalizedSite to videoId))
-        }
-        if (toAdd.isNotEmpty()) {
-            val now = System.currentTimeMillis()
-            groupDao.upsertItems(
-                toAdd.map { groupId ->
-                    FavoriteGroupItemEntity(
-                        groupId = groupId,
-                        siteId = normalizedSite,
-                        videoId = videoId,
-                        addedAt = now
-                    )
-                }
-            )
+        transactionRunner.run {
+            val currentIds = groupDao.getAllItems()
+                .asSequence()
+                .filter { it.videoId == videoId && it.siteId.ifBlank { DEFAULT_SITE_ID } == normalizedSite }
+                .map { it.groupId }
+                .toSet()
+            val toRemove = currentIds - targetGroupIds
+            val toAdd = targetGroupIds - currentIds
+            toRemove.forEach { groupId ->
+                groupDao.removeItems(groupId, listOf(normalizedSite to videoId))
+            }
+            if (toAdd.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                groupDao.upsertItems(
+                    toAdd.map { groupId ->
+                        FavoriteGroupItemEntity(
+                            groupId = groupId,
+                            siteId = normalizedSite,
+                            videoId = videoId,
+                            addedAt = now
+                        )
+                    }
+                )
+            }
         }
     }
 }

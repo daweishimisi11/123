@@ -1,6 +1,7 @@
 package com.av123.video.data.repository
 
 import com.av123.video.data.db.AppJson
+import com.av123.video.data.db.DbTransactionRunner
 import com.av123.video.data.db.HistoryDao
 import com.av123.video.data.db.HistoryEntity
 import com.av123.video.data.db.WatchDailyDao
@@ -23,7 +24,8 @@ import java.time.format.DateTimeFormatter
 class HistoryRepository(
     private val historyDao: HistoryDao,
     private val dailyDao: WatchDailyDao,
-    private val externalScope: CoroutineScope
+    private val externalScope: CoroutineScope,
+    private val transactionRunner: DbTransactionRunner = DbTransactionRunner.Direct
 ) {
 
     val records: Flow<List<WatchRecord>> =
@@ -37,22 +39,24 @@ class HistoryRepository(
     suspend fun addRecord(video: Video, positionMs: Long = 0L, durationMs: Long = 0L) {
         val siteId = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
         val normalizedVideo = if (video.siteId == siteId) video else video.copy(siteId = siteId)
-        val existing = historyDao.get(siteId, normalizedVideo.id)
-        val persistedVideo = existing?.let {
-            CoverUrlPolicy.mergePreferBetterCover(normalizedVideo, it.toRecord().video)
-        } ?: normalizedVideo
-        historyDao.upsert(
-            HistoryEntity(
-                siteId = siteId,
-                videoId = persistedVideo.id,
-                videoJson = persistedVideo.toJson(),
-                positionMs = existing?.positionMs ?: positionMs.coerceAtLeast(0L),
-                durationMs = existing?.durationMs ?: durationMs.coerceAtLeast(0L),
-                watchedAt = System.currentTimeMillis(),
-                episodeIndex = existing?.episodeIndex ?: 0
+        transactionRunner.run {
+            val existing = historyDao.get(siteId, normalizedVideo.id)
+            val persistedVideo = existing?.let {
+                CoverUrlPolicy.mergePreferBetterCover(normalizedVideo, it.toRecord().video)
+            } ?: normalizedVideo
+            historyDao.upsert(
+                HistoryEntity(
+                    siteId = siteId,
+                    videoId = persistedVideo.id,
+                    videoJson = persistedVideo.toJson(),
+                    positionMs = existing?.positionMs ?: positionMs.coerceAtLeast(0L),
+                    durationMs = existing?.durationMs ?: durationMs.coerceAtLeast(0L),
+                    watchedAt = System.currentTimeMillis(),
+                    episodeIndex = existing?.episodeIndex ?: 0
+                )
             )
-        )
-        trim()
+            trim()
+        }
     }
 
     suspend fun updateProgress(
@@ -63,27 +67,29 @@ class HistoryRepository(
     ) {
         val siteId = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
         val normalizedVideo = if (video.siteId == siteId) video else video.copy(siteId = siteId)
-        val existing = historyDao.get(siteId, normalizedVideo.id)
-        val persistedVideo = existing?.let {
-            CoverUrlPolicy.mergePreferBetterCover(normalizedVideo, it.toRecord().video)
-        } ?: normalizedVideo
-        // 播放器尚未 READY 或退出兜底路径可能回传 durationMs=0。此时必须保留已有有效时长，
-        // 否则首页「继续观看」的 durationMs>0 准入条件会把该条记录直接过滤掉（表现为记录丢失）。
-        val effectiveDurationMs = if (durationMs > 0L) durationMs else (existing?.durationMs ?: 0L)
-        historyDao.upsert(
-            HistoryEntity(
-                siteId = siteId,
-                videoId = persistedVideo.id,
-                videoJson = persistedVideo.toJson(),
-                positionMs = positionMs.coerceAtLeast(0L),
-                durationMs = effectiveDurationMs.coerceAtLeast(0L),
-                // 每次进度写回都代表一次真实观看，刷新观看时间让最新播放的记录排到最前。
-                // 短于 5s 的复播不会走 addRecord，若不在此处更新时间就不会重新排序。
-                watchedAt = System.currentTimeMillis(),
-                episodeIndex = episodeIndex.coerceAtLeast(0)
+        transactionRunner.run {
+            val existing = historyDao.get(siteId, normalizedVideo.id)
+            val persistedVideo = existing?.let {
+                CoverUrlPolicy.mergePreferBetterCover(normalizedVideo, it.toRecord().video)
+            } ?: normalizedVideo
+            // 播放器尚未 READY 或退出兜底路径可能回传 durationMs=0。此时必须保留已有有效时长，
+            // 否则首页「继续观看」的 durationMs>0 准入条件会把该条记录直接过滤掉（表现为记录丢失）。
+            val effectiveDurationMs = if (durationMs > 0L) durationMs else (existing?.durationMs ?: 0L)
+            historyDao.upsert(
+                HistoryEntity(
+                    siteId = siteId,
+                    videoId = persistedVideo.id,
+                    videoJson = persistedVideo.toJson(),
+                    positionMs = positionMs.coerceAtLeast(0L),
+                    durationMs = effectiveDurationMs.coerceAtLeast(0L),
+                    // 每次进度写回都代表一次真实观看，刷新观看时间让最新播放的记录排到最前。
+                    // 短于 5s 的复播不会走 addRecord，若不在此处更新时间就不会重新排序。
+                    watchedAt = System.currentTimeMillis(),
+                    episodeIndex = episodeIndex.coerceAtLeast(0)
+                )
             )
-        )
-        trim()
+            trim()
+        }
     }
 
     /** 轻量存在性判断：只查一行，避免为了判断"是否已有历史"把整表读出来再反序列化 */
@@ -105,10 +111,12 @@ class HistoryRepository(
 
     suspend fun addPlayTime(day: String, deltaMs: Long) {
         if (deltaMs <= 0L) return
-        dailyDao.insertIfAbsent(
-            WatchDailyEntity(day = day, playMs = 0L, updatedAt = System.currentTimeMillis())
-        )
-        dailyDao.addPlayTime(day, deltaMs, System.currentTimeMillis())
+        transactionRunner.run {
+            dailyDao.insertIfAbsent(
+                WatchDailyEntity(day = day, playMs = 0L, updatedAt = System.currentTimeMillis())
+            )
+            dailyDao.addPlayTime(day, deltaMs, System.currentTimeMillis())
+        }
     }
 
     fun addPlayTimeAsync(day: String, deltaMs: Long) {

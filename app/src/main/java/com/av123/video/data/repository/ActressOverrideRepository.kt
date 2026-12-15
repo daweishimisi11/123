@@ -5,6 +5,7 @@ import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.db.ActressOverrideDao
 import com.av123.video.data.db.ActressOverrideEntity
 import com.av123.video.data.db.AppJson
+import com.av123.video.data.db.DbTransactionRunner
 import com.av123.video.data.db.FollowedActressDao
 import com.av123.video.data.model.ActressProfile
 import com.av123.video.data.model.DEFAULT_SITE_ID
@@ -199,7 +200,8 @@ class ActressOverrideRepository(
     private val ltxBaseUrlProvider: () -> String = { "" },
     private val onEvictReplacedAvatar: (String) -> Unit = {},
     private val onDeleteLocalAvatar: (String) -> Unit = {},
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val transactionRunner: DbTransactionRunner = DbTransactionRunner.Direct
 ) {
 
     suspend fun findOverride(
@@ -343,31 +345,44 @@ class ActressOverrideRepository(
         require(isValidStoredCustomAvatarUrl(cleanUrl)) { "请输入有效的图片链接或本地裁剪文件" }
 
         val now = clockMs()
-        val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
-        val previousCustom = existing?.customAvatarUrl?.trim().orEmpty()
-        val merged = buildBaseEntity(
-            existing = existing,
-            siteId = siteId,
-            sitePath = sitePath,
-            name = baseProfile.name,
-            japaneseName = baseProfile.japaneseName,
-            peerMatch = peerMatch,
-            now = now
-        ).copy(
-            customAvatarUrl = cleanUrl,
-            updatedAt = now
-        )
-        overrideDao.upsert(merged)
-        if (previousCustom.isNotBlank() && previousCustom != cleanUrl) {
-            onEvictReplacedAvatar(previousCustom)
-            onDeleteLocalAvatar(previousCustom)
+        val pendingEvictions = mutableListOf<String>()
+        val pendingLocalDeletes = mutableListOf<String>()
+        var resultProfile = baseProfile
+        transactionRunner.run {
+            val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
+            val previousCustom = existing?.customAvatarUrl?.trim().orEmpty()
+            val merged = buildBaseEntity(
+                existing = existing,
+                siteId = siteId,
+                sitePath = sitePath,
+                name = baseProfile.name,
+                japaneseName = baseProfile.japaneseName,
+                peerMatch = peerMatch,
+                now = now
+            ).copy(
+                customAvatarUrl = cleanUrl,
+                updatedAt = now
+            )
+            overrideDao.upsert(merged)
+            if (previousCustom.isNotBlank() && previousCustom != cleanUrl) {
+                pendingEvictions += previousCustom
+                pendingLocalDeletes += previousCustom
+            }
+            collectEvictionIfReplaced(baseProfile.avatarUrl, cleanUrl, pendingEvictions)
+            peerMatch?.avatarUrl?.takeIf { it.isNotBlank() }?.let { peerUrl ->
+                collectEvictionIfReplaced(peerUrl, cleanUrl, pendingEvictions)
+            }
+            resultProfile = mergeActressProfileWithOverride(baseProfile, merged, ltxBaseUrlProvider())
+            syncFollowedActressIfPresentInternal(
+                siteId = siteId,
+                sitePath = sitePath,
+                profile = resultProfile,
+                peerMatch = peerMatch,
+                pendingEvictions = pendingEvictions
+            )
         }
-        evictOldAvatarIfReplaced(baseProfile.avatarUrl, cleanUrl)
-        peerMatch?.avatarUrl?.takeIf { it.isNotBlank() }?.let { peerUrl ->
-            evictOldAvatarIfReplaced(peerUrl, cleanUrl)
-        }
-        val resultProfile = mergeActressProfileWithOverride(baseProfile, merged, ltxBaseUrlProvider())
-        syncFollowedActressIfPresent(siteId, sitePath, resultProfile, peerMatch)
+        pendingEvictions.forEach(onEvictReplacedAvatar)
+        pendingLocalDeletes.forEach(onDeleteLocalAvatar)
         return resultProfile
     }
 
@@ -378,25 +393,39 @@ class ActressOverrideRepository(
         peerMatch: CrossSiteActressMatch?
     ): ActressProfile {
         val now = clockMs()
-        val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
-            ?: return baseProfile
-        val previousCustom = existing.customAvatarUrl.trim()
-        val updated = existing.copy(customAvatarUrl = "", updatedAt = now)
-        if (updated.isEmptyOverride()) {
-            overrideDao.deleteByKey(existing.overrideKey)
-        } else {
-            overrideDao.upsert(updated)
+        val pendingEvictions = mutableListOf<String>()
+        val pendingLocalDeletes = mutableListOf<String>()
+        var resultProfile = baseProfile
+        transactionRunner.run {
+            val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
+            if (existing != null) {
+                val previousCustom = existing.customAvatarUrl.trim()
+                val updated = existing.copy(customAvatarUrl = "", updatedAt = now)
+                if (updated.isEmptyOverride()) {
+                    overrideDao.deleteByKey(existing.overrideKey)
+                } else {
+                    overrideDao.upsert(updated)
+                }
+                if (previousCustom.isNotBlank()) {
+                    pendingEvictions += previousCustom
+                    pendingLocalDeletes += previousCustom
+                }
+                resultProfile = mergeActressProfileWithOverride(
+                    baseProfile,
+                    updated.takeUnless { it.isEmptyOverride() },
+                    ltxBaseUrlProvider()
+                )
+                syncFollowedActressIfPresentInternal(
+                    siteId = siteId,
+                    sitePath = sitePath,
+                    profile = resultProfile,
+                    peerMatch = peerMatch,
+                    pendingEvictions = pendingEvictions
+                )
+            }
         }
-        if (previousCustom.isNotBlank()) {
-            onEvictReplacedAvatar(previousCustom)
-            onDeleteLocalAvatar(previousCustom)
-        }
-        val resultProfile = mergeActressProfileWithOverride(
-            baseProfile,
-            updated.takeUnless { it.isEmptyOverride() },
-            ltxBaseUrlProvider()
-        )
-        syncFollowedActressIfPresent(siteId, sitePath, resultProfile, peerMatch)
+        pendingEvictions.forEach(onEvictReplacedAvatar)
+        pendingLocalDeletes.forEach(onDeleteLocalAvatar)
         return resultProfile
     }
 
@@ -411,33 +440,44 @@ class ActressOverrideRepository(
         require(cleanJa.isNotBlank() && hasJapaneseScript(cleanJa)) { "请输入包含日文字符的名称" }
         val jaKey = extractJapaneseActressKeys(cleanJa).firstOrNull().orEmpty()
         val now = clockMs()
-        val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
-        val merged = buildBaseEntity(
-            existing = existing,
-            siteId = siteId,
-            sitePath = sitePath,
-            name = baseProfile.name,
-            japaneseName = cleanJa,
-            peerMatch = peerMatch,
-            now = now
-        ).copy(
-            customJapaneseName = cleanJa,
-            normalizedJapaneseName = jaKey.ifBlank { existing?.normalizedJapaneseName.orEmpty() },
-            updatedAt = now
-        )
-        overrideDao.upsert(merged)
-        runCatchingCancellable {
-            crossSiteActressResolver.upsertMappingJapaneseName(
+        val pendingEvictions = mutableListOf<String>()
+        var resultProfile = baseProfile
+        transactionRunner.run {
+            val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
+            val merged = buildBaseEntity(
+                existing = existing,
                 siteId = siteId,
                 sitePath = sitePath,
                 name = baseProfile.name,
                 japaneseName = cleanJa,
-                peerSiteId = peerMatch?.siteId.orEmpty(),
-                peerPath = peerMatch?.path.orEmpty()
+                peerMatch = peerMatch,
+                now = now
+            ).copy(
+                customJapaneseName = cleanJa,
+                normalizedJapaneseName = jaKey.ifBlank { existing?.normalizedJapaneseName.orEmpty() },
+                updatedAt = now
+            )
+            overrideDao.upsert(merged)
+            runCatchingCancellable {
+                crossSiteActressResolver.upsertMappingJapaneseName(
+                    siteId = siteId,
+                    sitePath = sitePath,
+                    name = baseProfile.name,
+                    japaneseName = cleanJa,
+                    peerSiteId = peerMatch?.siteId.orEmpty(),
+                    peerPath = peerMatch?.path.orEmpty()
+                )
+            }
+            resultProfile = mergeActressProfileWithOverride(baseProfile, merged, ltxBaseUrlProvider())
+            syncFollowedActressIfPresentInternal(
+                siteId = siteId,
+                sitePath = sitePath,
+                profile = resultProfile,
+                peerMatch = peerMatch,
+                pendingEvictions = pendingEvictions
             )
         }
-        val resultProfile = mergeActressProfileWithOverride(baseProfile, merged, ltxBaseUrlProvider())
-        syncFollowedActressIfPresent(siteId, sitePath, resultProfile, peerMatch)
+        pendingEvictions.forEach(onEvictReplacedAvatar)
         return resultProfile
     }
 
@@ -448,20 +488,32 @@ class ActressOverrideRepository(
         peerMatch: CrossSiteActressMatch?
     ): ActressProfile {
         val now = clockMs()
-        val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
-            ?: return baseProfile
-        val updated = existing.copy(customJapaneseName = "", updatedAt = now)
-        if (updated.isEmptyOverride()) {
-            overrideDao.deleteByKey(existing.overrideKey)
-        } else {
-            overrideDao.upsert(updated)
+        val pendingEvictions = mutableListOf<String>()
+        var resultProfile = baseProfile
+        transactionRunner.run {
+            val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
+            if (existing != null) {
+                val updated = existing.copy(customJapaneseName = "", updatedAt = now)
+                if (updated.isEmptyOverride()) {
+                    overrideDao.deleteByKey(existing.overrideKey)
+                } else {
+                    overrideDao.upsert(updated)
+                }
+                resultProfile = mergeActressProfileWithOverride(
+                    baseProfile,
+                    updated.takeUnless { it.isEmptyOverride() },
+                    ltxBaseUrlProvider()
+                )
+                syncFollowedActressIfPresentInternal(
+                    siteId = siteId,
+                    sitePath = sitePath,
+                    profile = resultProfile,
+                    peerMatch = peerMatch,
+                    pendingEvictions = pendingEvictions
+                )
+            }
         }
-        val resultProfile = mergeActressProfileWithOverride(
-            baseProfile,
-            updated.takeUnless { it.isEmptyOverride() },
-            ltxBaseUrlProvider()
-        )
-        syncFollowedActressIfPresent(siteId, sitePath, resultProfile, peerMatch)
+        pendingEvictions.forEach(onEvictReplacedAvatar)
         return resultProfile
     }
 
@@ -474,41 +526,52 @@ class ActressOverrideRepository(
         forceUseTpdbAvatar: Boolean
     ): ActressProfile {
         val now = clockMs()
-        val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
-        val base = buildBaseEntity(
-            existing = existing,
-            siteId = siteId,
-            sitePath = sitePath,
-            name = baseProfile.name,
-            japaneseName = baseProfile.japaneseName,
-            peerMatch = peerMatch,
-            now = now
-        )
-        val resolvedJaKey = base.normalizedJapaneseName.ifBlank {
-            extractJapaneseActressKeys(candidate.japaneseName).firstOrNull().orEmpty()
+        val pendingEvictions = mutableListOf<String>()
+        var resultProfile = baseProfile
+        transactionRunner.run {
+            val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
+            val base = buildBaseEntity(
+                existing = existing,
+                siteId = siteId,
+                sitePath = sitePath,
+                name = baseProfile.name,
+                japaneseName = baseProfile.japaneseName,
+                peerMatch = peerMatch,
+                now = now
+            )
+            val resolvedJaKey = base.normalizedJapaneseName.ifBlank {
+                extractJapaneseActressKeys(candidate.japaneseName).firstOrNull().orEmpty()
+            }
+            val merged = base.copy(
+                normalizedJapaneseName = resolvedJaKey,
+                tpdbPerformerId = candidate.id,
+                tpdbName = candidate.name,
+                tpdbJapaneseName = candidate.japaneseName,
+                tpdbAvatarUrl = candidate.avatarUrl,
+                forceUseTpdbAvatar = forceUseTpdbAvatar,
+                tpdbAge = candidate.age,
+                tpdbHeight = candidate.height,
+                tpdbMeasurements = candidate.measurements,
+                tpdbCup = candidate.cup,
+                tpdbDebut = candidate.debut,
+                tpdbAliasesJson = encodeTpdbAliases(candidate.aliases),
+                tpdbBio = candidate.bio,
+                updatedAt = now
+            )
+            overrideDao.upsert(merged)
+            resultProfile = mergeActressProfileWithOverride(baseProfile, merged, ltxBaseUrlProvider())
+            if (resultProfile.avatarUrl.isNotBlank() && resultProfile.avatarUrl != baseProfile.avatarUrl) {
+                collectEvictionIfReplaced(baseProfile.avatarUrl, resultProfile.avatarUrl, pendingEvictions)
+            }
+            syncFollowedActressIfPresentInternal(
+                siteId = siteId,
+                sitePath = sitePath,
+                profile = resultProfile,
+                peerMatch = peerMatch,
+                pendingEvictions = pendingEvictions
+            )
         }
-        val merged = base.copy(
-            normalizedJapaneseName = resolvedJaKey,
-            tpdbPerformerId = candidate.id,
-            tpdbName = candidate.name,
-            tpdbJapaneseName = candidate.japaneseName,
-            tpdbAvatarUrl = candidate.avatarUrl,
-            forceUseTpdbAvatar = forceUseTpdbAvatar,
-            tpdbAge = candidate.age,
-            tpdbHeight = candidate.height,
-            tpdbMeasurements = candidate.measurements,
-            tpdbCup = candidate.cup,
-            tpdbDebut = candidate.debut,
-            tpdbAliasesJson = encodeTpdbAliases(candidate.aliases),
-            tpdbBio = candidate.bio,
-            updatedAt = now
-        )
-        overrideDao.upsert(merged)
-        val resultProfile = mergeActressProfileWithOverride(baseProfile, merged, ltxBaseUrlProvider())
-        if (resultProfile.avatarUrl.isNotBlank() && resultProfile.avatarUrl != baseProfile.avatarUrl) {
-            evictOldAvatarIfReplaced(baseProfile.avatarUrl, resultProfile.avatarUrl)
-        }
-        syncFollowedActressIfPresent(siteId, sitePath, resultProfile, peerMatch)
+        pendingEvictions.forEach(onEvictReplacedAvatar)
         return resultProfile
     }
 
@@ -519,34 +582,46 @@ class ActressOverrideRepository(
         peerMatch: CrossSiteActressMatch?
     ): ActressProfile {
         val now = clockMs()
-        val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
-            ?: return baseProfile
-        val updated = existing.copy(
-            tpdbPerformerId = "",
-            tpdbName = "",
-            tpdbJapaneseName = "",
-            tpdbAvatarUrl = "",
-            forceUseTpdbAvatar = false,
-            tpdbAge = "",
-            tpdbHeight = "",
-            tpdbMeasurements = "",
-            tpdbCup = "",
-            tpdbDebut = "",
-            tpdbAliasesJson = "",
-            tpdbBio = "",
-            updatedAt = now
-        )
-        if (updated.isEmptyOverride()) {
-            overrideDao.deleteByKey(existing.overrideKey)
-        } else {
-            overrideDao.upsert(updated)
+        val pendingEvictions = mutableListOf<String>()
+        var resultProfile = baseProfile
+        transactionRunner.run {
+            val existing = findOverride(siteId, sitePath, baseProfile.name, baseProfile.japaneseName)
+            if (existing != null) {
+                val updated = existing.copy(
+                    tpdbPerformerId = "",
+                    tpdbName = "",
+                    tpdbJapaneseName = "",
+                    tpdbAvatarUrl = "",
+                    forceUseTpdbAvatar = false,
+                    tpdbAge = "",
+                    tpdbHeight = "",
+                    tpdbMeasurements = "",
+                    tpdbCup = "",
+                    tpdbDebut = "",
+                    tpdbAliasesJson = "",
+                    tpdbBio = "",
+                    updatedAt = now
+                )
+                if (updated.isEmptyOverride()) {
+                    overrideDao.deleteByKey(existing.overrideKey)
+                } else {
+                    overrideDao.upsert(updated)
+                }
+                resultProfile = mergeActressProfileWithOverride(
+                    baseProfile,
+                    updated.takeUnless { it.isEmptyOverride() },
+                    ltxBaseUrlProvider()
+                )
+                syncFollowedActressIfPresentInternal(
+                    siteId = siteId,
+                    sitePath = sitePath,
+                    profile = resultProfile,
+                    peerMatch = peerMatch,
+                    pendingEvictions = pendingEvictions
+                )
+            }
         }
-        val resultProfile = mergeActressProfileWithOverride(
-            baseProfile,
-            updated.takeUnless { it.isEmptyOverride() },
-            ltxBaseUrlProvider()
-        )
-        syncFollowedActressIfPresent(siteId, sitePath, resultProfile, peerMatch)
+        pendingEvictions.forEach(onEvictReplacedAvatar)
         return resultProfile
     }
 
@@ -563,58 +638,63 @@ class ActressOverrideRepository(
         val cleanLtx = pathLtx.substringBefore('?').trim()
         val now = clockMs()
 
-        val candidates = buildList {
-            if (clean123.isNotBlank()) addAll(overrideDao.findAllBySitePath(clean123))
-            if (cleanLtx.isNotBlank()) addAll(overrideDao.findAllBySitePath(cleanLtx))
-            findOverride(DEFAULT_SITE_ID, clean123, name, japaneseName)?.let(::add)
-            findOverride(LTXJAV_SITE_ID, cleanLtx, name, japaneseName)?.let(::add)
-        }.distinctBy { it.overrideKey }
+        var result: ActressOverrideEntity? = null
+        transactionRunner.run {
+            val candidates = buildList {
+                if (clean123.isNotBlank()) addAll(overrideDao.findAllBySitePath(clean123))
+                if (cleanLtx.isNotBlank()) addAll(overrideDao.findAllBySitePath(cleanLtx))
+                findOverride(DEFAULT_SITE_ID, clean123, name, japaneseName)?.let(::add)
+                findOverride(LTXJAV_SITE_ID, cleanLtx, name, japaneseName)?.let(::add)
+            }.distinctBy { it.overrideKey }
 
-        if (candidates.isEmpty()) return null
-        if (candidates.size == 1) {
-            val single = candidates.single()
-            val updated = single.copy(
-                site123avPath = single.site123avPath.ifBlank { clean123 },
-                siteLtxPath = single.siteLtxPath.ifBlank { cleanLtx },
-                updatedAt = now
-            )
-            if (updated != single) overrideDao.upsert(updated)
-            return updated
+            if (candidates.isEmpty()) {
+                result = null
+            } else if (candidates.size == 1) {
+                val single = candidates.single()
+                val updated = single.copy(
+                    site123avPath = single.site123avPath.ifBlank { clean123 },
+                    siteLtxPath = single.siteLtxPath.ifBlank { cleanLtx },
+                    updatedAt = now
+                )
+                if (updated != single) overrideDao.upsert(updated)
+                result = updated
+            } else {
+                val sorted = candidates.sortedByDescending { it.updatedAt }
+                val primary = sorted.first()
+                var merged = primary.copy(
+                    site123avPath = clean123.ifBlank { sorted.firstNotNullOfOrNull { it.site123avPath.ifBlank { null } }.orEmpty() },
+                    siteLtxPath = cleanLtx.ifBlank { sorted.firstNotNullOfOrNull { it.siteLtxPath.ifBlank { null } }.orEmpty() },
+                    normalizedJapaneseName = sorted.firstNotNullOfOrNull { it.normalizedJapaneseName.ifBlank { null } }.orEmpty(),
+                    normalizedEnglishKey = sorted.firstNotNullOfOrNull { it.normalizedEnglishKey.ifBlank { null } }.orEmpty(),
+                    customAvatarUrl = sorted.firstNotNullOfOrNull { it.customAvatarUrl.ifBlank { null } }.orEmpty(),
+                    customJapaneseName = sorted.firstNotNullOfOrNull { it.customJapaneseName.ifBlank { null } }.orEmpty(),
+                    updatedAt = now
+                )
+                val tpdbDonor = sorted.firstOrNull { it.hasTpdbData() }
+                if (tpdbDonor != null) {
+                    merged = merged.copy(
+                        tpdbPerformerId = tpdbDonor.tpdbPerformerId,
+                        tpdbName = tpdbDonor.tpdbName,
+                        tpdbJapaneseName = tpdbDonor.tpdbJapaneseName,
+                        tpdbAvatarUrl = tpdbDonor.tpdbAvatarUrl,
+                        forceUseTpdbAvatar = tpdbDonor.forceUseTpdbAvatar,
+                        tpdbAge = tpdbDonor.tpdbAge,
+                        tpdbHeight = tpdbDonor.tpdbHeight,
+                        tpdbMeasurements = tpdbDonor.tpdbMeasurements,
+                        tpdbCup = tpdbDonor.tpdbCup,
+                        tpdbDebut = tpdbDonor.tpdbDebut,
+                        tpdbAliasesJson = tpdbDonor.tpdbAliasesJson,
+                        tpdbBio = tpdbDonor.tpdbBio
+                    )
+                }
+                overrideDao.upsert(merged)
+                sorted.drop(1).forEach { dup ->
+                    overrideDao.deleteByKey(dup.overrideKey)
+                }
+                result = merged
+            }
         }
-
-        val sorted = candidates.sortedByDescending { it.updatedAt }
-        val primary = sorted.first()
-        var merged = primary.copy(
-            site123avPath = clean123.ifBlank { sorted.firstNotNullOfOrNull { it.site123avPath.ifBlank { null } }.orEmpty() },
-            siteLtxPath = cleanLtx.ifBlank { sorted.firstNotNullOfOrNull { it.siteLtxPath.ifBlank { null } }.orEmpty() },
-            normalizedJapaneseName = sorted.firstNotNullOfOrNull { it.normalizedJapaneseName.ifBlank { null } }.orEmpty(),
-            normalizedEnglishKey = sorted.firstNotNullOfOrNull { it.normalizedEnglishKey.ifBlank { null } }.orEmpty(),
-            customAvatarUrl = sorted.firstNotNullOfOrNull { it.customAvatarUrl.ifBlank { null } }.orEmpty(),
-            customJapaneseName = sorted.firstNotNullOfOrNull { it.customJapaneseName.ifBlank { null } }.orEmpty(),
-            updatedAt = now
-        )
-        val tpdbDonor = sorted.firstOrNull { it.hasTpdbData() }
-        if (tpdbDonor != null) {
-            merged = merged.copy(
-                tpdbPerformerId = tpdbDonor.tpdbPerformerId,
-                tpdbName = tpdbDonor.tpdbName,
-                tpdbJapaneseName = tpdbDonor.tpdbJapaneseName,
-                tpdbAvatarUrl = tpdbDonor.tpdbAvatarUrl,
-                forceUseTpdbAvatar = tpdbDonor.forceUseTpdbAvatar,
-                tpdbAge = tpdbDonor.tpdbAge,
-                tpdbHeight = tpdbDonor.tpdbHeight,
-                tpdbMeasurements = tpdbDonor.tpdbMeasurements,
-                tpdbCup = tpdbDonor.tpdbCup,
-                tpdbDebut = tpdbDonor.tpdbDebut,
-                tpdbAliasesJson = tpdbDonor.tpdbAliasesJson,
-                tpdbBio = tpdbDonor.tpdbBio
-            )
-        }
-        overrideDao.upsert(merged)
-        sorted.drop(1).forEach { dup ->
-            overrideDao.deleteByKey(dup.overrideKey)
-        }
-        return merged
+        return result
     }
 
     suspend fun syncFollowedActressIfPresent(
@@ -622,6 +702,20 @@ class ActressOverrideRepository(
         sitePath: String,
         profile: ActressProfile,
         peerMatch: CrossSiteActressMatch?
+    ) {
+        val pendingEvictions = mutableListOf<String>()
+        transactionRunner.run {
+            syncFollowedActressIfPresentInternal(siteId, sitePath, profile, peerMatch, pendingEvictions)
+        }
+        pendingEvictions.forEach(onEvictReplacedAvatar)
+    }
+
+    private suspend fun syncFollowedActressIfPresentInternal(
+        siteId: String,
+        sitePath: String,
+        profile: ActressProfile,
+        peerMatch: CrossSiteActressMatch?,
+        pendingEvictions: MutableList<String>
     ) {
         val cleanPath = sitePath.substringBefore('?').trim()
         val resolvedSite = siteId.trim().ifBlank { DEFAULT_SITE_ID }
@@ -657,7 +751,7 @@ class ActressOverrideRepository(
                 isUsableAvatarUrl(matched.avatarUrl) &&
                 nextAvatar != matched.avatarUrl
             ) {
-                onEvictReplacedAvatar(matched.avatarUrl)
+                pendingEvictions += matched.avatarUrl
             }
             runCatchingCancellable {
                 followedActressDao.upsert(
@@ -767,11 +861,15 @@ class ActressOverrideRepository(
         )
     }
 
-    private fun evictOldAvatarIfReplaced(oldUrl: String, newUrl: String) {
+    private fun collectEvictionIfReplaced(
+        oldUrl: String,
+        newUrl: String,
+        pendingEvictions: MutableList<String>
+    ) {
         val cleanOld = oldUrl.trim()
         val cleanNew = newUrl.trim()
         if (cleanOld.isNotBlank() && cleanOld != cleanNew && isUsableAvatarUrl(cleanOld)) {
-            onEvictReplacedAvatar(cleanOld)
+            pendingEvictions += cleanOld
         }
     }
 }
