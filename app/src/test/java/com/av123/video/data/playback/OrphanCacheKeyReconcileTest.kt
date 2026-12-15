@@ -87,6 +87,28 @@ class OrphanCacheKeyReconcileTest {
     }
 
     @Test
+    fun `corrupted index with a new record still never deletes pre-existing pool keys`() {
+        // 索引文件损坏后，加载失败被吞并留下空 videos；此时新播放一条记录会让 videos 非空，
+        // 若只靠 videos.isEmpty() 守卫，旧离线池分片会被立刻误判为孤儿物理删除。
+        val indexFile = File(tempFolder.root, "orphan-index-corrupt.json")
+        indexFile.writeText("{not-valid-json")
+        val store = MediaCacheIndexStore(indexFile)
+
+        store.record(
+            cacheKey = "v2#0:/seg0.css",
+            meta = MediaCacheVideoMeta(videoId = "v2", title = "损坏后的新视频")
+        )
+
+        val result = store.reconcileOrphanKeys(
+            autoKeys = setOf("v2#0:/seg0.css"),
+            offlineKeys = setOf("download-only-key")
+        )
+
+        assertTrue(result.adoptedKeys.isEmpty())
+        assertTrue(result.orphanKeys.isEmpty())
+    }
+
+    @Test
     fun `summary never exposes an unattributed bucket after orphan reconciliation`() {
         val indexFile = File(tempFolder.root, "orphan-index-summary.json")
         val store = MediaCacheIndexStore(indexFile)
