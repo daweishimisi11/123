@@ -264,16 +264,36 @@ class CacheManager(
     suspend fun clearMediaVideo(videoId: String, episodeIndex: Int? = null): Boolean =
         withContext(Dispatchers.IO) {
             val isDownload = MediaCache.isManualDownload(context, videoId, episodeIndex)
-            if (episodeIndex != null && videoId.isNotBlank()) {
-                if (isDownload) {
-                    MediaCache.deleteManualDownload(context, videoId, episodeIndex)
-                } else {
-                    MediaCache.clearAutoCacheForEpisode(context, videoId, episodeIndex)
-                }
-            } else if (isDownload) {
-                MediaCache.deleteManualDownload(context, videoId)
+            val isPinned = if (episodeIndex != null && videoId.isNotBlank()) {
+                MediaCache.isEpisodePinned(context, videoId, episodeIndex)
             } else {
-                MediaCache.clearAutoCacheForVideo(context, videoId)
+                MediaCache.isVideoPinned(context, videoId)
+            }
+            when (resolveMediaClearAction(isManualDownload = isDownload, isPinned = isPinned)) {
+                MediaClearAction.DELETE_DOWNLOAD -> {
+                    if (episodeIndex != null && videoId.isNotBlank()) {
+                        MediaCache.deleteManualDownload(context, videoId, episodeIndex)
+                    } else {
+                        MediaCache.deleteManualDownload(context, videoId)
+                    }
+                }
+
+                MediaClearAction.DELETE_PINNED_OFFLINE -> {
+                    // 钉住/离线保护内容位于 offline-media，仅清自动池会返回“成功”却什么都没删
+                    if (episodeIndex != null && videoId.isNotBlank()) {
+                        MediaCache.clearVideoEpisode(context, videoId, episodeIndex)
+                    } else {
+                        MediaCache.clearVideo(context, videoId)
+                    }
+                }
+
+                MediaClearAction.CLEAR_AUTO -> {
+                    if (episodeIndex != null && videoId.isNotBlank()) {
+                        MediaCache.clearAutoCacheForEpisode(context, videoId, episodeIndex)
+                    } else {
+                        MediaCache.clearAutoCacheForVideo(context, videoId)
+                    }
+                }
             }
         }
 
@@ -433,6 +453,22 @@ class CacheManager(
             )
         }
     }
+}
+
+/** 单影片/单集清理动作：手动下载、钉住离线保护与普通自动缓存必须走不同删除路径 */
+internal enum class MediaClearAction {
+    DELETE_DOWNLOAD,
+    DELETE_PINNED_OFFLINE,
+    CLEAR_AUTO
+}
+
+internal fun resolveMediaClearAction(
+    isManualDownload: Boolean,
+    isPinned: Boolean
+): MediaClearAction = when {
+    isManualDownload -> MediaClearAction.DELETE_DOWNLOAD
+    isPinned -> MediaClearAction.DELETE_PINNED_OFFLINE
+    else -> MediaClearAction.CLEAR_AUTO
 }
 
 /** 缓存清理视角下的「已看完」门槛：视频剩余未播时长严格小于 10 秒 */
