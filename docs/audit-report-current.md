@@ -13,8 +13,8 @@
 
 | 指标 | 基线（main @ 0081013） | 修复后（audit/deep-review-fixes） | 变化 |
 | --- | --- | --- | --- |
-| Debug 单元测试类数 | 74 | 87 | +13 |
-| Debug 单元测试用例数 | 400 | 466 | +66 |
+| Debug 单元测试类数 | 74 | 91 | +17 |
+| Debug 单元测试用例数 | 400 | 471 | +71 |
 | 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
 | `compileDebugAndroidTestKotlin` | 通过 | 通过 | — |
 | `compileReleaseKotlin` | 通过 | 通过 | — |
@@ -27,14 +27,14 @@
 ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug --console=plain --max-workers=2
 ```
 
-结果：`BUILD SUCCESSFUL`（约 2m17s，87 个测试类 / 466 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
+结果：`BUILD SUCCESSFUL`（约 2m17s，91 个测试类 / 471 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
 
 > 说明：Lint 的 `MissingOnRenderProcessGone` 从 12 条降至 6 条，剩余 6 条仍指向已实现 `onRenderProcessGone` 的匿名 `WebViewClient`（含销毁用的安全空客户端），属 Lint 检测器对 Kotlin 匿名对象回调的误报，已人工核对回调存在且返回 `true`。
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：28 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
-- **手动决策（红名单）**：P0 0 项、P1 2 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
+- **自动修复（绿名单）**：29 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
+- **手动决策（红名单）**：P0 0 项、P1 1 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
 - **回滚降级**：本轮无业务修复因编译失败或既有测试变红而回滚（所有绿名单修复均在 1~2 轮内收敛）。仅对 `onRenderProcessGone` 参数可空性做过一次消除 Lint 误报的尝试，确认无效后已回滚，不涉及业务逻辑。
 
 ### 3. Top 5 系统性风险
@@ -47,7 +47,7 @@
 
 ---
 
-## 二、绿名单：自动修复清单（28 项）
+## 二、绿名单：自动修复清单（29 项）
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
@@ -79,6 +79,7 @@
 | 26 | `7534deb` | P1 | `ui/lock/AppLockGate.kt:169-192,416,477,543,601-691`、`MainActivity.kt:463-475`、`res/values/strings.xml` | 应用锁开启后若用户在系统设置移除锁屏密码/生物识别，`canAuthenticateAppLock` 恒为 false 且界面无可用出口，应用被永久锁死 | `AppLockPolicyTest.resolveAppLockUnavailableAction covers enabled unlocked credential and prompt matrix`：红→绿 |
 | 27 | `7df7453` | P1 | `ui/screens/detail/DetailViewModel.kt:115-160,231-232,385,959-988`、`DetailScreen.kt:287,321-325,883-884,1031`、`ui/components/player/VideoPlayer.kt:195,220,675`、`PlayerViewModel.kt:129`、`PlayerUiModels.kt:50` | 切集命中缓存时直接替换 `_playback`，旧实例仅在 `onDispose` 上报进度且与新集初始化顺序不定，旧集进度可能丢失或覆盖新集；回调缺少选集代次校验 | `DetailEpisodeSwitchProgressTest`（5 用例：缓存命中切集先报旧集进度、缓存未命中仍落盘旧集、快速连续切集拒绝过期代次、旧实例迟到进度不覆盖新集/不写错集、状态机先上报再递增代次）：红（编译）→绿 |
 | 28 | `a973f50` | P1 | `ui/screens/detail/DetailViewModel.kt:149-152,1172,1281,1324-1329`、`DetailScreen.kt:1071-1075`、`PlaybackResolver.kt:136-141,181-308,500`、`M3U8CaptureWebView.kt:20-48` | `retryResolve` 在刷新详情完成后才递增 `_captureEpoch`，期间旧抓流 WebView 尚未 dispose，旧页面回调可覆盖新地址或回写失败态；回调缺少 epoch 且异步校验期间不校验代次 | `DetailCaptureEpochTest`（6 用例：epoch 门控兼容、旧代次成功回调丢弃、旧代次失败回调丢弃、当前代次成功落库、异步校验跨代次丢弃、retryResolve 启动即递增代次）：红（编译）→绿 |
+| 29 | `e3bbee1` | P1 | `data/playback/MediaCacheIndex.kt:146-154,269-299,1202-1218`、`data/repository/PlaybackCache.kt:45-58,137-165`、`data/repository/VideoRepository.kt:113-133`、`data/source/SiteConfigStore.kt:89-135,276`、`VideoHubApp.kt:224-228`、`ui/screens/detail/DetailViewModel.kt:168,347,521-543`、`DetailScreen.kt:285-289,1028-1047` | 播放进度每 5s 回调在调用线程同步全量序列化并写索引；`PlaybackCache` 首次 `get` 同步读盘；`SiteConfigStore` 构造期主线程读文件；详情页低内存/切版本用 `runBlocking` 阻塞主线程 | `MediaCacheIndexAsyncPersistTest`（2 用例：进度在专用 writer 线程合并落盘、flush 后重载读到最新进度）、`PlaybackCacheWarmupTest`（1 用例）、`SiteConfigAsyncHydrationTest`（1 用例）、`DetailProgressPersistAsyncTest`（1 用例）：红（编译）→绿 |
 
 ---
 
@@ -91,13 +92,6 @@
 - 无。
 
 ### P1
-
-#### R4. 主线程同步磁盘/索引读写与 5s 全量索引写放大
-- **定位**：`data/playback/MediaCacheIndex.kt:1198-1222`、`data/playback/MediaCache.kt`（多处 `getIndexStore`/同步读）、`data/repository/PlaybackCache.kt:64-100`、`data/source/SiteConfigStore.kt:243-284`、`ui/screens/detail/DetailViewModel.kt:447-470`、`ui/screens/detail/DetailScreen.kt:287`
-- **根因与触发**：索引全量序列化 + 写临时文件发生在调用线程；进度周期写入触发全量 JSON；`PlaybackCache` 首次 `get` 同步读文件；`SiteConfigStore` 构造期 `hydrateFromCache` 在主线程读文件；详情页低内存/切版本 `runBlocking(Dispatchers.IO)`。
-- **影响**：播放中卡顿、冷启动白屏、低内存时主线程阻塞甚至 ANR。
-- **修复方案**：索引写改为单线程 IO 队列 + 增量/节流落盘；`PlaybackCache`/`SiteConfigStore` 提供异步预热与内存快照，构造期只读轻量标记；移除主线程 `runBlocking`，改用可等待的挂起落盘并在导航前 `withContext(IO)`；以 Macrobenchmark 基线验证。
-- **回归验证**：`MediaCacheIndex` 写入线程断言测试 + 现有单测全绿 + `benchmark` 模块冷启动/滚动帧率对比。
 
 #### R5. 离线下载任务替换竞态导致回滚新下载
 - **定位**：`data/playback/OfflineDownloadManager.kt:360-372,412-472`
@@ -184,7 +178,7 @@
 
 | 链路 | 结论 | 备注 |
 | --- | --- | --- |
-| A：DetailScreen/ViewModel → PlaybackResolver → VideoPlayer → MediaCache | 已修 `onPlaybackReady` 缓存标记、切版本当前帧上报、WebView 渲染崩溃、切集进度竞态；仍存主线程索引写与进度/历史写入并发乱序（R4/R13） | 播放器与详情状态耦合在 80KB 级文件中 |
+| A：DetailScreen/ViewModel → PlaybackResolver → VideoPlayer → MediaCache | 已修 `onPlaybackReady` 缓存标记、切版本当前帧上报、WebView 渲染崩溃、切集进度竞态、主线程索引/缓存写；仍存进度/历史写入并发乱序（R13） | 播放器与详情状态耦合在 80KB 级文件中 |
 | B：DetailViewModel → DetailRepository → CrossSite*Resolver → Room | 已修版本探测瞬时失败负缓存、标准封面缓存回填、封面存活保护、URL 解析容错、配置回写异常；仍存 `PageCacheStore` 写异常逃逸与多表事务缺失（R6/R11） | 跨站解析器多为 60KB+，需拆分 |
 | C：PlaybackResolver/RelatedResolver → WebViewSecurity → HostAllowlist → HttpClient | 已修非规范 IPv4 绕过、渲染进程崩溃、日志脱敏、抓流代次门控；`HostAllowlist` 其余重定向/编码边界经反证未发现可绕过路径 | 建议补充 fuzz/边界单测 |
 | D：MainActivity → AppLockGate → VideoPlayer → WatchTimeAccumulator | 已修 PiP 关闭误判、AppLock 凭据移除锁死；仍存观看时长落盘时机（R21） | 主状态机改动需真机验证 |
