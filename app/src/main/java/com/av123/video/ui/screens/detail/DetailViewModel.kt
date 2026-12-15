@@ -244,6 +244,13 @@ internal class DetailViewModel(
     private val _relatedLoading = MutableStateFlow(true)
     val relatedLoading: StateFlow<Boolean> = _relatedLoading.asStateFlow()
 
+    /** 相关推荐加载是否已收尾（静态推荐/空白地址/WebView 回调），用于回调幂等守卫 */
+    @Volatile
+    private var relatedLoadFinished = false
+
+    /** 最近一次已受理的相关推荐 HTML，避免重复相同 html 触发重复解析 */
+    private var lastRelatedHtml: String? = null
+
     /** 按需拉取视频英/日文标题的加载与失败态（用于长按复制弹窗） */
     private val _localeTitleLoading = MutableStateFlow<String?>(null)
     val localeTitleLoading: StateFlow<String?> = _localeTitleLoading.asStateFlow()
@@ -507,6 +514,9 @@ internal class DetailViewModel(
 
     /** 拉取（或重试拉取）详情数据；成功后补全页面 */
     fun loadDetail() {
+        relatedLoadFinished = false
+        lastRelatedHtml = null
+        _relatedLoading.value = true
         viewModelScope.launch { loadDetailOnce() }
     }
 
@@ -577,7 +587,7 @@ internal class DetailViewModel(
                         preloadHighResCover(mergedFallback)
                     }
                     _loadError.value = null
-                    _relatedLoading.value = false
+                    finishRelatedLoading()
                     if (pendingHistoryCommit) commitHistoryNow()
                     val epIdx = _selectedEpisodeIndex.value
                     val offlineSource = context?.let { ctx ->
@@ -592,7 +602,7 @@ internal class DetailViewModel(
                 }
                 if (fallback == null) {
                     _loadError.value = result.error
-                    _relatedLoading.value = false
+                    finishRelatedLoading()
                 }
             }
         }
@@ -615,12 +625,22 @@ internal class DetailViewModel(
         preloadHighResCover(mergedInitial)
         if (result.relatedStatic.isNotEmpty()) {
             replaceRelated(result.relatedStatic, preserveExpanded = allRelated.isNotEmpty())
-            _relatedLoading.value = false
+            finishRelatedLoading()
             AppLog.d(TAG_RELATED, "相关推荐就位 ${result.relatedStatic.size} 条")
-        } else {
+        } else if (mergedInitial.sourcePageUrl.isBlank()) {
+            // 无静态推荐且缺少详情页地址：无头 WebView 不会挂载，立即收尾避免骨架常驻
+            finishRelatedLoading()
+            AppLog.d(TAG_RELATED, "本次详情无静态推荐且无详情页地址，结束相关推荐加载")
+        } else if (!relatedLoadFinished) {
             AppLog.d(TAG_RELATED, "本次详情无静态推荐，等待无头 WebView 兜底")
         }
         scheduleCrossSiteEnrichment(mergedInitial, allRelated)
+    }
+
+    /** 结束相关推荐加载态并标记完成，后续迟到回调一律幂等忽略 */
+    private fun finishRelatedLoading() {
+        relatedLoadFinished = true
+        if (_relatedLoading.value) _relatedLoading.value = false
     }
 
     private fun preloadHighResCover(video: Video) {
@@ -1175,7 +1195,11 @@ internal class DetailViewModel(
      */
     fun onRelatedHtml(html: String?) {
         if (html.isNullOrBlank()) return
+        if (relatedLoadFinished) return
         val baseUrl = _video.value?.sourcePageUrl.orEmpty()
+        if (baseUrl.isBlank()) return
+        if (html == lastRelatedHtml) return
+        lastRelatedHtml = html
         viewModelScope.launch {
             val list = videoRepository.parseRelated(html, baseUrl, videoId, normalizedSiteId)
             if (list.isNotEmpty()) {
@@ -1191,7 +1215,8 @@ internal class DetailViewModel(
 
     /** 推荐提取结束（成功或超时）：收起骨架；空结果时整区不渲染 */
     fun onRelatedFinished() {
-        _relatedLoading.value = false
+        if (relatedLoadFinished) return
+        finishRelatedLoading()
     }
 
     /**
