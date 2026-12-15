@@ -191,6 +191,8 @@ fun VideoPlayer(
 
     // 进度与统计回调均通过 rememberUpdatedState 保持最新引用，避免协程与监听器持有旧闭包
     val progressCallback by rememberUpdatedState(uiCallbacks.onPlaybackProgress)
+    // 当前组合所属的选集代次：由详情页随切集递增，旧组合的 reportProgress 仍携带旧代次
+    val progressEpoch = uiCallbacks.playbackEpoch
     val playingElapsedCallback by rememberUpdatedState(uiCallbacks.onPlayingElapsed)
     val episodeEndedCallback by rememberUpdatedState(uiCallbacks.onEpisodeEnded)
     val playbackReadyCallback by rememberUpdatedState(uiCallbacks.onPlaybackReady)
@@ -215,7 +217,7 @@ fun VideoPlayer(
         ) {
             val pos = if (player.playbackState == Player.STATE_ENDED) dur
             else player.currentPosition
-            progressCallback(episodeIndex, pos, dur)
+            progressCallback(episodeIndex, pos, dur, progressEpoch)
         }
     }
 
@@ -225,7 +227,7 @@ fun VideoPlayer(
     val appLockState = LocalAppLockState.current
     val isAppLocked = appLockState?.unlocked == false
     var wasPlayingOnPause by remember { mutableStateOf(false) }
-    DisposableEffect(lifecycleOwner, player, appLockState) {
+    DisposableEffect(lifecycleOwner, player, appLockState, episodeIndex, progressEpoch) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
@@ -650,7 +652,7 @@ fun VideoPlayer(
     }
 
     // 周期性落盘播放进度
-    LaunchedEffect(player) {
+    LaunchedEffect(player, episodeIndex, progressEpoch) {
         while (true) {
             delay(PROGRESS_SAVE_INTERVAL_MS)
             // 暂停/缓冲时位置不变，周期性写库只会反复刷新 watchedAt 把条目钉在历史首位；
@@ -662,13 +664,15 @@ fun VideoPlayer(
     // 离开组合（push 演员页/标签页、切版本、切集）只暂停并标记 detach，不再释放：
     // 同页返回时接回同一个 ExoPlayer 自动续播。真正的释放交给 entry 的 ON_DESTROY、
     // 低内存兜底，以及切版本时请求的 releaseOnDetach。
-    DisposableEffect(player) {
+    DisposableEffect(player, episodeIndex, progressEpoch) {
+        val reporter = { reportProgress() }
         // 落盘前先上报当前帧：切版本/暂停时不能用最多 5s 前的轮询位置
-        playerViewModel.setProgressReporter { reportProgress() }
+        playerViewModel.setProgressReporter(reporter)
         onDispose {
             // persistProgressNow 内部会先 reportProgress，再写历史与分片进度
             playerViewModel.persistProgressNow()
-            playerViewModel.setProgressReporter(null)
+            // 仅解绑自己注册的回调，避免旧实例晚到的 onDispose 清掉新实例的上报回调
+            playerViewModel.clearProgressReporter(reporter)
             // markDetached 返回 false 表示切版本已安排释放，不能再操作已释放实例
             if (playerViewModel.markDetached(player, wasPlaying = wasPlayingOnPause)) {
                 player.playWhenReady = false

@@ -106,6 +106,44 @@ private class DefaultPlaybackProgressSink(
 internal fun resolvePersistedPosition(positionMs: Long, durationMs: Long): Long =
     if (durationMs > 0L && positionMs >= durationMs) 0L else positionMs.coerceAtLeast(0L)
 
+/**
+ * 选集切换进度状态机（纯逻辑，便于单测）：
+ * - 切集前必须先同步上报旧集当前帧，此时选集下标与代次尚未推进，进度仍绑定旧集；
+ * - 切换提交时递增代次（epoch），旧播放器 onDispose 晚到的进度回调因代次过期被拒绝；
+ * - 未携带代次的旧调用（epoch == null）保持兼容，一律接受。
+ */
+internal class EpisodeSwitchStateMachine(
+    initialEpisodeIndex: Int = 0,
+    initialEpoch: Int = 0
+) {
+    var currentEpisodeIndex: Int = initialEpisodeIndex
+        private set
+    var currentEpoch: Int = initialEpoch
+        private set
+
+    /**
+     * 执行一次切集。同集/越界返回 false，不上报也不变更状态。
+     * [reportCurrentProgress] 在推进下标/代次之前同步调用；[onEpisodeChanged] 在其后执行。
+     */
+    fun switchEpisode(
+        targetEpisodeIndex: Int,
+        episodeCount: Int,
+        reportCurrentProgress: () -> Unit,
+        onEpisodeChanged: () -> Unit
+    ): Boolean {
+        if (targetEpisodeIndex !in 0 until episodeCount) return false
+        if (targetEpisodeIndex == currentEpisodeIndex) return false
+        reportCurrentProgress()
+        currentEpisodeIndex = targetEpisodeIndex
+        currentEpoch += 1
+        onEpisodeChanged()
+        return true
+    }
+
+    /** 携带代次的进度回调必须等于当前代次；未携带代次（旧调用）保持兼容 */
+    fun acceptsProgress(epoch: Int?): Boolean = epoch == null || epoch == currentEpoch
+}
+
 @OptIn(UnstableApi::class)
 internal class DetailViewModel(
     private val videoRepository: VideoRepository,
@@ -188,6 +226,13 @@ internal class DetailViewModel(
     /** 当前选中的选集下标（0 起）；切换后驱动抓流目标页与播放器换源 */
     private val _selectedEpisodeIndex = MutableStateFlow(0)
     val selectedEpisodeIndex: StateFlow<Int> = _selectedEpisodeIndex.asStateFlow()
+
+    /** 选集代次（epoch）：每次切集递增，播放器进度回调携带它，用于丢弃旧实例迟到回调 */
+    private val _playbackEpoch = MutableStateFlow(0)
+    val playbackEpoch: StateFlow<Int> = _playbackEpoch.asStateFlow()
+
+    /** 选集切换与进度代次状态机：保证“先上报旧集 → 再切换并递增代次”的顺序 */
+    private val episodeSwitchState = EpisodeSwitchStateMachine()
 
     /** 解析是否已失败（嵌入页/详情页均超时或主帧加载失败）；失败后展示重试入口 */
     private val _resolveFailed = MutableStateFlow(false)
@@ -333,9 +378,18 @@ internal class DetailViewModel(
     /**
      * 播放器周期性/退出时回传真实播放进度：
      * - 会话内选集位置始终保留以便切集续播；
-     * - 仅当真实播放累计达到历史记录门槛（10s）后才写入数据库，避免试看几秒退出产生历史条目。
+     * - 仅当真实播放累计达到历史记录门槛（10s）后才写入数据库，避免试看几秒退出产生历史条目；
+     * - [epoch] 非空时必须等于当前选集代次且 [episodeIndex] 为当前选集，否则视为旧实例迟到回调丢弃。
+     * @return true 表示本次进度被接受，false 表示因代次/选集过期被拒绝
      */
-    fun savePlaybackProgress(episodeIndex: Int, positionMs: Long, durationMs: Long) {
+    fun savePlaybackProgress(
+        episodeIndex: Int,
+        positionMs: Long,
+        durationMs: Long,
+        epoch: Int? = null
+    ): Boolean {
+        if (!episodeSwitchState.acceptsProgress(epoch)) return false
+        if (epoch != null && episodeIndex != episodeSwitchState.currentEpisodeIndex) return false
         if (episodeIndex >= 0) {
             val savedPosition = resolvePersistedPosition(positionMs, durationMs)
             episodePositions[episodeIndex] = savedPosition
@@ -346,15 +400,16 @@ internal class DetailViewModel(
             sink.saveEpisodeProgress(storageVideoKey, episodeIndex, positionMs, durationMs)
         }
         // 历史行仍保留 5s 反垃圾门槛；门槛只拦"新建历史行"，不拦"更新已有进度"
-        if (!thresholdTracker.historyCommitted) return
+        if (!thresholdTracker.historyCommitted) return true
         val video = _video.value ?: run {
             pendingHistoryCommit = true
-            return
+            return true
         }
         historyEntryKnown = true
         viewModelScope.launch {
             sink.updateHistory(video, positionMs, durationMs, episodeIndex)
         }
+        return true
     }
 
     /**
@@ -904,46 +959,63 @@ internal class DetailViewModel(
     fun selectEpisode(index: Int) = switchEpisode(index, keepResumePosition = false)
 
     /**
+     * 带切集前同步上报钩子的选集入口（详情页 UI 使用）：
+     * 状态机保证先执行 [reportCurrentProgress]（仍绑定旧集下标/旧代次），再推进代次并切换。
+     */
+    fun selectEpisode(index: Int, reportCurrentProgress: () -> Unit) =
+        switchEpisode(index, keepResumePosition = false, reportCurrentProgress = reportCurrentProgress)
+
+    /**
      * 切换选集：
+     * - 切集前先同步上报旧集当前帧（旧集下标 + 旧代次），避免旧实例 onDispose 晚到丢失/写错集；
      * - 该集本会话已抓到过播放源：直接换源起播；
      * - 否则清空当前播放源并递增抓流代次，无头 WebView 携带该集播放页地址重建；
      * - [keepResumePosition] 为 true（进入详情自动恢复上次选集）时保留历史续播位置；
      *   手动切集置 0，避免把别的集进度 seek 到新集上。
      */
-    private fun switchEpisode(index: Int, keepResumePosition: Boolean) {
+    private fun switchEpisode(
+        index: Int,
+        keepResumePosition: Boolean,
+        reportCurrentProgress: () -> Unit = {}
+    ) {
         val episodes = _video.value?.episodes ?: return
-        if (index !in episodes.indices) return
-        if (index == _selectedEpisodeIndex.value) return
-        _selectedEpisodeIndex.value = index
-        // 手动换集：换回看过的集就从该集上次离开的位置接着播；没看过的集仍从头
-        if (!keepResumePosition) {
-            val episodeStart = episodePositions[index] ?: 0L
-            _resumePositionMs.value = episodeStart
-            _startPositionMs.value = episodeStart
-        }
-        _resolveFailed.value = false
-        _resolveError.value = null
-        cachedPlaybackWatchdog?.cancel()
-        silentValidationJob?.cancel()
-        awaitingSilentReplacement = false
-        _silentBackgroundCapture.value = false
-        val cached = videoRepository.getCachedPlayback(videoId, index, normalizedSiteId)
-            ?: context?.let { MediaCache.getOfflinePlaybackSource(it, storageVideoKey, index) }
-        if (cached != null) {
-            _playback.value = cached
-            playbackFromCache = true
-            scheduleSilentCacheValidation(episodeIndex = index, source = cached)
-            if (hasStartedPlayback && !hasLocalCachedSegmentsAtCurrentPosition(index)) {
-                startCachedPlaybackWatchdog(episodeIndex = index, url = cached.url)
+        episodeSwitchState.switchEpisode(
+            targetEpisodeIndex = index,
+            episodeCount = episodes.size,
+            reportCurrentProgress = reportCurrentProgress
+        ) {
+            _selectedEpisodeIndex.value = index
+            _playbackEpoch.value = episodeSwitchState.currentEpoch
+            // 手动换集：换回看过的集就从该集上次离开的位置接着播；没看过的集仍从头
+            if (!keepResumePosition) {
+                val episodeStart = episodePositions[index] ?: 0L
+                _resumePositionMs.value = episodeStart
+                _startPositionMs.value = episodeStart
             }
-        } else {
-            playbackFromCache = false
-            _playback.value = null
-            val currentVideo = _video.value
-            if (currentVideo != null) {
-                tryResolveDirectPlayback(currentVideo, index)
+            _resolveFailed.value = false
+            _resolveError.value = null
+            cachedPlaybackWatchdog?.cancel()
+            silentValidationJob?.cancel()
+            awaitingSilentReplacement = false
+            _silentBackgroundCapture.value = false
+            val cached = videoRepository.getCachedPlayback(videoId, index, normalizedSiteId)
+                ?: context?.let { MediaCache.getOfflinePlaybackSource(it, storageVideoKey, index) }
+            if (cached != null) {
+                _playback.value = cached
+                playbackFromCache = true
+                scheduleSilentCacheValidation(episodeIndex = index, source = cached)
+                if (hasStartedPlayback && !hasLocalCachedSegmentsAtCurrentPosition(index)) {
+                    startCachedPlaybackWatchdog(episodeIndex = index, url = cached.url)
+                }
+            } else {
+                playbackFromCache = false
+                _playback.value = null
+                val currentVideo = _video.value
+                if (currentVideo != null) {
+                    tryResolveDirectPlayback(currentVideo, index)
+                }
+                _captureEpoch.value += 1
             }
-            _captureEpoch.value += 1
         }
     }
 

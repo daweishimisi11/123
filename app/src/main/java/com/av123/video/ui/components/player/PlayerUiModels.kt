@@ -46,7 +46,14 @@ data class PlayerUiCallbacks(
     val onPlaybackError: () -> Unit = {},
     val onReResolve: (() -> Unit)? = null,
     val onSelectEpisode: (Int) -> Unit = {},
-    val onPlaybackProgress: (episodeIndex: Int, positionMs: Long, durationMs: Long) -> Unit = { _, _, _ -> },
+    /** 当前选集代次：随切集递增，播放器进度回调原样携带，供业务层拒绝旧实例迟到回调 */
+    val playbackEpoch: Int = 0,
+    val onPlaybackProgress: (
+        episodeIndex: Int,
+        positionMs: Long,
+        durationMs: Long,
+        epoch: Int
+    ) -> Unit = { _, _, _, _ -> },
     val onPlayingElapsed: (deltaMs: Long) -> Unit = {},
     val onEpisodeEnded: () -> Unit = {},
     val onAutoPlayNextChange: (Boolean) -> Unit = {},

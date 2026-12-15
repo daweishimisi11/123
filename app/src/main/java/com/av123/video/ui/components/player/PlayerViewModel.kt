@@ -122,6 +122,14 @@ class PlayerViewModel : ViewModel() {
         progressReporter = reporter
     }
 
+    /**
+     * 仅当仍是同一回调时才解绑：切集时新旧组合的 onDispose/挂载顺序不确定，
+     * 避免旧实例晚到的 onDispose 把新实例刚注册的进度上报回调清空。
+     */
+    fun clearProgressReporter(reporter: () -> Unit) {
+        if (progressReporter === reporter) progressReporter = null
+    }
+
     /** 低内存 / 暂停 / detach 时立即落盘，不等播放器 5s 轮询 */
     fun persistProgressNow() {
         // 先让播放器上报当前帧，再落盘：否则切版本/暂停写的是上一次轮询的位置
