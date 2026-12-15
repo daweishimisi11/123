@@ -38,11 +38,11 @@ internal object SiteUrls {
         if (!scheme.isNullOrBlank() && !authority.isNullOrBlank()) "$scheme://$authority" else ""
     }.getOrDefault("")
 
-    /** 取 path + query（如 /cn/v/abc?page=2），用于同站链接规范化 */
-    fun pathAndQuery(url: String): String {
+    /** 取 path + query（如 /cn/v/abc?page=2），用于同站链接规范化；非法 URL 返回空串 */
+    fun pathAndQuery(url: String): String = runCatching {
         val uri = URI(url)
-        return uri.rawPath.orEmpty() + (uri.rawQuery?.let { "?$it" } ?: "")
-    }
+        uri.rawPath.orEmpty() + (uri.rawQuery?.let { "?$it" } ?: "")
+    }.getOrDefault("")
 
     /** 将相对路径或协议相对地址解析为基于 [baseUrl] 的绝对 URL */
     fun resolve(baseUrl: String, pathOrUrl: String): String {
