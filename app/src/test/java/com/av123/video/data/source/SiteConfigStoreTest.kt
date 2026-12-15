@@ -237,4 +237,23 @@ class SiteConfigStoreTest {
         assertEquals("https://cached123.example/", store.state.value.siteConfig("123av")?.baseUrl)
         assertEquals("https://ltxjav.com/", store.state.value.siteConfig(LTXJAV_SITE_ID)?.baseUrl)
     }
+
+    @Test
+    fun refresh_304_writeFailureDoesNotCrashAndStillUpdatesState() = runBlocking {
+        newStore().accept(configJson(2), etag = "\"v2\"")
+        // 用目录占住临时文件路径，强制 markChecked 的缓存回写失败
+        val blocker = File(temporaryFolder.root, "${cacheFile.name}.tmp")
+        assertTrue(blocker.mkdirs())
+        val store = SiteConfigStore(bundled, cacheFile) { _, _ ->
+            SiteConfigHttpResult(code = 304, body = "")
+        }
+
+        val result = store.refreshFromNetwork(
+            url = "https://config.example/site.json",
+            force = true
+        )
+
+        assertTrue(result is SiteConfigRefreshResult.NotModified)
+        assertNotNull(store.state.value.lastCheckedAt)
+    }
 }
