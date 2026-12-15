@@ -239,6 +239,102 @@ class SiteConfigStoreTest {
     }
 
     @Test
+    fun singleSiteSameVersionUpdateSurvivesColdStart() {
+        val store = newStore()
+        assertTrue(store.accept(configJson(1, "https://remote.example/")).isSuccess)
+
+        assertEquals(SiteConfigSource.CACHE, store.state.value.source)
+        assertEquals("https://remote.example/", store.current.baseUrl)
+
+        val reloaded = newStore()
+        assertEquals(SiteConfigSource.CACHE, reloaded.state.value.source)
+        assertEquals("https://remote.example/", reloaded.current.baseUrl)
+    }
+
+    @Test
+    fun sameVersionSingleSiteUpdateKeepsOtherBundledSites() {
+        val multiBundle = SiteConfigBundle(
+            schemaVersion = 2,
+            version = 1,
+            sites = listOf(
+                bundled.copy(id = "123av", version = 1),
+                JsoupSiteConfig(id = LTXJAV_SITE_ID, version = 1, baseUrl = "https://ltxjav.com/")
+            )
+        )
+        val store = SiteConfigStore(bundledBundle = multiBundle, cacheFile = cacheFile)
+        assertTrue(store.accept(configJson(1, "https://remote.example/")).isSuccess)
+
+        val reloaded = SiteConfigStore(bundledBundle = multiBundle, cacheFile = cacheFile)
+        assertEquals(SiteConfigSource.CACHE, reloaded.state.value.source)
+        assertEquals("https://remote.example/", reloaded.state.value.siteConfig("123av")?.baseUrl)
+        assertEquals("https://ltxjav.com/", reloaded.state.value.siteConfig(LTXJAV_SITE_ID)?.baseUrl)
+    }
+
+    @Test
+    fun multipleSameVersionSingleSiteUpdatesAccumulateAcrossColdStart() {
+        val multiBundle = SiteConfigBundle(
+            schemaVersion = 2,
+            version = 1,
+            sites = listOf(
+                bundled.copy(id = "123av", version = 1),
+                JsoupSiteConfig(id = LTXJAV_SITE_ID, version = 1, baseUrl = "https://ltxjav.com/")
+            )
+        )
+        val store = SiteConfigStore(bundledBundle = multiBundle, cacheFile = cacheFile)
+        assertTrue(store.accept(configJson(1, "https://remote123.example/")).isSuccess)
+        assertTrue(
+            store.accept(
+                """{"schemaVersion":1,"id":"ltxjav","version":1,"baseUrl":"https://remote-ltx.example/"}"""
+            ).isSuccess
+        )
+
+        val reloaded = SiteConfigStore(bundledBundle = multiBundle, cacheFile = cacheFile)
+        assertEquals(SiteConfigSource.CACHE, reloaded.state.value.source)
+        assertEquals("https://remote123.example/", reloaded.state.value.siteConfig("123av")?.baseUrl)
+        assertEquals(
+            "https://remote-ltx.example/",
+            reloaded.state.value.siteConfig(LTXJAV_SITE_ID)?.baseUrl
+        )
+    }
+
+    @Test
+    fun staleCachedSingleSiteDoesNotOverrideNewerBundledSite() {
+        val multiBundle = SiteConfigBundle(
+            schemaVersion = 2,
+            version = 2,
+            sites = listOf(
+                bundled.copy(id = "123av", version = 2),
+                JsoupSiteConfig(id = LTXJAV_SITE_ID, version = 2, baseUrl = "https://ltxjav.com/")
+            )
+        )
+        val store = SiteConfigStore(bundledBundle = multiBundle, cacheFile = cacheFile)
+        assertTrue(store.accept(configJson(2, "https://remote.example/")).isSuccess)
+
+        val newerBundled = multiBundle.copy(
+            sites = listOf(
+                bundled.copy(id = "123av", version = 3, baseUrl = "https://newer.example/"),
+                JsoupSiteConfig(id = LTXJAV_SITE_ID, version = 2, baseUrl = "https://ltxjav.com/")
+            )
+        )
+        val reloaded = SiteConfigStore(bundledBundle = newerBundled, cacheFile = cacheFile)
+
+        assertEquals(SiteConfigSource.BUNDLED, reloaded.state.value.source)
+        assertEquals("https://newer.example/", reloaded.state.value.siteConfig("123av")?.baseUrl)
+    }
+
+    @Test
+    fun oldCacheWithoutSingleSiteMarkerFallsBackToBundledOnSameVersion() {
+        cacheFile.writeText(
+            """{"savedAt":1000,"bundle":{"schemaVersion":2,"version":1,"sites":[{"schemaVersion":1,"id":"123av","version":1,"baseUrl":"https://old-cache.example/"}]}}"""
+        )
+
+        val store = newStore()
+
+        assertEquals(SiteConfigSource.BUNDLED, store.state.value.source)
+        assertEquals("https://bundled.example/", store.current.baseUrl)
+    }
+
+    @Test
     fun refresh_304_writeFailureDoesNotCrashAndStillUpdatesState() = runBlocking {
         newStore().accept(configJson(2), etag = "\"v2\"")
         // 用目录占住临时文件路径，强制 markChecked 的缓存回写失败

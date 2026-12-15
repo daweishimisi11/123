@@ -42,7 +42,9 @@ private data class CachedSiteConfigBundle(
     val savedAt: Long,
     val bundle: SiteConfigBundle,
     val etag: String? = null,
-    val lastCheckedAt: Long = 0L
+    val lastCheckedAt: Long = 0L,
+    /** 通过 v1 单站 JSON 局部更新过的站点 id，用于等版本冷启动时保留更新 */
+    val singleSiteUpdatedIds: List<String> = emptyList()
 )
 
 @Serializable
@@ -156,6 +158,8 @@ class SiteConfigStore(
     @Synchronized
     fun accept(rawJson: String, etag: String? = null): Result<SiteConfig> = runCatching {
         val currentState = _state.value
+        val existingSingleSiteIds = readCache()?.singleSiteUpdatedIds.orEmpty()
+        var singleSiteUpdatedIds = emptyList<String>()
         val newBundle = when (val payload = SiteConfigLoader.decodePayload(rawJson)) {
             is DecodedConfigPayload.Bundle -> {
                 val errors = SiteConfigLoader.validateBundle(payload.bundle)
@@ -179,6 +183,7 @@ class SiteConfigStore(
                 } else {
                     currentState.bundle.sites + site
                 }
+                singleSiteUpdatedIds = (existingSingleSiteIds + site.id).distinct()
                 currentState.bundle.copy(
                     version = maxOf(currentState.bundle.version, site.version),
                     sites = mergedSites
@@ -192,7 +197,8 @@ class SiteConfigStore(
                 savedAt = savedAt,
                 bundle = newBundle,
                 etag = etag,
-                lastCheckedAt = savedAt
+                lastCheckedAt = savedAt,
+                singleSiteUpdatedIds = singleSiteUpdatedIds
             )
         )
         val newState = SiteConfigState(
@@ -269,13 +275,24 @@ class SiteConfigStore(
             }
 
             cached.bundle.version == bundledBundle.version -> {
-                _state.value = SiteConfigState(
-                    bundle = bundledBundle,
-                    source = SiteConfigSource.BUNDLED,
-                    cachedAt = cached.savedAt,
-                    etag = cached.etag,
-                    lastCheckedAt = cached.lastCheckedAt
-                )
+                val appliedBundle = applySingleSiteUpdates(cached)
+                if (appliedBundle != null) {
+                    _state.value = SiteConfigState(
+                        bundle = appliedBundle,
+                        source = SiteConfigSource.CACHE,
+                        cachedAt = cached.savedAt,
+                        etag = cached.etag,
+                        lastCheckedAt = cached.lastCheckedAt
+                    )
+                } else {
+                    _state.value = SiteConfigState(
+                        bundle = bundledBundle,
+                        source = SiteConfigSource.BUNDLED,
+                        cachedAt = cached.savedAt,
+                        etag = cached.etag,
+                        lastCheckedAt = cached.lastCheckedAt
+                    )
+                }
             }
 
             else -> {
@@ -284,14 +301,41 @@ class SiteConfigStore(
         }
     }
 
+    /** 等版本冷启动时仅应用通过 v1 单站更新覆盖过的站点，其余站点保持内置版本 */
+    private fun applySingleSiteUpdates(cached: CachedSiteConfigBundle): SiteConfigBundle? {
+        val updatedIds = cached.singleSiteUpdatedIds
+        if (updatedIds.isEmpty()) return null
+        val bundledById = bundledBundle.sites.associateBy { it.id }
+        var sites = bundledBundle.sites
+        var appliedAny = false
+        for (id in updatedIds.distinct()) {
+            val cachedSite = cached.bundle.sites.firstOrNull { it.id == id } ?: continue
+            val bundledSite = bundledById[id]
+            // 防回滚：内置同 id 站点版本更高时，不允许旧缓存覆盖新内置站点
+            if (bundledSite != null && cachedSite.version < bundledSite.version) continue
+            sites = if (bundledSite != null) {
+                sites.map { if (it.id == id) cachedSite else it }
+            } else {
+                sites + cachedSite
+            }
+            appliedAny = true
+        }
+        return if (appliedAny) bundledBundle.copy(sites = sites) else null
+    }
+
     private fun mergeWithBundledSites(cached: SiteConfigBundle): SiteConfigBundle {
         val cachedIds = cached.sites.mapTo(HashSet()) { it.id }
         val missingBundled = bundledBundle.sites.filter { it.id !in cachedIds }
-        return if (missingBundled.isEmpty()) {
-            cached
-        } else {
-            cached.copy(sites = cached.sites + missingBundled)
-        }
+        val bundledById = bundledBundle.sites.associateBy { it.id }
+        val sites = cached.sites.map { cachedSite ->
+            val bundledSite = bundledById[cachedSite.id]
+            if (bundledSite != null && bundledSite.version > cachedSite.version) {
+                bundledSite
+            } else {
+                cachedSite
+            }
+        } + missingBundled
+        return cached.copy(sites = sites)
     }
 
     private fun decodeCachedBundle(raw: String): CachedSiteConfigBundle {
