@@ -165,6 +165,7 @@ fun FavoritesScreen(
     val visibleRecords = remember(scopedRecords, searchQuery, sort) {
         sortFavorites(searchFavorites(scopedRecords, searchQuery), sort)
     }
+    val visibleKeys = remember(visibleRecords) { visibleRecords.map(::favoriteStorageKey) }
 
     Scaffold(
         topBar = {
@@ -177,15 +178,10 @@ fun FavoritesScreen(
                 if (selecting && dest is FavoritesDestination.Content) {
                     SelectionTopBar(
                         count = selectedIds.size,
-                        allSelected = visibleRecords.isNotEmpty() &&
-                            selectedIds.size == visibleRecords.size,
+                        allSelected = allVisibleFavoritesSelected(visibleKeys, selectedIds),
                         onClose = { exitSelection() },
                         onToggleAll = {
-                            selectedIds = if (selectedIds.size == visibleRecords.size) {
-                                emptySet()
-                            } else {
-                                visibleRecords.map { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }.toSet()
-                            }
+                            selectedIds = toggleSelectAllVisible(visibleKeys, selectedIds)
                         },
                         onDelete = {
                             val deletedIds = selectedIds
@@ -208,9 +204,8 @@ fun FavoritesScreen(
                                     }
                                 }
                             } else {
-                                val deleted = visibleRecords.filter {
-                                    MediaStorageKeys.storageKey(it.video.siteId, it.video.id) in deletedIds
-                                }
+                                // 已选集合可能包含被搜索框过滤隐藏的条目，撤销恢复必须覆盖整个筛选范围
+                                val deleted = selectedFavoriteRecordsInScope(scopedRecords, deletedIds)
                                 val deletedMemberships = state.groupItems.filter {
                                     MediaStorageKeys.storageKey(it.siteId, it.videoId) in deletedIds
                                 }
