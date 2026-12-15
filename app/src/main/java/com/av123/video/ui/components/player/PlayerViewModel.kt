@@ -38,6 +38,13 @@ internal class PlayerDetachState {
     private var releaseOnDetach = false
 
     /**
+     * 当前播放器实例是否仍处于首次挂载阶段（允许应用历史 startPositionMs）。
+     * 新建实例/clear 后为 true；一旦 detach（保活离开）即置 false，
+     * 同实例再次挂载（演员页/标签页返回）不再用旧历史快照重复 seek。
+     */
+    private var initialSeekAllowed = true
+
+    /**
      * @param playing 传入实例当前是否正在播放
      * @return true 表示需要暂停播放器；false 表示已安排释放，勿再操作该实例（或实例身份不匹配）
      */
@@ -45,12 +52,17 @@ internal class PlayerDetachState {
         if (releaseOnDetach) {
             releaseOnDetach = false
             wasPlayingBeforeDetach = false
+            initialSeekAllowed = false
             return false
         }
         wasPlayingBeforeDetach = playing || wasPlayingBeforeDetach
         detached = true
+        initialSeekAllowed = false
         return true
     }
+
+    /** 同实例已接回后不再允许历史 seek；新建实例/释放重置后恢复 */
+    fun shouldApplyInitialSeek(): Boolean = initialSeekAllowed
 
     /** 重新挂载时消费一次续播标记，并清掉 detach 状态 */
     fun consumeResumeOnAttach(): Boolean {
@@ -66,7 +78,34 @@ internal class PlayerDetachState {
         wasPlayingBeforeDetach = false
         detached = false
         releaseOnDetach = false
+        initialSeekAllowed = true
     }
+}
+
+internal enum class PlayerResumeAction {
+    NONE,
+    RESUME_PLAY,
+    SEEK_INITIAL
+}
+
+/**
+ * 挂载时续播/初始 seek 的纯决策：
+ * - 离开前在播且未锁屏：自动续播；
+ * - 仅首次挂载的新实例才允许用历史 startPositionMs 补 seek（保活返回同实例一律跳过）；
+ * - 应用锁锁定/待重锁期间不自动续播。
+ */
+internal fun resolvePlayerResumeAction(
+    resumeOnAttach: Boolean,
+    appLocked: Boolean,
+    initialSeekAllowed: Boolean,
+    currentPositionMs: Long,
+    startPositionMs: Long,
+    toleranceMs: Long
+): PlayerResumeAction = when {
+    resumeOnAttach && !appLocked -> PlayerResumeAction.RESUME_PLAY
+    initialSeekAllowed && currentPositionMs <= toleranceMs && startPositionMs > 0L ->
+        PlayerResumeAction.SEEK_INITIAL
+    else -> PlayerResumeAction.NONE
 }
 
 /**
@@ -158,6 +197,9 @@ class PlayerViewModel : ViewModel() {
 
     /** 重新挂载时消费一次续播标记，同时把实例标记为已接回 */
     fun consumeResumeOnAttach(): Boolean = detachState.consumeResumeOnAttach()
+
+    /** 本次挂载是否仍允许应用历史 startPositionMs（仅新建实例首次挂载为 true） */
+    fun shouldApplyInitialSeek(): Boolean = detachState.shouldApplyInitialSeek()
 
     /** 切版本等场景：让下一次 onDispose 立即释放，避免跨版本短暂双解码器 */
     fun requestReleaseOnDetach() = detachState.requestReleaseOnDetach()
