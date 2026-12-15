@@ -14,7 +14,7 @@
 | 指标 | 基线（main @ 0081013） | 修复后（audit/deep-review-fixes） | 变化 |
 | --- | --- | --- | --- |
 | Debug 单元测试类数 | 74 | 83 | +9 |
-| Debug 单元测试用例数 | 400 | 431 | +31 |
+| Debug 单元测试用例数 | 400 | 436 | +36 |
 | 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
 | `compileDebugAndroidTestKotlin` | 通过 | 通过 | — |
 | `compileReleaseKotlin` | 通过 | 通过 | — |
@@ -33,8 +33,8 @@
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：22 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
-- **手动决策（红名单）**：P0 0 项、P1 7 项、P2 10 项、P3 若干（合并列出），仅输出方案，未自动修改。
+- **自动修复（绿名单）**：23 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
+- **手动决策（红名单）**：P0 0 项、P1 7 项、P2 9 项、P3 若干（合并列出），仅输出方案，未自动修改。
 - **回滚降级**：本轮无业务修复因编译失败或既有测试变红而回滚（所有绿名单修复均在 1~2 轮内收敛）。仅对 `onRenderProcessGone` 参数可空性做过一次消除 Lint 误报的尝试，确认无效后已回滚，不涉及业务逻辑。
 
 ### 3. Top 5 系统性风险
@@ -47,7 +47,7 @@
 
 ---
 
-## 二、绿名单：自动修复清单（22 项）
+## 二、绿名单：自动修复清单（23 项）
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
@@ -73,6 +73,7 @@
 | 20 | `ef5108b` | P1 | `.github/workflows/ci.yml:33-34` | CI 仅运行 `lintDebug testDebugUnitTest assembleDebug`，PR 不编译 androidTest 与 release 专用代码，测试代码或 release 破坏不会在合并前暴露 | `CiWorkflowConfigTest`（1 用例）：红→绿；`compileDebugAndroidTestKotlin`、`compileReleaseKotlin` 通过 |
 | 21 | `5f268ac` | P2 | `ui/screens/channels/ChannelScreen.kt:178-183,535-630` | TPDB 搜索/编号反查每次点击各自 `viewModelScope.launch`，旧请求晚到会覆盖新查询的 `tpdbSheetState`；重置面板也不取消在途请求 | `ChannelTpdbSearchTest`（4 用例：旧搜索晚到不覆盖新候选、旧失败不覆盖新成功、编号反查旧响应不覆盖、打开面板取消在途搜索）：红→绿 |
 | 22 | `bc741fb` | P2 | `ui/screens/detail/DetailViewModel.kt:247-253,514-520,625-643,1195-1220` | 无静态推荐时依赖 `RelatedExtractWebView` 收尾，但 `sourcePageUrl` 空白时 WebView 不会挂载，`relatedLoading` 永久 true；回调缺少完成态幂等守卫，迟到/重复 html 会重复解析 | `DetailRelatedLoadingTest`（4 用例：空白地址快速收尾、非空地址继续等待、空白与完成后迟到 html 忽略、重复相同 html 仅解析一次）：红→绿 |
+| 23 | `f738b58` | P2 | `data/source/SiteConfigStore.kt:42-48,156-204,275-335` | v1 单站 `accept` 合并后 `bundle.version = max(当前, site.version)`，等版本时缓存与内置版本相同，冷启动 `hydrateFromCache` 走 `==` 分支选内置配置，远程单站更新被丢弃 | `SiteConfigStoreTest` 新增 5 用例（等版本单站更新跨冷启动保留、保留其他内置站、多次单站更新累积、旧缓存站点不回滚新内置、无标记同版本缓存仍回退 BUNDLED）：红→绿 |
 
 ---
 
@@ -136,13 +137,6 @@
 - **回归验证**：注入抛异常的 settings/migrator 单测 + 启动冒烟。
 
 ### P2
-
-#### R9. 单站 v1 等版本更新在冷启动丢失
-- **定位**：`data/source/SiteConfigStore.kt:244-283`
-- **根因与触发**：单站 v1 合并后 `bundle.version = max(当前 bundle, site.version)`，当 `site.version == bundled.version` 时缓存与内置同版本，`hydrateFromCache` 走 `==` 分支选 `bundledBundle`，远程单站更新被丢弃。
-- **影响**：远程下发的站点域名/路径修正重启后失效。
-- **修复方案**：在缓存中显式记录单站局部更新版本/内容指纹，或同版本时按站点比较 `site.version` 与内容选择更新者；补充防回滚语义测试。
-- **回归验证**：新增 `SiteConfigStoreTest`：bundled v1 + 远程单站 v1 新 baseUrl → 重建 store 后仍为 CACHE。
 
 #### R10. TPDB 多变体检索首轮非空即停
 - **定位**：`data/tpdb/TpdbClient.kt:64`
