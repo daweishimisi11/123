@@ -513,7 +513,11 @@ internal class PipDismissDetector {
 
     /** 必须在 Activity.onResume 的 super 之后调用 */
     fun onResume(isCurrentlyInPip: Boolean) {
-        if (!isCurrentlyInPip) pipDismissedOnStop = false
+        if (!isCurrentlyInPip) {
+            pipDismissedOnStop = false
+            // 已回到全屏：清掉本轮 PiP 进入记录，避免后续普通 Home onStop 被误判为 PiP 关闭
+            wasInPip = false
+        }
     }
 
     /** AppLockGate ON_STOP 的 guard：真正仍在 PiP 中不算离开应用 */
