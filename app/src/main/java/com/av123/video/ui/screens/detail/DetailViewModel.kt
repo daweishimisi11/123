@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 /** 用缓存地址起播后，等这么久还没进 READY 就判定失效并重新抓流（123 缩短至 2.5s，其他站点 3s） */
 private const val CACHED_PLAYBACK_TIMEOUT_123_MS = 2_500L
@@ -171,7 +172,8 @@ internal class DetailViewModel(
     private data class PendingProgress(
         val episodeIndex: Int,
         val positionMs: Long,
-        val durationMs: Long
+        val durationMs: Long,
+        val version: Long
     )
 
     private val context = appContext?.applicationContext
@@ -336,6 +338,7 @@ internal class DetailViewModel(
             MediaCache.isVideoDiskCacheUnlocked(it, storageVideoKey)
         } == true
     )
+    private val progressVersion = AtomicLong(0L)
     private var latestPlaybackProgress: PendingProgress? = null
     private var pendingHistoryCommit = false
     private var pendingDiskMetaUpdate = false
@@ -405,7 +408,12 @@ internal class DetailViewModel(
         if (episodeIndex >= 0) {
             val savedPosition = resolvePersistedPosition(positionMs, durationMs)
             episodePositions[episodeIndex] = savedPosition
-            latestPlaybackProgress = PendingProgress(episodeIndex, positionMs, durationMs)
+            latestPlaybackProgress = PendingProgress(
+                episodeIndex,
+                positionMs,
+                durationMs,
+                progressVersion.incrementAndGet()
+            )
             // 实时位置写回：新页面/切集读到的是最后一次上报，而不是 init 时的快照
             _resumePositionMs.value = savedPosition
             // 分片进度是"该版本看到哪"的元数据，不受 60s 转存门槛约束（#12 关键修复）
@@ -418,7 +426,7 @@ internal class DetailViewModel(
             return true
         }
         historyEntryKnown = true
-        viewModelScope.launch {
+        enqueuePersist {
             sink.updateHistory(video, positionMs, durationMs, episodeIndex)
         }
         return true
@@ -453,7 +461,7 @@ internal class DetailViewModel(
         pendingHistoryCommit = false
         historyEntryKnown = true
         val latest = latestPlaybackProgress
-        viewModelScope.launch {
+        enqueuePersist {
             if (latest != null) {
                 // updateProgress 本身就是 upsert：行不存在会新建，行存在则原地更新。
                 // 旧写法先 addRecord 再 updateProgress，等于对同一行做两轮
@@ -516,7 +524,8 @@ internal class DetailViewModel(
      *
      * - 分片进度：去掉 60s 转存门槛，只受 MediaCache 自身的解锁态约束（它是元数据，不是历史行）；
      * - 历史行：门槛只拦"新建"，已有历史行或已跨过 5s 门槛一律无条件更新；
-     * - [blocking] 为 true 时用独立 IO 上下文同步等待，避免 pop 时 [viewModelScope] 取消导致丢写。
+     * - [blocking] 为 true 时向同一条串行队列提交任务并同步等待完成，避免 pop 时
+     *   [viewModelScope] 取消导致丢写，也不绕过队列与旧写入并发乱序。
      */
     fun persistProgressNow(blocking: Boolean = false) {
         // 从未收到过播放器进度回调（复播后未 READY / 秒退）：没有任何新进度可写。
@@ -525,14 +534,17 @@ internal class DetailViewModel(
         // positionMs>0 与 durationMs>0 两道门槛过滤掉，表现为记录凭空丢失。
         val progress = latestPlaybackProgress ?: return
         if (blocking) {
-            // onCleared / 切版本在主线程序列里，DB 或文件异常不能冒泡到主线程
-            runCatching { runBlocking(Dispatchers.IO) { persistProgressSuspend(progress) } }
+            // onCleared / 切版本在主线程序列里，DB 或文件异常不能冒泡到主线程；
+            // 提交到 persistScope 后等待排空，保证此前入队的旧写入不会在本写入之后覆盖。
+            runCatching {
+                runBlocking {
+                    enqueuePersist { persistProgressSuspend(progress) }.join()
+                }
+            }
         } else {
             // 单线程 IO + 常驻 scope：既不随 viewModelScope 取消（覆盖 onCleared 与导航离开），
             // 又保证多次写回按提交顺序串行执行，避免旧位置覆盖新位置。
-            persistScope.launch {
-                runCatching { persistProgressSuspend(progress) }
-            }
+            enqueuePersist { persistProgressSuspend(progress) }
         }
     }
 
@@ -542,12 +554,18 @@ internal class DetailViewModel(
      */
     suspend fun persistProgressNowSuspend() {
         val progress = latestPlaybackProgress ?: return
-        persistScope.launch {
-            runCatching { persistProgressSuspend(progress) }
-        }.join()
+        enqueuePersist { persistProgressSuspend(progress) }.join()
     }
 
+    /** 所有进度/历史落盘统一入队到单线程 [persistScope]，保证提交顺序串行执行 */
+    private fun enqueuePersist(task: suspend () -> Unit): Job =
+        persistScope.launch {
+            runCatching { task() }
+        }
+
     private suspend fun persistProgressSuspend(progress: PendingProgress) {
+        // 队列中滞后的旧快照已被更新进度取代时直接丢弃，避免覆盖更新位置
+        if (progress.version < progressVersion.get()) return
         if (progress.durationMs > 0L) {
             sink.saveEpisodeProgress(
                 storageVideoKey,
