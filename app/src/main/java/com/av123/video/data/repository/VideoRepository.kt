@@ -20,7 +20,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * 视频仓库 facade：统一协调多站点首页、分类/分栏列表、搜索、详情与跨站增强。
@@ -129,8 +128,12 @@ class VideoRepository(
     val searchState: StateFlow<SearchState> = searchRepository.state
 
     init {
+        // 播放源缓存预热单独派发到 IO，不阻塞首屏 hydration/刷新链路；
+        // 未预热完成前 get 返回 null（不触发同步读盘），避免主线程读文件。
+        scope.launch(Dispatchers.IO) {
+            playbackCache.warmUp()
+        }
         scope.launch {
-            withContext(Dispatchers.IO) { playbackCache.warmUp() }
             val cached = pageCacheStore.getForHydration()
             val feedCachedAt = feedRepository.hydrateWithLocalCovers(cached)
             categoryRepository.hydrateWithLocalCovers(cached)
