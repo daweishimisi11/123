@@ -12,11 +12,12 @@
 
 ### 1. 基线 vs 修复后
 
-| 指标 | 基线（`0081013`） | 初轮审计分支（`1cd1b3b`） | 同步 `v1.8.0` 后 | 本轮队列修复后（当前） | 变化（vs 基线） |
+| 指标 | 基线（`0081013`） | 初轮审计分支（`1cd1b3b`） | 同步 `v1.8.0` 后 | 复审集成门禁后（当前） | 变化（vs 基线） |
 | --- | --- | --- | --- | --- | --- |
 | Debug 单元测试类数 | 74 | 95 | 96 | 103 | +29 |
-| Debug 单元测试用例数 | 400 | 500 | 522 | 552 | +152 |
+| Debug 单元测试用例数 | 400 | 500 | 522 | 560 | +160 |
 | 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
+| `assembleDebug` | 通过 | 通过 | 通过 | 通过 | — |
 | `compileDebugAndroidTestKotlin` | 通过 | 通过 | 通过 | 通过 | — |
 | `compileReleaseKotlin` | 通过 | 通过 | 通过 | 通过 | — |
 | `lintDebug` | 0 Error / 102 Warning | 0 Error / 96 Warning | 0 Error / 95 Warning | 0 Error / 93 Warning | Warning -9 |
@@ -24,11 +25,11 @@
 
 全量门禁命令：
 
-```bash
-./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug --console=plain --max-workers=2
+```powershell
+.\gradlew.bat lintDebug testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin compileReleaseKotlin --console=plain --max-workers=2
 ```
 
-结果：`BUILD SUCCESSFUL`（103 个测试类 / 552 个用例全绿，0 失败 / 0 错误 / 0 跳过，`compileDebugAndroidTestKotlin` 与 `compileReleaseKotlin` 通过，Lint `0 Error / 93 Warning`，无新增 Lint Error，`FrequentlyChangingValue` 与 `UseOfNonLambdaOffsetOverload` 已清零）。
+结果：`BUILD SUCCESSFUL`（103 个测试类 / 560 个用例全绿，0 失败 / 0 错误 / 0 跳过，`assembleDebug`、`compileDebugAndroidTestKotlin` 与 `compileReleaseKotlin` 全部通过，Lint `0 Error / 93 Warning`，无新增 Lint Error，`FrequentlyChangingValue` 与 `UseOfNonLambdaOffsetOverload` 已清零；AppLock 浮层 `git grep` 规范检查通过）。
 
 > 说明：Lint 的 `MissingOnRenderProcessGone` 从 12 条降至 6 条，剩余 6 条仍指向已实现 `onRenderProcessGone` 的匿名 `WebViewClient`（含销毁用的安全空客户端），属 Lint 检测器对 Kotlin 匿名对象回调的误报，已人工核对回调存在且返回 `true`。当前 93 条 Warning 已完成分级：需排期处理项见红名单 R24~R25 及 P3 保留项，已核对为误报或无需改动的项不再单列。
 
@@ -104,7 +105,7 @@
 | `1fd9966` | 发版文档 | 同步 `AppChangelog.kt`（`v1.8.0`）与 `README.md` |
 | `7d1fe95`、`31d4e86` | 关注页名称解析优化 | 放开内页次要名称日文字符限制（英文与其他语言正常显示），优化 `FollowedScreen` 紧凑名扫描并在主名重复时回退展示括号首别名；`FollowedCompactNameTest` 补充多别名/重复主名回归用例 |
 
-### 二之二、复审加固与集成补充（4 笔复审提交）
+### 二之二、复审加固与集成补充（4 笔复审提交 + 1 笔测试去竞态修复）
 
 | Commit | 复审范围 | 核心加固与定向验证 |
 | --- | --- | --- |
@@ -112,6 +113,7 @@
 | `110dff3` | `PlayerViewModel.onTrimMemory` 对齐 | 复用 `shouldReleaseIdlePlayerOnTrimMemory(level)`，同步将 `PlayerViewModel.onTrimMemory` 释放阈值对齐至 `TRIM_MEMORY_BACKGROUND`，保留 `TRIM_MEMORY_RUNNING_LOW` 先落盘逻辑。定向 4 个测试类 22 用例全绿 |
 | `126f0ae` | R19 / R10 / R21a（data） | ① `BackupRepository` 改为先解码并追踪新旧头像文件（事务成功后删旧、失败清新生文件），统一清洗 `ActressOverrideEntity.tpdbAvatarUrl` 与 `ActressMappingEntity.avatarUrl`，无 `appContext` 导出亦清理 `file://` 路径，关注列表补充 `normalizedJapaneseName` 兜底匹配；② `TpdbClient` 修复小写 `foldedWords` 挤占 4 槽请求预算，保留首字母大写、支持括号提取日文变体并改用 `Normalizer.Form.NFKC`；③ 移除 `DetailViewModel.onCleared()` 冗余二次 `watchTime.flushNow()`。定向 9 个测试类 37 用例全绿 |
 | `840a737` | R17 + R22（UI） | ① `ChannelScreen` 合并分组弹层为原子 `FollowPickerState`，取消并发重复点击协程并以 `key(targetSiteId, target.path)` 隔离状态；`ChannelVideoComponents` 为 `isFollowed` 加 `remember` 并取消重复切换协程；② `FollowedViewModel` 订阅已共享 `actresses` 避免每次变更重复富化，并在 `updateFeedState` 增加在关注守卫防止取关后回调回写僵尸条目；补强 `FOLLOW_CURRENT` 切站单测。定向 7 个测试类 27 用例全绿，`compileDebugAndroidTestKotlin` 与 `lintDebug` 通过 |
+| `2af7c1c` | `VersionDedupKeyTest` 去调度竞态 | 确认生产代码 `CrossSiteRateLimiter.dedup` 无竞态；将 `VersionDedupKeyTest` 并发探测用例由 `runBlocking` + `Dispatchers.Default`/`Unconfined` 改为 `runTest` + `StandardTestDispatcher(testScheduler)` + `runCurrent()` 显式调度同步，消除第 2 协程尚未进入 `inFlight` 时第 1 协程即完成移键的调度竞态。连续 5 轮定向测试及全量门禁均全绿 |
 
 ---
 
@@ -168,6 +170,5 @@
 
 - 审计开始前的本地未提交改动（`.gitignore` 修改、`docs/guru-analysis.md`、`docs/guru-fixtures/`）已保存在 `git stash@{0}`（`pre-audit WIP snapshot (gitignore + guru analysis)`），未纳入审计分支，也未丢失。
 - 报告单独提交（`docs: add deep code audit report`），不计入 19 个业务修复提交。
-- 本轮队列修复共 7 个业务修复提交覆盖 8 项（R14、R15、R19、R21a、R10、R21b，以及 R17+R22 合并 1 个）与对应 6 个 `docs: 更新审计报告（…）` 提交，外加 1 个最终门禁报告提交；随后复审集成阶段追加 4 笔复审加固提交（`69634d3`、`110dff3`、`126f0ae`、`840a737`）；均未修改 `main`、未推送远端、未触碰 `git stash@{0}`。
+- 本轮队列修复共 7 个业务修复提交覆盖 8 项（R14、R15、R19、R21a、R10、R21b，以及 R17+R22 合并 1 个）与对应 6 个 `docs: 更新审计报告（…）` 提交，外加 1 个最终门禁报告提交；随后复审集成阶段追加 4 笔复审加固提交（`69634d3`、`110dff3`、`126f0ae`、`840a737`）、1 笔测试去竞态修复（`2af7c1c`）及 `v1.8.1` 发版文档更新，且已于 `2af7c1c` 通过完整 Phase 2 全量门禁验证（103 测试类 / 560 用例全绿、`lintDebug` `0 Error / 93 Warning`、`assembleDebug` / `compileDebugAndroidTestKotlin` / `compileReleaseKotlin` 及 AppLock 浮层规范全绿）；均未触碰 `git stash@{0}`。
 - 队列修复期间工作区出现 `AGENTS.md`（新增“大文件增量拆分规范”）与 `.agents/skills/android-ci-release/SKILL.md`（分级本地校验与非交互推送更新）未提交改动，已在集成阶段核对后提交至本分支（`c7f2596`）。
-- 提示：上方第 1 节汇总表与 `0 Error / 93 Warning`、`103 个测试类 / 552 个用例` 为复审加固提交合入前门禁数据；集成阶段合入上述 4 笔复审提交与 `v1.8.1` 发版文档后，将由验证器重新执行完整 Phase 2 全量门禁。
