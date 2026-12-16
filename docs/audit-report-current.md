@@ -14,8 +14,8 @@
 
 | 指标 | 基线（`0081013`） | 初轮审计分支（`1cd1b3b`） | 同步 `v1.8.0` 后 | 本轮队列修复后（当前） | 变化（vs 基线） |
 | --- | --- | --- | --- | --- | --- |
-| Debug 单元测试类数 | 74 | 95 | 96 | 97 | +23 |
-| Debug 单元测试用例数 | 400 | 500 | 522 | 526 | +126 |
+| Debug 单元测试类数 | 74 | 95 | 96 | 99 | +25 |
+| Debug 单元测试用例数 | 400 | 500 | 522 | 538 | +138 |
 | 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
 | `compileDebugAndroidTestKotlin` | 通过 | 通过 | 通过 | 通过 | — |
 | `compileReleaseKotlin` | 通过 | 通过 | 通过 | 通过 | — |
@@ -34,8 +34,8 @@
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：33 项基础审计修复（已裁剪 `e3bbee1`/`d2448f3` 异步启动竞态并加固 `0d57155` 与 `e8eeafc`）+ `v1.8.0` 复审增补修复（`4e8ddef`、`8ea74fe`、`655de7c`、`1fd9966`）+ 本轮队列修复 1 项（R14），全部通过门禁验证。
-- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 7 项（含 R21 拆分升级的 R21a/R21b；其中 R15 的“删除全部无确认”已在 `v1.8.0` 解决）、P3 3 项（合并列出）、P4 2 项（R18、R23，仅折叠屏/多窗口场景触发，当前暂不排期）。
+- **自动修复（绿名单）**：33 项基础审计修复（已裁剪 `e3bbee1`/`d2448f3` 异步启动竞态并加固 `0d57155` 与 `e8eeafc`）+ `v1.8.0` 复审增补修复（`4e8ddef`、`8ea74fe`、`655de7c`、`1fd9966`）+ 本轮队列修复 3 项（R14、R15、R19），全部通过门禁验证。
+- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 5 项（含 R21 拆分升级的 R21a/R21b；其中 R15 的“删除全部无确认”已在 `v1.8.0` 解决）、P3 3 项（合并列出）、P4 2 项（R18、R23，仅折叠屏/多窗口场景触发，当前暂不排期）。
 - **回滚/裁剪说明**：① 合并至 `main` 并同步回本分支时，裁剪了原 `e3bbee1` + `d2448f3` 中导致冷启动配置竞态与缓存静默未命中的 `SiteConfigStore(hydrateAsync = true)` 与 `PlaybackCache(loadSynchronously = false)` 改动（仅保留索引进度异步防抖与切版本非阻塞落盘，对应同步移除 `SiteConfigAsyncHydrationTest` 与 `PlaybackCacheWarmupTest`）；② `0d57155` 进一步收紧前导零八进制 IPv4 正则（`29b0133`）；③ `e8eeafc` 将 `OfflineDownloadTaskCoordinator` 磁盘 I/O 移出 `synchronized(lock)` 锁外（`b735805`）。
 
 ### 3. Top 5 系统性风险
@@ -48,7 +48,7 @@
 
 ---
 
-## 二、绿名单：自动修复清单（34 项）
+## 二、绿名单：自动修复清单（36 项）
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
@@ -86,6 +86,8 @@
 | 32 | `e9dbb87` | P2 | `ui/components/player/PlayerViewModel.kt:37-115,198-202`、`ui/components/player/VideoPlayer.kt:642-661` | 保活返回时同实例仍按 1.5s 容差用旧历史 `startPositionMs` 重复 seek，覆盖实际播放位置；新增 `initialSeekAllowed` 标记与 `resolvePlayerResumeAction` 纯决策，保活接回跳过历史 seek，仅新建实例首次挂载应用初始进度 | `PlayerKeepAliveResumeTest`（10 用例：新实例首次挂载/历史晚到仍 seek、保活在播/暂停/容差内/外不重复 seek、超容差不 seek、锁屏不续播不 seek、释放重建重置、requestRelease 清理、resume 只消费一次）：红（编译）→绿 |
 | 33 | `4e937c2` | P2 | `ui/screens/detail/DetailViewModel.kt:341,400-429,455-464,530-568` | 非阻塞写入进入单线程 `persistScope` 队列，阻塞写入却另起 `Dispatchers.IO` 的 `runBlocking` 并发执行，阻塞写先完成后队列中旧位置随后覆盖新位置；`savePlaybackProgress`/`commitHistoryNow` 也绕过队列直接写历史。现将所有进度/历史落盘统一入队 `enqueuePersist`（单线程 `persistScope`），阻塞/挂起路径 join 等待队列排空，并用递增版本号丢弃队列中过期旧快照 | `DetailProgressWriteOrderingTest`（4 用例：非阻塞旧写+阻塞新写最终新位置、阻塞旧写+非阻塞新写最终最新、挂起写等待队列排空、onCleared 阻塞写等待队列且最终位置正确）：红→绿 |
 | 34 | `6fcb53a` | P2 | `VideoHubApp.kt:92-97,178-179` | 二跳离屏时 `DetailScreen` 已 `onDispose` 注销 `ComponentCallbacks2`，保活中的 `PlayerViewModel` 仍持有硬件解码器，`onTrimMemory(TRIM_MEMORY_COMPLETE)` 无人调用 `releaseIfIdle()`；现由 `VideoHubApp.onTrimMemory` 在 `level >= TRIM_MEMORY_COMPLETE` 时调用 `activePlayerCoordinatorOrNull()?.releaseIfIdle()`，释放后返回详情页经 `evictByCoordinator` 快照续播 | `TrimMemoryReleaseTest`（4 用例：低于阈值不释放、COMPLETE 及以上触发释放、COMPLETE 经协调器释放空闲保活实例、播放中不释放）：红（编译）→绿 |
+| 35 | `6dffd79` | P1 | `data/playback/OfflineCoverStore.kt:39-40,447-568` | `fetchFromCoilOrHttp` 对 Coil 本地快照 `readBytes()` 与 HTTP `response.body.bytes()` 均无长度上限且不校验图片格式，损坏文件/异常大响应可致 OOM 并把 HTML 错误页写入离线封面；现读取前施加 `MAX_COVER_BYTES = 8MB` 硬上限并流式限长读取（HTTP 先拒 `contentLength()` 超限），落盘前用 `inJustDecodeBounds` 校验宽高非零且不超过 `MAX_COVER_EDGE_PX` | `OfflineCoverFetchBoundsTest`（8 用例：超大本地文件、超大 HTTP 响应含/不含 Content-Length、非图片载荷、非法/空载荷、合法图片与边界校验）：红（编译）→绿；回归 `OfflineCoverStoreUpgradeTest` 通过 |
+| 36 | `db40b58` | P1 | `data/repository/BackupRepository.kt:76-119,203,261-291` | 导入未命中 `localAvatarData` 时仍以 `avatarFileExists` 放行备份 JSON 自带的 `file://` 路径，且 `followedActresses.avatarUrl` 未清理非 HTTP(S) 路径；现 `customAvatarUrl` 仅命中 `localAvatarData` 解码时还原为应用私有新路径，否则只放行合法 `http(s)://`（复用 `isValidCustomAvatarUrl`），`followedActresses.avatarUrl` 同步清洗非 HTTP(S) 路径，真实本地裁剪头像仍由 `restoredCustomByPath` 回填 | `BackupImportSanitizationTest`（4 用例：override `customAvatarUrl` 的 `file://`/路径穿越/`content://`/非法 scheme 置空、合法 `https://` 保留、`localAvatarData` 命中还原新 `file://` 路径、followed 头像清洗与映射回填）：红（编译）→绿；回归 `BackupCodecTest` 通过 |
 
 ### 二之一、`v1.8.0` 复审与缺口同步修复（已合并自 `main @ 1fd9966`）
 
@@ -124,12 +126,8 @@
 - **状态**：已由 `6fcb53a` 修复（见绿名单第 34 项）。原定位：`VideoHubApp.kt:92-97,178-179`、`ui/screens/detail/DetailScreen.kt:286-302`、`ui/components/player/ActivePlayerCoordinator.kt:53`。
 - **根因**：二跳离屏时 `DetailScreen` 注销 `ComponentCallbacks2`，保活播放器在 `TRIM_MEMORY_COMPLETE` 下无人调用 `releaseIfIdle()`。现由 `VideoHubApp.onTrimMemory` 兜底释放，单测 `TrimMemoryReleaseTest`（4 用例）验证；真机可用 `am send-trim-memory` 复核。
 
-#### R15. 离线封面读取无上限（删除全部无确认已在 `v1.8.0` 修复）
-- **定位**：`data/playback/OfflineCoverStore.kt:443,452`（`ui/screens/storage/StorageDetailScreen.kt` 批量删除与全部删除均已接入 `AppAlertDialog` 二次确认）
-- **根因与触发**：`OfflineCoverStore.fetchFromCoilOrHttp` 中不仅 Coil 磁盘快照 `src.readBytes()` 无上限，HTTP 兜底的 `response.body.bytes()` 同样一次性将整份响应体读入内存，损坏文件或异常大响应体可致 OOM，且未校验实际解码边界。
-- **影响**：极端损坏文件或异常响应下存在内存峰值/OOM 及写入非图片脏数据风险。
-- **修复方案**：在字节读入内存**前**施加硬上限（如 `MAX_COVER_BYTES = 8MB`）：① Coil 本地文件先判 `src.length() in 1..MAX_COVER_BYTES` 并采用流式限长读取（超出即中止返回 `null`）；② HTTP 响应先拒掉 `contentLength() > MAX_COVER_BYTES`，并用限长缓冲流读取（禁止直接 `response.body.bytes()`）；③ 落盘前用 `BitmapFactory.Options(inJustDecodeBounds = true)` 校验确为合法图片且宽高非零（可选设最大边长上限），防止把 HTML/错误页写入离线封面。
-- **回归验证**：单测覆盖 Coil 超大本地文件、`MockWebServer` 超大响应体（带与不带 `Content-Length`）及非图片载荷均返回 `null` 且不 OOM。
+#### R15. 离线封面读取无上限（已修复并移入绿名单）
+- **状态**：已由 `6dffd79` 修复（见绿名单第 35 项）；原“删除全部无确认”已在 `v1.8.0` 修复。单测 `OfflineCoverFetchBoundsTest`（8 用例）验证。
 
 #### R17. Compose 稳定性与副作用细节
 - **定位**：`data/repository/FollowedActressRepository.kt:166` 及调用方 `ChannelComponents.kt:492-494` / `ChannelVideoComponents.kt:122`（列表/详情卡片每次重组创建 Flow 并重启收集）、`ChannelComponents.kt:495-496,649-680`（Lazy item 内托管 `showGroupPicker` 与分组收集）、`FollowedScreen.kt:142`（`viewModel(key = activeSiteId)` 切站残留旧 VM 实例）、`HomeScreen.kt:750-757`（组合期读取高频 Pager 值，与 R22 联动）、`VideoPreviewDialog.kt:200-221,248`（3 路独立入场动画与组合期读取 `scrimAlpha`）
@@ -138,12 +136,8 @@
 - **修复方案**：① `FollowedActressRepository.actresses` 暴露/共享为 `StateFlow`，在列表外层（如 `ChannelScreen`）统一收集一次并下传或按列表状态比对（避免 20 张卡片同时开 20 条 Flow 收集协程，也比 `remember` 单卡 Flow 更省）；② `ChannelComponents` 中 `ActressCard` 的 `showGroupPicker` / `pickerInitialGroups` 状态与 `FollowGroupPickerSheet` 整体提升到 Lazy 列表外层宿主；③ `FollowedScreen.kt:142` 去掉 `key = activeSiteId` 改为单实例 `viewModel()` 并在 VM 内响应 `activeSiteId`；④ `HomeScreen` 轮播合并至 R22 处理；`VideoPreviewDialog` 可选合并为单 `Animatable`/绘制期读取（低优先级）。
 - **回归验证**：Compose Lint 清零对应 warning + 列表滚动/切站/分组弹窗 UI 测试。
 
-#### R19. 备份导入/导出边界不一致与本地头像路径未限制
-- **定位**：`data/repository/BackupRepository.kt:88-106,158-163,221-242`
-- **根因与触发**：导出时已将本地裁剪头像转为 `localAvatarData`（Base64）并清空 `customAvatarUrl` 与 `followedActresses.avatarUrl` 中的 `file://` 路径，不存在“只导路径不导 Base64”的历史格式；但导入未命中 `localAvatarData` 时仍以 `avatarFileExists` 放行 JSON 中自带的 `file://` 路径，且 `normalizedActresses` 未清理 `followedActresses.avatarUrl` 中的非 HTTP(S) 路径。
-- **影响**：外部/手工修改的备份恢复后可能写入指向任意本地文件的 `file://` 路径，且导出/导入校验不对称。
-- **修复方案**：直接将导入侧限制加死，不再信任备份 JSON 自带的本地文件路径：① `actressOverrides.customAvatarUrl` 仅在命中 `localAvatarData` 时解码还原为应用私有 `actress-avatars/` 下的新 `file://` 路径；未命中时非空地址仅放行合法 `http://`/`https://` 链接（复用 `isValidCustomAvatarUrl`），所有 `file://`、`content://` 或非法 scheme 一律置空（空串保持为空）；② `normalizedActresses` 同步清理 `followedActresses.avatarUrl` 中的非 `http://`/`https://` 路径，真实本地裁剪头像统一由 `restoredCustomByPath` 回填刚解码生成的新 `file://` 路径。
-- **回归验证**：`BackupCodecTest` / `BackupRepositoryTest` 增加 `customAvatarUrl` 与 `followedActresses.avatarUrl` 携带 `file://`、路径穿越及非法 scheme 时被置空、合法 `https://` 与 `localAvatarData` 正常还原的用例。
+#### R19. 备份导入/导出边界不一致与本地头像路径未限制（已修复并移入绿名单）
+- **状态**：已由 `db40b58` 修复（见绿名单第 36 项）。单测 `BackupImportSanitizationTest`（4 用例）验证。
 
 #### R21a. 观看时长仅 `onCleared` 刷盘，后台被杀会丢失统计
 - **定位**：`ui/screens/detail/DetailViewModel.kt:530-558,597`、`ui/screens/detail/WatchTimeAccumulator.kt:14-54`
