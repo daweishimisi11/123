@@ -3,18 +3,22 @@ package com.av123.video.data.crosssite
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
 
 /** 07-version-dedup：in-flight key 与缓存 key 同构，方向无关且并发只跑一次 */
+@OptIn(ExperimentalCoroutinesApi::class)
 class VersionDedupKeyTest {
 
     @Test
@@ -26,31 +30,34 @@ class VersionDedupKeyTest {
     }
 
     @Test
-    fun `concurrent probes with same peer and video id execute only once`() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    fun `concurrent probes with same peer and video id execute only once`() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         try {
             val limiter = CrossSiteRateLimiter(maxConcurrency = 3, minIntervalMs = 0L, scope = scope)
             val blockStarted = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
-            var executions = 0
+            val executions = AtomicInteger(0)
 
             val jobs = listOf("A→B", "B→A").map { direction ->
-                async(Dispatchers.Default) {
+                async {
                     limiter.dedup(
                         CrossSiteVersionResolver.versionProbeDedupKey(DEFAULT_SITE_ID, "snos-461")
                     ) {
-                        executions += 1
+                        executions.incrementAndGet()
                         blockStarted.complete(Unit)
                         release.await()
                         direction
                     }
                 }
             }
+            // 先调度两个并发协程进入 dedup（第 2 个挂起在 inFlight.await）及首个后台块启动，再放行
+            runCurrent()
             withTimeout(5_000L) { blockStarted.await() }
             release.complete(Unit)
             val results = jobs.awaitAll()
 
-            assertEquals(1, executions)
+            assertEquals(1, executions.get())
+            assertEquals(listOf("A→B", "A→B"), results)
             assertTrue("A→B" in results || "B→A" in results)
         } finally {
             scope.cancel()
