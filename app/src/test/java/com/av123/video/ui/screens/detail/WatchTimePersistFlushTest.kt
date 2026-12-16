@@ -102,4 +102,15 @@ class WatchTimePersistFlushTest {
 
         awaitPlayMs(watchDailyDao, 7_000L)
     }
+
+    @Test
+    fun `persistProgressNowSuspend flushes watch time without latest playback progress`() {
+        val watchDailyDao = FakeWatchDailyDao()
+        val vm = createDetailViewModel(video, watchDailyDao = watchDailyDao)
+
+        vm.onPlayingElapsed(6_000L)
+        runBlocking { vm.persistProgressNowSuspend() }
+
+        awaitPlayMs(watchDailyDao, 6_000L)
+    }
 }

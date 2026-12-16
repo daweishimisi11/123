@@ -99,5 +99,29 @@ class TpdbClientMultiVariantTest {
 
         assertEquals(4, server.requestCount)
         assertTrue(res.size <= 4)
+        // 验证第 4 轮实际发出的是去重规范化后的 "Alice Tanaka" 而非小写重复变体
+        repeat(3) { server.takeRequest() }
+        val fourthReq = server.takeRequest()
+        assertEquals("/performers?q=Alice+Tanaka", fourthReq.path)
+        assertEquals(variants.size, variants.map { it.lowercase() }.distinct().size)
+    }
+
+    @Test
+    fun exactMatchHandlesFullwidthHalfwidthAndAliases_andPreservesRelativeOrder() = runBlocking {
+        server.enqueue(
+            jsonResponse(
+                """{"data":[{"id":"fuzzy1","name":"Yua Something"},{"id":"fuzzy2","name":"Another Yua"}]}"""
+            )
+        )
+        server.enqueue(
+            jsonResponse(
+                """{"data":[{"id":"exact-alias","name":"Stage Name","aliases":["　Ｙｕａ　Ｍｉｋａｍｉ "]}]}"""
+            )
+        )
+
+        val res = client.searchPerformersMultiVariant("Yua Mikami (三上悠亜)", "", "tok")
+
+        assertEquals(2, server.requestCount)
+        assertEquals(listOf("exact-alias", "fuzzy1", "fuzzy2"), res.map { it.id })
     }
 }

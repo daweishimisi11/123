@@ -596,9 +596,8 @@ internal class DetailViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        // 必须在 clearMemoryStagingIfLocked 之前同步完成，否则分片进度写不进已清理的暂存
+        // 必须在 clearMemoryStagingIfLocked 之前同步完成，否则分片进度写不进已清理的暂存（内部会顺带刷盘 watchTime）
         persistProgressNow(blocking = true)
-        watchTime.flushNow()
         context?.let { MediaCache.clearMemoryStagingIfLocked(it, storageVideoKey) }
     }
 

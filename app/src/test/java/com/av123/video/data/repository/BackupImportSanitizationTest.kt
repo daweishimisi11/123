@@ -1,7 +1,11 @@
 package com.av123.video.data.repository
 
+import com.av123.video.data.db.ActressMappingEntity
+import com.av123.video.data.db.ActressOverrideEntity
 import com.av123.video.data.db.FollowedActressEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupImportSanitizationTest {
@@ -135,5 +139,76 @@ class BackupImportSanitizationTest {
                 decodeLocalAvatar = { _, _ -> null }
             )
         )
+    }
+
+    @Test
+    fun `override tpdbAvatarUrl and manual mapping avatarUrl reject illegal schemes`() {
+        dirtyAvatarUrls.forEach { raw ->
+            val sanitizedOverride = restoreImportedActressOverride(
+                entity = ActressOverrideEntity(
+                    overrideKey = "path:/cn/actresses/a1",
+                    tpdbName = "A1",
+                    tpdbAvatarUrl = raw,
+                    updatedAt = 1L
+                ),
+                localAvatarBase64 = null,
+                decodeLocalAvatar = null
+            )
+            assertEquals("rejected tpdbAvatarUrl: $raw", "", sanitizedOverride?.tpdbAvatarUrl)
+
+            val emptyOnlyDirtyAvatar = restoreImportedActressOverride(
+                entity = ActressOverrideEntity(
+                    overrideKey = "path:/cn/actresses/a1",
+                    customAvatarUrl = raw,
+                    tpdbAvatarUrl = raw,
+                    updatedAt = 1L
+                ),
+                localAvatarBase64 = null,
+                decodeLocalAvatar = null
+            )
+            assertNull("only dirty avatars should become empty override: $raw", emptyOnlyDirtyAvatar)
+
+            val sanitizedMapping = sanitizeImportedManualMapping(
+                ActressMappingEntity(
+                    matchKey = "manual:/a|/b",
+                    site123avPath = "/a",
+                    siteLtxPath = "/b",
+                    displayName = "A1",
+                    avatarUrl = raw,
+                    isNegativeHit = true,
+                    expiresAt = 1L,
+                    updatedAt = 1L,
+                    isManualBinding = false
+                )
+            )
+            assertEquals("rejected mapping avatarUrl: $raw", "", sanitizedMapping.avatarUrl)
+            assertTrue(sanitizedMapping.isManualBinding)
+        }
+
+        val validOverride = restoreImportedActressOverride(
+            entity = ActressOverrideEntity(
+                overrideKey = "path:/cn/actresses/a1",
+                tpdbAvatarUrl = " https://cdn.example/tpdb.jpg ",
+                updatedAt = 1L
+            ),
+            localAvatarBase64 = null,
+            decodeLocalAvatar = null
+        )
+        assertEquals("https://cdn.example/tpdb.jpg", validOverride?.tpdbAvatarUrl)
+
+        val validMapping = sanitizeImportedManualMapping(
+            ActressMappingEntity(
+                matchKey = "manual:/a|/b",
+                site123avPath = "/a",
+                siteLtxPath = "/b",
+                displayName = "A1",
+                avatarUrl = " https://cdn.example/m.jpg ",
+                isNegativeHit = false,
+                expiresAt = 1L,
+                updatedAt = 1L,
+                isManualBinding = true
+            )
+        )
+        assertEquals("https://cdn.example/m.jpg", validMapping.avatarUrl)
     }
 }

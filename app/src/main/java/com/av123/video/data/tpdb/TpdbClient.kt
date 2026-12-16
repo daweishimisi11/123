@@ -9,6 +9,7 @@ import com.av123.video.data.source.normalizeEnglishRomajiToken
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import java.net.URLEncoder
+import java.text.Normalizer
 
 /**
  * ThePornDB (TPDB) REST API 客户端：
@@ -48,6 +49,7 @@ class TpdbClient(
         japaneseName: String,
         token: String
     ): List<TpdbPerformerCandidate> {
+        if (token.isBlank()) return emptyList()
         val queries = buildSearchVariants(name, japaneseName)
         if (queries.isEmpty()) return emptyList()
         val targetKeys = buildExactTargetKeys(name, japaneseName)
@@ -56,7 +58,7 @@ class TpdbClient(
         for ((index, q) in queries.take(MAX_VARIANT_REQUESTS).withIndex()) {
             val batch = searchPerformers(q, token)
             for (candidate in batch) {
-                val key = candidate.id.ifBlank { candidate.slug }.ifBlank { candidate.name.lowercase() }
+                val key = candidate.id.ifBlank { candidate.slug }.ifBlank { normalizeExactName(candidate.name) }
                 if (seenIds.add(key)) {
                     collected += candidate
                 }
@@ -90,40 +92,57 @@ class TpdbClient(
 
     internal fun buildSearchVariants(name: String, japaneseName: String): List<String> {
         val variants = linkedSetOf<String>()
-        val primaryEnglish = extractActressNameVariants(name)
-            .firstOrNull { !hasJapaneseScript(it) }
-            .orEmpty()
-            .trim()
-        if (primaryEnglish.isNotBlank()) {
-            variants += primaryEnglish
-            val words = primaryEnglish.split(Regex("""\s+""")).filter { it.isNotBlank() }
-            if (words.size == 2) {
-                variants += "${words[1]} ${words[0]}"
+        val seenNormalized = hashSetOf<String>()
+        fun addVariant(raw: String) {
+            val clean = raw.replace('\u3000', ' ').trim().replace(COLLAPSE_WHITESPACE, " ")
+            if (clean.isNotBlank() && seenNormalized.add(clean.lowercase())) {
+                variants += clean
             }
         }
-        val cleanJa = japaneseName.trim()
+
+        val nameParts = extractActressNameVariants(name)
+        val primaryEnglish = nameParts
+            .firstOrNull { !hasJapaneseScript(it) }
+            .orEmpty()
+            .replace('\u3000', ' ')
+            .trim()
+            .replace(COLLAPSE_WHITESPACE, " ")
+        if (primaryEnglish.isNotBlank()) {
+            addVariant(primaryEnglish)
+            val words = primaryEnglish.split(' ').filter { it.isNotBlank() }
+            if (words.size == 2) {
+                addVariant("${words[1]} ${words[0]}")
+            }
+        }
+        val cleanJa = japaneseName.trim().ifBlank {
+            nameParts.firstOrNull { hasJapaneseScript(it) }.orEmpty().trim()
+        }
         if (cleanJa.isNotBlank() && hasJapaneseScript(cleanJa)) {
-            variants += cleanJa
+            addVariant(cleanJa)
         }
         if (primaryEnglish.isNotBlank()) {
-            val words = primaryEnglish.split(Regex("""\s+""")).filter { it.isNotBlank() }
+            buildEnglishSearchFallbackQueries(primaryEnglish).forEach { fallback ->
+                if (fallback.contains(' ')) addVariant(fallback)
+            }
+            val words = primaryEnglish.split(' ').filter { it.isNotBlank() }
             val foldedWords = words.map { word ->
                 val norm = normalizeEnglishRomajiToken(word)
-                if (norm.equals(word, ignoreCase = true)) word else norm
+                when {
+                    norm.equals(word, ignoreCase = true) -> word
+                    word.firstOrNull()?.isUpperCase() == true -> norm.replaceFirstChar { it.uppercaseChar() }
+                    else -> norm
+                }
             }
             val foldedPhrase = foldedWords.joinToString(" ")
             if (foldedPhrase.isNotBlank() && !foldedPhrase.equals(primaryEnglish, ignoreCase = true)) {
-                variants += foldedPhrase
+                addVariant(foldedPhrase)
                 if (foldedWords.size == 2) {
-                    variants += "${foldedWords[1]} ${foldedWords[0]}"
+                    addVariant("${foldedWords[1]} ${foldedWords[0]}")
                 }
-            }
-            buildEnglishSearchFallbackQueries(primaryEnglish).forEach { fallback ->
-                if (fallback.contains(' ')) variants += fallback
             }
         }
         if (variants.isEmpty() && name.isNotBlank()) {
-            variants += name.trim()
+            addVariant(name)
         }
         return variants.toList()
     }
@@ -134,17 +153,17 @@ class TpdbClient(
             normalizeExactName(raw).takeIf { it.isNotBlank() }?.let { keys += it }
         }
         add(name)
-        val primaryEnglish = extractActressNameVariants(name)
-            .firstOrNull { !hasJapaneseScript(it) }
-            .orEmpty()
-            .trim()
-            .ifBlank { name.trim() }
-        add(primaryEnglish)
-        val words = primaryEnglish.split(Regex("""\s+""")).filter { it.isNotBlank() }
-        if (words.size == 2) {
-            add("${words[1]} ${words[0]}")
-        }
         add(japaneseName)
+        val allVariants = extractActressNameVariants(name) + extractActressNameVariants(japaneseName)
+        allVariants.forEach { variant ->
+            add(variant)
+            if (!hasJapaneseScript(variant)) {
+                val words = variant.trim().split(COLLAPSE_WHITESPACE).filter { it.isNotBlank() }
+                if (words.size == 2) {
+                    add("${words[1]} ${words[0]}")
+                }
+            }
+        }
         return keys
     }
 
@@ -162,8 +181,14 @@ class TpdbClient(
             candidate.aliases.any(::matches)
     }
 
-    private fun normalizeExactName(raw: String): String =
-        raw.replace('\u3000', ' ').trim().replace(Regex("""\s+"""), " ").lowercase()
+    private fun normalizeExactName(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        return Normalizer.normalize(trimmed, Normalizer.Form.NFKC)
+            .replace(COLLAPSE_WHITESPACE, " ")
+            .trim()
+            .lowercase()
+    }
 
     private suspend fun executeAuthorizedGet(url: String, token: String): String {
         val response = try {
@@ -195,5 +220,6 @@ class TpdbClient(
         private const val MAX_VARIANT_REQUESTS = 4
         private const val ENOUGH_FIRST_ROUND_CANDIDATES = 5
         private const val MAX_COLLECTED_CANDIDATES = 10
+        private val COLLAPSE_WHITESPACE = Regex("""\s+""")
     }
 }

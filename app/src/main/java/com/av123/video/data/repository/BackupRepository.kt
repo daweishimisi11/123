@@ -15,6 +15,7 @@ import com.av123.video.data.db.SearchKeywordEntity
 import com.av123.video.data.db.VideoHubDatabase
 import com.av123.video.data.db.WatchDailyEntity
 import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.source.extractJapaneseActressKeys
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -94,6 +95,33 @@ internal fun restoreImportedOverrideAvatarUrl(
     return sanitizeImportedOverrideCustomAvatarUrl(importedCustomAvatarUrl)
 }
 
+internal fun restoreImportedActressOverride(
+    entity: ActressOverrideEntity,
+    localAvatarBase64: String?,
+    decodeLocalAvatar: ((keyHint: String, base64: String) -> String?)?
+): ActressOverrideEntity? {
+    val restoredCustom = restoreImportedOverrideAvatarUrl(
+        overrideKey = entity.overrideKey,
+        importedCustomAvatarUrl = entity.customAvatarUrl,
+        localAvatarBase64 = localAvatarBase64,
+        decodeLocalAvatar = decodeLocalAvatar
+    )
+    val sanitizedTpdbAvatar = sanitizeImportedHttpAvatarUrl(entity.tpdbAvatarUrl)
+    val nextEntity = entity.copy(
+        customAvatarUrl = restoredCustom,
+        tpdbAvatarUrl = sanitizedTpdbAvatar
+    )
+    return if (nextEntity.isEmptyOverride()) null else nextEntity
+}
+
+internal fun sanitizeImportedManualMapping(entity: ActressMappingEntity): ActressMappingEntity =
+    entity.copy(
+        avatarUrl = sanitizeImportedHttpAvatarUrl(entity.avatarUrl),
+        isManualBinding = true,
+        isNegativeHit = false,
+        expiresAt = Long.MAX_VALUE
+    )
+
 internal fun normalizeImportedFollowedActresses(
     actresses: List<FollowedActressEntity>,
     restoredCustomByPath: Map<String, String> = emptyMap()
@@ -131,10 +159,12 @@ class BackupRepository(
         val rawOverrides = database.actressOverrideDao().getAll()
         val localAvatarData = linkedMapOf<String, String>()
         val exportOverrides = rawOverrides.map { entity ->
-            if (appContext != null && ActressAvatarStore.isLocalFileAvatarUrl(entity.customAvatarUrl)) {
-                val base64 = ActressAvatarStore.encodeLocalAvatarBase64(appContext, entity.customAvatarUrl)
-                if (!base64.isNullOrBlank()) {
-                    localAvatarData[entity.overrideKey] = base64
+            if (ActressAvatarStore.isLocalFileAvatarUrl(entity.customAvatarUrl)) {
+                if (appContext != null) {
+                    val base64 = ActressAvatarStore.encodeLocalAvatarBase64(appContext, entity.customAvatarUrl)
+                    if (!base64.isNullOrBlank()) {
+                        localAvatarData[entity.overrideKey] = base64
+                    }
                 }
                 // 不把本机私有绝对路径写入跨设备备份 JSON，由 localAvatarData 按需恢复
                 entity.copy(customAvatarUrl = "")
@@ -201,13 +231,9 @@ class BackupRepository(
             if (entity.siteId.isBlank()) entity.copy(siteId = DEFAULT_SITE_ID) else entity
         }
         val normalizedActresses = normalizeImportedFollowedActresses(data.followedActresses)
-        val normalizedManualMappings = data.manualActressMappings.map { entity ->
-            entity.copy(
-                isManualBinding = true,
-                isNegativeHit = false,
-                expiresAt = Long.MAX_VALUE
-            )
-        }
+        val normalizedManualMappings = data.manualActressMappings.map(::sanitizeImportedManualMapping)
+        val newlyDecodedLocalFiles = mutableListOf<String>()
+        val pendingOldLocalDeletes = mutableListOf<String>()
 
         return runCatching {
             database.withTransaction {
@@ -260,7 +286,7 @@ class BackupRepository(
                     val overrideDao = database.actressOverrideDao()
                     val restoredOverrides = data.actressOverrides.mapNotNull { entity ->
                         val base64 = data.localAvatarData[entity.overrideKey]
-                        val existingCustom = if (appContext != null && !base64.isNullOrBlank()) {
+                        val existingCustom = if (appContext != null) {
                             overrideDao.getByKey(entity.overrideKey)?.customAvatarUrl.orEmpty()
                         } else {
                             ""
@@ -268,26 +294,32 @@ class BackupRepository(
                         val localAvatarDecoder: ((String, String) -> String?)? =
                             if (appContext != null && !base64.isNullOrBlank()) {
                                 { keyHint, payload ->
-                                    if (existingCustom.isNotBlank()) {
-                                        ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, existingCustom)
-                                    }
                                     ActressAvatarStore.decodeBackupAvatarToLocalFile(
                                         context = appContext,
                                         keyHint = keyHint,
                                         base64 = payload
-                                    ).orEmpty()
+                                    )?.also { decodedPath ->
+                                        if (decodedPath.isNotBlank()) {
+                                            newlyDecodedLocalFiles += decodedPath
+                                        }
+                                    }
                                 }
                             } else {
                                 null
                             }
-                        val restoredCustom = restoreImportedOverrideAvatarUrl(
-                            overrideKey = entity.overrideKey,
-                            importedCustomAvatarUrl = entity.customAvatarUrl,
+                        val nextEntity = restoreImportedActressOverride(
+                            entity = entity,
                             localAvatarBase64 = base64,
                             decodeLocalAvatar = localAvatarDecoder
                         )
-                        val nextEntity = entity.copy(customAvatarUrl = restoredCustom)
-                        if (nextEntity.isEmptyOverride()) null else nextEntity
+                        if (nextEntity != null &&
+                            appContext != null &&
+                            existingCustom.isNotBlank() &&
+                            existingCustom != nextEntity.customAvatarUrl
+                        ) {
+                            pendingOldLocalDeletes += existingCustom
+                        }
+                        nextEntity
                     }
                     if (restoredOverrides.isNotEmpty()) {
                         overrideDao.upsertAll(restoredOverrides)
@@ -300,11 +332,20 @@ class BackupRepository(
                                 }
                             }
                         }
-                        if (restoredCustomByPath.isNotEmpty()) {
+                        val restoredCustomByJa = buildMap<String, String> {
+                            restoredOverrides.forEach { ov ->
+                                if (ov.customAvatarUrl.isNotBlank() && ov.normalizedJapaneseName.isNotBlank()) {
+                                    put(ov.normalizedJapaneseName, ov.customAvatarUrl)
+                                }
+                            }
+                        }
+                        if (restoredCustomByPath.isNotEmpty() || restoredCustomByJa.isNotEmpty()) {
                             followedActressDao.getAll().forEach { followed ->
                                 val model = followed.toModel()
                                 val matchedAvatar = restoredCustomByPath[followed.path]
                                     ?: model.sitePaths.values.firstNotNullOfOrNull { restoredCustomByPath[it] }
+                                    ?: extractJapaneseActressKeys(followed.japaneseName)
+                                        .firstNotNullOfOrNull { restoredCustomByJa[it] }
                                 if (!matchedAvatar.isNullOrBlank() && matchedAvatar != followed.avatarUrl) {
                                     followedActressDao.upsert(followed.copy(avatarUrl = matchedAvatar))
                                 }
@@ -344,8 +385,22 @@ class BackupRepository(
                 )
             }
         }.fold(
-            onSuccess = { BackupImportResult.Success(it) },
-            onFailure = { BackupImportResult.Failure("导入失败: ${it.message ?: "未知错误"}") }
+            onSuccess = { counts ->
+                if (appContext != null) {
+                    pendingOldLocalDeletes.forEach { oldUrl ->
+                        ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, oldUrl)
+                    }
+                }
+                BackupImportResult.Success(counts)
+            },
+            onFailure = { error ->
+                if (appContext != null) {
+                    newlyDecodedLocalFiles.forEach { newUrl ->
+                        ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, newUrl)
+                    }
+                }
+                BackupImportResult.Failure("导入失败: ${error.message ?: "未知错误"}")
+            }
         )
     }
 }
