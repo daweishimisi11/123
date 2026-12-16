@@ -45,6 +45,7 @@ import com.av123.video.data.model.Video
 import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.net.HttpClient
 import com.av123.video.data.source.extractActressSlugFromPath
+import com.av123.video.ui.util.formatDuration
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -1058,4 +1059,62 @@ internal fun resolveHorizontalSeekBubbleBottomPaddingDp(
         isFullscreen -> (miniOverlayHeightDp / 2f + thumbRadius + gapDp).roundToInt()
         else -> (PORTRAIT_MINI_SEEK_HEIGHT_DP + gapDp).roundToInt()
     }
+}
+
+/**
+ * 分场景决定横滑 Seek 胶囊是否显示目标绝对时间：
+ * - 场景 A（控制层呼出）与场景 C（横屏未呼出，MiniSeekOverlay 两侧已有时间）不重复显示，返回 null；
+ * - 场景 B（竖屏未呼出，PortraitMiniSeekBar 无两侧时间且控制栏隐藏）必须显示格式化后的目标时间，
+ *   否则拖动时屏幕上只有 +/-Ns，完全看不到目标位置。
+ */
+internal fun resolveSeekBubbleTimeText(
+    isControllerVisible: Boolean,
+    isFullscreen: Boolean,
+    seekTargetMs: Long
+): String? = if (!isControllerVisible && !isFullscreen) {
+    formatDuration(seekTargetMs)
+} else {
+    null
+}
+
+/**
+ * 分场景解析横滑 Seek 胶囊参照轨道的左右内缩（dp）：
+ * - 呼出态沿用控制栏水平内边距（横屏 12dp / 竖屏 8dp）；
+ * - 未呼出-横屏跟随 MiniSeekBar 两侧时间留白（56dp）；
+ * - 未呼出-竖屏对应全宽贴底细进度条 PortraitMiniSeekBar（0dp）。
+ */
+internal fun resolveHorizontalSeekTrackInsetDp(
+    isControllerVisible: Boolean,
+    isFullscreen: Boolean
+): Float = when {
+    isControllerVisible && isFullscreen -> PLAYER_CONTROLS_HORIZONTAL_INSET_FULLSCREEN_DP
+    isControllerVisible -> PLAYER_CONTROLS_HORIZONTAL_INSET_PORTRAIT_DP
+    isFullscreen -> resolveMiniSeekTrackInsetDp()
+    else -> 0f
+}
+
+/**
+ * 分场景解析横滑 Seek 胶囊参照滑块的真实直径（dp）：
+ * - 呼出态按头像或默认圆点尺寸计算；
+ * - 未呼出-横屏沿用 MiniSeekBar 指示点直径（含拖动放大）；
+ * - 未呼出-竖屏的 PortraitMiniSeekBar 无圆点/头像，直径为 0dp。
+ */
+internal fun resolveHorizontalSeekThumbDiameterDp(
+    isControllerVisible: Boolean,
+    isFullscreen: Boolean,
+    avatarSizeDp: Int,
+    showAvatar: Boolean,
+    dragZoomEnabled: Boolean = true
+): Float = when {
+    isControllerVisible -> if (showAvatar) {
+        (if (isFullscreen) avatarSizeDp else resolvePortraitAvatarSizeDp(avatarSizeDp)).toFloat()
+    } else {
+        DEFAULT_PROGRESS_THUMB_DIAMETER_DP
+    }
+    isFullscreen -> resolveMiniSeekThumbDiameterDp(
+        avatarSizeDp = avatarSizeDp,
+        showAvatar = showAvatar,
+        dragZoomEnabled = dragZoomEnabled
+    )
+    else -> 0f
 }

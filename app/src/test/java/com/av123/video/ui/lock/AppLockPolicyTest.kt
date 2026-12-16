@@ -279,4 +279,16 @@ class AppLockPolicyTest {
             )
         )
     }
+
+    @Test
+    fun `resolveAppLockPromptErrorAction switches to fallback immediately when credentials were removed`() {
+        assertEquals(
+            AppLockPromptErrorAction.MOVE_TASK_TO_BACK,
+            resolveAppLockPromptErrorAction(canAuthenticateNow = true)
+        )
+        assertEquals(
+            AppLockPromptErrorAction.SHOW_CREDENTIAL_UNAVAILABLE_FALLBACK,
+            resolveAppLockPromptErrorAction(canAuthenticateNow = false)
+        )
+    }
 }

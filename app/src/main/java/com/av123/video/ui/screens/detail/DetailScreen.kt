@@ -270,8 +270,12 @@ fun DetailScreen(
         )
     }
     // 与 VideoPlayer 内部的 viewModel() 共用同一个 NavBackStackEntry 实例：
-    // 用于同步落盘、低内存兜底与切版本释放解码器
+    // 用于同步落盘、低内存兜底、全局单槽播放器协调与切版本释放解码器
     val playerViewModel: PlayerViewModel = viewModel()
+    remember(playerViewModel, container) {
+        playerViewModel.bindCoordinator(container.activePlayerCoordinator)
+        true
+    }
     LaunchedEffect(detailViewModel, playerViewModel) {
         playerViewModel.setPersistProgressCallback { detailViewModel.persistProgressNow() }
     }
