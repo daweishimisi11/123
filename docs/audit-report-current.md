@@ -25,12 +25,12 @@
 全量门禁命令：
 
 ```bash
-./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug --console=plain
+./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug --console=plain --max-workers=2
 ```
 
-结果：`BUILD SUCCESSFUL`（96 个测试类 / 522 个用例全绿，0 失败 / 0 错误 / 0 跳过，`compileDebugAndroidTestKotlin` 与 `compileReleaseKotlin` 通过，Lint `0 Error / 95 Warning`，无新增 Lint Error）。
+结果：`BUILD SUCCESSFUL`（103 个测试类 / 552 个用例全绿，0 失败 / 0 错误 / 0 跳过，`compileDebugAndroidTestKotlin` 与 `compileReleaseKotlin` 通过，Lint `0 Error / 93 Warning`，无新增 Lint Error，`FrequentlyChangingValue` 与 `UseOfNonLambdaOffsetOverload` 已清零）。
 
-> 说明：Lint 的 `MissingOnRenderProcessGone` 从 12 条降至 6 条，剩余 6 条仍指向已实现 `onRenderProcessGone` 的匿名 `WebViewClient`（含销毁用的安全空客户端），属 Lint 检测器对 Kotlin 匿名对象回调的误报，已人工核对回调存在且返回 `true`。其余 96 条 Warning 已完成分级：需排期处理项见红名单 R22~R25，已核对为误报或无需改动的项不再单列。
+> 说明：Lint 的 `MissingOnRenderProcessGone` 从 12 条降至 6 条，剩余 6 条仍指向已实现 `onRenderProcessGone` 的匿名 `WebViewClient`（含销毁用的安全空客户端），属 Lint 检测器对 Kotlin 匿名对象回调的误报，已人工核对回调存在且返回 `true`。当前 93 条 Warning 已完成分级：需排期处理项见红名单 R24~R25 及 P3 保留项，已核对为误报或无需改动的项不再单列。
 
 ### 2. 分级结果统计
 
@@ -148,8 +148,8 @@
 | A：DetailScreen/ViewModel → PlaybackResolver → VideoPlayer → MediaCache | 已修 `onPlaybackReady` 缓存标记、切版本当前帧上报、WebView 渲染崩溃、切集进度竞态、主线程索引/缓存写、进度/历史写入串行队列、竖屏 Seek 目标时间、单槽播放器协调 | 播放器与详情状态耦合在 80KB 级文件中 |
 | B：DetailViewModel → DetailRepository → CrossSite*Resolver → Room | 已修版本探测瞬时失败负缓存、标准封面缓存回填、封面存活保护、URL 解析容错、配置回写异常、`PageCacheStore` 写异常收敛、多表事务回滚、对端详情缓存双写与日文展示名回填 | 跨站解析器多为 60KB+，需拆分 |
 | C：PlaybackResolver/RelatedResolver → WebViewSecurity → HostAllowlist → HttpClient | 已修非规范 IPv4 绕过（含前导零八进制）、渲染进程崩溃、日志脱敏、抓流代次门控；`HostAllowlist` 其余重定向/编码边界经反证未发现可绕过路径 | 建议补充 fuzz/边界单测 |
-| D：MainActivity → AppLockGate → VideoPlayer → WatchTimeAccumulator | 已修 PiP 关闭误判、AppLock 凭据移除锁死与实时重检、息屏同步加固与真实横屏判断、PiP 渐隐尾帧；仍存观看时长落盘时机（R21a） | 主状态机改动需真机验证 |
-| E：StorageScreen → CacheManager → MediaCache/OfflineDownloadManager/CoverCacheManager | 已修钉住缓存假删除、索引损坏守卫、落盘失败重试、下载封面保护、下载任务替换竞态与锁外 I/O、下载路由与活跃播放延迟删除、批量/全部删除二次确认与剩余空间提示；仍存离线封面读取上限（R15） | 存储语义最复杂，建议先补状态机单测 |
+| D：MainActivity → AppLockGate → VideoPlayer → WatchTimeAccumulator | 已修 PiP 关闭误判、AppLock 凭据移除锁死与实时重检、息屏同步加固与真实横屏判断、PiP 渐隐尾帧、观看时长随进度落盘刷出（R21a） | 主状态机改动需真机验证 |
+| E：StorageScreen → CacheManager → MediaCache/OfflineDownloadManager/CoverCacheManager | 已修钉住缓存假删除、索引损坏守卫、落盘失败重试、下载封面保护、下载任务替换竞态与锁外 I/O、下载路由与活跃播放延迟删除、批量/全部删除二次确认与剩余空间提示、离线封面限长读取与图片校验（R15） | 存储语义最复杂，建议先补状态机单测 |
 
 ### 2. 大文件热点与增量拆分路线图（按风险/收益排序）
 
@@ -180,3 +180,5 @@
 
 - 审计开始前的本地未提交改动（`.gitignore` 修改、`docs/guru-analysis.md`、`docs/guru-fixtures/`）已保存在 `git stash@{0}`（`pre-audit WIP snapshot (gitignore + guru analysis)`），未纳入审计分支，也未丢失。
 - 报告单独提交（`docs: add deep code audit report`），不计入 19 个业务修复提交。
+- 本轮队列修复共 8 个业务提交（R14、R15、R19、R21a、R10、R21b、R17+R22 合并 1 个）与对应 6 个 `docs: 更新审计报告（…）` 提交，外加 1 个最终门禁报告提交；均未修改 `main`、未推送远端、未触碰 `git stash@{0}`。
+- 队列修复期间工作区出现非本轮任务产生的 `AGENTS.md` 未提交改动（新增“大文件增量拆分与演进规范”一节），总控未暂存、未提交、未修改该文件。
