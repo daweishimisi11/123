@@ -1,14 +1,19 @@
 package com.av123.video.data.playback
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.av123.video.data.db.AppJson
 import com.av123.video.data.net.HttpClient
 import com.av123.video.data.source.VideoCodeNormalizer
 import kotlinx.serialization.Serializable
+import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.io.OutputStream
 import java.net.URI
 import java.security.MessageDigest
@@ -31,6 +36,8 @@ internal data class OfflineCoverIndex(
 object OfflineCoverStore {
 
     internal const val DIR_NAME = "offline-covers"
+    internal const val MAX_COVER_BYTES = 8 * 1024 * 1024
+    internal const val MAX_COVER_EDGE_PX = 16_384
     private const val INDEX_FILE_NAME = "cover-index.json"
     private val SAFE_FILENAME_CHARS = Regex("""[^A-Za-z0-9._-]""")
     private val indexLock = Any()
@@ -435,23 +442,105 @@ object OfflineCoverStore {
         }
     }
 
+    internal data class ImageBounds(val width: Int, val height: Int)
+
+    internal fun readLimitedBytes(
+        input: InputStream,
+        maxBytes: Int = MAX_COVER_BYTES
+    ): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            total += read
+            if (total > maxBytes) return null
+            out.write(buffer, 0, read)
+        }
+        val bytes = out.toByteArray()
+        return bytes.takeIf { it.isNotEmpty() }
+    }
+
+    internal fun readLimitedCoverFile(
+        file: File,
+        maxBytes: Int = MAX_COVER_BYTES
+    ): ByteArray? {
+        if (!file.isFile) return null
+        val length = file.length()
+        if (length <= 0L || length > maxBytes.toLong()) return null
+        return runCatching {
+            file.inputStream().use { readLimitedBytes(it, maxBytes) }
+        }.getOrNull()
+    }
+
+    internal fun readLimitedResponseBody(
+        response: Response,
+        maxBytes: Int = MAX_COVER_BYTES
+    ): ByteArray? {
+        if (!response.isSuccessful) return null
+        val body = response.body
+        if (body.contentLength() > maxBytes.toLong()) return null
+        return body.byteStream().use { readLimitedBytes(it, maxBytes) }
+    }
+
+    internal fun fetchCoverBytesFromHttp(
+        coverUrl: String,
+        client: OkHttpClient = HttpClient.client,
+        maxBytes: Int = MAX_COVER_BYTES
+    ): ByteArray? = runCatching {
+        val request = Request.Builder().url(coverUrl).get().build()
+        client.newCall(request).execute().use { response ->
+            readLimitedResponseBody(response, maxBytes)
+        }
+    }.getOrNull()
+
+    internal fun decodeImageBoundsWithBitmapFactory(bytes: ByteArray): ImageBounds? {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        val width = options.outWidth
+        val height = options.outHeight
+        return if (width > 0 && height > 0) ImageBounds(width, height) else null
+    }
+
+    internal fun validateCoverImageBytes(
+        bytes: ByteArray?,
+        maxBytes: Int = MAX_COVER_BYTES,
+        maxEdgePx: Int = MAX_COVER_EDGE_PX,
+        decodeBounds: (ByteArray) -> ImageBounds? = ::decodeImageBoundsWithBitmapFactory
+    ): ByteArray? {
+        if (bytes == null || bytes.isEmpty() || bytes.size > maxBytes) return null
+        val bounds = runCatching { decodeBounds(bytes) }.getOrNull() ?: return null
+        if (bounds.width <= 0 || bounds.height <= 0) return null
+        if (bounds.width > maxEdgePx || bounds.height > maxEdgePx) return null
+        return bytes
+    }
+
+    internal fun fetchValidatedCoverFromHttp(
+        coverUrl: String,
+        client: OkHttpClient = HttpClient.client,
+        maxBytes: Int = MAX_COVER_BYTES,
+        maxEdgePx: Int = MAX_COVER_EDGE_PX,
+        decodeBounds: (ByteArray) -> ImageBounds? = ::decodeImageBoundsWithBitmapFactory
+    ): ByteArray? = validateCoverImageBytes(
+        bytes = fetchCoverBytesFromHttp(coverUrl, client, maxBytes),
+        maxBytes = maxBytes,
+        maxEdgePx = maxEdgePx,
+        decodeBounds = decodeBounds
+    )
+
     @OptIn(ExperimentalCoilApi::class)
     private fun fetchFromCoilOrHttp(appContext: Context, coverUrl: String): ByteArray? {
         val fromCoil = runCatching {
             appContext.imageLoader.diskCache?.openSnapshot(coverUrl)?.use { snapshot ->
                 val src = snapshot.data.toFile()
-                if (src.isFile && src.length() > 0L) src.readBytes() else null
+                readLimitedCoverFile(src)?.let { validateCoverImageBytes(it) }
             }
         }.getOrNull()
-        if (fromCoil != null && fromCoil.isNotEmpty()) return fromCoil
+        if (fromCoil != null) return fromCoil
 
-        return runCatching {
-            val request = Request.Builder().url(coverUrl).get().build()
-            HttpClient.client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                response.body.bytes().takeIf { it.isNotEmpty() }
-            }
-        }.getOrNull()
+        return fetchValidatedCoverFromHttp(coverUrl)
     }
 
     private fun deleteLegacyFileIfDifferent(dir: File, url: String, canonical: File) {
