@@ -79,22 +79,29 @@ internal class FakeWatchDailyDao : WatchDailyDao {
     private val _day = MutableStateFlow(0L)
 
     override suspend fun insertIfAbsent(entity: WatchDailyEntity) {
-        rows.putIfAbsent(entity.day, entity)
+        synchronized(rows) { rows.putIfAbsent(entity.day, entity) }
     }
 
     override suspend fun addPlayTime(day: String, deltaMs: Long, updatedAt: Long): Int {
-        val current = rows[day] ?: WatchDailyEntity(day, 0L, updatedAt)
-        rows[day] = current.copy(playMs = current.playMs + deltaMs, updatedAt = updatedAt)
+        synchronized(rows) {
+            val current = rows[day] ?: WatchDailyEntity(day, 0L, updatedAt)
+            rows[day] = current.copy(playMs = current.playMs + deltaMs, updatedAt = updatedAt)
+        }
         return 1
     }
 
     override suspend fun range(start: String, end: String): List<WatchDailyEntity> =
-        rows.values.filter { it.day in start..end }
+        synchronized(rows) { rows.values.filter { it.day in start..end } }
 
-    override suspend fun all(): List<WatchDailyEntity> = rows.values.toList()
+    override suspend fun all(): List<WatchDailyEntity> =
+        synchronized(rows) { rows.values.toList() }
+
     override suspend fun upsertAll(entities: List<WatchDailyEntity>) {
-        entities.forEach { rows[it.day] = it }
+        synchronized(rows) { entities.forEach { rows[it.day] = it } }
     }
+
+    /** 测试只读查询：指定日期已落库的观看时长 */
+    fun playMsOf(day: String): Long = synchronized(rows) { rows[day]?.playMs ?: 0L }
 
     override fun observeDayPlayMs(day: String): Flow<Long> = _day
     override fun observeTotalPlayMs(): Flow<Long> = _day
@@ -237,6 +244,7 @@ internal class FakeVideoDataSource(
 internal fun createDetailViewModel(
     video: Video,
     historyDao: FakeHistoryDao = FakeHistoryDao(),
+    watchDailyDao: FakeWatchDailyDao = FakeWatchDailyDao(),
     sink: PlaybackProgressSink? = null,
     siteId: String = video.siteId,
     videoRepository: VideoRepository? = null,
@@ -252,7 +260,7 @@ internal fun createDetailViewModel(
     )
     return DetailViewModel(
         videoRepository = resolvedRepository,
-        historyRepository = HistoryRepository(historyDao, FakeWatchDailyDao(), scope),
+        historyRepository = HistoryRepository(historyDao, watchDailyDao, scope),
         favoriteRepository = FavoriteRepository(FakeFavoriteDao(), FakeFavoriteGroupDao()),
         videoId = video.id,
         onDiskCacheCommitted = {},

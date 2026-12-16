@@ -528,6 +528,8 @@ internal class DetailViewModel(
      *   [viewModelScope] 取消导致丢写，也不绕过队列与旧写入并发乱序。
      */
     fun persistProgressNow(blocking: Boolean = false) {
+        // 切后台 / 低内存 / 离开前先把内存中未满 30s 阈值的观看时长一并刷盘
+        watchTime.flushNow()
         // 从未收到过播放器进度回调（复播后未 READY / 秒退）：没有任何新进度可写。
         // 旧实现会用 position=_resumePositionMs、duration=0 伪造一条写入，一旦 init
         // 的读历史协程还没跑完，position 就是 0，这条历史会同时被「继续观看」的
@@ -553,6 +555,8 @@ internal class DetailViewModel(
      * 供切版本等需要等待落盘完成再导航的协程路径调用，不阻塞主线程。
      */
     suspend fun persistProgressNowSuspend() {
+        // 同上：即使没有播放进度可写，也要把待落盘的观看时长刷出
+        watchTime.flushNow()
         val progress = latestPlaybackProgress ?: return
         enqueuePersist { persistProgressSuspend(progress) }.join()
     }

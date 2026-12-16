@@ -20,6 +20,7 @@ internal class WatchTimeAccumulator(
     private var pendingPlayMs: Long = 0L
 
     /** 累加一段播放时长；非正增量（暂停/缓冲/seek 造成的 0）直接忽略 */
+    @Synchronized
     fun add(deltaMs: Long) {
         if (deltaMs <= 0L) return
         val today = currentDay()
@@ -33,11 +34,13 @@ internal class WatchTimeAccumulator(
     }
 
     /** 退出 / 低内存 / 跨午夜兜底：把剩余增量立即落库 */
+    @Synchronized
     fun flushNow() {
         flushPending()
     }
 
     /** 仅用于测试断言，生产不依赖 */
+    @Synchronized
     internal fun pendingMs(): Long = pendingPlayMs
 
     private fun flushPending() {
