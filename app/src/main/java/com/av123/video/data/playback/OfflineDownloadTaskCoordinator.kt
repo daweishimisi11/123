@@ -115,12 +115,23 @@ internal class OfflineDownloadTaskCoordinator(
             if (!isCurrent(handle)) {
                 throw CancellationException("离线下载任务已被替换")
             }
-            val outcome = synchronized(lock) {
+            val prePromote = synchronized(lock) {
+                when {
+                    !isCurrentLocked(handle) -> PromotionOutcome.NOT_CURRENT
+                    rollbackRequested.contains(handle) -> PromotionOutcome.CANCELLED
+                    else -> PromotionOutcome.PROMOTED
+                }
+            }
+            when (prePromote) {
+                PromotionOutcome.NOT_CURRENT -> return
+                PromotionOutcome.CANCELLED -> throw CancellationException("离线下载任务已取消")
+                PromotionOutcome.PROMOTED -> onPromote(handle.initialTask)
+            }
+            val postPromote = synchronized(lock) {
                 when {
                     !isCurrentLocked(handle) -> PromotionOutcome.NOT_CURRENT
                     rollbackRequested.contains(handle) -> PromotionOutcome.CANCELLED
                     else -> {
-                        onPromote(handle.initialTask)
                         _tasks.update { map ->
                             val current = map[handle.key] ?: return@update map
                             map + (handle.key to current.copy(
@@ -137,7 +148,7 @@ internal class OfflineDownloadTaskCoordinator(
                     }
                 }
             }
-            when (outcome) {
+            when (postPromote) {
                 PromotionOutcome.PROMOTED -> onRevisionChanged()
                 PromotionOutcome.NOT_CURRENT -> Unit
                 PromotionOutcome.CANCELLED -> throw CancellationException("离线下载任务已取消")
@@ -147,18 +158,11 @@ internal class OfflineDownloadTaskCoordinator(
             rollbackCurrent(handle, requireRequested = true)
             throw ce
         } catch (t: Throwable) {
-            val cancelled = synchronized(lock) {
-                if (!isCurrentLocked(handle)) return@synchronized false
+            val failure = synchronized(lock) {
+                if (!isCurrentLocked(handle)) return@synchronized null
                 val wasCancelled = rollbackRequested.remove(handle)
-                val baseline = baselines[handle]
-                if (baseline != null) {
-                    onRollback(
-                        OfflineDownloadRollbackRequest(
-                            videoId = handle.initialTask.videoId,
-                            episodeIndex = handle.initialTask.episodeIndex,
-                            baselineOfflineKeys = baseline
-                        )
-                    )
+                val rollbackRequest = baselines.remove(handle)?.let { baseline ->
+                    buildRollbackRequest(handle, baseline)
                 }
                 if (!wasCancelled) {
                     _tasks.update { map ->
@@ -169,9 +173,17 @@ internal class OfflineDownloadTaskCoordinator(
                         ))
                     }
                 }
-                !wasCancelled
+                rollbackRequest to !wasCancelled
             }
-            if (cancelled) onRevisionChanged()
+            if (failure != null) {
+                val (rollbackRequest, shouldNotify) = failure
+                if (rollbackRequest != null) {
+                    onRollback(rollbackRequest)
+                }
+                if (shouldNotify) {
+                    onRevisionChanged()
+                }
+            }
         } finally {
             finish(handle)
         }
@@ -183,20 +195,26 @@ internal class OfflineDownloadTaskCoordinator(
      */
     internal fun rollbackIfCurrent(handle: TaskHandle): Boolean = rollbackCurrent(handle, requireRequested = false)
 
-    private fun rollbackCurrent(handle: TaskHandle, requireRequested: Boolean): Boolean = synchronized(lock) {
-        if (!isCurrentLocked(handle)) return@synchronized false
-        if (requireRequested && !rollbackRequested.remove(handle)) return@synchronized false
-        if (!requireRequested) rollbackRequested.remove(handle)
-        val baseline = baselines[handle] ?: return@synchronized false
-        onRollback(
-            OfflineDownloadRollbackRequest(
-                videoId = handle.initialTask.videoId,
-                episodeIndex = handle.initialTask.episodeIndex,
-                baselineOfflineKeys = baseline
-            )
-        )
-        true
+    private fun rollbackCurrent(handle: TaskHandle, requireRequested: Boolean): Boolean {
+        val request = synchronized(lock) {
+            if (!isCurrentLocked(handle)) return@synchronized null
+            if (requireRequested && !rollbackRequested.remove(handle)) return@synchronized null
+            if (!requireRequested) rollbackRequested.remove(handle)
+            val baseline = baselines.remove(handle) ?: return@synchronized null
+            buildRollbackRequest(handle, baseline)
+        } ?: return false
+        onRollback(request)
+        return true
     }
+
+    private fun buildRollbackRequest(
+        handle: TaskHandle,
+        baseline: Set<String>
+    ): OfflineDownloadRollbackRequest = OfflineDownloadRollbackRequest(
+        videoId = handle.initialTask.videoId,
+        episodeIndex = handle.initialTask.episodeIndex,
+        baselineOfflineKeys = baseline
+    )
 
     /** 记录本次任务基线；旧任务晚到写入会被身份门控拒绝 */
     fun recordBaseline(handle: TaskHandle, keys: Set<String>): Boolean = synchronized(lock) {

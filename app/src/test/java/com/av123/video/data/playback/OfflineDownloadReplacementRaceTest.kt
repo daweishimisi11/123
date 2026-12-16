@@ -2,9 +2,13 @@ package com.av123.video.data.playback
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -15,6 +19,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * R5：同一 taskKey 重新下载（替换旧任务）时的身份门控与终态等待回归测试。
@@ -266,5 +273,67 @@ class OfflineDownloadReplacementRaceTest {
         assertEquals(OfflineDownloadStatus.COMPLETED, coordinator.tasks.value[key]?.status)
         assertEquals(KIND_DOWNLOAD, store.kind)
         assertEquals(0, store.rollbackCount)
+    }
+
+    @Test
+    fun `onPromote and onRollback execute outside coordinator lock`() {
+        val workerExecutor = Executors.newCachedThreadPool()
+        val callerExecutor = Executors.newSingleThreadExecutor()
+        val workerDispatcher = workerExecutor.asCoroutineDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + workerDispatcher)
+        try {
+            val promoteEntered = CountDownLatch(1)
+            val releasePromote = CountDownLatch(1)
+            val rollbackEntered = CountDownLatch(1)
+            val releaseRollback = CountDownLatch(1)
+            val coordinator = OfflineDownloadTaskCoordinator(
+                scope = scope,
+                dispatcher = workerDispatcher,
+                onRollback = {
+                    rollbackEntered.countDown()
+                    releaseRollback.await(5, TimeUnit.SECONDS)
+                },
+                onPromote = {
+                    promoteEntered.countDown()
+                    releasePromote.await(5, TimeUnit.SECONDS)
+                }
+            )
+
+            coordinator.start("v1#0", task("v1#0")) { handle ->
+                coordinator.recordBaseline(handle, setOf("seg-1"))
+            }
+            assertTrue("onPromote 应进入执行", promoteEntered.await(5, TimeUnit.SECONDS))
+
+            val lockProbeDuringPromote = callerExecutor.submit<Boolean> {
+                coordinator.currentHandle("v1#0") != null
+            }
+            assertTrue(
+                "onPromote 期间不得持有 coordinator lock 阻塞并发查询",
+                lockProbeDuringPromote.get(2, TimeUnit.SECONDS)
+            )
+            releasePromote.countDown()
+
+            val taskStarted = CountDownLatch(1)
+            val handle = coordinator.start("v2#0", task("v2#0", videoId = "v2")) { h ->
+                coordinator.recordBaseline(h, setOf("seg-2"))
+                taskStarted.countDown()
+                throw IllegalStateException("模拟下载失败触发回滚")
+            }
+            assertTrue(taskStarted.await(5, TimeUnit.SECONDS))
+            assertTrue("onRollback 应进入执行", rollbackEntered.await(5, TimeUnit.SECONDS))
+
+            val lockProbeDuringRollback = callerExecutor.submit<Boolean> {
+                coordinator.isCurrent(handle) || coordinator.currentHandle("other#0") == null
+            }
+            assertTrue(
+                "onRollback 期间不得持有 coordinator lock 阻塞并发操作",
+                lockProbeDuringRollback.get(2, TimeUnit.SECONDS)
+            )
+            releaseRollback.countDown()
+        } finally {
+            scope.cancel()
+            workerExecutor.shutdownNow()
+            callerExecutor.shutdownNow()
+        }
     }
 }
