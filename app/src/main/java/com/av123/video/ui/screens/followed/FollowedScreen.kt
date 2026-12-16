@@ -139,17 +139,18 @@ fun FollowedScreen(
 ) {
     val container = LocalAppContainer.current
     val activeSiteId by container.videoRepository.activeSiteId.collectAsStateWithLifecycle()
-    val viewModel: FollowedViewModel = viewModel(key = activeSiteId) {
+    val viewModel: FollowedViewModel = viewModel {
         FollowedViewModel(
             followedActressRepository = container.followedActressRepository,
             siteRegistry = container.siteRegistry,
-            preferredSiteId = activeSiteId,
+            preferredSiteId = container.videoRepository.activeSiteId.value,
             coverResolver = container.crossSiteCoverResolver,
             crossSiteActressResolver = container.crossSiteActressResolver,
             actressOverrideDao = container.database.actressOverrideDao(),
             actressMappingDao = container.database.actressMappingDao(),
             sitePreferencesFlow = container.followedViewSitePreferencesState,
-            onSaveSitePreference = container::setFollowedViewSitePreference
+            onSaveSitePreference = container::setFollowedViewSitePreference,
+            activeSiteIdFlow = container.videoRepository.activeSiteId
         )
     }
     val actresses by viewModel.actresses.collectAsStateWithLifecycle()

@@ -1,6 +1,7 @@
 package com.av123.video
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -87,6 +88,20 @@ class VideoHubApp : Application(), ImageLoaderFactory {
         container = AppContainer(this)
     }
 
+    /** 后台内存压力或低内存兜底时释放二跳离屏保活的空闲播放器，返回详情页经 evictByCoordinator 快照续播 */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (shouldReleaseIdlePlayerOnTrimMemory(level)) {
+            activePlayerCoordinatorOrNull()?.releaseIfIdle()
+        }
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        activePlayerCoordinatorOrNull()?.releaseIfIdle()
+    }
+
     /**
      * 全 App 唯一的图片加载器：
      * - 网络层复用 [HttpClient] 的 OkHttpClient（连接池/Dispatcher 共享）；
@@ -165,6 +180,14 @@ class VideoHubApp : Application(), ImageLoaderFactory {
         }
     }
 }
+
+/**
+ * Android 14+（API 34+）不再派发已废弃的 TRIM_MEMORY_COMPLETE / MODERATE，
+ * 进程进入后台 LRU 裁剪时最高仅收到 TRIM_MEMORY_BACKGROUND（40）。
+ * 因 releaseIfIdle() 仅释放已 detach 且未播放的保活解码器，在 BACKGROUND 及以上触发可兼容全版本。
+ */
+internal fun shouldReleaseIdlePlayerOnTrimMemory(level: Int): Boolean =
+    level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
 
 /**
  * 全局设置状态：`loaded = false` 时内容区必须保持空白，

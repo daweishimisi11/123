@@ -138,7 +138,7 @@ internal fun MorphingAppBottomBar(
                     // 选中胶囊铺满条目，并在条目之间滑动
                     Box(
                         Modifier
-                            .offset(x = indicatorOffset + 4.dp)
+                            .offset { IntOffset((indicatorOffset + 4.dp).roundToPx(), 0) }
                             .width(itemWidth - 8.dp)
                             .fillMaxHeight()
                             .padding(vertical = 6.dp)

@@ -207,12 +207,12 @@ object MediaCache {
             }
         }
         val releasedUnpinKeys = if (videoId.isNotBlank() && (activeVideoCounts[videoId] ?: 0) == 0) {
-            pendingOfflineUnpinKeys.remove(videoId)?.let { synchronized(it) { it.toList() } }.orEmpty()
+            drainPendingKeys(pendingOfflineUnpinKeys, videoId)
         } else {
             emptyList()
         }
         val releasedAutoCleanupKeys = if (videoId.isNotBlank() && (activeVideoCounts[videoId] ?: 0) == 0) {
-            pendingAutoCleanupKeys.remove(videoId)?.let { synchronized(it) { it.toList() } }.orEmpty()
+            drainPendingKeys(pendingAutoCleanupKeys, videoId)
         } else {
             emptyList()
         }
@@ -256,61 +256,120 @@ object MediaCache {
         }
     }
 
-    private fun pendingUnpinsFor(videoId: String): Set<String> =
+    internal fun pendingUnpinsFor(videoId: String): Set<String> =
         if (videoId.isBlank()) emptySet()
-        else pendingOfflineUnpinKeys[videoId]?.let { synchronized(it) { it.toSet() } }.orEmpty()
+        else pendingKeysFor(pendingOfflineUnpinKeys, videoId)
 
-    private fun queuePendingOfflineUnpin(videoId: String, keys: Collection<String>) {
+    internal fun queuePendingOfflineUnpin(videoId: String, keys: Collection<String>) {
         if (videoId.isBlank() || keys.isEmpty()) return
-        val bucket = pendingOfflineUnpinKeys.getOrPut(videoId) { hashSetOf() }
-        synchronized(bucket) { bucket.addAll(keys) }
+        enqueuePendingKeys(pendingOfflineUnpinKeys, videoId, keys)
     }
 
-    private fun cancelPendingOfflineUnpin(videoId: String, keys: Collection<String>) {
+    internal fun cancelPendingOfflineUnpin(videoId: String, keys: Collection<String>) {
         if (videoId.isBlank() || keys.isEmpty()) return
-        val bucket = pendingOfflineUnpinKeys[videoId] ?: return
-        synchronized(bucket) {
-            bucket.removeAll(keys.toSet())
-            if (bucket.isEmpty()) pendingOfflineUnpinKeys.remove(videoId, bucket)
-        }
+        removePendingKeys(pendingOfflineUnpinKeys, videoId, keys)
     }
 
-    private fun queuePendingAutoCleanup(videoId: String, keys: Collection<String>) {
+    internal fun queuePendingAutoCleanup(videoId: String, keys: Collection<String>) {
         if (videoId.isBlank() || keys.isEmpty()) return
-        val bucket = pendingAutoCleanupKeys.getOrPut(videoId) { hashSetOf() }
-        synchronized(bucket) { bucket.addAll(keys) }
+        enqueuePendingKeys(pendingAutoCleanupKeys, videoId, keys)
     }
 
-    private fun cancelPendingAutoCleanup(videoId: String, keys: Collection<String>? = null) {
+    internal fun cancelPendingAutoCleanup(videoId: String, keys: Collection<String>? = null) {
         if (videoId.isBlank()) return
         if (keys == null) {
             pendingAutoCleanupKeys.remove(videoId)
             return
         }
         if (keys.isEmpty()) return
-        val bucket = pendingAutoCleanupKeys[videoId] ?: return
-        synchronized(bucket) {
-            bucket.removeAll(keys.toSet())
-            if (bucket.isEmpty()) pendingAutoCleanupKeys.remove(videoId, bucket)
+        removePendingKeys(pendingAutoCleanupKeys, videoId, keys)
+    }
+
+    /**
+     * 在同一 CHM key 的 compute 原子步骤内完成「获取或创建桶 + 写入 key」，
+     * 避免与 [removePendingKeys] / [drainPendingKeys] 摘除桶之间出现窗口期导致 key 落入孤立桶。
+     */
+    private fun enqueuePendingKeys(
+        map: ConcurrentHashMap<String, MutableSet<String>>,
+        videoId: String,
+        keys: Collection<String>
+    ) {
+        val additions = keys.toList()
+        map.compute(videoId) { _, existing ->
+            val bucket = existing ?: hashSetOf()
+            synchronized(bucket) { bucket.addAll(additions) }
+            bucket
         }
+    }
+
+    private fun removePendingKeys(
+        map: ConcurrentHashMap<String, MutableSet<String>>,
+        videoId: String,
+        keys: Collection<String>
+    ) {
+        val removals = keys.toSet()
+        map.computeIfPresent(videoId) { _, bucket ->
+            synchronized(bucket) {
+                bucket.removeAll(removals)
+                if (bucket.isEmpty()) null else bucket
+            }
+        }
+    }
+
+    /** 原子摘除整桶并返回其中的 key，保证并发写入不会落入已摘除的桶 */
+    private fun drainPendingKeys(
+        map: ConcurrentHashMap<String, MutableSet<String>>,
+        videoId: String
+    ): List<String> {
+        if (videoId.isBlank()) return emptyList()
+        var drained: List<String> = emptyList()
+        map.computeIfPresent(videoId) { _, bucket ->
+            synchronized(bucket) { drained = bucket.toList() }
+            null
+        }
+        return drained
     }
 
     internal fun pendingAutoCleanupKeysForTest(videoId: String): Set<String> =
         if (videoId.isBlank()) emptySet()
-        else pendingAutoCleanupKeys[videoId]?.let { synchronized(it) { it.toSet() } }.orEmpty()
+        else pendingKeysFor(pendingAutoCleanupKeys, videoId)
+
+    private fun pendingKeysFor(
+        map: ConcurrentHashMap<String, MutableSet<String>>,
+        videoId: String
+    ): Set<String> = map[videoId]?.let { synchronized(it) { it.toSet() } }.orEmpty()
+
+    internal fun pendingOfflineUnpinBucketCountForTest(prefix: String = ""): Int =
+        pendingOfflineUnpinKeys.keys.count { it.startsWith(prefix) }
+
+    internal fun pendingAutoCleanupBucketCountForTest(prefix: String = ""): Int =
+        pendingAutoCleanupKeys.keys.count { it.startsWith(prefix) }
+
+    internal fun pendingOfflineUnpinEmptyBucketCountForTest(prefix: String = ""): Int =
+        pendingOfflineUnpinKeys.entries.count { (key, bucket) ->
+            key.startsWith(prefix) && synchronized(bucket) { bucket.isEmpty() }
+        }
+
+    internal fun pendingAutoCleanupEmptyBucketCountForTest(prefix: String = ""): Int =
+        pendingAutoCleanupKeys.entries.count { (key, bucket) ->
+            key.startsWith(prefix) && synchronized(bucket) { bucket.isEmpty() }
+        }
 
     internal fun markManualDownloadActive(videoId: String, episodeIndex: Int, token: Long) {
         if (videoId.isBlank()) return
         val scopeKey = "$videoId#${episodeIndex.coerceAtLeast(0)}"
-        activeManualDownloadGenerations.getOrPut(scopeKey) { ConcurrentHashMap.newKeySet() }.add(token)
+        activeManualDownloadGenerations.compute(scopeKey) { _, existing ->
+            (existing ?: ConcurrentHashMap.newKeySet()).apply { add(token) }
+        }
     }
 
     internal fun clearManualDownloadActive(videoId: String, episodeIndex: Int, token: Long) {
         if (videoId.isBlank()) return
         val scopeKey = "$videoId#${episodeIndex.coerceAtLeast(0)}"
-        val bucket = activeManualDownloadGenerations[scopeKey] ?: return
-        bucket.remove(token)
-        if (bucket.isEmpty()) activeManualDownloadGenerations.remove(scopeKey, bucket)
+        activeManualDownloadGenerations.computeIfPresent(scopeKey) { _, bucket ->
+            bucket.remove(token)
+            if (bucket.isEmpty()) null else bucket
+        }
     }
 
     internal fun isManualDownloadActive(videoId: String, episodeIndex: Int): Boolean {
@@ -721,13 +780,11 @@ object MediaCache {
         for (key in keysToRemove) {
             runCatching { offline.removeResource(key) }
         }
-        pendingOfflineUnpinKeys[videoId]?.let { bucket ->
-            synchronized(bucket) { bucket.removeAll(keysToRemove.toSet()) }
-        }
         if (episodeIndex == null) {
             pendingOfflineUnpinKeys.remove(videoId)
             store.removeVideo(videoId)
         } else {
+            cancelPendingOfflineUnpin(videoId, keysToRemove)
             store.rollbackManualKind(videoId, setOf(episodeIndex))
             store.removeEpisode(videoId, episodeIndex)
         }

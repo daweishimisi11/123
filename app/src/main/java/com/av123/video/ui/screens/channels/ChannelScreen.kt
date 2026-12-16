@@ -31,8 +31,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -62,6 +64,7 @@ import com.av123.video.data.repository.ActressAvatarStore
 import com.av123.video.data.repository.ActressOverrideRepository
 import com.av123.video.data.repository.CategoryPageState
 import com.av123.video.data.repository.CategoryRepository
+import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.runCatchingCancellable
@@ -87,6 +90,7 @@ import com.av123.video.ui.components.VideoPreviewDialog
 import com.av123.video.ui.components.appErrorText
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.screens.detail.rememberDetailTextMetrics
+import com.av123.video.ui.screens.followed.FollowGroupPickerSheet
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.Dispatchers
@@ -1040,6 +1044,8 @@ fun ChannelScreen(
     val container = LocalAppContainer.current
     val resolvedSiteId = container.siteRegistry.normalizeSiteId(siteId)
     val appSettings by container.appSettingsState.collectAsStateWithLifecycle()
+    val followedActresses by container.followedActressRepository.actresses
+        .collectAsStateWithLifecycle()
     val viewModel: ChannelViewModel = viewModel(key = "$resolvedSiteId|$path") {
         ChannelViewModel(
             repository = container.videoRepository,
@@ -1085,6 +1091,9 @@ fun ChannelScreen(
     var cropTargetVideo by remember { mutableStateOf<Video?>(null) }
     var showTpdbMatchSheet by remember { mutableStateOf(false) }
     var showManualBindSheet by remember { mutableStateOf(false) }
+    val followPickerScope = rememberCoroutineScope()
+    val followPickerLoadJob = remember { arrayOfNulls<Job>(1) }
+    var followPickerState by remember { mutableStateOf<FollowPickerState?>(null) }
     val context = LocalContext.current
     val resources = LocalResources.current
     val clipboard = remember(context) {
@@ -1313,6 +1322,18 @@ fun ChannelScreen(
                 onPageSelected = viewModel::loadPage,
                 onEntryClick = { entryTitle, entryPath ->
                     onEntryClick(resolvedSiteId, entryTitle, entryPath)
+                },
+                followedActresses = followedActresses,
+                onRequestFollowPicker = { target ->
+                    followPickerLoadJob[0]?.cancel()
+                    followPickerLoadJob[0] = followPickerScope.launch {
+                        val initialGroups = container.followedActressRepository
+                            .groupIdsForActress(target.path, target.japaneseName, target.name)
+                        followPickerState = FollowPickerState(
+                            target = target,
+                            initialGroupIds = initialGroups
+                        )
+                    }
                 },
                 modifier = modifier
             )
@@ -1611,7 +1632,61 @@ fun ChannelScreen(
             }
         )
     }
+
+    followPickerState?.let { pickerState ->
+        val target = pickerState.target
+        val targetSiteId = target.siteId.ifBlank { resolvedSiteId }
+        val groups by container.followedActressRepository.groups
+            .collectAsStateWithLifecycle(initialValue = emptyList())
+        val isTargetFollowed = remember(followedActresses, target.path, target.japaneseName, target.name) {
+            followedActresses.any {
+                it.matches(target.path, target.japaneseName, target.name)
+            }
+        }
+        key(targetSiteId, target.path) {
+            FollowGroupPickerSheet(
+                groups = groups,
+                initialGroupIds = pickerState.initialGroupIds,
+                isFollowed = isTargetFollowed,
+                createGroup = { name -> container.followedActressRepository.createGroup(name) },
+                onConfirm = { targetGroupIds ->
+                    followPickerScope.launch {
+                        container.followedActressRepository.followWithGroups(
+                            actress = FollowedActress(
+                                path = target.path,
+                                name = target.name,
+                                avatarUrl = target.avatarUrl,
+                                meta = target.meta,
+                                primarySiteId = targetSiteId,
+                                japaneseName = target.japaneseName,
+                                sitePaths = mapOf(targetSiteId to target.path)
+                            ),
+                            targetGroupIds = targetGroupIds
+                        )
+                    }
+                },
+                onUnfollow = {
+                    followPickerScope.launch {
+                        container.followedActressRepository.unfollow(
+                            target.path,
+                            target.japaneseName,
+                            target.name
+                        )
+                    }
+                },
+                onDismiss = {
+                    followPickerLoadJob[0]?.cancel()
+                    followPickerState = null
+                }
+            )
+        }
+    }
 }
+
+private data class FollowPickerState(
+    val target: ActressFollowPickerTarget,
+    val initialGroupIds: Set<Long>
+)
 
 private fun extractDeduplicatedPageCodeVideos(videos: List<Video>): List<Pair<String, Video>> {
     val seen = LinkedHashSet<String>()

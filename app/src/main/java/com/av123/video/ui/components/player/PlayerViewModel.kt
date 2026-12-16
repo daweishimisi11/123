@@ -20,6 +20,7 @@ import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaCacheVideoMeta
 import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
+import com.av123.video.shouldReleaseIdlePlayerOnTrimMemory
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -275,7 +276,7 @@ class PlayerViewModel : ViewModel() {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             persistProgressNow()
         }
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+        if (shouldReleaseIdlePlayerOnTrimMemory(level)) {
             releaseIfIdle()
             coordinator?.releaseIfIdle()
         }

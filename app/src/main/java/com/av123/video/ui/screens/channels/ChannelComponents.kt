@@ -42,7 +42,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,8 +63,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.av123.video.LocalAppContainer
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.R
 import com.av123.video.ui.theme.Motion
@@ -79,11 +76,18 @@ import com.av123.video.ui.components.ActressAvatar
 import com.av123.video.ui.components.PaginationBar
 import com.av123.video.ui.components.rememberTogglePopScale
 import com.av123.video.ui.screens.detail.rememberDetailTextMetrics
-import com.av123.video.ui.screens.followed.FollowGroupPickerSheet
 import com.av123.video.ui.util.ScrollToTopOnChangeEffect
 import com.av123.video.ui.util.canonicalFilterKey
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.first
+
+/** 关注分组弹层操作目标：弹层状态提升到列表外层宿主，避免 Lazy item 回收后丢失弹层状态 */
+internal data class ActressFollowPickerTarget(
+    val path: String,
+    val name: String,
+    val avatarUrl: String,
+    val meta: String,
+    val siteId: String,
+    val japaneseName: String
+)
 
 internal fun isGenresIndexPath(path: String): Boolean =
     path.substringBefore('?').trimEnd('/').substringAfterLast('/') == "genres"
@@ -120,6 +124,8 @@ internal fun EntriesGrid(
     onFilterReset: () -> Unit,
     onPageSelected: (Int) -> Unit,
     onEntryClick: (String, String) -> Unit,
+    followedActresses: List<FollowedActress>,
+    onRequestFollowPicker: (ActressFollowPickerTarget) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -232,7 +238,36 @@ internal fun EntriesGrid(
             items(filtered, key = { it.path }) { entry ->
                 when {
                     ranked -> EntryRow(entry = entry, onClick = { onEntryClick(entry.name, entry.path) })
-                    actresses -> ActressCard(entry = entry, onClick = { onEntryClick(entry.name, entry.path) })
+                    actresses -> {
+                        val followPath = entry.path.substringBefore('?')
+                        val isFollowed = remember(
+                            followedActresses,
+                            followPath,
+                            entry.japaneseName,
+                            entry.name
+                        ) {
+                            followedActresses.any {
+                                it.matches(followPath, entry.japaneseName, entry.name)
+                            }
+                        }
+                        ActressCard(
+                            entry = entry,
+                            isFollowed = isFollowed,
+                            onClick = { onEntryClick(entry.name, entry.path) },
+                            onFollowClick = {
+                                onRequestFollowPicker(
+                                    ActressFollowPickerTarget(
+                                        path = followPath,
+                                        name = entry.name,
+                                        avatarUrl = entry.avatarUrl,
+                                        meta = entry.meta,
+                                        siteId = entry.siteId,
+                                        japaneseName = entry.japaneseName
+                                    )
+                                )
+                            }
+                        )
+                    }
                     makers -> MakerCard(entry = entry, onClick = { onEntryClick(entry.name, entry.path) })
                     else -> EntryCard(entry = entry, onClick = { onEntryClick(entry.name, entry.path) })
                 }
@@ -483,17 +518,13 @@ internal fun MakerCard(entry: IndexEntry, onClick: () -> Unit) {
  * 点击关注或取关，已关注时显示实心爱心与主题色底；点击胶囊不会触发卡片跳转。
  */
 @Composable
-internal fun ActressCard(entry: IndexEntry, onClick: () -> Unit) {
-    val container = LocalAppContainer.current
-    val followScope = rememberCoroutineScope()
+internal fun ActressCard(
+    entry: IndexEntry,
+    isFollowed: Boolean,
+    onClick: () -> Unit,
+    onFollowClick: () -> Unit
+) {
     val haptics = rememberAppHaptics()
-    // 关注身份只认演员主页基础路径，不带筛选/排序查询串
-    val followPath = entry.path.substringBefore('?')
-    val isFollowed by container.followedActressRepository
-        .isFollowed(followPath, entry.japaneseName, entry.name)
-        .collectAsStateWithLifecycle(initialValue = false)
-    var showGroupPicker by remember { mutableStateOf(false) }
-    var pickerInitialGroups by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val followLabel = stringResource(
         if (isFollowed) R.string.actress_followed
         else R.string.actress_follow
@@ -586,11 +617,7 @@ internal fun ActressCard(entry: IndexEntry, onClick: () -> Unit) {
                                 onClickLabel = followLabel
                             ) {
                                 haptics.tick()
-                                followScope.launch {
-                                    pickerInitialGroups = container.followedActressRepository
-                                        .groupIdsForActress(followPath, entry.japaneseName, entry.name)
-                                    showGroupPicker = true
-                                }
+                                onFollowClick()
                             }
                     ) {
                         val hasFollowersText = entry.followersLabel.isNotBlank()
@@ -646,38 +673,6 @@ internal fun ActressCard(entry: IndexEntry, onClick: () -> Unit) {
         }
     }
 
-    if (showGroupPicker) {
-        val groups by container.followedActressRepository.groups
-            .collectAsStateWithLifecycle(initialValue = emptyList())
-        FollowGroupPickerSheet(
-            groups = groups,
-            initialGroupIds = pickerInitialGroups,
-            isFollowed = isFollowed,
-            createGroup = { name -> container.followedActressRepository.createGroup(name) },
-            onConfirm = { targetGroupIds ->
-                followScope.launch {
-                    container.followedActressRepository.followWithGroups(
-                        actress = FollowedActress(
-                            path = followPath,
-                            name = entry.name,
-                            avatarUrl = entry.avatarUrl,
-                            meta = entry.meta,
-                            primarySiteId = entry.siteId,
-                            japaneseName = entry.japaneseName,
-                            sitePaths = mapOf(entry.siteId to followPath)
-                        ),
-                        targetGroupIds = targetGroupIds
-                    )
-                }
-            },
-            onUnfollow = {
-                followScope.launch {
-                    container.followedActressRepository.unfollow(followPath, entry.japaneseName, entry.name)
-                }
-            },
-            onDismiss = { showGroupPicker = false }
-        )
-    }
 }
 
 /** 演员统计项：小图标 + 数值，等宽分布，数值过长省略 */
