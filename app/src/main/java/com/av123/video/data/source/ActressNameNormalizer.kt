@@ -141,17 +141,20 @@ internal fun normalizeJapaneseDisplayName(raw: String): String {
     ).trim()
 }
 
+/** 判断单个字符是否属于日文常用字符（平假名、片假名、半角片假名、CJK 汉字或 `々`） */
+internal fun isJapaneseScriptChar(ch: Char): Boolean {
+    val code = ch.code
+    return code in 0x3040..0x309F || // 平假名
+        code in 0x30A0..0x30FF || // 片假名
+        code in 0xFF66..0xFF9F || // 半角片假名
+        code in 0x4E00..0x9FFF || // CJK 统一表意文字
+        code in 0x3400..0x4DBF || // CJK 扩展 A
+        code == 0x3005 // 々
+}
+
 /** 是否包含平假名、片假名或汉字，避免日文站回退展示纯英文时重复拼接 */
 internal fun hasJapaneseScript(text: String): Boolean =
-    text.any { ch ->
-        val code = ch.code
-        code in 0x3040..0x309F || // 平假名
-            code in 0x30A0..0x30FF || // 片假名
-            code in 0xFF66..0xFF9F || // 半角片假名
-            code in 0x4E00..0x9FFF || // CJK 统一表意文字
-            code in 0x3400..0x4DBF || // CJK 扩展 A
-            code == 0x3005 // 々
-    }
+    text.any(::isJapaneseScriptChar)
 
 /** 若 [japaneseName] 为有效日文名且未重复，则返回 `英文名 (日文名)` */
 internal fun formatActressBilingualName(englishName: String, japaneseName: String): String {
