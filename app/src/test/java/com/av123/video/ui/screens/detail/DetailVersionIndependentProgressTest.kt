@@ -44,22 +44,26 @@ class DetailVersionIndependentProgressTest {
             historyDao = daoLtx,
             siteId = LTXJAV_SITE_ID
         )
+        try {
+            vm123.savePlaybackProgress(0, 12_000L, 100_000L)
+            vm123.onPlayingElapsed(6_000L)
+            vm123.persistProgressNow(blocking = true)
 
-        vm123.savePlaybackProgress(0, 12_000L, 100_000L)
-        vm123.onPlayingElapsed(6_000L)
-        vm123.persistProgressNow(blocking = true)
+            vmLtx.savePlaybackProgress(0, 40_000L, 100_000L)
+            vmLtx.onPlayingElapsed(6_000L)
+            vmLtx.persistProgressNow(blocking = true)
 
-        vmLtx.savePlaybackProgress(0, 40_000L, 100_000L)
-        vmLtx.onPlayingElapsed(6_000L)
-        vmLtx.persistProgressNow(blocking = true)
-
-        val row123 = dao123.rows[com.av123.video.data.model.DEFAULT_SITE_ID to "shared-code"]
-        val rowLtx = daoLtx.rows[LTXJAV_SITE_ID to "shared-code"]
-        assertNotNull(row123)
-        assertNotNull(rowLtx)
-        assertEquals(12_000L, row123!!.positionMs)
-        assertEquals(40_000L, rowLtx!!.positionMs)
-        assertNull(dao123.rows[LTXJAV_SITE_ID to "shared-code"])
-        assertNull(daoLtx.rows[com.av123.video.data.model.DEFAULT_SITE_ID to "shared-code"])
+            val row123 = dao123.rows[com.av123.video.data.model.DEFAULT_SITE_ID to "shared-code"]
+            val rowLtx = daoLtx.rows[LTXJAV_SITE_ID to "shared-code"]
+            assertNotNull(row123)
+            assertNotNull(rowLtx)
+            assertEquals(12_000L, row123!!.positionMs)
+            assertEquals(40_000L, rowLtx!!.positionMs)
+            assertNull(dao123.rows[LTXJAV_SITE_ID to "shared-code"])
+            assertNull(daoLtx.rows[com.av123.video.data.model.DEFAULT_SITE_ID to "shared-code"])
+        } finally {
+            vm123.clearForTest()
+            vmLtx.clearForTest()
+        }
     }
 }

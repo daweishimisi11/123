@@ -71,6 +71,8 @@ class DetailEpisodeSwitchProgressTest {
         episodes = listOf(Episode("1"), Episode("2"), Episode("3"))
     )
 
+    private val createdViewModels = mutableListOf<DetailViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -78,7 +80,16 @@ class DetailEpisodeSwitchProgressTest {
 
     @After
     fun tearDown() {
+        createdViewModels.forEach { it.clearForTest() }
+        createdViewModels.clear()
         Dispatchers.resetMain()
+    }
+
+    private fun newViewModel(
+        repo: VideoRepository,
+        sink: RecordingSink
+    ): DetailViewModel = createDetailViewModel(video, sink = sink, videoRepository = repo).also {
+        createdViewModels += it
     }
 
     private fun repositoryFor(video: Video): VideoRepository = VideoRepository(
@@ -94,7 +105,7 @@ class DetailEpisodeSwitchProgressTest {
         val cachedEp1 = PlaybackSource("https://cdn.example/r2-ep1.m3u8")
         repo.savePlayback(video.id, 1, cachedEp1, video.siteId)
         val sink = RecordingSink()
-        val vm = createDetailViewModel(video, sink = sink, videoRepository = repo)
+        val vm = newViewModel(repo, sink)
         assertEquals(0, vm.playbackEpoch.value)
 
         assertTrue(vm.savePlaybackProgress(0, 10_000L, 100_000L, epoch = 0))
@@ -129,7 +140,7 @@ class DetailEpisodeSwitchProgressTest {
     fun `cache miss switch still persists old episode progress before clearing playback`() {
         val repo = repositoryFor(video)
         val sink = RecordingSink()
-        val vm = createDetailViewModel(video, sink = sink, videoRepository = repo)
+        val vm = newViewModel(repo, sink)
 
         assertTrue(vm.savePlaybackProgress(0, 10_000L, 100_000L, epoch = 0))
         vm.selectEpisode(1) {
@@ -155,7 +166,7 @@ class DetailEpisodeSwitchProgressTest {
         repo.savePlayback(video.id, 1, PlaybackSource("https://cdn.example/r2-ep1.m3u8"), video.siteId)
         repo.savePlayback(video.id, 2, PlaybackSource("https://cdn.example/r2-ep2.m3u8"), video.siteId)
         val sink = RecordingSink()
-        val vm = createDetailViewModel(video, sink = sink, videoRepository = repo)
+        val vm = newViewModel(repo, sink)
 
         assertTrue(vm.savePlaybackProgress(0, 1_000L, 100_000L, epoch = 0))
         vm.selectEpisode(1) {
@@ -187,7 +198,7 @@ class DetailEpisodeSwitchProgressTest {
         val repo = repositoryFor(video)
         repo.savePlayback(video.id, 1, PlaybackSource("https://cdn.example/r2-ep1.m3u8"), video.siteId)
         val sink = RecordingSink(hasHistoryEntry = true)
-        val vm = createDetailViewModel(video, sink = sink, videoRepository = repo)
+        val vm = newViewModel(repo, sink)
 
         assertTrue(vm.savePlaybackProgress(0, 10_000L, 100_000L, epoch = 0))
         vm.selectEpisode(1) {

@@ -64,6 +64,8 @@ class DetailRelatedLoadingTest {
         }
     }
 
+    private val createdViewModels = mutableListOf<DetailViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -71,6 +73,8 @@ class DetailRelatedLoadingTest {
 
     @After
     fun tearDown() {
+        createdViewModels.forEach { it.clearForTest() }
+        createdViewModels.clear()
         Dispatchers.resetMain()
     }
 
@@ -95,7 +99,8 @@ class DetailRelatedLoadingTest {
             ErrorReporter(),
             PageCacheStore(FakePageCacheDao())
         )
-        return createDetailViewModel(video, videoRepository = repo) to source
+        val vm = createDetailViewModel(video, videoRepository = repo).also { createdViewModels += it }
+        return vm to source
     }
 
     @Test

@@ -54,6 +54,8 @@ class DetailCaptureEpochTest {
         videoId = video.id
     )
 
+    private val createdViewModels = mutableListOf<DetailViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -61,6 +63,8 @@ class DetailCaptureEpochTest {
 
     @After
     fun tearDown() {
+        createdViewModels.forEach { it.clearForTest() }
+        createdViewModels.clear()
         Dispatchers.resetMain()
     }
 
@@ -126,7 +130,7 @@ class DetailCaptureEpochTest {
         onDiskCacheCommitted = {},
         siteId = video.siteId,
         playbackValidator = validator
-    )
+    ).also { createdViewModels += it }
 
     @Test
     fun `capture epoch gate accepts only current epoch and keeps legacy null compatible`() {
@@ -230,7 +234,7 @@ class DetailCaptureEpochTest {
     fun `retryResolve increments epoch before refresh completes and old callbacks stay rejected`() {
         val dataSource = ControlledVideoDataSource(video.siteId, video)
         val repo = repositoryFor(video, dataSource)
-        val vm = createDetailViewModel(video, videoRepository = repo)
+        val vm = createDetailViewModel(video, videoRepository = repo).also { createdViewModels += it }
         assertEquals(0, vm.captureEpoch.value)
         assertEquals(1, dataSource.detailCalls)
 

@@ -284,52 +284,79 @@ class OfflineDownloadReplacementRaceTest {
         try {
             val promoteEntered = CountDownLatch(1)
             val releasePromote = CountDownLatch(1)
+            val promoteExited = CountDownLatch(1)
             val rollbackEntered = CountDownLatch(1)
             val releaseRollback = CountDownLatch(1)
-            val coordinator = OfflineDownloadTaskCoordinator(
-                scope = scope,
-                dispatcher = workerDispatcher,
-                onRollback = {
-                    rollbackEntered.countDown()
-                    releaseRollback.await(5, TimeUnit.SECONDS)
-                },
-                onPromote = {
-                    promoteEntered.countDown()
-                    releasePromote.await(5, TimeUnit.SECONDS)
+            val rollbackExited = CountDownLatch(1)
+            try {
+                val coordinator = OfflineDownloadTaskCoordinator(
+                    scope = scope,
+                    dispatcher = workerDispatcher,
+                    onRollback = {
+                        rollbackEntered.countDown()
+                        try {
+                            releaseRollback.await(5, TimeUnit.SECONDS)
+                        } finally {
+                            rollbackExited.countDown()
+                        }
+                    },
+                    onPromote = {
+                        promoteEntered.countDown()
+                        try {
+                            releasePromote.await(5, TimeUnit.SECONDS)
+                        } finally {
+                            promoteExited.countDown()
+                        }
+                    }
+                )
+
+                coordinator.start("v1#0", task("v1#0")) { handle ->
+                    coordinator.recordBaseline(handle, setOf("seg-1"))
                 }
-            )
+                assertTrue("onPromote 应进入执行", promoteEntered.await(5, TimeUnit.SECONDS))
 
-            coordinator.start("v1#0", task("v1#0")) { handle ->
-                coordinator.recordBaseline(handle, setOf("seg-1"))
-            }
-            assertTrue("onPromote 应进入执行", promoteEntered.await(5, TimeUnit.SECONDS))
+                val lockProbeDuringPromote = callerExecutor.submit<Boolean> {
+                    coordinator.currentHandle("v1#0") != null
+                }
+                assertTrue(
+                    "onPromote 期间不得持有 coordinator lock 阻塞并发查询",
+                    lockProbeDuringPromote.get(2, TimeUnit.SECONDS)
+                )
+                releasePromote.countDown()
+                assertTrue("onPromote 应完整退出", promoteExited.await(5, TimeUnit.SECONDS))
 
-            val lockProbeDuringPromote = callerExecutor.submit<Boolean> {
-                coordinator.currentHandle("v1#0") != null
-            }
-            assertTrue(
-                "onPromote 期间不得持有 coordinator lock 阻塞并发查询",
-                lockProbeDuringPromote.get(2, TimeUnit.SECONDS)
-            )
-            releasePromote.countDown()
+                val taskStarted = CountDownLatch(1)
+                val handle = coordinator.start("v2#0", task("v2#0", videoId = "v2")) { h ->
+                    coordinator.recordBaseline(h, setOf("seg-2"))
+                    taskStarted.countDown()
+                    throw IllegalStateException("模拟下载失败触发回滚")
+                }
+                assertTrue(taskStarted.await(5, TimeUnit.SECONDS))
+                assertTrue("onRollback 应进入执行", rollbackEntered.await(5, TimeUnit.SECONDS))
 
-            val taskStarted = CountDownLatch(1)
-            val handle = coordinator.start("v2#0", task("v2#0", videoId = "v2")) { h ->
-                coordinator.recordBaseline(h, setOf("seg-2"))
-                taskStarted.countDown()
-                throw IllegalStateException("模拟下载失败触发回滚")
+                val lockProbeDuringRollback = callerExecutor.submit<Boolean> {
+                    coordinator.isCurrent(handle) || coordinator.currentHandle("other#0") == null
+                }
+                assertTrue(
+                    "onRollback 期间不得持有 coordinator lock 阻塞并发操作",
+                    lockProbeDuringRollback.get(2, TimeUnit.SECONDS)
+                )
+                releaseRollback.countDown()
+                assertTrue("onRollback 应完整退出", rollbackExited.await(5, TimeUnit.SECONDS))
+            } finally {
+                // 先放行全部 latch 并等待工作线程自然退出，避免 shutdownNow() 打断 await() 产生未捕获 InterruptedException 污染后续测试
+                releasePromote.countDown()
+                releaseRollback.countDown()
+                scope.cancel()
+                workerExecutor.shutdown()
+                if (!workerExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+                    workerExecutor.shutdownNow()
+                }
+                callerExecutor.shutdown()
+                if (!callerExecutor.awaitTermination(2, TimeUnit.SECONDS)) {
+                    callerExecutor.shutdownNow()
+                }
             }
-            assertTrue(taskStarted.await(5, TimeUnit.SECONDS))
-            assertTrue("onRollback 应进入执行", rollbackEntered.await(5, TimeUnit.SECONDS))
-
-            val lockProbeDuringRollback = callerExecutor.submit<Boolean> {
-                coordinator.isCurrent(handle) || coordinator.currentHandle("other#0") == null
-            }
-            assertTrue(
-                "onRollback 期间不得持有 coordinator lock 阻塞并发操作",
-                lockProbeDuringRollback.get(2, TimeUnit.SECONDS)
-            )
-            releaseRollback.countDown()
         } finally {
             scope.cancel()
             workerExecutor.shutdownNow()

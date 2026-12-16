@@ -76,28 +76,32 @@ class DetailProgressPersistAsyncTest {
         try {
             val sink = RecordingSink()
             val vm = createDetailViewModel(video, sink = sink, ioDispatcher = dispatcher)
-            vm.savePlaybackProgress(0, 12_000L, 100_000L)
-            sink.episodeWrites.clear()
-            sink.historyWrites.clear()
-            sink.episodeThreads.clear()
-            sink.historyThreads.clear()
+            try {
+                vm.savePlaybackProgress(0, 12_000L, 100_000L)
+                sink.episodeWrites.clear()
+                sink.historyWrites.clear()
+                sink.episodeThreads.clear()
+                sink.historyThreads.clear()
 
-            vm.persistProgressNowSuspend()
+                vm.persistProgressNowSuspend()
 
-            assertEquals(listOf(12_000L to 100_000L), sink.historyWrites)
-            assertTrue("分片进度应在返回前写入", sink.episodeWrites.isNotEmpty())
-            assertEquals(12_000L, sink.episodeWrites.last().positionMs)
-            assertTrue(sink.episodeThreads.isNotEmpty())
-            assertTrue(sink.historyThreads.isNotEmpty())
-            assertTrue(
-                "分片进度应落在注入的 IO 线程，实际=${sink.episodeThreads}",
-                sink.episodeThreads.all { it.startsWith("detail-persist-io-test") }
-            )
-            assertTrue(
-                "历史进度应落在注入的 IO 线程，实际=${sink.historyThreads}",
-                sink.historyThreads.all { it.startsWith("detail-persist-io-test") }
-            )
-            assertNotEquals(Thread.currentThread().name, sink.historyThreads.last())
+                assertEquals(listOf(12_000L to 100_000L), sink.historyWrites)
+                assertTrue("分片进度应在返回前写入", sink.episodeWrites.isNotEmpty())
+                assertEquals(12_000L, sink.episodeWrites.last().positionMs)
+                assertTrue(sink.episodeThreads.isNotEmpty())
+                assertTrue(sink.historyThreads.isNotEmpty())
+                assertTrue(
+                    "分片进度应落在注入的 IO 线程，实际=${sink.episodeThreads}",
+                    sink.episodeThreads.all { it.startsWith("detail-persist-io-test") }
+                )
+                assertTrue(
+                    "历史进度应落在注入的 IO 线程，实际=${sink.historyThreads}",
+                    sink.historyThreads.all { it.startsWith("detail-persist-io-test") }
+                )
+                assertNotEquals(Thread.currentThread().name, sink.historyThreads.last())
+            } finally {
+                vm.clearForTest()
+            }
         } finally {
             dispatcher.close()
         }

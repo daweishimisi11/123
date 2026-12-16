@@ -64,6 +64,7 @@ class DetailProgressPersistTest {
 
     @After
     fun tearDown() {
+        viewModel.clearForTest()
         Dispatchers.resetMain()
     }
 

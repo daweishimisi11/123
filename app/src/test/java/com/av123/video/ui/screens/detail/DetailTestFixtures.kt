@@ -248,6 +248,7 @@ internal fun createDetailViewModel(
     sink: PlaybackProgressSink? = null,
     siteId: String = video.siteId,
     videoRepository: VideoRepository? = null,
+    playbackValidator: suspend (url: String, headers: Map<String, String>) -> Boolean = { _, _ -> true },
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ): DetailViewModel {
     val scope = CoroutineScope(Dispatchers.Default)
@@ -266,6 +267,7 @@ internal fun createDetailViewModel(
         onDiskCacheCommitted = {},
         siteId = siteId,
         progressSink = sink,
+        playbackValidator = playbackValidator,
         ioDispatcher = ioDispatcher
     )
 }

@@ -40,12 +40,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicLong
 
 /** 用缓存地址起播后，等这么久还没进 READY 就判定失效并重新抓流（123 缩短至 2.5s，其他站点 3s） */
@@ -601,6 +604,15 @@ internal class DetailViewModel(
         context?.let { MediaCache.clearMemoryStagingIfLocked(it, storageVideoKey) }
     }
 
+    /** 单元测试收尾专用：取消并等待 viewModelScope 内协程退出，避免与 Dispatchers.resetMain() 并发竞争 */
+    internal fun clearForTest() {
+        onCleared()
+        runBlocking {
+            viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+        }
+        persistScope.cancel()
+    }
+
     /** 标记已点击播放：若当前命中缓存地址且未走本地分片缓存，启动起播兜底看门狗 */
     fun markPlaybackStarted() {
         hasStartedPlayback = true
@@ -1083,11 +1095,9 @@ internal class DetailViewModel(
     private fun scheduleSilentCacheValidation(episodeIndex: Int, source: PlaybackSource) {
         silentValidationJob?.cancel()
         silentValidationJob = viewModelScope.launch {
-            val playable = PlaybackValidator.isPlayable(
-                url = source.url,
-                headers = source.headers,
-                timeoutMs = SILENT_VALIDATION_TIMEOUT_MS
-            )
+            val playable = withTimeoutOrNull(SILENT_VALIDATION_TIMEOUT_MS) {
+                playbackValidator(source.url, source.headers)
+            } == true
             if (_selectedEpisodeIndex.value != episodeIndex || _playback.value?.url != source.url) {
                 return@launch
             }
@@ -1124,11 +1134,9 @@ internal class DetailViewModel(
                 awaitingSilentReplacement = true
                 val direct = videoRepository.resolveDirectPlayback(currentVideo, episodeIndex)
                 if (direct != null &&
-                    PlaybackValidator.isPlayable(
-                        direct.url,
-                        direct.headers,
-                        timeoutMs = SILENT_VALIDATION_TIMEOUT_MS
-                    ) &&
+                    withTimeoutOrNull(SILENT_VALIDATION_TIMEOUT_MS) {
+                        playbackValidator(direct.url, direct.headers)
+                    } == true &&
                     _selectedEpisodeIndex.value == episodeIndex &&
                     awaitingSilentReplacement
                 ) {

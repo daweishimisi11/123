@@ -44,13 +44,17 @@ class DetailPlaybackCacheStateTest {
         repo.savePlayback(video.id, 0, cached, video.siteId)
 
         val viewModel = createDetailViewModel(video, videoRepository = repo)
-        assertEquals(cached.url, viewModel.playback.value?.url)
+        try {
+            assertEquals(cached.url, viewModel.playback.value?.url)
 
-        viewModel.onPlaybackReady()
+            viewModel.onPlaybackReady()
 
-        val field = DetailViewModel::class.java
-            .getDeclaredField("playbackFromCache")
-            .apply { isAccessible = true }
-        assertFalse("READY 后应视为已验证地址", field.getBoolean(viewModel))
+            val field = DetailViewModel::class.java
+                .getDeclaredField("playbackFromCache")
+                .apply { isAccessible = true }
+            assertFalse("READY 后应视为已验证地址", field.getBoolean(viewModel))
+        } finally {
+            viewModel.clearForTest()
+        }
     }
 }

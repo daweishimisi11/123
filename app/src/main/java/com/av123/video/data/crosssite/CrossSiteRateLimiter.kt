@@ -45,10 +45,14 @@ class CrossSiteRateLimiter(
             val job = scope.launch {
                 try {
                     val result = runWithPermit(block)
+                    // 必须在唤醒 created.await() 之前先摘除 inFlight，否则调用方紧接着发起的下一次重试/刷新会命中已完成的旧槽位
+                    inFlight.remove(key, created)
                     created.complete(result)
                 } catch (e: CancellationException) {
+                    inFlight.remove(key, created)
                     created.cancel(e)
                 } catch (t: Throwable) {
+                    inFlight.remove(key, created)
                     created.completeExceptionally(t)
                 } finally {
                     inFlight.remove(key, created)

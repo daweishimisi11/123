@@ -28,6 +28,8 @@ class ContinueWatchingHistoryTest {
     private val video = Video(id = "cw-1", title = "t", category = "")
     private val other = Video(id = "cw-2", title = "t2", category = "")
 
+    private val createdViewModels = mutableListOf<DetailViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -35,6 +37,8 @@ class ContinueWatchingHistoryTest {
 
     @After
     fun tearDown() {
+        createdViewModels.forEach { it.clearForTest() }
+        createdViewModels.clear()
         Dispatchers.resetMain()
     }
 
@@ -91,7 +95,7 @@ class ContinueWatchingHistoryTest {
         runBlocking { repo.addRecord(video, positionMs = 30_000L, durationMs = 100_000L) }
 
         // 复播：VM 从历史读入进度；退出时没有任何进度回调，persist 回传 durationMs=0
-        val vm = createDetailViewModel(video, historyDao = dao)
+        val vm = createDetailViewModel(video, historyDao = dao).also { createdViewModels += it }
         vm.persistProgressNow(blocking = true)
 
         val row = dao.rows[DEFAULT_SITE_ID to video.id]!!
@@ -107,7 +111,7 @@ class ContinueWatchingHistoryTest {
         val before = dao.rows[DEFAULT_SITE_ID to video.id]!!
 
         // 播放器从未 READY：连 savePlaybackProgress 都没来过，persist 不应伪造写入
-        val vm = createDetailViewModel(video, historyDao = dao)
+        val vm = createDetailViewModel(video, historyDao = dao).also { createdViewModels += it }
         vm.persistProgressNow(blocking = true)
 
         val after = dao.rows[DEFAULT_SITE_ID to video.id]!!

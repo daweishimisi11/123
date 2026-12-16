@@ -102,6 +102,7 @@ class DetailProgressWriteOrderingTest {
 
     @After
     fun tearDown() {
+        viewModel.clearForTest()
         dispatcher.close()
         Dispatchers.resetMain()
     }

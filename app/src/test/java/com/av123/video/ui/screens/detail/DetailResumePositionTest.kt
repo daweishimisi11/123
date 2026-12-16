@@ -23,6 +23,8 @@ class DetailResumePositionTest {
         episodes = listOf(Episode("1"), Episode("2"), Episode("3"))
     )
 
+    private val createdViewModels = mutableListOf<DetailViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -30,12 +32,14 @@ class DetailResumePositionTest {
 
     @After
     fun tearDown() {
+        createdViewModels.forEach { it.clearForTest() }
+        createdViewModels.clear()
         Dispatchers.resetMain()
     }
 
     @Test
     fun `savePlaybackProgress updates resumePosition immediately`() {
-        val vm = createDetailViewModel(video)
+        val vm = createDetailViewModel(video).also { createdViewModels += it }
         assertEquals(0L, vm.resumePositionMs.value)
 
         vm.savePlaybackProgress(episodeIndex = 1, positionMs = 5_000L, durationMs = 100_000L)
@@ -45,7 +49,7 @@ class DetailResumePositionTest {
 
     @Test
     fun `switchEpisode follows the last saved position of target episode`() {
-        val vm = createDetailViewModel(video)
+        val vm = createDetailViewModel(video).also { createdViewModels += it }
         vm.savePlaybackProgress(episodeIndex = 1, positionMs = 5_000L, durationMs = 100_000L)
         vm.savePlaybackProgress(episodeIndex = 2, positionMs = 7_777L, durationMs = 100_000L)
 

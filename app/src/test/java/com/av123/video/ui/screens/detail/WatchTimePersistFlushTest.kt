@@ -23,6 +23,8 @@ class WatchTimePersistFlushTest {
     private val video = Video(id = "watch-flush-1", title = "t", category = "")
     private val day = watchDayKey()
 
+    private val createdViewModels = mutableListOf<DetailViewModel>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -30,6 +32,8 @@ class WatchTimePersistFlushTest {
 
     @After
     fun tearDown() {
+        createdViewModels.forEach { it.clearForTest() }
+        createdViewModels.clear()
         Dispatchers.resetMain()
     }
 
@@ -51,7 +55,7 @@ class WatchTimePersistFlushTest {
     @Test
     fun `persistProgressNow flushes sub-threshold watch time to database`() {
         val watchDailyDao = FakeWatchDailyDao()
-        val vm = createDetailViewModel(video, watchDailyDao = watchDailyDao)
+        val vm = createDetailViewModel(video, watchDailyDao = watchDailyDao).also { createdViewModels += it }
 
         vm.onPlayingElapsed(5_000L)
         Thread.sleep(200L)
@@ -66,7 +70,7 @@ class WatchTimePersistFlushTest {
     @Test
     fun `repeated persistProgressNow and onCleared do not double count`() {
         val watchDailyDao = FakeWatchDailyDao()
-        val vm = createDetailViewModel(video, watchDailyDao = watchDailyDao)
+        val vm = createDetailViewModel(video, watchDailyDao = watchDailyDao).also { createdViewModels += it }
 
         vm.onPlayingElapsed(5_000L)
         vm.savePlaybackProgress(0, 12_000L, 100_000L)
@@ -83,7 +87,7 @@ class WatchTimePersistFlushTest {
     @Test
     fun `persistProgressNow flushes watch time without latest playback progress`() {
         val watchDailyDao = FakeWatchDailyDao()
-        val vm = createDetailViewModel(video, watchDailyDao = watchDailyDao)
+        val vm = createDetailViewModel(video, watchDailyDao = watchDailyDao).also { createdViewModels += it }
 
         vm.onPlayingElapsed(4_000L)
         vm.persistProgressNow()
@@ -94,7 +98,7 @@ class WatchTimePersistFlushTest {
     @Test
     fun `persistProgressNowSuspend flushes sub-threshold watch time`() {
         val watchDailyDao = FakeWatchDailyDao()
-        val vm = createDetailViewModel(video, watchDailyDao = watchDailyDao)
+        val vm = createDetailViewModel(video, watchDailyDao = watchDailyDao).also { createdViewModels += it }
 
         vm.onPlayingElapsed(7_000L)
         vm.savePlaybackProgress(0, 12_000L, 100_000L)
@@ -106,7 +110,7 @@ class WatchTimePersistFlushTest {
     @Test
     fun `persistProgressNowSuspend flushes watch time without latest playback progress`() {
         val watchDailyDao = FakeWatchDailyDao()
-        val vm = createDetailViewModel(video, watchDailyDao = watchDailyDao)
+        val vm = createDetailViewModel(video, watchDailyDao = watchDailyDao).also { createdViewModels += it }
 
         vm.onPlayingElapsed(6_000L)
         runBlocking { vm.persistProgressNowSuspend() }
