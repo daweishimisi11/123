@@ -96,7 +96,7 @@ internal class HostAllowlist(
         }
         val isIpv4Literal = looksLikeIpv4Literal(host)
         if (isIpv4Literal && !IPV4_REGEX.matches(host)) {
-            // 非规范 IPv4（127.1 / 2130706433 / 0x7f000001 / 0177.0.0.1 等）会被系统解析为
+            // 非规范 IPv4（127.1 / 2130706433 / 0x7f000001 / 0177.0.0.1 / 012.0.0.1 等）会被系统解析为
             // 回环或私网地址，无法安全判断归属时一律按本地地址拒绝，避免动态媒体白名单被绕过。
             return true
         }
@@ -135,7 +135,8 @@ internal class HostAllowlist(
     }
 
     internal companion object {
-        private val IPV4_REGEX = Regex("""^(?:\d{1,3}\.){3}\d{1,3}$""")
+        private const val IPV4_OCTET = """(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]\d|\d)"""
+        private val IPV4_REGEX = Regex("""^(?:$IPV4_OCTET\.){3}$IPV4_OCTET$""")
 
         fun fromConfig(config: JsoupSiteConfig): HostAllowlist = HostAllowlist(
             baseUrl = config.baseUrl,

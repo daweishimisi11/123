@@ -95,9 +95,12 @@ class HostAllowlistTest {
         assertFalse(dynamicAllowlist.isAllowedMedia("https://2130706433/a.m3u8", trusted))
         assertFalse(dynamicAllowlist.isAllowedMedia("https://0x7f000001/a.m3u8", trusted))
         assertFalse(dynamicAllowlist.isAllowedMedia("https://0177.0.0.1/a.m3u8", trusted))
+        assertFalse(dynamicAllowlist.isAllowedMedia("https://012.0.0.1/a.m3u8", trusted))
+        assertFalse(dynamicAllowlist.isAllowedMedia("https://127.0.0.01/a.m3u8", trusted))
         assertFalse(dynamicAllowlist.isAllowedMedia("https://0x7f.0.0.1/a.m3u8", trusted))
         // 规范公网 IP 与普通域名仍正常放行
         assertTrue(dynamicAllowlist.isAllowedMedia("https://8.8.8.8/a.m3u8", trusted))
+        assertTrue(dynamicAllowlist.isAllowedMedia("https://1.0.0.1/a.m3u8", trusted))
         assertTrue(dynamicAllowlist.isAllowedMedia("https://new-cdn.example/a.m3u8", trusted))
     }
 
