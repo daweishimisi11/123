@@ -14,8 +14,8 @@
 
 | 指标 | 基线（`0081013`） | 初轮审计分支（`1cd1b3b`） | 同步 `v1.8.0` 后 | 本轮队列修复后（当前） | 变化（vs 基线） |
 | --- | --- | --- | --- | --- | --- |
-| Debug 单元测试类数 | 74 | 95 | 96 | 99 | +25 |
-| Debug 单元测试用例数 | 400 | 500 | 522 | 538 | +138 |
+| Debug 单元测试类数 | 74 | 95 | 96 | 100 | +26 |
+| Debug 单元测试用例数 | 400 | 500 | 522 | 542 | +142 |
 | 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
 | `compileDebugAndroidTestKotlin` | 通过 | 通过 | 通过 | 通过 | — |
 | `compileReleaseKotlin` | 通过 | 通过 | 通过 | 通过 | — |
@@ -34,8 +34,8 @@
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：33 项基础审计修复（已裁剪 `e3bbee1`/`d2448f3` 异步启动竞态并加固 `0d57155` 与 `e8eeafc`）+ `v1.8.0` 复审增补修复（`4e8ddef`、`8ea74fe`、`655de7c`、`1fd9966`）+ 本轮队列修复 3 项（R14、R15、R19），全部通过门禁验证。
-- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 5 项（含 R21 拆分升级的 R21a/R21b；其中 R15 的“删除全部无确认”已在 `v1.8.0` 解决）、P3 3 项（合并列出）、P4 2 项（R18、R23，仅折叠屏/多窗口场景触发，当前暂不排期）。
+- **自动修复（绿名单）**：33 项基础审计修复（已裁剪 `e3bbee1`/`d2448f3` 异步启动竞态并加固 `0d57155` 与 `e8eeafc`）+ `v1.8.0` 复审增补修复（`4e8ddef`、`8ea74fe`、`655de7c`、`1fd9966`）+ 本轮队列修复 4 项（R14、R15、R19、R21a），全部通过门禁验证。
+- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 4 项（含 R21 拆分升级的 R21a/R21b；其中 R15 的“删除全部无确认”已在 `v1.8.0` 解决）、P3 3 项（合并列出）、P4 2 项（R18、R23，仅折叠屏/多窗口场景触发，当前暂不排期）。
 - **回滚/裁剪说明**：① 合并至 `main` 并同步回本分支时，裁剪了原 `e3bbee1` + `d2448f3` 中导致冷启动配置竞态与缓存静默未命中的 `SiteConfigStore(hydrateAsync = true)` 与 `PlaybackCache(loadSynchronously = false)` 改动（仅保留索引进度异步防抖与切版本非阻塞落盘，对应同步移除 `SiteConfigAsyncHydrationTest` 与 `PlaybackCacheWarmupTest`）；② `0d57155` 进一步收紧前导零八进制 IPv4 正则（`29b0133`）；③ `e8eeafc` 将 `OfflineDownloadTaskCoordinator` 磁盘 I/O 移出 `synchronized(lock)` 锁外（`b735805`）。
 
 ### 3. Top 5 系统性风险
@@ -48,7 +48,7 @@
 
 ---
 
-## 二、绿名单：自动修复清单（36 项）
+## 二、绿名单：自动修复清单（37 项）
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
@@ -88,6 +88,7 @@
 | 34 | `6fcb53a` | P2 | `VideoHubApp.kt:92-97,178-179` | 二跳离屏时 `DetailScreen` 已 `onDispose` 注销 `ComponentCallbacks2`，保活中的 `PlayerViewModel` 仍持有硬件解码器，`onTrimMemory(TRIM_MEMORY_COMPLETE)` 无人调用 `releaseIfIdle()`；现由 `VideoHubApp.onTrimMemory` 在 `level >= TRIM_MEMORY_COMPLETE` 时调用 `activePlayerCoordinatorOrNull()?.releaseIfIdle()`，释放后返回详情页经 `evictByCoordinator` 快照续播 | `TrimMemoryReleaseTest`（4 用例：低于阈值不释放、COMPLETE 及以上触发释放、COMPLETE 经协调器释放空闲保活实例、播放中不释放）：红（编译）→绿 |
 | 35 | `6dffd79` | P1 | `data/playback/OfflineCoverStore.kt:39-40,447-568` | `fetchFromCoilOrHttp` 对 Coil 本地快照 `readBytes()` 与 HTTP `response.body.bytes()` 均无长度上限且不校验图片格式，损坏文件/异常大响应可致 OOM 并把 HTML 错误页写入离线封面；现读取前施加 `MAX_COVER_BYTES = 8MB` 硬上限并流式限长读取（HTTP 先拒 `contentLength()` 超限），落盘前用 `inJustDecodeBounds` 校验宽高非零且不超过 `MAX_COVER_EDGE_PX` | `OfflineCoverFetchBoundsTest`（8 用例：超大本地文件、超大 HTTP 响应含/不含 Content-Length、非图片载荷、非法/空载荷、合法图片与边界校验）：红（编译）→绿；回归 `OfflineCoverStoreUpgradeTest` 通过 |
 | 36 | `db40b58` | P1 | `data/repository/BackupRepository.kt:76-119,203,261-291` | 导入未命中 `localAvatarData` 时仍以 `avatarFileExists` 放行备份 JSON 自带的 `file://` 路径，且 `followedActresses.avatarUrl` 未清理非 HTTP(S) 路径；现 `customAvatarUrl` 仅命中 `localAvatarData` 解码时还原为应用私有新路径，否则只放行合法 `http(s)://`（复用 `isValidCustomAvatarUrl`），`followedActresses.avatarUrl` 同步清洗非 HTTP(S) 路径，真实本地裁剪头像仍由 `restoredCustomByPath` 回填 | `BackupImportSanitizationTest`（4 用例：override `customAvatarUrl` 的 `file://`/路径穿越/`content://`/非法 scheme 置空、合法 `https://` 保留、`localAvatarData` 命中还原新 `file://` 路径、followed 头像清洗与映射回填）：红（编译）→绿；回归 `BackupCodecTest` 通过 |
+| 37 | `ed1db65` | P2 | `ui/screens/detail/DetailViewModel.kt:530-533,557-560`、`WatchTimeAccumulator.kt:23,37,43` | 观看时长每累计满 30s 才写库，不足阈值的增量仅在内存，`watchTime.flushNow()` 仅在 `onCleared` 调用，切后台/低内存走 `persistProgressNow` 时只落进度不刷时长，进程被杀即丢统计；现 `persistProgressNow()` 与 `persistProgressNowSuspend()` 入口（`latestPlaybackProgress ?: return` 早退前）同步调用 `watchTime.flushNow()`，并给 `WatchTimeAccumulator` 的 `add`/`flushNow`/`pendingMs` 加同步保护 | `WatchTimePersistFlushTest`（4 用例：未满 30s 时 `persistProgressNow` 落盘、重复调用与 `onCleared` 不重复累计、无播放进度时仍刷盘、`persistProgressNowSuspend` 刷盘）：红→绿；回归 `WatchTimeAccumulatorTest` 等 detail 包 16 个测试类通过 |
 
 ### 二之一、`v1.8.0` 复审与缺口同步修复（已合并自 `main @ 1fd9966`）
 
@@ -139,12 +140,8 @@
 #### R19. 备份导入/导出边界不一致与本地头像路径未限制（已修复并移入绿名单）
 - **状态**：已由 `db40b58` 修复（见绿名单第 36 项）。单测 `BackupImportSanitizationTest`（4 用例）验证。
 
-#### R21a. 观看时长仅 `onCleared` 刷盘，后台被杀会丢失统计
-- **定位**：`ui/screens/detail/DetailViewModel.kt:530-558,597`、`ui/screens/detail/WatchTimeAccumulator.kt:14-54`
-- **根因与触发**：观看时长每累计满 30 秒才写库，不足阈值的增量仅留在内存；`watchTime.flushNow()` 仅在 `DetailViewModel.onCleared()` 调用，而切后台 `ON_STOP` / 低内存走 `persistProgressNow()` 时只持久化播放进度、不刷出观看时长。
-- **影响**：用户在详情页按 Home 切后台后若被系统回收进程，最后不到 30 秒的观看时长统计丢失。
-- **修复方案**：在 `persistProgressNow()` / `persistProgressNowSuspend()` 入口（`latestPlaybackProgress ?: return` 早退前）同步调用 `watchTime.flushNow()`，将内存中的待落盘观看时长一并写入数据库（通过统一持久队列/事务或现有 `sink.addPlayTime` 路径），并确保 `WatchTimeAccumulator` 线程安全或仅在主线程调用。
-- **回归验证**：`DetailViewModel` / `WatchTimeAccumulator` 单测验证 `persistProgressNow()` 触发未满 30s 的观看时长落盘且不重复累计。
+#### R21a. 观看时长仅 `onCleared` 刷盘，后台被杀会丢失统计（已修复并移入绿名单）
+- **状态**：已由 `ed1db65` 修复（见绿名单第 37 项）。单测 `WatchTimePersistFlushTest`（4 用例）验证。
 
 #### R21b. `MediaCache` 待删分片集合并发读写/移除竞态
 - **定位**：`data/playback/MediaCache.kt:209-240,259-296,724-728`
