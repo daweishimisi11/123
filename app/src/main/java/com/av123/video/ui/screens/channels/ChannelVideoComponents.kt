@@ -118,11 +118,11 @@ internal fun ActressHero(
     val container = LocalAppContainer.current
     val followScope = rememberCoroutineScope()
     val followPath = actressPath?.substringBefore('?')
-    val followedState = followPath?.let {
-        container.followedActressRepository.isFollowed(it, profile.japaneseName, profile.name)
-            .collectAsStateWithLifecycle(initialValue = false)
+    val followedActresses by container.followedActressRepository.actresses
+        .collectAsStateWithLifecycle()
+    val isFollowed = followPath != null && followedActresses.any {
+        it.matches(followPath, profile.japaneseName, profile.name)
     }
-    val isFollowed = followedState?.value == true
     val siteId = profile.siteId.ifBlank { DEFAULT_SITE_ID }
     val peerSiteLabel = peerActress?.let { container.siteRegistry.shortBadge(it.siteId) }
     var showGroupPicker by remember { mutableStateOf(false) }

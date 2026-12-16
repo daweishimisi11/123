@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -65,7 +66,7 @@ class RotationNoStretchTest {
                 Box(
                     modifier = Modifier
                         .testTag("rotation-player")
-                        .offset(left, top)
+                        .offset { IntOffset(left.roundToPx(), top.roundToPx()) }
                         .size(
                             width = (right - left).coerceAtLeast(0.dp),
                             height = (bottom - top).coerceAtLeast(0.dp)

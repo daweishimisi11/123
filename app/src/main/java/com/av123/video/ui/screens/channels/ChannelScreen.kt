@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -62,6 +63,7 @@ import com.av123.video.data.repository.ActressAvatarStore
 import com.av123.video.data.repository.ActressOverrideRepository
 import com.av123.video.data.repository.CategoryPageState
 import com.av123.video.data.repository.CategoryRepository
+import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.runCatchingCancellable
@@ -87,6 +89,7 @@ import com.av123.video.ui.components.VideoPreviewDialog
 import com.av123.video.ui.components.appErrorText
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.screens.detail.rememberDetailTextMetrics
+import com.av123.video.ui.screens.followed.FollowGroupPickerSheet
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.Dispatchers
@@ -1040,6 +1043,8 @@ fun ChannelScreen(
     val container = LocalAppContainer.current
     val resolvedSiteId = container.siteRegistry.normalizeSiteId(siteId)
     val appSettings by container.appSettingsState.collectAsStateWithLifecycle()
+    val followedActresses by container.followedActressRepository.actresses
+        .collectAsStateWithLifecycle()
     val viewModel: ChannelViewModel = viewModel(key = "$resolvedSiteId|$path") {
         ChannelViewModel(
             repository = container.videoRepository,
@@ -1085,6 +1090,9 @@ fun ChannelScreen(
     var cropTargetVideo by remember { mutableStateOf<Video?>(null) }
     var showTpdbMatchSheet by remember { mutableStateOf(false) }
     var showManualBindSheet by remember { mutableStateOf(false) }
+    val followPickerScope = rememberCoroutineScope()
+    var followPickerTarget by remember { mutableStateOf<ActressFollowPickerTarget?>(null) }
+    var followPickerInitialGroups by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val context = LocalContext.current
     val resources = LocalResources.current
     val clipboard = remember(context) {
@@ -1313,6 +1321,14 @@ fun ChannelScreen(
                 onPageSelected = viewModel::loadPage,
                 onEntryClick = { entryTitle, entryPath ->
                     onEntryClick(resolvedSiteId, entryTitle, entryPath)
+                },
+                followedActresses = followedActresses,
+                onRequestFollowPicker = { target ->
+                    followPickerScope.launch {
+                        followPickerInitialGroups = container.followedActressRepository
+                            .groupIdsForActress(target.path, target.japaneseName, target.name)
+                        followPickerTarget = target
+                    }
                 },
                 modifier = modifier
             )
@@ -1609,6 +1625,46 @@ fun ChannelScreen(
                 viewModel.dismissManualBindSheet()
                 showManualBindSheet = false
             }
+        )
+    }
+
+    followPickerTarget?.let { target ->
+        val groups by container.followedActressRepository.groups
+            .collectAsStateWithLifecycle(initialValue = emptyList())
+        val isTargetFollowed = followedActresses.any {
+            it.matches(target.path, target.japaneseName, target.name)
+        }
+        FollowGroupPickerSheet(
+            groups = groups,
+            initialGroupIds = followPickerInitialGroups,
+            isFollowed = isTargetFollowed,
+            createGroup = { name -> container.followedActressRepository.createGroup(name) },
+            onConfirm = { targetGroupIds ->
+                followPickerScope.launch {
+                    container.followedActressRepository.followWithGroups(
+                        actress = FollowedActress(
+                            path = target.path,
+                            name = target.name,
+                            avatarUrl = target.avatarUrl,
+                            meta = target.meta,
+                            primarySiteId = target.siteId,
+                            japaneseName = target.japaneseName,
+                            sitePaths = mapOf(target.siteId to target.path)
+                        ),
+                        targetGroupIds = targetGroupIds
+                    )
+                }
+            },
+            onUnfollow = {
+                followPickerScope.launch {
+                    container.followedActressRepository.unfollow(
+                        target.path,
+                        target.japaneseName,
+                        target.name
+                    )
+                }
+            },
+            onDismiss = { followPickerTarget = null }
         )
     }
 }

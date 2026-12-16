@@ -747,19 +747,11 @@ private fun FeaturedPager(
                 }
         ) { page ->
             val actualPage = page % featured.size
-            val currentActualPage = pagerState.currentPage % featured.size
-            // 该页相对中心页的偏移量：0 = 居中，1 = 完全相邻
-            val offset = kotlin.math.abs(
-                pagerState.currentPage - page + pagerState.currentPageOffsetFraction
-            ).coerceIn(0f, 1f)
-            val scale = 1f - 0.14f * offset
-            // 侧卡最多淡到 0.7，深色模式下仍能看清封面轮廓
-            val alpha = 1f - 0.3f * offset
             FeaturedCard(
                 video = featured[actualPage],
                 // 点击侧边卡：滚动到居中；点击中心卡：进入详情（主流轮播交互）
                 onClick = {
-                    if (actualPage == currentActualPage) {
+                    if (actualPage == pagerState.currentPage % featured.size) {
                         val item = featured[actualPage]
                         onVideoClick(item.siteId, item.id)
                     } else {
@@ -769,9 +761,15 @@ private fun FeaturedPager(
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer {
+                        // 高频 Pager 状态在图层阶段读取，避免滑动期间每帧触发组合
+                        val offset = kotlin.math.abs(
+                            pagerState.currentPage - page + pagerState.currentPageOffsetFraction
+                        ).coerceIn(0f, 1f)
+                        val scale = 1f - 0.14f * offset
                         scaleX = scale
                         scaleY = scale
-                        this.alpha = alpha
+                        // 侧卡最多淡到 0.7，深色模式下仍能看清封面轮廓
+                        alpha = 1f - 0.3f * offset
                     }
             )
         }

@@ -89,7 +89,8 @@ class FollowedViewModel(
     private val actressOverrideDao: ActressOverrideDao? = null,
     private val actressMappingDao: ActressMappingDao? = null,
     private val sitePreferencesFlow: StateFlow<Map<String, FollowedSitePreference>> = MutableStateFlow(emptyMap()),
-    private val onSaveSitePreference: (viewKey: String, FollowedSitePreference) -> Unit = { _, _ -> }
+    private val onSaveSitePreference: (viewKey: String, FollowedSitePreference) -> Unit = { _, _ -> },
+    private val activeSiteIdFlow: StateFlow<String>? = null
 ) : ViewModel() {
 
     private val vmScope: CoroutineScope = injectedScope ?: viewModelScope
@@ -187,10 +188,17 @@ class FollowedViewModel(
                 enrichedActressesFlow,
                 followedActressRepository.feeds,
                 _currentFilter,
-                sitePreferencesFlow
-            ) { list, cachedFeeds, activeFilter, prefs ->
-                Quad(list, cachedFeeds, activeFilter, prefs)
-            }.collect { (list, cachedFeeds, activeFilter, prefs) ->
+                sitePreferencesFlow,
+                activeSiteIdFlow ?: flowOf(preferredSiteId)
+            ) { list, cachedFeeds, activeFilter, prefs, activeSiteId ->
+                Combined(
+                    list = list,
+                    cachedFeeds = cachedFeeds,
+                    activeFilter = activeFilter,
+                    prefs = prefs,
+                    activeSiteId = activeSiteId
+                )
+            }.collect { (list, cachedFeeds, activeFilter, prefs, activeSiteId) ->
                 val currentPaths = list.mapTo(HashSet()) { it.path }
                 initialSyncHandled.removeAll { key -> key.substringBefore('|') !in currentPaths }
                 avatarUpgradeAttempted.removeAll { key -> key.substringBefore('|') !in currentPaths }
@@ -240,7 +248,12 @@ class FollowedViewModel(
 
                 _feeds.value = buildMap {
                     list.forEach { actress ->
-                        val (targetSite, _) = resolvePreferredSiteAndPath(actress, activeFilter, prefs)
+                        val (targetSite, _) = resolvePreferredSiteAndPath(
+                            actress,
+                            activeFilter,
+                            prefs,
+                            activeSiteId
+                        )
                         val key = feedCompositeKey(actress.path, targetSite)
                         val exact = nextFeedsByKey[key]
                         if (exact != null) {
@@ -261,7 +274,12 @@ class FollowedViewModel(
                 }
 
                 list.forEach { actress ->
-                    val (targetSite, _) = resolvePreferredSiteAndPath(actress, activeFilter, prefs)
+                    val (targetSite, _) = resolvePreferredSiteAndPath(
+                        actress,
+                        activeFilter,
+                        prefs,
+                        activeSiteId
+                    )
                     val feedKey = feedCompositeKey(actress.path, targetSite)
                     if (initialSyncHandled.add(feedKey)) {
                         val hasSiteCache = cachedByCompositeKey.containsKey(feedKey)
@@ -275,7 +293,13 @@ class FollowedViewModel(
         }
     }
 
-    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+    private data class Combined<A, B, C, D, E>(
+        val list: A,
+        val cachedFeeds: B,
+        val activeFilter: C,
+        val prefs: D,
+        val activeSiteId: E
+    )
 
     private fun ltxBaseUrl(): String =
         if (siteRegistry.hasSite(LTXJAV_SITE_ID)) siteRegistry.siteConfig(LTXJAV_SITE_ID).baseUrl else ""
@@ -429,17 +453,22 @@ class FollowedViewModel(
     ): Pair<String, String> = resolvePreferredSiteAndPath(
         actress = actress,
         filter = filter,
-        prefs = sitePreferencesFlow.value
+        prefs = sitePreferencesFlow.value,
+        activeSiteId = currentSiteId()
     )
+
+    private fun currentSiteId(): String =
+        (activeSiteIdFlow?.value ?: preferredSiteId).trim().ifBlank { DEFAULT_SITE_ID }
 
     private fun resolvePreferredSiteAndPath(
         actress: FollowedActress,
         filter: FollowedFilter?,
-        prefs: Map<String, FollowedSitePreference>
+        prefs: Map<String, FollowedSitePreference>,
+        activeSiteId: String
     ): Pair<String, String> {
         val pref = filter?.let { prefs[followedFilterViewKey(it)] } ?: FollowedSitePreference.FOLLOW_CURRENT
         val desiredSiteId = when (pref) {
-            FollowedSitePreference.FOLLOW_CURRENT -> preferredSiteId
+            FollowedSitePreference.FOLLOW_CURRENT -> activeSiteId.trim().ifBlank { DEFAULT_SITE_ID }
             FollowedSitePreference.PREFER_123 -> DEFAULT_SITE_ID
             FollowedSitePreference.PREFER_LTX -> LTXJAV_SITE_ID
         }

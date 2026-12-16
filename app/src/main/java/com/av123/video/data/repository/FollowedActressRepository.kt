@@ -18,9 +18,15 @@ import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.data.source.matchesActressCrossSite
 import com.av123.video.data.source.normalizeJapaneseDisplayName
 import com.av123.video.data.source.normalizeJapaneseKana
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -118,11 +124,19 @@ class FollowedActressRepository(
     private val feedDao: FollowedActressFeedDao? = null,
     private val ltxBaseUrlProvider: () -> String = { "" },
     private val onEvictLtxAvatar: (String) -> Unit = {},
-    private val transactionRunner: DbTransactionRunner = DbTransactionRunner.Direct
+    private val transactionRunner: DbTransactionRunner = DbTransactionRunner.Direct,
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 ) {
 
-    val actresses: Flow<List<FollowedActress>> =
-        dao.observeAll().map { entities -> entities.map { it.toModel() } }
+    /** 关注列表共享为单一 StateFlow：列表/详情卡片直接收集共享状态，避免每次重组新建 Flow 并重启收集 */
+    val actresses: StateFlow<List<FollowedActress>> =
+        dao.observeAll()
+            .map { entities -> entities.map { it.toModel() } }
+            .stateIn(
+                scope = scope,
+                started = SharingStarted.Eagerly,
+                initialValue = emptyList()
+            )
 
     val groups: Flow<List<FollowedActressGroup>> =
         groupDao?.observeGroups()?.map { entities ->
