@@ -50,9 +50,10 @@ class TpdbClient(
     ): List<TpdbPerformerCandidate> {
         val queries = buildSearchVariants(name, japaneseName)
         if (queries.isEmpty()) return emptyList()
+        val targetKeys = buildExactTargetKeys(name, japaneseName)
         val collected = mutableListOf<TpdbPerformerCandidate>()
         val seenIds = LinkedHashSet<String>()
-        for ((index, q) in queries.withIndex()) {
+        for ((index, q) in queries.take(MAX_VARIANT_REQUESTS).withIndex()) {
             val batch = searchPerformers(q, token)
             for (candidate in batch) {
                 val key = candidate.id.ifBlank { candidate.slug }.ifBlank { candidate.name.lowercase() }
@@ -60,11 +61,12 @@ class TpdbClient(
                     collected += candidate
                 }
             }
-            // 主名已命中足够多精确/高置信候选时不必继续浪费配额，仅当主名未召回或仅有少量结果时补充变体
-            if (index == 0 && collected.isNotEmpty()) break
-            if (collected.size >= 10) break
+            // OR 提前终止：任意一轮命中精确候选，或首轮已召回足量候选时才停止，避免 1 条模糊错配截断后续变体
+            if (collected.any { isExactCandidate(it, targetKeys) }) break
+            if (index == 0 && collected.size >= ENOUGH_FIRST_ROUND_CANDIDATES) break
+            if (collected.size >= MAX_COLLECTED_CANDIDATES) break
         }
-        return collected
+        return collected.sortedByDescending { isExactCandidate(it, targetKeys) }
     }
 
     /**
@@ -98,6 +100,13 @@ class TpdbClient(
             if (words.size == 2) {
                 variants += "${words[1]} ${words[0]}"
             }
+        }
+        val cleanJa = japaneseName.trim()
+        if (cleanJa.isNotBlank() && hasJapaneseScript(cleanJa)) {
+            variants += cleanJa
+        }
+        if (primaryEnglish.isNotBlank()) {
+            val words = primaryEnglish.split(Regex("""\s+""")).filter { it.isNotBlank() }
             val foldedWords = words.map { word ->
                 val norm = normalizeEnglishRomajiToken(word)
                 if (norm.equals(word, ignoreCase = true)) word else norm
@@ -113,15 +122,48 @@ class TpdbClient(
                 if (fallback.contains(' ')) variants += fallback
             }
         }
-        val cleanJa = japaneseName.trim()
-        if (cleanJa.isNotBlank() && hasJapaneseScript(cleanJa)) {
-            variants += cleanJa
-        }
         if (variants.isEmpty() && name.isNotBlank()) {
             variants += name.trim()
         }
         return variants.toList()
     }
+
+    private fun buildExactTargetKeys(name: String, japaneseName: String): Set<String> {
+        val keys = LinkedHashSet<String>()
+        fun add(raw: String) {
+            normalizeExactName(raw).takeIf { it.isNotBlank() }?.let { keys += it }
+        }
+        add(name)
+        val primaryEnglish = extractActressNameVariants(name)
+            .firstOrNull { !hasJapaneseScript(it) }
+            .orEmpty()
+            .trim()
+            .ifBlank { name.trim() }
+        add(primaryEnglish)
+        val words = primaryEnglish.split(Regex("""\s+""")).filter { it.isNotBlank() }
+        if (words.size == 2) {
+            add("${words[1]} ${words[0]}")
+        }
+        add(japaneseName)
+        return keys
+    }
+
+    private fun isExactCandidate(
+        candidate: TpdbPerformerCandidate,
+        targetKeys: Set<String>
+    ): Boolean {
+        if (targetKeys.isEmpty()) return false
+        fun matches(raw: String): Boolean {
+            val norm = normalizeExactName(raw)
+            return norm.isNotBlank() && norm in targetKeys
+        }
+        return matches(candidate.name) ||
+            matches(candidate.japaneseName) ||
+            candidate.aliases.any(::matches)
+    }
+
+    private fun normalizeExactName(raw: String): String =
+        raw.replace('\u3000', ' ').trim().replace(Regex("""\s+"""), " ").lowercase()
 
     private suspend fun executeAuthorizedGet(url: String, token: String): String {
         val response = try {
@@ -150,5 +192,8 @@ class TpdbClient(
 
     companion object {
         const val DEFAULT_TPDB_BASE_URL = "https://api.theporndb.net"
+        private const val MAX_VARIANT_REQUESTS = 4
+        private const val ENOUGH_FIRST_ROUND_CANDIDATES = 5
+        private const val MAX_COLLECTED_CANDIDATES = 10
     }
 }
