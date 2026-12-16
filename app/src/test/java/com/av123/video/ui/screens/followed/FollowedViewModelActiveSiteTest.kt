@@ -2,10 +2,13 @@ package com.av123.video.ui.screens.followed
 
 import com.av123.video.data.db.FollowedActressDao
 import com.av123.video.data.db.FollowedActressEntity
+import com.av123.video.data.db.FollowedActressFeedDao
+import com.av123.video.data.db.FollowedActressFeedEntity
 import com.av123.video.data.model.CategoryPage
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.Video
+import com.av123.video.data.prefs.FollowedSitePreference
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.source.JsoupSiteConfig
@@ -53,6 +56,26 @@ class FollowedViewModelActiveSiteTest {
         }
         override suspend fun delete(path: String) {
             state.value = state.value.filterNot { it.path == path }
+        }
+        override suspend fun clear() {
+            state.value = emptyList()
+        }
+    }
+
+    private class InMemoryFeedDao : FollowedActressFeedDao {
+        private val state = MutableStateFlow<List<FollowedActressFeedEntity>>(emptyList())
+        override fun observeAll(): Flow<List<FollowedActressFeedEntity>> = state
+        override suspend fun getByActress(actressPath: String): List<FollowedActressFeedEntity> =
+            state.value.filter { it.actressPath == actressPath }
+        override suspend fun getByActressAndSite(actressPath: String, siteId: String): FollowedActressFeedEntity? =
+            state.value.firstOrNull { it.actressPath == actressPath && it.siteId == siteId }
+        override suspend fun upsert(entity: FollowedActressFeedEntity) {
+            state.value = state.value.filterNot {
+                it.actressPath == entity.actressPath && it.siteId == entity.siteId
+            } + entity
+        }
+        override suspend fun deleteByActress(actressPath: String) {
+            state.value = state.value.filterNot { it.actressPath == actressPath }
         }
         override suspend fun clear() {
             state.value = emptyList()
@@ -118,6 +141,96 @@ class FollowedViewModelActiveSiteTest {
                 LTXJAV_SITE_ID to "/idol/miku",
                 vm.preferredSiteAndPath(stored)
             )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `switching active site reloads feeds for follow current without recreating viewModel`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val repo = FollowedActressRepository(
+                dao = InMemoryActressDao(),
+                feedDao = InMemoryFeedDao()
+            )
+            val actress = FollowedActress(
+                path = "/cn/actresses/miku",
+                name = "Miku",
+                primarySiteId = DEFAULT_SITE_ID,
+                japaneseName = "三久",
+                sitePaths = mapOf(
+                    DEFAULT_SITE_ID to "/cn/actresses/miku",
+                    LTXJAV_SITE_ID to "/idol/miku"
+                )
+            )
+            repo.follow(actress)
+
+            val fetchCounts = linkedMapOf<String, Int>()
+            fun fakeSite(siteId: String) = object : VideoSite {
+                override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = throw NotImplementedError()
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+                override suspend fun fetchByPath(
+                    path: String,
+                    label: String,
+                    page: Int,
+                    params: Map<String, String>
+                ): CategoryPage {
+                    fetchCounts[siteId] = (fetchCounts[siteId] ?: 0) + 1
+                    return CategoryPage(
+                        videos = listOf(Video(id = "$siteId-video", title = siteId, category = "", siteId = siteId)),
+                        siteId = siteId
+                    )
+                }
+            }
+            val site123 = fakeSite(DEFAULT_SITE_ID)
+            val siteLtx = fakeSite(LTXJAV_SITE_ID)
+            val registry = SiteRegistry(
+                bundleProvider = {
+                    SiteConfigBundle(
+                        sites = listOf(
+                            JsoupSiteConfig(id = DEFAULT_SITE_ID, baseUrl = "https://123av.example"),
+                            JsoupSiteConfig(id = LTXJAV_SITE_ID, baseUrl = "https://ltx.example")
+                        )
+                    )
+                },
+                customSiteFactory = { cfg -> if (cfg.id == LTXJAV_SITE_ID) siteLtx else site123 }
+            )
+            val activeSite = MutableStateFlow(DEFAULT_SITE_ID)
+            val sitePrefs = MutableStateFlow<Map<String, FollowedSitePreference>>(emptyMap())
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = registry,
+                preferredSiteId = DEFAULT_SITE_ID,
+                coverResolver = null,
+                injectedScope = scope,
+                sitePreferencesFlow = sitePrefs,
+                onSaveSitePreference = { k, v -> sitePrefs.value = sitePrefs.value + (k to v) },
+                activeSiteIdFlow = activeSite
+            )
+
+            assertEquals("123av-video", vm.feeds.value.getValue(actress.path).videos.single().id)
+            assertEquals(1, fetchCounts[DEFAULT_SITE_ID])
+            assertEquals(null, fetchCounts[LTXJAV_SITE_ID])
+
+            // 切换到 LTX 站点：FOLLOW_CURRENT 自动切换并补拉 LTX 作品
+            activeSite.value = LTXJAV_SITE_ID
+            assertEquals("ltxjav-video", vm.feeds.value.getValue(actress.path).videos.single().id)
+            assertEquals(1, fetchCounts[LTXJAV_SITE_ID])
+
+            // 切回 123 站点：复用本地缓存，不重复请求
+            activeSite.value = DEFAULT_SITE_ID
+            assertEquals("123av-video", vm.feeds.value.getValue(actress.path).videos.single().id)
+            assertEquals(1, fetchCounts[DEFAULT_SITE_ID])
+
+            // 若当前视图显式偏好 123，再切换全局站点也不应切到 LTX
+            vm.setSitePreference(FollowedFilter.All, FollowedSitePreference.PREFER_123)
+            activeSite.value = LTXJAV_SITE_ID
+            assertEquals("123av-video", vm.feeds.value.getValue(actress.path).videos.single().id)
+            assertEquals(1, fetchCounts[LTXJAV_SITE_ID])
         } finally {
             scope.cancel()
         }

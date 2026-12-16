@@ -84,6 +84,7 @@ import com.av123.video.ui.screens.detail.ExpandableInlineText
 import com.av123.video.ui.screens.detail.rememberDetailTextMetrics
 import com.av123.video.ui.util.ScrollToTopOnChangeEffect
 import com.av123.video.ui.util.canonicalFilterKey
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
 
@@ -117,11 +118,14 @@ internal fun ActressHero(
 ) {
     val container = LocalAppContainer.current
     val followScope = rememberCoroutineScope()
+    val followPickerLoadJob = remember { arrayOfNulls<Job>(1) }
     val followPath = actressPath?.substringBefore('?')
     val followedActresses by container.followedActressRepository.actresses
         .collectAsStateWithLifecycle()
-    val isFollowed = followPath != null && followedActresses.any {
-        it.matches(followPath, profile.japaneseName, profile.name)
+    val isFollowed = remember(followedActresses, followPath, profile.japaneseName, profile.name) {
+        followPath != null && followedActresses.any {
+            it.matches(followPath, profile.japaneseName, profile.name)
+        }
     }
     val siteId = profile.siteId.ifBlank { DEFAULT_SITE_ID }
     val peerSiteLabel = peerActress?.let { container.siteRegistry.shortBadge(it.siteId) }
@@ -139,7 +143,8 @@ internal fun ActressHero(
         followEnabled = !followPath.isNullOrBlank(),
         onToggleFollow = {
             val target = followPath ?: return@ActressHeroCard
-            followScope.launch {
+            followPickerLoadJob[0]?.cancel()
+            followPickerLoadJob[0] = followScope.launch {
                 pickerInitialGroups = container.followedActressRepository
                     .groupIdsForActress(target, profile.japaneseName, profile.name)
                 showGroupPicker = true

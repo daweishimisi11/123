@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1091,8 +1092,8 @@ fun ChannelScreen(
     var showTpdbMatchSheet by remember { mutableStateOf(false) }
     var showManualBindSheet by remember { mutableStateOf(false) }
     val followPickerScope = rememberCoroutineScope()
-    var followPickerTarget by remember { mutableStateOf<ActressFollowPickerTarget?>(null) }
-    var followPickerInitialGroups by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val followPickerLoadJob = remember { arrayOfNulls<Job>(1) }
+    var followPickerState by remember { mutableStateOf<FollowPickerState?>(null) }
     val context = LocalContext.current
     val resources = LocalResources.current
     val clipboard = remember(context) {
@@ -1324,10 +1325,14 @@ fun ChannelScreen(
                 },
                 followedActresses = followedActresses,
                 onRequestFollowPicker = { target ->
-                    followPickerScope.launch {
-                        followPickerInitialGroups = container.followedActressRepository
+                    followPickerLoadJob[0]?.cancel()
+                    followPickerLoadJob[0] = followPickerScope.launch {
+                        val initialGroups = container.followedActressRepository
                             .groupIdsForActress(target.path, target.japaneseName, target.name)
-                        followPickerTarget = target
+                        followPickerState = FollowPickerState(
+                            target = target,
+                            initialGroupIds = initialGroups
+                        )
                     }
                 },
                 modifier = modifier
@@ -1628,46 +1633,60 @@ fun ChannelScreen(
         )
     }
 
-    followPickerTarget?.let { target ->
+    followPickerState?.let { pickerState ->
+        val target = pickerState.target
+        val targetSiteId = target.siteId.ifBlank { resolvedSiteId }
         val groups by container.followedActressRepository.groups
             .collectAsStateWithLifecycle(initialValue = emptyList())
-        val isTargetFollowed = followedActresses.any {
-            it.matches(target.path, target.japaneseName, target.name)
+        val isTargetFollowed = remember(followedActresses, target.path, target.japaneseName, target.name) {
+            followedActresses.any {
+                it.matches(target.path, target.japaneseName, target.name)
+            }
         }
-        FollowGroupPickerSheet(
-            groups = groups,
-            initialGroupIds = followPickerInitialGroups,
-            isFollowed = isTargetFollowed,
-            createGroup = { name -> container.followedActressRepository.createGroup(name) },
-            onConfirm = { targetGroupIds ->
-                followPickerScope.launch {
-                    container.followedActressRepository.followWithGroups(
-                        actress = FollowedActress(
-                            path = target.path,
-                            name = target.name,
-                            avatarUrl = target.avatarUrl,
-                            meta = target.meta,
-                            primarySiteId = target.siteId,
-                            japaneseName = target.japaneseName,
-                            sitePaths = mapOf(target.siteId to target.path)
-                        ),
-                        targetGroupIds = targetGroupIds
-                    )
+        key(targetSiteId, target.path) {
+            FollowGroupPickerSheet(
+                groups = groups,
+                initialGroupIds = pickerState.initialGroupIds,
+                isFollowed = isTargetFollowed,
+                createGroup = { name -> container.followedActressRepository.createGroup(name) },
+                onConfirm = { targetGroupIds ->
+                    followPickerScope.launch {
+                        container.followedActressRepository.followWithGroups(
+                            actress = FollowedActress(
+                                path = target.path,
+                                name = target.name,
+                                avatarUrl = target.avatarUrl,
+                                meta = target.meta,
+                                primarySiteId = targetSiteId,
+                                japaneseName = target.japaneseName,
+                                sitePaths = mapOf(targetSiteId to target.path)
+                            ),
+                            targetGroupIds = targetGroupIds
+                        )
+                    }
+                },
+                onUnfollow = {
+                    followPickerScope.launch {
+                        container.followedActressRepository.unfollow(
+                            target.path,
+                            target.japaneseName,
+                            target.name
+                        )
+                    }
+                },
+                onDismiss = {
+                    followPickerLoadJob[0]?.cancel()
+                    followPickerState = null
                 }
-            },
-            onUnfollow = {
-                followPickerScope.launch {
-                    container.followedActressRepository.unfollow(
-                        target.path,
-                        target.japaneseName,
-                        target.name
-                    )
-                }
-            },
-            onDismiss = { followPickerTarget = null }
-        )
+            )
+        }
     }
 }
+
+private data class FollowPickerState(
+    val target: ActressFollowPickerTarget,
+    val initialGroupIds: Set<Long>
+)
 
 private fun extractDeduplicatedPageCodeVideos(videos: List<Video>): List<Pair<String, Video>> {
     val seen = LinkedHashSet<String>()

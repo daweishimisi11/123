@@ -185,7 +185,7 @@ class FollowedViewModel(
     init {
         vmScope.launch {
             combine(
-                enrichedActressesFlow,
+                actresses,
                 followedActressRepository.feeds,
                 _currentFilter,
                 sitePreferencesFlow,
@@ -686,13 +686,14 @@ class FollowedViewModel(
         targetSiteId: String,
         transform: (ActressFeedState?) -> ActressFeedState?
     ) {
+        // 已取消关注的演员不再回写，避免在途请求或异步封面回调复活已移除的条目
+        val actress = actresses.value.firstOrNull { it.path == actressPath } ?: return
         val key = feedCompositeKey(actressPath, targetSiteId)
         val updatedMap = _feedsByKey.updateAndGet { current ->
             val next = transform(current[key]) ?: return@updateAndGet current
             current + (key to next)
         }
-        val actress = actresses.value.firstOrNull { it.path == actressPath }
-        val activeTargetSite = actress?.let { preferredSiteAndPath(it, _currentFilter.value).first }
+        val activeTargetSite = preferredSiteAndPath(actress, _currentFilter.value).first
         if (activeTargetSite == targetSiteId || !_feeds.value.containsKey(actressPath)) {
             updatedMap[key]?.let { state ->
                 _feeds.update { it + (actressPath to state) }
