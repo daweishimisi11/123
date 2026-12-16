@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -163,7 +164,8 @@ internal class DetailViewModel(
     private val progressSink: PlaybackProgressSink? = null,
     private val playbackValidator: suspend (url: String, headers: Map<String, String>) -> Boolean = { url, headers ->
         PlaybackValidator.isPlayable(url, headers)
-    }
+    },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
 
     private data class PendingProgress(
@@ -342,7 +344,7 @@ internal class DetailViewModel(
      * 进度写回专用作用域：单线程 IO 保证按提交顺序落库（旧位置不会覆盖新位置），
      * 且不挂在 viewModelScope 上，onCleared 之后的导航离开路径仍能写完。
      */
-    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val persistScope = CoroutineScope(SupervisorJob() + ioDispatcher.limitedParallelism(1))
 
     /** 本会话已确认写入过历史行；避免每次落盘都全表扫描查 hasEntry */
     private var historyEntryKnown = false
@@ -532,6 +534,17 @@ internal class DetailViewModel(
                 runCatching { persistProgressSuspend(progress) }
             }
         }
+    }
+
+    /**
+     * 挂起版立即持久化：与 [persistScope] 共用同一条单线程 IO 串行队列，
+     * 供切版本等需要等待落盘完成再导航的协程路径调用，不阻塞主线程。
+     */
+    suspend fun persistProgressNowSuspend() {
+        val progress = latestPlaybackProgress ?: return
+        persistScope.launch {
+            runCatching { persistProgressSuspend(progress) }
+        }.join()
     }
 
     private suspend fun persistProgressSuspend(progress: PendingProgress) {

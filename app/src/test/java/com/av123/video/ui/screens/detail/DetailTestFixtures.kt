@@ -22,6 +22,7 @@ import com.av123.video.data.repository.PageCacheStore
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.source.VideoDataSource
 import com.av123.video.data.source.VideoDetail
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -238,7 +239,8 @@ internal fun createDetailViewModel(
     historyDao: FakeHistoryDao = FakeHistoryDao(),
     sink: PlaybackProgressSink? = null,
     siteId: String = video.siteId,
-    videoRepository: VideoRepository? = null
+    videoRepository: VideoRepository? = null,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ): DetailViewModel {
     val scope = CoroutineScope(Dispatchers.Default)
     val pageCacheDao = FakePageCacheDao()
@@ -255,6 +257,7 @@ internal fun createDetailViewModel(
         videoId = video.id,
         onDiskCacheCommitted = {},
         siteId = siteId,
-        progressSink = sink
+        progressSink = sink,
+        ioDispatcher = ioDispatcher
     )
 }
