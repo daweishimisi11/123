@@ -2,6 +2,7 @@ package com.av123.video
 
 import android.content.ComponentCallbacks2
 import com.av123.video.ui.components.player.ActivePlayerCoordinator
+import com.av123.video.ui.components.player.PlayerViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -79,5 +80,34 @@ class TrimMemoryReleaseTest {
         }
         assertEquals(0, released)
         assertTrue(coordinator.isActiveOwner(owner))
+    }
+
+    @Test
+    fun `playerViewModel onTrimMemory persists and releases idle coordinator at background level`() {
+        val coordinator = ActivePlayerCoordinator()
+        val owner = Any()
+        var idle = true
+        var released = 0
+        coordinator.acquire(owner, isIdle = { idle }) {
+            released++
+            coordinator.release(owner)
+        }
+
+        val viewModel = PlayerViewModel()
+        var persisted = 0
+        viewModel.setPersistProgressCallback { persisted++ }
+        viewModel.bindCoordinator(coordinator)
+
+        // UI_HIDDEN：高于 RUNNING_LOW 会落盘，但不释放空闲播放器
+        viewModel.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+        assertEquals(1, persisted)
+        assertEquals(0, released)
+        assertTrue(coordinator.isActiveOwner(owner))
+
+        // 达到 TRIM_MEMORY_BACKGROUND：落盘并释放空闲播放器
+        viewModel.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+        assertEquals(2, persisted)
+        assertEquals(1, released)
+        assertFalse(coordinator.isActiveOwner(owner))
     }
 }
