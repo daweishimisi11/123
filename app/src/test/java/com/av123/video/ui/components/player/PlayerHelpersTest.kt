@@ -644,4 +644,80 @@ class PlayerHelpersTest {
         assertEquals(54f, resolveMiniSeekOverlayHeightDp(hasAvatar, 42), 0.001f)
         assertEquals(14f, resolveMiniSeekThumbDiameterDp(avatarSizeDp = 42, showAvatar = hasAvatar), 0.001f)
     }
+
+    @Test
+    fun `resolveSeekBubbleTimeText displays target time only in portrait hidden-controls scenario B`() {
+        // 场景 B：竖屏未呼出控制栏，底部无时间文本，胶囊必须显示格式化目标时间
+        assertEquals(
+            "00:30",
+            resolveSeekBubbleTimeText(
+                isControllerVisible = false,
+                isFullscreen = false,
+                seekTargetMs = 30_000L
+            )
+        )
+        assertEquals(
+            "1:01:05",
+            resolveSeekBubbleTimeText(
+                isControllerVisible = false,
+                isFullscreen = false,
+                seekTargetMs = 3_665_000L
+            )
+        )
+        // 场景 A（控制栏呼出，横/竖屏）与场景 C（横屏未呼出）：底栏或细进度条两侧已有绝对时间，胶囊不重复显示
+        assertNull(resolveSeekBubbleTimeText(isControllerVisible = true, isFullscreen = false, seekTargetMs = 30_000L))
+        assertNull(resolveSeekBubbleTimeText(isControllerVisible = true, isFullscreen = true, seekTargetMs = 30_000L))
+        assertNull(resolveSeekBubbleTimeText(isControllerVisible = false, isFullscreen = true, seekTargetMs = 30_000L))
+    }
+
+    @Test
+    fun `horizontal seek geometry uses full-width zero inset and zero thumb for portrait scenario B`() {
+        assertEquals(0f, resolveHorizontalSeekTrackInsetDp(isControllerVisible = false, isFullscreen = false), 0.001f)
+        assertEquals(
+            resolveMiniSeekTrackInsetDp(),
+            resolveHorizontalSeekTrackInsetDp(isControllerVisible = false, isFullscreen = true),
+            0.001f
+        )
+        assertEquals(
+            PLAYER_CONTROLS_HORIZONTAL_INSET_PORTRAIT_DP,
+            resolveHorizontalSeekTrackInsetDp(isControllerVisible = true, isFullscreen = false),
+            0.001f
+        )
+        assertEquals(
+            PLAYER_CONTROLS_HORIZONTAL_INSET_FULLSCREEN_DP,
+            resolveHorizontalSeekTrackInsetDp(isControllerVisible = true, isFullscreen = true),
+            0.001f
+        )
+
+        assertEquals(
+            0f,
+            resolveHorizontalSeekThumbDiameterDp(
+                isControllerVisible = false,
+                isFullscreen = false,
+                avatarSizeDp = 42,
+                showAvatar = true
+            ),
+            0.001f
+        )
+        assertEquals(
+            resolveMiniSeekThumbDiameterDp(avatarSizeDp = 42, showAvatar = true),
+            resolveHorizontalSeekThumbDiameterDp(
+                isControllerVisible = false,
+                isFullscreen = true,
+                avatarSizeDp = 42,
+                showAvatar = true
+            ),
+            0.001f
+        )
+        assertEquals(
+            resolvePortraitAvatarSizeDp(42).toFloat(),
+            resolveHorizontalSeekThumbDiameterDp(
+                isControllerVisible = true,
+                isFullscreen = false,
+                avatarSizeDp = 42,
+                showAvatar = true
+            ),
+            0.001f
+        )
+    }
 }

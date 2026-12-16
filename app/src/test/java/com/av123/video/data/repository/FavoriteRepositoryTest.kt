@@ -128,4 +128,24 @@ class FavoriteRepositoryTest {
         assertTrue(repo.isFavorite("v1"))
         assertTrue(repo.groupItems.first().isEmpty())
     }
+
+    @Test
+    fun `group name enforces thirty-char limit and trims before truncation on create and rename`() = runBlocking {
+        val repo = FavoriteRepository(FakeFavoriteDao(), FakeFavoriteGroupDao())
+        assertEquals(30, MAX_FAVORITE_GROUP_NAME_LENGTH)
+
+        val exact30 = "a".repeat(MAX_FAVORITE_GROUP_NAME_LENGTH)
+        val overlong = "  " + exact30 + "bc  "
+
+        val created = repo.createGroup(overlong) as GroupEditResult.Success
+        assertEquals(MAX_FAVORITE_GROUP_NAME_LENGTH, created.group.name.length)
+        assertEquals(exact30, created.group.name)
+
+        // 截断后同名的再次创建会被判定为重名
+        assertTrue(repo.createGroup(exact30) is GroupEditResult.DuplicateName)
+
+        val renamed = repo.renameGroup(created.group.id, "z".repeat(MAX_FAVORITE_GROUP_NAME_LENGTH + 5)) as GroupEditResult.Success
+        assertEquals(MAX_FAVORITE_GROUP_NAME_LENGTH, renamed.group.name.length)
+        assertEquals("z".repeat(MAX_FAVORITE_GROUP_NAME_LENGTH), renamed.group.name)
+    }
 }

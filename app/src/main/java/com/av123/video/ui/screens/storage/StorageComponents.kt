@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +72,7 @@ import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -114,6 +116,36 @@ internal const val MANUAL_DOWNLOAD_HINT =
 internal const val MANUAL_DOWNLOAD_DELETE_TITLE = "删除手动下载？"
 internal const val MANUAL_DOWNLOAD_DELETE_BODY =
     "将删除《%1\$s》的 %2\$d 个已下载分片（共 %3\$s），不会影响观看历史、收藏与自动缓存。"
+internal const val MANUAL_DOWNLOAD_BATCH_DELETE_TITLE = "批量删除手动下载？"
+internal const val MANUAL_DOWNLOAD_BATCH_DELETE_BODY =
+    "将删除已选中的 %1\$d 项手动下载（共 %2\$s），不会影响观看历史、收藏与自动缓存。"
+internal const val MANUAL_DOWNLOAD_DELETE_ALL_TITLE = "删除全部手动下载？"
+internal const val MANUAL_DOWNLOAD_DELETE_ALL_BODY =
+    "将删除全部 %1\$d 项手动下载（共 %2\$s），不会影响观看历史、收藏与自动缓存。"
+internal const val LOW_STORAGE_WARNING_BYTES = 1L * 1024L * 1024L * 1024L
+
+internal data class DeviceStorageSpaceInfo(
+    val availableBytes: Long,
+    val totalBytes: Long
+) {
+    val isLowSpace: Boolean
+        get() = availableBytes in 0L until LOW_STORAGE_WARNING_BYTES
+}
+
+internal fun readAvailableStorageSpace(dir: File): DeviceStorageSpaceInfo? = runCatching {
+    val target = if (dir.exists()) dir else dir.parentFile ?: dir
+    val stat = android.os.StatFs(target.absolutePath)
+    DeviceStorageSpaceInfo(
+        availableBytes = stat.availableBytes.coerceAtLeast(0L),
+        totalBytes = stat.totalBytes.coerceAtLeast(0L)
+    )
+}.getOrNull()
+
+internal fun formatAvailableSpaceNotice(info: DeviceStorageSpaceInfo): String = if (info.isLowSpace) {
+    "可用空间不足（仅剩 ${formatCacheSize(info.availableBytes)}）"
+} else {
+    "设备可用空间 ${formatCacheSize(info.availableBytes)}"
+}
 
 /** 四类共用一套线性图标与配色：环、行首图标、图例三点一致 */
 @Composable
@@ -187,6 +219,10 @@ internal fun ManualDownloadEntryCard(
     onClick: () -> Unit
 ) {
     val haptics = rememberAppHaptics()
+    val context = LocalContext.current
+    val freeSpaceInfo = remember(context, breakdown) {
+        readAvailableStorageSpace(context.filesDir)
+    }
     StorageCard {
         Row(
             modifier = Modifier
@@ -216,6 +252,18 @@ internal fun ManualDownloadEntryCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (freeSpaceInfo != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = formatAvailableSpaceNotice(freeSpaceInfo),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (freeSpaceInfo.isLowSpace) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
             Text(

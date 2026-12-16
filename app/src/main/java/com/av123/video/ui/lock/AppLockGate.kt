@@ -13,7 +13,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
-import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.PowerManager
@@ -64,7 +63,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -88,6 +86,7 @@ import com.av123.video.MainActivity
 import com.av123.video.R
 import com.av123.video.ui.components.BrandLogo
 import com.av123.video.ui.util.findActivity
+import com.av123.video.ui.util.rememberRealLandscape
 import kotlinx.coroutines.delay
 
 /** 应用锁允许的认证方式：强生物识别，失败可回退设备凭据（PIN/图案/密码） */
@@ -190,6 +189,23 @@ internal fun resolveAppLockUnavailableAction(
     !enabled || unlocked || canAuthenticate -> AppLockUnavailableAction.NONE
     isPromptShowing -> AppLockUnavailableAction.DISMISS_PROMPT_AND_SHOW_FALLBACK
     else -> AppLockUnavailableAction.SHOW_FALLBACK
+}
+
+internal enum class AppLockPromptErrorAction {
+    MOVE_TASK_TO_BACK,
+    SHOW_CREDENTIAL_UNAVAILABLE_FALLBACK
+}
+
+/**
+ * 生物识别回调出错/取消时的决策：实时复检凭据可用性，避免用户刚在系统设置移除锁屏/生物识别后
+ * 仍沿用旧状态把 App 退回后台一次才切到兜底界面。
+ */
+internal fun resolveAppLockPromptErrorAction(
+    canAuthenticateNow: Boolean
+): AppLockPromptErrorAction = if (canAuthenticateNow) {
+    AppLockPromptErrorAction.MOVE_TASK_TO_BACK
+} else {
+    AppLockPromptErrorAction.SHOW_CREDENTIAL_UNAVAILABLE_FALLBACK
 }
 
 /** 计算离开后台时长是否达到重新锁定阈值 */
@@ -462,7 +478,8 @@ fun AppLockGate(
     } else {
         isHostWindowFocused
     }
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // 必须读取未包装的 Application Context 真实方向（LocalConfiguration 在 MainActivity 中被钉死在启动方向）
+    val isLandscape = rememberRealLandscape()
     // 认证触发计数：进入即 1（首次 ON_RESUME 可能已过），之后每次需要验证/解锁屏时 +1
     var promptTick by remember { mutableIntStateOf(1) }
     var isResumed by remember(lifecycleOwner) {
@@ -554,15 +571,17 @@ fun AppLockGate(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    DisposableEffect(appContext, activity, lockState) {
+    DisposableEffect(appContext, activity, mainActivity, lockState) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> {
-                        // 前台锁屏/熄屏：无视离开超时阈值立即上锁、保持既有全屏横屏或恢复常规窗口态，并复位弹窗标志等待解锁后重弹
+                        // 前台锁屏/熄屏：无视离开超时阈值立即上锁、立即同步 FLAG_SECURE、
+                        // 保持既有全屏横屏或恢复常规窗口态，并复位弹窗标志等待解锁后重弹
                         isPromptShowing = false
                         suppressAutoPromptUntilBackground = false
                         lockState.lockImmediately()
+                        mainActivity?.updateSecureScreenFlag()
                         activity?.let { act ->
                             appliedLockWindowState = true
                             applyAppLockWindowState(
@@ -648,11 +667,18 @@ fun AppLockGate(
                 onError = { _, _ ->
                     isPromptShowing = false
                     activePrompt = null
-                    suppressAutoPromptUntilBackground = true
-                    // 取消/报错：切到后台，避免停留在未验证界面；回前台自动重弹；
-                    // 若系统凭据已被移除则停留在兜底界面，不再退后台
-                    if (credentialAvailable) {
-                        act.moveTaskToBack(true)
+                    // 实时复检系统凭据可用性：若验证期间用户在系统设置移除凭据，
+                    // 立即停留兜底界面而不是误调用 moveTaskToBack(true) 退后台一次
+                    val canAuthNow = canAuthenticateAppLock(appContext)
+                    credentialAvailable = canAuthNow
+                    when (resolveAppLockPromptErrorAction(canAuthNow)) {
+                        AppLockPromptErrorAction.MOVE_TASK_TO_BACK -> {
+                            suppressAutoPromptUntilBackground = true
+                            act.moveTaskToBack(true)
+                        }
+                        AppLockPromptErrorAction.SHOW_CREDENTIAL_UNAVAILABLE_FALLBACK -> {
+                            suppressAutoPromptUntilBackground = false
+                        }
                     }
                 }
             )

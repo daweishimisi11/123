@@ -817,7 +817,11 @@ class ChannelViewModel(
             }
             val resolvedJa = candidate.japaneseName.ifBlank {
                 followedMatch?.japaneseName?.takeIf { hasJapaneseScript(it) }.orEmpty()
-                    .ifBlank { mapping?.normalizedJapaneseName?.takeIf { hasJapaneseScript(it) }.orEmpty() }
+                    .ifBlank {
+                        mapping?.let {
+                            it.japaneseDisplayName.ifBlank { it.normalizedJapaneseName }
+                        }?.takeIf { hasJapaneseScript(it) }.orEmpty()
+                    }
             }
             val baseAvatar = buildList {
                 if (isUsableAvatarUrl(candidate.avatarUrl)) add(candidate.avatarUrl)

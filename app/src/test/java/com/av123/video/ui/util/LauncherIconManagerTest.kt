@@ -45,4 +45,28 @@ class LauncherIconManagerTest {
             updates
         )
     }
+
+    @Test
+    fun `resolveLauncherIconComponentSpec uses debug packageName with namespace alias class`() {
+        val spec = resolveLauncherIconComponentSpec(
+            packageName = "com.av123.video.debug",
+            style = LauncherIconStyle.BERRY
+        ) { candidate ->
+            candidate.className == "com.av123.video.LauncherIconBerry"
+        }
+        assertEquals("com.av123.video.debug", spec.packageName)
+        assertEquals("com.av123.video.LauncherIconBerry", spec.className)
+    }
+
+    @Test
+    fun `resolveLauncherIconComponentSpec falls back to package-prefixed alias when namespace alias absent`() {
+        val spec = resolveLauncherIconComponentSpec(
+            packageName = "com.av123.video.debug",
+            style = LauncherIconStyle.SAKURA
+        ) { candidate ->
+            candidate.className == "com.av123.video.debug.LauncherIconSakura"
+        }
+        assertEquals("com.av123.video.debug", spec.packageName)
+        assertEquals("com.av123.video.debug.LauncherIconSakura", spec.className)
+    }
 }

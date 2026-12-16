@@ -21,7 +21,7 @@ import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.isLtxActressAvatarUrl
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
-import com.av123.video.data.source.normalizeJapaneseKana
+import com.av123.video.data.source.normalizeJapaneseDisplayName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -482,7 +482,9 @@ class FeedRepository(
                                 pageCacheStore.getList(PageCacheStore.channelKey(ch.path, LTXJAV_SITE_ID))
                             }.getOrNull()?.first?.page
                             var resolvedName = existingMapping?.displayName?.ifBlank { ch.name } ?: ch.name
-                            var jaName = existingMapping?.normalizedJapaneseName.orEmpty().ifBlank {
+                            var jaName = existingMapping?.let {
+                                it.japaneseDisplayName.ifBlank { it.normalizedJapaneseName }
+                            }.orEmpty().ifBlank {
                                 cachedPage?.actressProfile?.japaneseName.orEmpty()
                             }
                             if (jaName.isBlank() && existingMapping?.site123avPath.isNullOrBlank()) {
@@ -609,7 +611,7 @@ class FeedRepository(
             }
         }.getOrNull() ?: return
         val nextJa = matched.japaneseName.ifBlank {
-            jaName.trim().takeIf { it.isNotBlank() && hasJapaneseScript(it) }?.let(::normalizeJapaneseKana).orEmpty()
+            jaName.trim().takeIf { it.isNotBlank() && hasJapaneseScript(it) }?.let(::normalizeJapaneseDisplayName).orEmpty()
         }
         val mergedPaths = decodeSitePaths(matched.sitePathsJson).toMutableMap()
         if (peerSiteId.isNotBlank() && peerPath.isNotBlank()) {

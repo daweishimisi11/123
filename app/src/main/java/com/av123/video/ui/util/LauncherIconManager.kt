@@ -39,6 +39,39 @@ enum class LauncherIconStyle(
     companion object {
         val DEFAULT: LauncherIconStyle get() = entries.first { it.isDefault }
     }
+
+    val aliasSimpleName: String
+        get() = aliasClassName.substringAfterLast('.')
+}
+
+/** 桌面图标别名解析结果：包含应用包名（随 debug 后缀变化）与清单内组件类名。 */
+internal data class LauncherIconComponentSpec(
+    val packageName: String,
+    val className: String
+) {
+    fun toComponentName(): ComponentName = ComponentName(packageName, className)
+}
+
+/**
+ * 解析目标图标风格对应的组件名：
+ * 1. 优先使用清单命名空间展开后的 `<namespace>.LauncherIcon*`（`applicationIdSuffix = ".debug"` 时亦保持该类名）；
+ * 2. 若当前包中不存在该组件且存在 `<packageName>.LauncherIcon*`，则自动回退到包名后缀形式。
+ */
+internal fun resolveLauncherIconComponentSpec(
+    packageName: String,
+    style: LauncherIconStyle,
+    componentExists: (LauncherIconComponentSpec) -> Boolean = { true }
+): LauncherIconComponentSpec {
+    val namespaceSpec = LauncherIconComponentSpec(
+        packageName = packageName,
+        className = style.aliasClassName
+    )
+    if (componentExists(namespaceSpec)) return namespaceSpec
+    val packagePrefixedSpec = LauncherIconComponentSpec(
+        packageName = packageName,
+        className = "$packageName.${style.aliasSimpleName}"
+    )
+    return if (componentExists(packagePrefixedSpec)) packagePrefixedSpec else namespaceSpec
 }
 
 /** 根据 PackageManager 组件启用状态解析当前生效的桌面图标。 */
@@ -73,11 +106,21 @@ internal fun buildLauncherIconUpdates(
 /** 读取并切换桌面图标（基于 AndroidManifest `<activity-alias>`）。 */
 object LauncherIconManager {
 
+    private fun componentNameFor(
+        pm: PackageManager,
+        packageName: String,
+        style: LauncherIconStyle
+    ): ComponentName = resolveLauncherIconComponentSpec(packageName, style) { candidate ->
+        runCatching {
+            pm.getActivityInfo(candidate.toComponentName(), PackageManager.MATCH_DISABLED_COMPONENTS)
+        }.isSuccess
+    }.toComponentName()
+
     fun current(context: Context): LauncherIconStyle {
         val pm = context.packageManager
         val pkg = context.packageName
         return resolveActiveLauncherIcon { style ->
-            pm.getComponentEnabledSetting(ComponentName(pkg, style.aliasClassName))
+            pm.getComponentEnabledSetting(componentNameFor(pm, pkg, style))
         }
     }
 
@@ -90,7 +133,7 @@ object LauncherIconManager {
         val pkg = context.packageName
         buildLauncherIconUpdates(target).forEach { (style, state) ->
             pm.setComponentEnabledSetting(
-                ComponentName(pkg, style.aliasClassName),
+                componentNameFor(pm, pkg, style),
                 state,
                 PackageManager.DONT_KILL_APP
             )

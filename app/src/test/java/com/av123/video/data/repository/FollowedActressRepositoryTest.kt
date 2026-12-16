@@ -316,4 +316,40 @@ class FollowedActressRepositoryTest {
         // 删除与重排后位次重新连续
         assertEquals(listOf(0, 1, 2), repo.groups.first().map { it.sortOrder })
     }
+
+    @Test
+    fun `upgradeAvatarTo123 preserves and upgrades alias-bearing japaneseDisplayName`() = runBlocking {
+        val repo = FollowedActressRepository(
+            dao = FakeFollowedActressDao(),
+            ltxBaseUrlProvider = { "https://ltxjav.example" }
+        )
+        // 1. 初始已关注仅含主名，无别名括号
+        repo.follow(
+            FollowedActress(
+                path = "/idol/kana-morisawa",
+                name = "Kana Morisawa",
+                avatarUrl = "https://ltxjav.example/avatars/kana.webp",
+                primarySiteId = LTXJAV_SITE_ID,
+                japaneseName = "森沢カナ"
+            )
+        )
+
+        // 2. 从 123 补全头像并传入带括号别名展示名 -> 升级为全角括号展示名，且不丢失括号
+        repo.upgradeAvatarTo123(
+            path = "/idol/kana-morisawa",
+            japaneseName = "森沢カナ(飯岡カナコ)",
+            avatarUrl123 = "https://img.123av.example/actresses/kana.jpg",
+            name = "Kana Morisawa"
+        )
+        assertEquals("森沢カナ（飯岡カナコ）", repo.actresses.first().single().japaneseName)
+
+        // 3. 后续仅传入主名时不会把已有带括号的展示名覆盖回退
+        repo.upgradeAvatarTo123(
+            path = "/idol/kana-morisawa",
+            japaneseName = "森沢カナ",
+            avatarUrl123 = "https://img.123av.example/actresses/kana-2.jpg",
+            name = "Kana Morisawa"
+        )
+        assertEquals("森沢カナ（飯岡カナコ）", repo.actresses.first().single().japaneseName)
+    }
 }

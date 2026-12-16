@@ -1,9 +1,10 @@
 # 深度代码审计与修复报告（当前分支）
 
-- 审计对象：`com.av123.video`（工作目录 `C:\code\123_android`）
-- 基线提交：`main @ 0081013`（`v1.7.2-test.8`）
-- 工作分支：`audit/deep-review-fixes`（`main` 未做任何修改）
-- 审计方式：7 名子 Agent 并行只读审阅 + 跨层链路反证 + 分级 TDD 修复 + 全量门禁验收
+- 审计对象：`com.av123.video`（工作目录 `C:\test_code\123_android`）
+- 历史审计基线：`main @ 0081013`（`v1.7.2-test.8`）
+- 当前已同步主线：`main @ 1fd9966`（`v1.8.0`）
+- 工作分支：`audit/deep-review-fixes`（已合并同步 `main @ 1fd9966`）
+- 审计方式：7 名子 Agent 并行只读审阅 + 跨层链路反证 + 分级 TDD 修复 + 复审增补修复与 `v1.8.0` 主线同步 + 全量门禁验收
 
 ---
 
@@ -11,31 +12,31 @@
 
 ### 1. 基线 vs 修复后
 
-| 指标 | 基线（main @ 0081013） | 修复后（audit/deep-review-fixes） | 变化 |
-| --- | --- | --- | --- |
-| Debug 单元测试类数 | 74 | 95 | +21 |
-| Debug 单元测试用例数 | 400 | 500 | +100 |
-| 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
-| `compileDebugAndroidTestKotlin` | 通过 | 通过 | — |
-| `compileReleaseKotlin` | 通过 | 通过 | — |
-| `lintDebug` | 0 Error / 102 Warning | 0 Error / 96 Warning | Warning -6 |
-| 红线文件（`app/schemas/` 等）改动 | — | 无 | 通过 |
+| 指标 | 基线（`0081013`） | 初轮审计分支（`1cd1b3b`） | 同步 `v1.8.0` 后（当前） | 变化（vs 基线） |
+| --- | --- | --- | --- | --- |
+| Debug 单元测试类数 | 74 | 95 | 96 | +22 |
+| Debug 单元测试用例数 | 400 | 500 | 522 | +122 |
+| 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
+| `compileDebugAndroidTestKotlin` | 通过 | 通过 | 通过 | — |
+| `compileReleaseKotlin` | 通过 | 通过 | 通过 | — |
+| `lintDebug` | 0 Error / 102 Warning | 0 Error / 96 Warning | 0 Error / 95 Warning | Warning -7 |
+| 红线文件（`app/schemas/` 等）改动 | — | 无 | 无 | 通过 |
 
-全量门禁命令（串行、`--max-workers=2`）：
+全量门禁命令：
 
 ```bash
-./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug --console=plain --max-workers=2
+./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug --console=plain
 ```
 
-结果：`BUILD SUCCESSFUL`（约 2m57s，95 个测试类 / 500 个用例全绿，0 失败 / 0 错误 / 0 跳过，Lint 0 Error / 96 Warning，无新增 Lint Error）。
+结果：`BUILD SUCCESSFUL`（96 个测试类 / 522 个用例全绿，0 失败 / 0 错误 / 0 跳过，`compileDebugAndroidTestKotlin` 与 `compileReleaseKotlin` 通过，Lint `0 Error / 95 Warning`，无新增 Lint Error）。
 
 > 说明：Lint 的 `MissingOnRenderProcessGone` 从 12 条降至 6 条，剩余 6 条仍指向已实现 `onRenderProcessGone` 的匿名 `WebViewClient`（含销毁用的安全空客户端），属 Lint 检测器对 Kotlin 匿名对象回调的误报，已人工核对回调存在且返回 `true`。其余 96 条 Warning 已完成分级：需排期处理项见红名单 R22~R25，已核对为误报或无需改动的项不再单列。
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：33 项，全部独立 Commit、独立回归测试或编译/Lint 验证通过。
-- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 8 项、P3 若干（合并列出），仅输出方案，未自动修改。
-- **回滚降级**：本轮无业务修复因编译失败或既有测试变红而回滚（所有绿名单修复均在 1~2 轮内收敛）。R4 全量门禁暴露既有 `SiteFeedAndCategoryIsolationTest` 初始化时序回归，已由 `d2448f3` 前向修复并复跑全量门禁通过；仅对 `onRenderProcessGone` 参数可空性做过一次消除 Lint 误报的尝试，确认无效后已回滚，不涉及业务逻辑。
+- **自动修复（绿名单）**：33 项基础审计修复（已裁剪 `e3bbee1`/`d2448f3` 异步启动竞态并加固 `0d57155` 与 `e8eeafc`）+ `v1.8.0` 复审增补修复（`4e8ddef`、`8ea74fe`、`655de7c`、`1fd9966`），全部通过全量门禁验证。
+- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 8 项（其中 R15 的“删除全部无确认”已在 `v1.8.0` 解决）、P3 若干（合并列出）。
+- **回滚/裁剪说明**：① 合并至 `main` 并同步回本分支时，裁剪了原 `e3bbee1` + `d2448f3` 中导致冷启动配置竞态与缓存静默未命中的 `SiteConfigStore(hydrateAsync = true)` 与 `PlaybackCache(loadSynchronously = false)` 改动（仅保留索引进度异步防抖与切版本非阻塞落盘，对应同步移除 `SiteConfigAsyncHydrationTest` 与 `PlaybackCacheWarmupTest`）；② `0d57155` 进一步收紧前导零八进制 IPv4 正则（`29b0133`）；③ `e8eeafc` 将 `OfflineDownloadTaskCoordinator` 磁盘 I/O 移出 `synchronized(lock)` 锁外（`b735805`）。
 
 ### 3. Top 5 系统性风险
 
@@ -51,7 +52,7 @@
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `0d57155` | P1 | `data/source/HostAllowlist.kt:83-130` | 动态媒体白名单仅用严格 IPv4 正则识别 IP，`127.1`、`2130706433`、`0x7f000001`、`0177.0.0.1` 等非规范 IPv4 被当作普通域名放行，系统解析后指向回环/私网，绕过白名单 | `HostAllowlistTest.dynamicMedia_blocksNonCanonicalIpv4LoopbackAndPrivateForms`：红→绿 |
+| 1 | `0d57155`、`29b0133` | P1 | `data/source/HostAllowlist.kt:83-130` | 动态媒体白名单仅用严格 IPv4 正则识别 IP，`127.1`、`2130706433`、`0x7f000001`、`0177.0.0.1` 等非规范 IPv4 被当作普通域名放行；`29b0133` 进一步收紧 `IPV4_REGEX` 拒绝 `012.0.0.1` 等带前导零八进制歧义格式 | `HostAllowlistTest`（含 `012.0.0.1` / `127.0.0.01` 用例）：红→绿 |
 | 2 | `38f682d` | P1 | `data/playback/MediaCacheIndex.kt:150,688,1154` | 索引加载失败后，只要本会话再写入新记录，`videos` 非空即绕过孤儿分片守卫，可能误删用户离线池分片 | `OrphanCacheKeyReconcileTest.corrupted index with a new record still never deletes pre-existing pool keys`：红→绿 |
 | 3 | `925e7cd` | P1 | `data/crosssite/CrossSiteVersionResolver.kt:128-156,204,278,303` | 详情探测瞬时异常被 `runCatching` 吞掉后仍写入空结果 TTL 缓存，后续版本解析长时间拿不到对端版本 | `CrossSiteVersionProbeCacheTest.transient detail failure does not cache empty probe result`：红→绿 |
 | 4 | `0fa7b4e` | P1 | `data/source/JsoupDetailParser.kt:108-134` | 详情页剧集地址未绝对化，`//host/e/2`、`/e/3` 直接进入 `PlaybackResolver` 后被白名单拒绝 | `JsoupParserTest.parseDetailDocument_resolvesProtocolRelativeAndRelativeEpisodeUrls`：红→绿 |
@@ -79,11 +80,20 @@
 | 26 | `7534deb` | P1 | `ui/lock/AppLockGate.kt:169-192,416,477,543,601-691`、`MainActivity.kt:463-475`、`res/values/strings.xml` | 应用锁开启后若用户在系统设置移除锁屏密码/生物识别，`canAuthenticateAppLock` 恒为 false 且界面无可用出口，应用被永久锁死 | `AppLockPolicyTest.resolveAppLockUnavailableAction covers enabled unlocked credential and prompt matrix`：红→绿 |
 | 27 | `7df7453` | P1 | `ui/screens/detail/DetailViewModel.kt:115-160,231-232,385,959-988`、`DetailScreen.kt:287,321-325,883-884,1031`、`ui/components/player/VideoPlayer.kt:195,220,675`、`PlayerViewModel.kt:129`、`PlayerUiModels.kt:50` | 切集命中缓存时直接替换 `_playback`，旧实例仅在 `onDispose` 上报进度且与新集初始化顺序不定，旧集进度可能丢失或覆盖新集；回调缺少选集代次校验 | `DetailEpisodeSwitchProgressTest`（5 用例：缓存命中切集先报旧集进度、缓存未命中仍落盘旧集、快速连续切集拒绝过期代次、旧实例迟到进度不覆盖新集/不写错集、状态机先上报再递增代次）：红（编译）→绿 |
 | 28 | `a973f50` | P1 | `ui/screens/detail/DetailViewModel.kt:149-152,1172,1281,1324-1329`、`DetailScreen.kt:1071-1075`、`PlaybackResolver.kt:136-141,181-308,500`、`M3U8CaptureWebView.kt:20-48` | `retryResolve` 在刷新详情完成后才递增 `_captureEpoch`，期间旧抓流 WebView 尚未 dispose，旧页面回调可覆盖新地址或回写失败态；回调缺少 epoch 且异步校验期间不校验代次 | `DetailCaptureEpochTest`（6 用例：epoch 门控兼容、旧代次成功回调丢弃、旧代次失败回调丢弃、当前代次成功落库、异步校验跨代次丢弃、retryResolve 启动即递增代次）：红（编译）→绿 |
-| 29 | `e3bbee1`、`d2448f3` | P1 | `data/playback/MediaCacheIndex.kt:146-154,269-299,1202-1218`、`data/repository/PlaybackCache.kt:45-58,137-165`、`data/repository/VideoRepository.kt:113-135`、`data/source/SiteConfigStore.kt:89-135,276`、`VideoHubApp.kt:224-228`、`ui/screens/detail/DetailViewModel.kt:168,347,521-543`、`DetailScreen.kt:285-289,1028-1047` | 播放进度每 5s 回调在调用线程同步全量序列化并写索引；`PlaybackCache` 首次 `get` 同步读盘；`SiteConfigStore` 构造期主线程读文件；详情页低内存/切版本用 `runBlocking` 阻塞主线程 | `MediaCacheIndexAsyncPersistTest`（2 用例：进度在专用 writer 线程合并落盘、flush 后重载读到最新进度）、`PlaybackCacheWarmupTest`（1 用例）、`SiteConfigAsyncHydrationTest`（1 用例）、`DetailProgressPersistAsyncTest`（1 用例）：红（编译）→绿；`d2448f3` 修复异步预热阻塞初始化时序回归（`SiteFeedAndCategoryIsolationTest` 复绿） |
-| 30 | `e8eeafc` | P1 | `data/playback/OfflineDownloadManager.kt:105-136,378-419`、`data/playback/OfflineDownloadTaskCoordinator.kt:30-275` | 下载任务基线键、回滚意图、状态更新与 finally 清理按 taskKey 共享，替换任务时旧任务晚到 catch/finally 会清理新任务基线、回滚新任务升格状态或覆盖新任务状态，且未等待旧任务终态 | `OfflineDownloadReplacementRaceTest`（5 用例：旧任务晚到取消/清理不清新基线、旧任务失败晚到不回滚覆盖新任务、旧任务回滚不回退新任务 download 状态、替换后新任务保持 download/COMPLETED、旧任务 finally 不删新句柄）：红（编译）→绿 |
+| 29 | `9ff3fb1`（裁剪 `e3bbee1`） | P1 | `data/playback/MediaCacheIndex.kt`、`ui/screens/detail/DetailViewModel.kt`、`DetailScreen.kt` | 播放进度每 5s 回调在调用线程同步全量序列化并写索引；详情页低内存/切版本用 `runBlocking` 阻塞主线程。**裁剪**：仅保留索引异步防抖与非阻塞切版本/低内存落盘；剔除 `SiteConfigStore(hydrateAsync = true)` 与 `PlaybackCache(loadSynchronously = false)`（及 `d2448f3`），维持启动配置与缓存同步加载以避免冷启动竞态 | `MediaCacheIndexAsyncPersistTest`、`DetailProgressPersistAsyncTest`：红→绿 |
+| 30 | `e8eeafc`、`b735805` | P1 | `data/playback/OfflineDownloadManager.kt`、`data/playback/OfflineDownloadTaskCoordinator.kt` | 下载任务基线键、回滚意图、状态更新与 finally 清理按 taskKey 共享导致替换竞态；`b735805` 进一步将 `onPromote` 与 `onRollback` 的磁盘/索引 I/O 移出 `synchronized(lock)` 锁外执行 | `OfflineDownloadReplacementRaceTest`（含锁外并发测试）：红→绿 |
 | 31 | `3c3148f` | P2 | `data/repository/FavoriteRepository.kt:49,102-129,228-255`、`data/repository/FollowedActressRepository.kt:121,179-180,224-226,381-406`、`data/repository/HistoryRepository.kt:28,39-87,112-120`、`data/repository/SearchHistoryRepository.kt:16,26-37`、`data/repository/ActressOverrideRepository.kt:204,337-707`、`data/db/DbTransactionRunner.kt:1-22`、`VideoHubApp.kt:219,285,308-321` | 多表/多步写入缺少事务包裹，中途异常或进程被杀会留下半写状态（收藏恢复只写主表、关注取关跨三表、历史 upsert+trim 等）；现通过可注入的 `DbTransactionRunner`（生产走 `RoomDatabase.withTransaction`）统一包裹 | `RepositoryTransactionRollbackTest`（10 用例：收藏 restore/replaceVideoGroups、关注 unfollow/followWithGroups/replaceActressGroups、历史 addRecord/addPlayTime、搜索历史 add、创作者覆盖 merge/saveCustomAvatar 故障注入回滚）：红（编译）→绿 |
 | 32 | `e9dbb87` | P2 | `ui/components/player/PlayerViewModel.kt:37-115,198-202`、`ui/components/player/VideoPlayer.kt:642-661` | 保活返回时同实例仍按 1.5s 容差用旧历史 `startPositionMs` 重复 seek，覆盖实际播放位置；新增 `initialSeekAllowed` 标记与 `resolvePlayerResumeAction` 纯决策，保活接回跳过历史 seek，仅新建实例首次挂载应用初始进度 | `PlayerKeepAliveResumeTest`（10 用例：新实例首次挂载/历史晚到仍 seek、保活在播/暂停/容差内/外不重复 seek、超容差不 seek、锁屏不续播不 seek、释放重建重置、requestRelease 清理、resume 只消费一次）：红（编译）→绿 |
 | 33 | `4e937c2` | P2 | `ui/screens/detail/DetailViewModel.kt:341,400-429,455-464,530-568` | 非阻塞写入进入单线程 `persistScope` 队列，阻塞写入却另起 `Dispatchers.IO` 的 `runBlocking` 并发执行，阻塞写先完成后队列中旧位置随后覆盖新位置；`savePlaybackProgress`/`commitHistoryNow` 也绕过队列直接写历史。现将所有进度/历史落盘统一入队 `enqueuePersist`（单线程 `persistScope`），阻塞/挂起路径 join 等待队列排空，并用递增版本号丢弃队列中过期旧快照 | `DetailProgressWriteOrderingTest`（4 用例：非阻塞旧写+阻塞新写最终新位置、阻塞旧写+非阻塞新写最终最新、挂起写等待队列排空、onCleared 阻塞写等待队列且最终位置正确）：红→绿 |
+
+### 二之一、`v1.8.0` 复审与缺口同步修复（已合并自 `main @ 1fd9966`）
+
+| Commit | 领域 | 主要内容与验证 |
+| --- | --- | --- |
+| `4e8ddef` | UI / 关注与收藏 / 图标 | ① `FavoriteRepository` 分组名称上限提至 `30` 字符并在 `FavoritesSheets` / `FavoritePickerSheet` 补单行省略号；② `FollowedScreen` 调整 `FollowedActressChip` 为第 1 行英文、第 2 行日文且顶部对齐，新增 `formatJapaneseNameForCompactDisplay` 精简括号别名；③ `CategoryRepository` / `FeedRepository` / `FollowedActressRepository` / `ChannelScreen` 补齐 `japaneseDisplayName` 优先展示；④ `LauncherIconManager` 增加 `MATCH_DISABLED_COMPONENTS` 探测与双包名回退。已补单测及更新 `FollowedChipAlignmentTest` |
+| `8ea74fe` | 播放器 / 应用锁 / PiP / 单槽协调 | ① 修复竖屏隐藏控制栏横滑 `PortraitMiniSeekBar` 下 `SeekTimeBubble` 不显示目标时间的回归（同步显示目标时间 + 差值并对齐全宽轨道几何）；② `AppLockGate` 改用 `rememberRealLandscape()`、`ACTION_SCREEN_OFF` 同步更新 `FLAG_SECURE`、生物识别 `onError` 实时重检系统凭据；③ `VideoPlayer` 在 `pipHidden` 时改用 `ExitTransition.None`、PiP 关闭清理 `wasPlayingOnPause`、旋转过渡屏蔽 `pipLayoutListener`；④ 新增 `ActivePlayerCoordinator` 挂载至 `VideoHubApp`，避免跨详情页保留多个活跃 `ExoPlayer` 实例 |
+| `655de7c` | 离线隔离 / 存储 UI / 跨站缓存 | ① `OfflineDownloadManager` 开下前冲刷目标分集 `memoryStaging`、`DynamicAutoOrStagingDataSource` 下载期并发播放直写 `offlineCache`、`removeAutoOriginals` 遇活跃播放延后删除、`MediaManifestSnapshot` 追踪 `auxiliaryKeys`（`initSeg`/`keyUri`）；② `StorageDetailScreen(DOWNLOADS)` 新增多选批量删除与 `AppAlertDialog` 二次确认（同步解决 R15 “删除全部无确认”）及 `StatFs` 可用空间 / `< 1 GB` 预警；③ `CrossSiteVersionResolver` 与 `DetailRepository` 将探测拿到的对端详情写回 `pageCacheStore.putDetail(...)` 并回填 `japaneseDisplayName` |
+| `1fd9966` | 发版文档 | 同步 `AppChangelog.kt`（`v1.8.0`）与 `README.md` |
 
 ---
 
@@ -115,12 +125,12 @@
 - **修复方案**：低内存监听上移到 `PlayerViewModel`/详情页常驻作用域（详情页已有挂载点），避免随播放器组合销毁。
 - **回归验证**：单测验证 `PlayerViewModel.onTrimMemory` 行为；真机/模拟器 `am send-trim-memory`。
 
-#### R15. 离线封面读取无上限与删除全部下载无确认
-- **定位**：`data/playback/OfflineCoverStore.kt:443`、`ui/screens/storage/StorageDetailScreen.kt:214-245`
-- **根因与触发**：`src.readBytes()` 无大小上限，损坏/超大文件可致 OOM；手动下载页“删除全部”无二次确认直接循环删除。
-- **影响**：内存峰值风险；误触清空全部手动下载。
-- **修复方案**：封面读取加最大字节限制（如 8MB）与尺寸校验；删除全部复用 `AppAlertDialog` 二次确认。
-- **回归验证**：单测超大文件返回 null；UI 手工验证确认弹窗。
+#### R15. 离线封面读取无上限（删除全部无确认已在 `v1.8.0` 修复）
+- **定位**：`data/playback/OfflineCoverStore.kt:443`（`ui/screens/storage/StorageDetailScreen.kt` 批量删除与全部删除均已接入 `AppAlertDialog` 二次确认）
+- **根因与触发**：`OfflineCoverStore` 中 `src.readBytes()` 仍无大小上限，损坏/超大文件可致 OOM。
+- **影响**：极端损坏文件下存在内存峰值风险。
+- **修复方案**：封面读取加最大字节限制（如 8MB）与尺寸校验。
+- **回归验证**：单测超大文件返回 null。
 
 #### R17. Compose 稳定性与副作用细节
 - **定位**：`data/repository/FollowedActressRepository.kt:164`（`isFollowed` 每次重组创建 Flow）、`ui/screens/home/HomeScreen.kt:753`（`@FrequentlyChangingValue` 在组合中读取）、`ui/screens/followed/FollowGroupPickerSheet.kt:79` 及调用方 Lazy item 内状态、`VideoPreviewDialog` 初始动画、`FollowedScreen.kt:433` `viewModel(key=activeSiteId)` 残留实例
@@ -159,7 +169,7 @@
 
 ### P3
 
-- **R21**：`StorageDetailScreen.kt:214` 删除全部手动下载无二次确认（见 R15）；`MediaCache.kt:237-250` `pendingOfflineUnpinKeys` 并发 `remove`/读写竞态；`MainActivity.kt:320+` PiP 进入失败后控制器隐藏状态未恢复；`DetailViewModel.kt:493` 观看时长仅 `onCleared` 刷盘（进程被杀丢时长）；`PlayerViewModel` 运行期修改 `backBufferSize` 未下发；`CrossSiteActressResolver` 预算耗尽写入 12h 负缓存、123av slug 未剥离 `?/#`、头像负缓存上限非严格；`OfflineCoverStore` 过期负缓存清理；`ChannelScreen` 进度回调并发；`FollowedScreen` 残留 ViewModel；`HomeScreen`/`ChannelScreen` 其他可访问性/稳定性细节。
+- **R21**：`MediaCache.kt:237-250` `pendingOfflineUnpinKeys` 并发 `remove`/读写竞态；`MainActivity.kt:320+` PiP 进入失败后控制器隐藏状态未恢复；`DetailViewModel.kt:493` 观看时长仅 `onCleared` 刷盘（进程被杀丢时长）；`PlayerViewModel` 运行期修改 `backBufferSize` 未下发；`CrossSiteActressResolver` 预算耗尽写入 12h 负缓存、123av slug 未剥离 `?/#`、头像负缓存上限非严格；`OfflineCoverStore` 过期负缓存清理；`ChannelScreen` 进度回调并发；`FollowedScreen` 残留 ViewModel；`HomeScreen`/`ChannelScreen` 其他可访问性/稳定性细节。
 - **R24（P3）依赖与 targetSdk 升级**：`GradleDependency` 9 条、`NewerVersionAvailable` 7 条、`AndroidGradlePluginVersion` 2 条、`OldTargetApi` 2 条（`gradle/libs.versions.toml`、`app/build.gradle.kts:55`）。**影响**：不升级不影响当前构建与功能，但会错过依赖安全修复与新系统兼容适配；`targetSdk` 落后时新系统可能启用兼容模式。**方案**：单独开升级分支，分批升级 AGP/Kotlin/Compose BOM/AndroidX 与 `targetSdk`，每批跑全量门禁并做真机回归。
 - **R25（P3）低风险 Lint 清理批次**：`UnusedResources` 28 条（未使用资源，仅包体/维护噪音）、`UseKtx` 14 条、`ModifierParameter` 12 条、`DiscouragedApi` 1 条（`PlayerHelpers.kt:134` 资源反射）、`ConstantLocale` 2 条（`TimeFormat.kt:12-13` 类加载时固定 Locale）、`Typos` 1 条、`EmptySuperCall` 1 条、`ObsoleteSdkInt` 1 条；`RequiresFeature` 2 条已有 `webMessageSupported` 判断，可顺手补显式 Feature 守卫。**影响**：基本无运行时风险，主要是代码整洁、包体与可维护性。**方案**：按资源清理、KTX/Compose 规范、零散修复分小步提交，每步跑单测与 `lintDebug` 对比 Warning 数。
 - **无需处理（已核对误报/非问题）**：`MissingOnRenderProcessGone` 6 条（匿名 `WebViewClient` 已实现回调）、`StaticFieldLeak` 1 条（持有 `applicationContext`，不泄漏 Activity）。
@@ -173,11 +183,11 @@
 
 | 链路 | 结论 | 备注 |
 | --- | --- | --- |
-| A：DetailScreen/ViewModel → PlaybackResolver → VideoPlayer → MediaCache | 已修 `onPlaybackReady` 缓存标记、切版本当前帧上报、WebView 渲染崩溃、切集进度竞态、主线程索引/缓存写；仍存进度/历史写入并发乱序（R13） | 播放器与详情状态耦合在 80KB 级文件中 |
-| B：DetailViewModel → DetailRepository → CrossSite*Resolver → Room | 已修版本探测瞬时失败负缓存、标准封面缓存回填、封面存活保护、URL 解析容错、配置回写异常；仍存 `PageCacheStore` 写异常逃逸与多表事务缺失（R6/R11） | 跨站解析器多为 60KB+，需拆分 |
-| C：PlaybackResolver/RelatedResolver → WebViewSecurity → HostAllowlist → HttpClient | 已修非规范 IPv4 绕过、渲染进程崩溃、日志脱敏、抓流代次门控；`HostAllowlist` 其余重定向/编码边界经反证未发现可绕过路径 | 建议补充 fuzz/边界单测 |
-| D：MainActivity → AppLockGate → VideoPlayer → WatchTimeAccumulator | 已修 PiP 关闭误判、AppLock 凭据移除锁死；仍存观看时长落盘时机（R21） | 主状态机改动需真机验证 |
-| E：StorageScreen → CacheManager → MediaCache/OfflineDownloadManager/CoverCacheManager | 已修钉住缓存假删除、索引损坏守卫、落盘失败重试、下载封面保护、下载任务替换竞态；仍存删除全部无确认（R15） | 存储语义最复杂，建议先补状态机单测 |
+| A：DetailScreen/ViewModel → PlaybackResolver → VideoPlayer → MediaCache | 已修 `onPlaybackReady` 缓存标记、切版本当前帧上报、WebView 渲染崩溃、切集进度竞态、主线程索引/缓存写、进度/历史写入串行队列、竖屏 Seek 目标时间、单槽播放器协调 | 播放器与详情状态耦合在 80KB 级文件中 |
+| B：DetailViewModel → DetailRepository → CrossSite*Resolver → Room | 已修版本探测瞬时失败负缓存、标准封面缓存回填、封面存活保护、URL 解析容错、配置回写异常、`PageCacheStore` 写异常收敛、多表事务回滚、对端详情缓存双写与日文展示名回填 | 跨站解析器多为 60KB+，需拆分 |
+| C：PlaybackResolver/RelatedResolver → WebViewSecurity → HostAllowlist → HttpClient | 已修非规范 IPv4 绕过（含前导零八进制）、渲染进程崩溃、日志脱敏、抓流代次门控；`HostAllowlist` 其余重定向/编码边界经反证未发现可绕过路径 | 建议补充 fuzz/边界单测 |
+| D：MainActivity → AppLockGate → VideoPlayer → WatchTimeAccumulator | 已修 PiP 关闭误判、AppLock 凭据移除锁死与实时重检、息屏同步加固与真实横屏判断、PiP 渐隐尾帧；仍存观看时长落盘时机（R21） | 主状态机改动需真机验证 |
+| E：StorageScreen → CacheManager → MediaCache/OfflineDownloadManager/CoverCacheManager | 已修钉住缓存假删除、索引损坏守卫、落盘失败重试、下载封面保护、下载任务替换竞态与锁外 I/O、下载路由与活跃播放延迟删除、批量/全部删除二次确认与剩余空间提示；仍存离线封面读取上限（R15） | 存储语义最复杂，建议先补状态机单测 |
 
 ### 2. 大文件热点与增量拆分路线图（按风险/收益排序）
 

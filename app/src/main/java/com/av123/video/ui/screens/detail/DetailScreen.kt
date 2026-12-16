@@ -270,8 +270,12 @@ fun DetailScreen(
         )
     }
     // 与 VideoPlayer 内部的 viewModel() 共用同一个 NavBackStackEntry 实例：
-    // 用于同步落盘、低内存兜底与切版本释放解码器
+    // 用于同步落盘、低内存兜底、全局单槽播放器协调与切版本释放解码器
     val playerViewModel: PlayerViewModel = viewModel()
+    remember(playerViewModel, container) {
+        playerViewModel.bindCoordinator(container.activePlayerCoordinator)
+        true
+    }
     LaunchedEffect(detailViewModel, playerViewModel) {
         playerViewModel.setPersistProgressCallback { detailViewModel.persistProgressNow() }
     }
@@ -561,6 +565,7 @@ fun DetailScreen(
         var showFavoritePicker by remember(storageKey) { mutableStateOf(false) }
         var showOfflineSheet by remember(storageKey) { mutableStateOf(false) }
         var showCopyTitleDialog by remember(storageKey) { mutableStateOf(false) }
+        var switchingVersion by remember(storageKey) { mutableStateOf(false) }
         var pendingCellularDownload by remember(storageKey) {
             mutableStateOf<Triple<OfflineDownloadMode, Long?, Long?>?>(null)
         }
@@ -1025,22 +1030,29 @@ fun DetailScreen(
                         onLoadMoreRelated = detailViewModel::loadMoreRelated,
                         onVideoClick = onVideoClick,
                         onSwitchVersion = { version ->
-                            // 切版本前先让播放器上报当前帧，再等待挂起落盘完成（IO 线程执行），
-                            // 避免用最多 5s 前的轮询位置；不阻塞主线程。
-                            scope.launch {
-                                playerViewModel.reportCurrentProgress()
-                                detailViewModel.persistProgressNowSuspend()
-                                // 同帧卸载播放器与待播意图；旧解码器在 onDispose 时释放，不跨版本保活
-                                playPending = false
-                                detailViewModel.markPlaybackStartedState(false)
-                                playerViewModel.requestReleaseOnDetach()
-                                val targetSite = version.siteId.ifBlank { resolvedSiteId }
-                                container.videoRepository.rememberDetailPath(
-                                    version.videoId,
-                                    version.path,
-                                    targetSite
-                                )
-                                onSwitchVersionNavigate(targetSite, version.videoId)
+                            if (!switchingVersion) {
+                                switchingVersion = true
+                                // 切版本前先让播放器上报当前帧，再等待挂起落盘完成（IO 线程执行），
+                                // 避免用最多 5s 前的轮询位置；不阻塞主线程。
+                                scope.launch {
+                                    try {
+                                        playerViewModel.reportCurrentProgress()
+                                        detailViewModel.persistProgressNowSuspend()
+                                        // 同帧卸载播放器与待播意图；旧解码器在 onDispose 时释放，不跨版本保活
+                                        playPending = false
+                                        detailViewModel.markPlaybackStartedState(false)
+                                        playerViewModel.requestReleaseOnDetach()
+                                        val targetSite = version.siteId.ifBlank { resolvedSiteId }
+                                        container.videoRepository.rememberDetailPath(
+                                            version.videoId,
+                                            version.path,
+                                            targetSite
+                                        )
+                                        onSwitchVersionNavigate(targetSite, version.videoId)
+                                    } finally {
+                                        switchingVersion = false
+                                    }
+                                }
                             }
                         },
                         playerUiConfig = playerUiConfig,

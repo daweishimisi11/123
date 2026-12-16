@@ -43,6 +43,7 @@ import com.av123.video.data.repository.HistoryRepository
 import com.av123.video.data.repository.PageCacheStore
 import com.av123.video.data.repository.SearchHistoryRepository
 import com.av123.video.data.repository.VideoRepository
+import com.av123.video.ui.components.player.ActivePlayerCoordinator
 import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.data.source.JsoupVideoDataSource
 import com.av123.video.data.source.LTXJAV_SITE_ID
@@ -76,6 +77,9 @@ class VideoHubApp : Application(), ImageLoaderFactory {
 
     lateinit var container: AppContainer
         private set
+
+    internal fun activePlayerCoordinatorOrNull(): ActivePlayerCoordinator? =
+        if (::container.isInitialized) container.activePlayerCoordinator else null
 
     override fun onCreate() {
         super.onCreate()
@@ -226,8 +230,7 @@ class AppContainer(context: Context) {
     /** 内置 → 本地缓存 → 代码兜底的多站点配置包；启动 2s 后按 TTL 静默刷新远程配置 */
     val siteConfigStore: SiteConfigStore = SiteConfigStore(
         bundledBundle = SiteConfigLoader.loadBundledBundle(appContext),
-        cacheFile = java.io.File(appContext.filesDir, "site-config-cache.json"),
-        hydrateAsync = true
+        cacheFile = java.io.File(appContext.filesDir, "site-config-cache.json")
     )
 
     /** 多站点注册中心 */
@@ -248,6 +251,9 @@ class AppContainer(context: Context) {
 
     /** 全局瞬时错误事件总线（页面有内容时的网络失败经此发全局 Snackbar） */
     val errorReporter: ErrorReporter = ErrorReporter()
+
+    /** 全局单槽播放器协调器：确保多详情页栈内至多只保留一个活 ExoPlayer */
+    val activePlayerCoordinator: ActivePlayerCoordinator = ActivePlayerCoordinator()
 
     private val crossSiteRateLimiter = CrossSiteRateLimiter(scope = appScope)
     val crossSiteCoverResolver: CrossSiteCoverResolver = CrossSiteCoverResolver(

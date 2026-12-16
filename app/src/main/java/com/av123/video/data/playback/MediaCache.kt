@@ -104,6 +104,12 @@ object MediaCache {
     /** 播放中解除锁定时暂存待从 `offline-media` 移除的 key，等播放器释放后再实际删盘 */
     private val pendingOfflineUnpinKeys = ConcurrentHashMap<String, MutableSet<String>>()
 
+    /** 播放中完成手动下载时暂存待从 `exo-media` 移除的原件 key，等播放器释放后再安全清理 */
+    private val pendingAutoCleanupKeys = ConcurrentHashMap<String, MutableSet<String>>()
+
+    /** 正在进行手动下载的 `(videoId#episodeIndex -> generations)`，用于并发播放写入直接分流至离线池 */
+    private val activeManualDownloadGenerations = ConcurrentHashMap<String, MutableSet<Long>>()
+
     /** 已达到「真实观看时长阈值」或已存在磁盘/锁定缓存的视频集合（本会话内允许写入 `exo-media`） */
     private val unlockedDiskVideos = ConcurrentHashMap.newKeySet<String>()
 
@@ -201,16 +207,34 @@ object MediaCache {
             }
         }
         val releasedUnpinKeys = if (videoId.isNotBlank() && (activeVideoCounts[videoId] ?: 0) == 0) {
-            pendingOfflineUnpinKeys.remove(videoId)?.toList().orEmpty()
+            pendingOfflineUnpinKeys.remove(videoId)?.let { synchronized(it) { it.toList() } }.orEmpty()
+        } else {
+            emptyList()
+        }
+        val releasedAutoCleanupKeys = if (videoId.isNotBlank() && (activeVideoCounts[videoId] ?: 0) == 0) {
+            pendingAutoCleanupKeys.remove(videoId)?.let { synchronized(it) { it.toList() } }.orEmpty()
         } else {
             emptyList()
         }
         val ctxForUnpin = appContextRef
-        if (releasedUnpinKeys.isNotEmpty() && ctxForUnpin != null) {
+        if ((releasedUnpinKeys.isNotEmpty() || releasedAutoCleanupKeys.isNotEmpty()) && ctxForUnpin != null) {
             ioScope.launch {
-                val offline = getOffline(ctxForUnpin)
-                for (key in releasedUnpinKeys) {
-                    runCatching { offline.removeResource(key) }
+                if (isVideoPlaybackActive(videoId)) {
+                    if (releasedUnpinKeys.isNotEmpty()) queuePendingOfflineUnpin(videoId, releasedUnpinKeys)
+                    if (releasedAutoCleanupKeys.isNotEmpty()) queuePendingAutoCleanup(videoId, releasedAutoCleanupKeys)
+                    return@launch
+                }
+                if (releasedUnpinKeys.isNotEmpty()) {
+                    val offline = getOffline(ctxForUnpin)
+                    for (key in releasedUnpinKeys) {
+                        runCatching { offline.removeResource(key) }
+                    }
+                }
+                if (releasedAutoCleanupKeys.isNotEmpty()) {
+                    val auto = get(ctxForUnpin)
+                    for (key in releasedAutoCleanupKeys) {
+                        runCatching { auto.removeResource(key) }
+                    }
                 }
             }
         }
@@ -251,6 +275,61 @@ object MediaCache {
         }
     }
 
+    private fun queuePendingAutoCleanup(videoId: String, keys: Collection<String>) {
+        if (videoId.isBlank() || keys.isEmpty()) return
+        val bucket = pendingAutoCleanupKeys.getOrPut(videoId) { hashSetOf() }
+        synchronized(bucket) { bucket.addAll(keys) }
+    }
+
+    private fun cancelPendingAutoCleanup(videoId: String, keys: Collection<String>? = null) {
+        if (videoId.isBlank()) return
+        if (keys == null) {
+            pendingAutoCleanupKeys.remove(videoId)
+            return
+        }
+        if (keys.isEmpty()) return
+        val bucket = pendingAutoCleanupKeys[videoId] ?: return
+        synchronized(bucket) {
+            bucket.removeAll(keys.toSet())
+            if (bucket.isEmpty()) pendingAutoCleanupKeys.remove(videoId, bucket)
+        }
+    }
+
+    internal fun pendingAutoCleanupKeysForTest(videoId: String): Set<String> =
+        if (videoId.isBlank()) emptySet()
+        else pendingAutoCleanupKeys[videoId]?.let { synchronized(it) { it.toSet() } }.orEmpty()
+
+    internal fun markManualDownloadActive(videoId: String, episodeIndex: Int, token: Long) {
+        if (videoId.isBlank()) return
+        val scopeKey = "$videoId#${episodeIndex.coerceAtLeast(0)}"
+        activeManualDownloadGenerations.getOrPut(scopeKey) { ConcurrentHashMap.newKeySet() }.add(token)
+    }
+
+    internal fun clearManualDownloadActive(videoId: String, episodeIndex: Int, token: Long) {
+        if (videoId.isBlank()) return
+        val scopeKey = "$videoId#${episodeIndex.coerceAtLeast(0)}"
+        val bucket = activeManualDownloadGenerations[scopeKey] ?: return
+        bucket.remove(token)
+        if (bucket.isEmpty()) activeManualDownloadGenerations.remove(scopeKey, bucket)
+    }
+
+    internal fun isManualDownloadActive(videoId: String, episodeIndex: Int): Boolean {
+        if (videoId.isBlank()) return false
+        val scopeKey = "$videoId#${episodeIndex.coerceAtLeast(0)}"
+        return activeManualDownloadGenerations[scopeKey]?.isNotEmpty() == true
+    }
+
+    internal fun shouldRoutePlaybackToOfflineCache(
+        context: Context,
+        videoId: String,
+        episodeIndex: Int
+    ): Boolean {
+        if (videoId.isBlank()) return false
+        val normalizedEp = episodeIndex.coerceAtLeast(0)
+        return isManualDownloadActive(videoId, normalizedEp) ||
+            isManualDownload(context.applicationContext, videoId, normalizedEp)
+    }
+
     fun isVideoPlaybackActive(videoId: String): Boolean =
         if (videoId.isBlank()) isPlaybackActive else (activeVideoCounts[videoId] ?: 0) > 0
 
@@ -273,6 +352,7 @@ object MediaCache {
         releaseAutoLocked()
         unlockedDiskVideos.clear()
         memoryStaging.clearAll()
+        pendingAutoCleanupKeys.clear()
         val appContext = context.applicationContext
         val cacheDir = File(appContext.cacheDir, AUTO_CACHE_DIR_NAME)
         runCatching {
@@ -574,6 +654,7 @@ object MediaCache {
         for (key in store.keysForVideo(videoId, auto.keys)) {
             runCatching { auto.removeResource(key) }
         }
+        cancelPendingAutoCleanup(videoId)
         unlockedDiskVideos.remove(videoId)
         memoryStaging.clearVideo(videoId)
         val stillOffline = store.keysForVideo(videoId, offline.keys).isNotEmpty()
@@ -595,9 +676,11 @@ object MediaCache {
         val meta = store.getMeta(videoId)
         val coverUrl = meta?.coverUrl.orEmpty()
         val normCode = resolveNormalizedCodeForStorageKey(videoId, meta?.code.orEmpty())
-        for (key in store.keysForEpisode(videoId, episodeIndex, auto.keys)) {
+        val removedKeys = store.keysForEpisode(videoId, episodeIndex, auto.keys)
+        for (key in removedKeys) {
             runCatching { auto.removeResource(key) }
         }
+        cancelPendingAutoCleanup(videoId, removedKeys)
         unlockedDiskVideos.remove(videoId)
         val stillOffline = store.keysForEpisode(videoId, episodeIndex, offline.keys).isNotEmpty()
         if (!stillOffline && store.kindOf(videoId, episodeIndex) != KIND_DOWNLOAD) {
@@ -707,9 +790,11 @@ object MediaCache {
         val meta = store.getMeta(videoId)
         val coverUrl = meta?.coverUrl.orEmpty()
         val normCode = resolveNormalizedCodeForStorageKey(videoId, meta?.code.orEmpty())
-        for (key in store.keysForEpisode(videoId, episodeIndex, auto.keys)) {
+        val removedKeys = store.keysForEpisode(videoId, episodeIndex, auto.keys)
+        for (key in removedKeys) {
             runCatching { auto.removeResource(key) }
         }
+        cancelPendingAutoCleanup(videoId, removedKeys)
         for (key in store.keysForEpisode(videoId, episodeIndex, offline.keys)) {
             runCatching { offline.removeResource(key) }
         }
@@ -1189,6 +1274,24 @@ object MediaCache {
             manifestLookup = { uri -> store.findOfflineManifestByPlaylistUri(uri) }
         )
 
+        val offlineWriteLayerFactory = CacheDataSource.Factory()
+            .setCache(offline)
+            .setCacheKeyFactory(recordingKeyFactory)
+            .setCacheWriteDataSinkFactory(
+                CountingCacheDataSinkFactory(offline) { bytes ->
+                    cacheWriteBytes.addAndGet(bytes)
+                }
+            )
+            .setUpstreamDataSourceFactory(
+                CacheDataSource.Factory()
+                    .setCache(auto)
+                    .setCacheKeyFactory(pureKeyFactory)
+                    .setCacheWriteDataSinkFactory(null)
+                    .setUpstreamDataSourceFactory(offlineManifestFallback)
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            )
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
         val autoWriteLayerFactory = CacheDataSource.Factory()
             .setCache(auto)
             .setCacheKeyFactory(recordingKeyFactory)
@@ -1212,6 +1315,7 @@ object MediaCache {
             videoMeta = videoMeta,
             auto = auto,
             pureKeyFactory = pureKeyFactory,
+            offlineWriteFactory = offlineWriteLayerFactory,
             autoWriteFactory = autoWriteLayerFactory,
             autoReadOnlyFactory = autoReadOnlyFactory,
             networkFallbackFactory = offlineManifestFallback
@@ -1279,14 +1383,33 @@ object MediaCache {
 
     /**
      * 批量删除自动池原件：调用方先收集本次任务实际命中的 key，一次去重后统一删除。
-     * 相比逐片删除，省掉每个 key 都调用 [SimpleCache.getKeys] 的开销。
+     * 若目标视频当前处于播放中，则跳过即刻删除并登记后置清理，待播放器释放后再安全清理，
+     * 避免播放中删除造成的文件锁冲突或起播断流。
      */
-    fun removeAutoOriginals(context: Context, keys: Collection<String>) {
-        if (keys.isEmpty()) return
-        val auto = get(context.applicationContext)
+    fun removeAutoOriginals(
+        context: Context,
+        keys: Collection<String>,
+        videoId: String = ""
+    ): Boolean {
         val unique = keys.asSequence().filter { it.isNotBlank() }.toSet()
-        for (key in unique) {
-            runCatching { auto.removeResource(key) }
+        when (resolveAutoOriginalsRemovalAction(unique.isNotEmpty(), isVideoPlaybackActive(videoId))) {
+            AutoOriginalsRemovalAction.SKIP_EMPTY -> return true
+            AutoOriginalsRemovalAction.DEFER_ACTIVE_PLAYBACK -> {
+                if (videoId.isNotBlank()) {
+                    queuePendingAutoCleanup(videoId, unique)
+                }
+                return false
+            }
+            AutoOriginalsRemovalAction.REMOVE_NOW -> {
+                val auto = get(context.applicationContext)
+                for (key in unique) {
+                    runCatching { auto.removeResource(key) }
+                }
+                if (videoId.isNotBlank()) {
+                    cancelPendingAutoCleanup(videoId, unique)
+                }
+                return true
+            }
         }
     }
 
@@ -1356,6 +1479,50 @@ object MediaCache {
         }
     }
 
+    /**
+     * 启动手动下载时，把内存暂存池中该选集的已缓冲清单与分片直接升格写入离线池 (`offline-media`)，
+     * 保留其余选集的暂存数据，实现 `<60s` 半缓存分片零流量复用。
+     */
+    internal fun promoteStagingToOffline(
+        context: Context,
+        videoId: String,
+        episodeIndex: Int,
+        fallbackMeta: MediaCacheVideoMeta
+    ) {
+        if (videoId.isBlank() || !memoryStaging.hasDataForVideo(videoId)) return
+        val appContext = context.applicationContext
+        val drained = memoryStaging.drainVideo(videoId)
+        val store = getIndexStore(appContext)
+        val normalizedEp = episodeIndex.coerceAtLeast(0)
+
+        for (entry in drained.manifests) {
+            if (entry.videoMeta.episodeIndex != normalizedEp) {
+                memoryStaging.putManifest(entry.videoMeta, entry.snapshot)
+                continue
+            }
+            val mergedMeta = mergeStagingMeta(entry.videoMeta, fallbackMeta)
+            store.saveManifest(mergedMeta, entry.snapshot)
+        }
+        for (chunk in drained.chunks) {
+            if (chunk.episodeIndex != normalizedEp) {
+                memoryStaging.putChunk(chunk)
+                continue
+            }
+            val baseMeta = chunk.videoMeta ?: fallbackMeta.copy(episodeIndex = chunk.episodeIndex)
+            val mergedChunk = chunk.copy(videoMeta = mergeStagingMeta(baseMeta, fallbackMeta))
+            writeChunkToOfflineCache(appContext, mergedChunk)
+        }
+    }
+
+    private fun mergeStagingMeta(
+        meta: MediaCacheVideoMeta,
+        fallbackMeta: MediaCacheVideoMeta
+    ): MediaCacheVideoMeta = meta.copy(
+        title = meta.title.ifBlank { fallbackMeta.title },
+        code = meta.code.ifBlank { fallbackMeta.code },
+        coverUrl = meta.coverUrl.ifBlank { fallbackMeta.coverUrl }
+    )
+
     private fun commitStagingToAuto(
         appContext: Context,
         videoId: String,
@@ -1367,23 +1534,17 @@ object MediaCache {
         val store = getIndexStore(appContext)
 
         for (entry in drained.manifests) {
-            val mergedMeta = entry.videoMeta.copy(
-                title = entry.videoMeta.title.ifBlank { fallbackMeta.title },
-                code = entry.videoMeta.code.ifBlank { fallbackMeta.code },
-                coverUrl = entry.videoMeta.coverUrl.ifBlank { fallbackMeta.coverUrl }
-            )
+            val mergedMeta = mergeStagingMeta(entry.videoMeta, fallbackMeta)
             store.saveManifest(mergedMeta, entry.snapshot)
         }
         for (chunk in drained.chunks) {
             val baseMeta = chunk.videoMeta ?: fallbackMeta.copy(episodeIndex = chunk.episodeIndex)
-            val mergedChunk = chunk.copy(
-                videoMeta = baseMeta.copy(
-                    title = baseMeta.title.ifBlank { fallbackMeta.title },
-                    code = baseMeta.code.ifBlank { fallbackMeta.code },
-                    coverUrl = baseMeta.coverUrl.ifBlank { fallbackMeta.coverUrl }
-                )
-            )
-            writeChunkToAutoCache(appContext, mergedChunk)
+            val mergedChunk = chunk.copy(videoMeta = mergeStagingMeta(baseMeta, fallbackMeta))
+            if (shouldRoutePlaybackToOfflineCache(appContext, mergedChunk.videoId, mergedChunk.episodeIndex)) {
+                writeChunkToOfflineCache(appContext, mergedChunk)
+            } else {
+                writeChunkToAutoCache(appContext, mergedChunk)
+            }
         }
         if (store.getManifest(videoId, fallbackMeta.episodeIndex) == null) {
             backfillMissingManifestsFromCache(auto, offline, store, targetVideoId = videoId)
@@ -1391,16 +1552,27 @@ object MediaCache {
     }
 
     internal fun writeChunkToAutoCache(appContext: Context, chunk: StagedMediaChunk) {
-        val auto = get(appContext)
+        writeChunkToTargetCache(get(appContext), appContext, chunk)
+    }
+
+    internal fun writeChunkToOfflineCache(appContext: Context, chunk: StagedMediaChunk) {
+        writeChunkToTargetCache(getOffline(appContext), appContext, chunk)
+    }
+
+    private fun writeChunkToTargetCache(
+        targetCache: SimpleCache,
+        appContext: Context,
+        chunk: StagedMediaChunk
+    ) {
         val store = getIndexStore(appContext)
         val meta = chunk.videoMeta ?: store.getMeta(chunk.videoId)?.copy(episodeIndex = chunk.episodeIndex)
         val keyFactory = buildVideoKeyFactory(meta, store)
         val uri = Uri.parse(chunk.uriString)
         val writeSource = CacheDataSource.Factory()
-            .setCache(auto)
+            .setCache(targetCache)
             .setCacheKeyFactory(keyFactory)
             .setCacheWriteDataSinkFactory(
-                CountingCacheDataSinkFactory(auto) { bytes ->
+                CountingCacheDataSinkFactory(targetCache) { bytes ->
                     cacheWriteBytes.addAndGet(bytes)
                 }
             )
@@ -1494,6 +1666,11 @@ object MediaCache {
             val segUri = UriUtil.resolveToUri(mediaPlaylist.baseUri, seg.url)
             buildMediaCacheKey(segUri.toString(), videoScope = scope)
         }
+        val auxiliaryKeys = collectHlsAuxiliaryKeys(
+            baseUri = mediaPlaylist.baseUri,
+            segments = segments,
+            videoScope = scope
+        )
         val segmentDurationsMs = segments.map { (it.durationUs.coerceAtLeast(0L)) / 1_000L }
         val totalDurationMs = segmentDurationsMs.sum()
 
@@ -1505,7 +1682,8 @@ object MediaCache {
             headers = headers.toMap(),
             segmentKeys = segmentKeys,
             segmentDurationsMs = segmentDurationsMs,
-            totalDurationMs = totalDurationMs
+            totalDurationMs = totalDurationMs,
+            auxiliaryKeys = auxiliaryKeys
         )
         return ResolvedHlsManifest(
             snapshot = snapshot,
@@ -1539,7 +1717,8 @@ object MediaCache {
 
         val meta = videoMeta ?: MediaCacheVideoMeta(videoId = "", title = "")
         val store = getIndexStore(appContext)
-        val diskWritable = canWriteAutoDiskCache(appContext, meta.videoId)
+        val diskWritable = shouldRoutePlaybackToOfflineCache(appContext, meta.videoId, meta.episodeIndex) ||
+            canWriteAutoDiskCache(appContext, meta.videoId)
         try {
             val resolved = if (diskWritable) {
                 loadCachedResolvedManifest(store, meta)
@@ -1576,7 +1755,9 @@ object MediaCache {
             for (spec in specs) {
                 coroutineContext.ensureActive()
                 if (totalPrefetched >= maxBytes) break
-                if (canWriteAutoDiskCache(appContext, meta.videoId)) {
+                if (shouldRoutePlaybackToOfflineCache(appContext, meta.videoId, meta.episodeIndex) ||
+                    canWriteAutoDiskCache(appContext, meta.videoId)
+                ) {
                     var currentSpecNewBytes = 0L
                     val writer = CacheWriter(
                         dataSource,
@@ -1656,14 +1837,14 @@ object MediaCache {
             }
         }
         if (includePlaylist) addSpec(mediaPlaylistUri)
-        segments.firstOrNull()?.initializationSegment?.let { initSeg ->
-            addSpec(
-                uri = UriUtil.resolveToUri(baseUri, initSeg.url),
-                position = initSeg.byteRangeOffset,
-                length = if (initSeg.byteRangeLength >= 0L) initSeg.byteRangeLength else C.LENGTH_UNSET.toLong()
-            )
-        }
         segments.forEach { seg ->
+            seg.initializationSegment?.let { initSeg ->
+                addSpec(
+                    uri = UriUtil.resolveToUri(baseUri, initSeg.url),
+                    position = initSeg.byteRangeOffset,
+                    length = if (initSeg.byteRangeLength >= 0L) initSeg.byteRangeLength else C.LENGTH_UNSET.toLong()
+                )
+            }
             seg.fullSegmentEncryptionKeyUri?.let { keyUri ->
                 addSpec(UriUtil.resolveToUri(baseUri, keyUri))
             }
@@ -1797,6 +1978,16 @@ object MediaCache {
                     }
                 }
                 val epIdx = matchedEpisode ?: continue
+                val auxScope = if (matchedKeys.firstOrNull()?.startsWith("$videoId#") == true) {
+                    "$videoId#$epIdx"
+                } else {
+                    null
+                }
+                val auxiliaryKeys = collectHlsAuxiliaryKeys(
+                    baseUri = parsed.baseUri,
+                    segments = parsed.segments,
+                    videoScope = auxScope
+                )
                 val durationsMs = parsed.segments.map { (it.durationUs.coerceAtLeast(0L)) / 1_000L }
                 store.saveManifest(
                     meta = baseMeta.copy(episodeIndex = epIdx),
@@ -1807,7 +1998,8 @@ object MediaCache {
                         baseUri = parsed.baseUri,
                         segmentKeys = matchedKeys,
                         segmentDurationsMs = durationsMs,
-                        totalDurationMs = durationsMs.sum()
+                        totalDurationMs = durationsMs.sum(),
+                        auxiliaryKeys = auxiliaryKeys
                     )
                 )
             }
@@ -1820,10 +2012,36 @@ object MediaCache {
         length: Long
     ): Pair<String, ByteArray>? = memoryStaging.readSlice(cacheKey, position, length)
 
+    private fun collectHlsAuxiliaryKeys(
+        baseUri: String,
+        segments: List<HlsMediaPlaylist.Segment>,
+        videoScope: String?
+    ): List<String> {
+        if (segments.isEmpty()) return emptyList()
+        val aux = LinkedHashSet<String>()
+        for (seg in segments) {
+            seg.initializationSegment?.let { initSeg ->
+                val initUri = UriUtil.resolveToUri(baseUri, initSeg.url)
+                aux += buildMediaCacheKey(initUri.toString(), videoScope = videoScope)
+            }
+            seg.fullSegmentEncryptionKeyUri?.let { keyUriStr ->
+                val keyUri = UriUtil.resolveToUri(baseUri, keyUriStr)
+                aux += buildMediaCacheKey(keyUri.toString(), videoScope = videoScope)
+            }
+        }
+        return aux.toList()
+    }
+
     internal fun stageOrCommitCapturedChunk(appContext: Context, chunk: StagedMediaChunk) {
         if (chunk.videoId.isBlank() && !memoryOnlySegmentCacheEnabled) {
             ioScope.launch {
                 writeChunkToAutoCache(appContext, chunk)
+            }
+        } else if (chunk.videoId.isNotBlank() &&
+            shouldRoutePlaybackToOfflineCache(appContext, chunk.videoId, chunk.episodeIndex)
+        ) {
+            ioScope.launch {
+                writeChunkToOfflineCache(appContext, chunk)
             }
         } else if (chunk.videoId.isNotBlank() && canWriteAutoDiskCache(appContext, chunk.videoId)) {
             ioScope.launch {
@@ -1892,6 +2110,23 @@ private val EPHEMERAL_AUTH_QUERY_PREFIXES = listOf(
 private fun isEphemeralAuthQueryParam(nameLowercase: String): Boolean =
     nameLowercase in EPHEMERAL_AUTH_QUERY_PARAMS ||
         EPHEMERAL_AUTH_QUERY_PREFIXES.any { prefix -> nameLowercase.startsWith(prefix) }
+
+/** 删除自动池原件时的执行决策 */
+internal enum class AutoOriginalsRemovalAction {
+    SKIP_EMPTY,
+    DEFER_ACTIVE_PLAYBACK,
+    REMOVE_NOW
+}
+
+/** 根据待删 key 与当前播放状态决定立即删除还是延后到播放器释放后再删 */
+internal fun resolveAutoOriginalsRemovalAction(
+    hasKeys: Boolean,
+    isPlaybackActive: Boolean
+): AutoOriginalsRemovalAction = when {
+    !hasKeys -> AutoOriginalsRemovalAction.SKIP_EMPTY
+    isPlaybackActive -> AutoOriginalsRemovalAction.DEFER_ACTIVE_PLAYBACK
+    else -> AutoOriginalsRemovalAction.REMOVE_NOW
+}
 
 /**
  * 构建媒体缓存键：

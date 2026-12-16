@@ -175,6 +175,7 @@ class OfflineDownloadManager(
                 rangeEndMs = rangeEndMs
             )
             downloadCoordinator.start(key, initial) { handle ->
+                MediaCache.markManualDownloadActive(storageId, episodeIndex, handle.generation)
                 try {
                     val meta = MediaCacheVideoMeta(
                         videoId = storageId,
@@ -183,7 +184,6 @@ class OfflineDownloadManager(
                         code = video.code,
                         coverUrl = video.coverUrl
                     )
-                    MediaCache.markDiskCacheUnlocked(storageId)
                     // 开始前记录离线池基线：取消时只回滚本次写入，不触碰用户已有离线分片
                     val baselineKeys = MediaCache.baselineOfflineKeysForEpisode(
                         context = appContext,
@@ -193,6 +193,13 @@ class OfflineDownloadManager(
                     if (!downloadCoordinator.recordBaseline(handle, baselineKeys)) {
                         throw CancellationException("离线下载任务已被替换")
                     }
+                    // 若内存暂存已有该集切片（试看 <60s），先转存入离线池避免重复拉取并杜绝回流自动池
+                    MediaCache.promoteStagingToOffline(
+                        context = appContext,
+                        videoId = storageId,
+                        episodeIndex = episodeIndex,
+                        fallbackMeta = meta
+                    )
                     // 下载中不置 pin/kind：杜绝「半成品却全保护」，完成时才升格为 download
                     MediaCache.saveOfflineVideo(
                         context = appContext,
@@ -315,8 +322,10 @@ class OfflineDownloadManager(
                     }
 
                     // 全部目标分片落盘成功后，统一删除本次命中的自动池原件，避免双份占用。
-                    // 若中途取消/失败，这里不会执行，自动池原件保留，回滚离线池写入也不会丢数据。
-                    MediaCache.removeAutoOriginals(appContext, autoKeysToRemove)
+                    // 若中途取消/失败，这里不会执行，自动池原件保留，回滚离线池写入也不会丢数据；
+                    // 若该片仍在播放中，removeAutoOriginals 会延后到播放器释放后再清理。
+                    currentCoroutineContext().ensureActive()
+                    MediaCache.removeAutoOriginals(appContext, autoKeysToRemove, storageId)
                     // 全部目标分片落盘后才升格；进行中 kind 保持 cache（由 coordinator 身份门控执行）
                 } catch (ce: CancellationException) {
                     throw ce
@@ -336,6 +345,8 @@ class OfflineDownloadManager(
                         stackTrace = appErr.stackTrace.orEmpty()
                     )
                     throw t
+                } finally {
+                    MediaCache.clearManualDownloadActive(storageId, episodeIndex, handle.generation)
                 }
             }
         }

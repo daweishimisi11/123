@@ -274,10 +274,15 @@ class FollowedActressRepository(
         val ltxBase = ltxBaseUrlProvider()
         if (!isPreferred123ActressAvatarUrl(cleanNew, ltxBase)) return
         val existing = findExisting(path, japaneseName, name) ?: return
-        val normalizedJa = japaneseName.trim().let { raw ->
-            if (raw.isNotBlank() && hasJapaneseScript(raw)) normalizeJapaneseKana(raw) else ""
+        val displayJa = japaneseName.trim().let { raw ->
+            if (raw.isNotBlank() && hasJapaneseScript(raw)) normalizeJapaneseDisplayName(raw) else ""
         }
-        val nextJa = existing.japaneseName.ifBlank { normalizedJa }
+        val nextJa = when {
+            displayJa.isBlank() -> existing.japaneseName
+            existing.japaneseName.isBlank() -> displayJa
+            displayJa.hasAliasSuffix() && !existing.japaneseName.hasAliasSuffix() -> displayJa
+            else -> existing.japaneseName
+        }
         val shouldUpgradeAvatar = existing.avatarUrl != cleanNew &&
             !isPreferred123ActressAvatarUrl(existing.avatarUrl, ltxBase)
         if (!shouldUpgradeAvatar && existing.japaneseName == nextJa) return

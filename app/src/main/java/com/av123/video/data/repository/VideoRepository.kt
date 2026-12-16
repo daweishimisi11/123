@@ -16,7 +16,6 @@ import com.av123.video.data.source.SiteConfigBundle
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoSite
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -109,10 +108,7 @@ class VideoRepository(
         onEvictLtxAvatar = onEvictLtxAvatar
     )
 
-    private val playbackCache = PlaybackCache(
-        persistFile = playbackCacheFile,
-        loadSynchronously = false
-    )
+    private val playbackCache = PlaybackCache(persistFile = playbackCacheFile)
 
     val activeSiteId: StateFlow<String> = feedRepository.activeSiteId
     val feed: StateFlow<HomeFeed?> = feedRepository.feed
@@ -128,12 +124,8 @@ class VideoRepository(
     val searchState: StateFlow<SearchState> = searchRepository.state
 
     init {
-        // 播放源缓存预热单独派发到 IO，不阻塞首屏 hydration/刷新链路；
-        // 未预热完成前 get 返回 null（不触发同步读盘），避免主线程读文件。
-        scope.launch(Dispatchers.IO) {
-            playbackCache.warmUp()
-        }
         scope.launch {
+            playbackCache.warmUp()
             val cached = pageCacheStore.getForHydration()
             val feedCachedAt = feedRepository.hydrateWithLocalCovers(cached)
             categoryRepository.hydrateWithLocalCovers(cached)

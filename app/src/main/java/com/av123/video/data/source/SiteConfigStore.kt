@@ -2,15 +2,10 @@ package com.av123.video.data.source
 
 import com.av123.video.data.net.HttpClient
 import com.av123.video.data.runCatchingCancellable
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.jsonObject
@@ -86,16 +81,12 @@ sealed interface SiteConfigRefreshResult {
 class SiteConfigStore(
     private val bundledBundle: SiteConfigBundle,
     private val cacheFile: File,
-    private val hydrateAsync: Boolean = false,
-    private val hydrateDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val fetcher: suspend (url: String, etag: String?) -> SiteConfigHttpResult =
         ::fetchRemoteConfig
 ) {
     constructor(
         bundled: SiteConfig,
         cacheFile: File,
-        hydrateAsync: Boolean = false,
-        hydrateDispatcher: CoroutineDispatcher = Dispatchers.IO,
         fetcher: suspend (url: String, etag: String?) -> SiteConfigHttpResult = ::fetchRemoteConfig
     ) : this(
         bundledBundle = SiteConfigBundle(
@@ -104,8 +95,6 @@ class SiteConfigStore(
             sites = listOf(bundled)
         ),
         cacheFile = cacheFile,
-        hydrateAsync = hydrateAsync,
-        hydrateDispatcher = hydrateDispatcher,
         fetcher = fetcher
     )
 
@@ -117,22 +106,8 @@ class SiteConfigStore(
     val currentBundle: SiteConfigBundle get() = _state.value.bundle
     val current: SiteConfig get() = _state.value.config
 
-    private var hydrateJob: Job? = null
-
     init {
-        if (hydrateAsync) {
-            // 构造期不读盘：异步在 IO 上 hydrate 缓存，首帧先用内置配置
-            hydrateJob = CoroutineScope(SupervisorJob() + hydrateDispatcher).launch {
-                hydrateFromCache()
-            }
-        } else {
-            hydrateFromCache()
-        }
-    }
-
-    /** 测试用：等待异步 hydrate 完成（同步模式立即返回） */
-    internal suspend fun awaitHydration() {
-        hydrateJob?.join()
+        hydrateFromCache()
     }
 
     /**
@@ -272,7 +247,6 @@ class SiteConfigStore(
         return SiteConfigRefreshResult.Failed(message)
     }
 
-    @Synchronized
     private fun hydrateFromCache() {
         if (!cacheFile.isFile) return
         val cached = runCatching {

@@ -7,6 +7,7 @@ import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoCodeNormalizer
+import com.av123.video.data.source.VideoDetail
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,7 +22,8 @@ import kotlinx.coroutines.sync.withLock
 class CrossSiteVersionResolver(
     private val siteRegistry: SiteRegistry,
     private val rateLimiter: CrossSiteRateLimiter = CrossSiteRateLimiter(),
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val onPeerDetailFetched: (suspend (VideoDetail) -> Unit)? = null
 ) {
 
     /** key 只含对端站点与番号，不含当前站点，正向/反向探测共享同一结果 */
@@ -41,7 +43,13 @@ class CrossSiteVersionResolver(
         ): Boolean = size > VERSION_PROBE_CACHE_MAX_ENTRIES
     }
 
-    suspend fun resolveVersions(video: Video): List<VideoVersionLink> {
+    suspend fun resolveVersions(video: Video): List<VideoVersionLink> =
+        resolveVersions(video, onPeerDetailFetched = null)
+
+    suspend fun resolveVersions(
+        video: Video,
+        onPeerDetailFetched: (suspend (VideoDetail) -> Unit)?
+    ): List<VideoVersionLink> {
         val currentSiteId = siteRegistry.normalizeSiteId(video.siteId)
         val localVersions = video.alternateVersions.map { link ->
             val targetSite = siteRegistry.normalizeSiteId(link.siteId.ifBlank { currentSiteId })
@@ -70,7 +78,7 @@ class CrossSiteVersionResolver(
         } else {
             runCatchingCancellable {
                 rateLimiter.dedup(versionProbeDedupKey(peerSiteId, normSlug)) {
-                    probePeerVersions(video, normSlug, peerSiteId)
+                    probePeerVersions(video, normSlug, peerSiteId, onPeerDetailFetched)
                 }
             }.getOrDefault(emptyList())
         }
@@ -128,7 +136,8 @@ class CrossSiteVersionResolver(
     internal suspend fun probePeerVersions(
         sourceVideo: Video,
         normSlug: String,
-        peerSiteId: String
+        peerSiteId: String,
+        onPeerDetailFetched: (suspend (VideoDetail) -> Unit)? = null
     ): List<VideoVersionLink> {
         val key = VersionProbeKey(peerSiteId, normSlug)
         val now = clockMs()
@@ -139,7 +148,7 @@ class CrossSiteVersionResolver(
         }
 
         val result = try {
-            probePeerVersionsUncached(sourceVideo, normSlug, peerSiteId)
+            probePeerVersionsUncached(sourceVideo, normSlug, peerSiteId, onPeerDetailFetched)
         } catch (_: TransientProbeFailure) {
             // 详情页瞬时失败且搜索无命中：不能当作“确认无此版本”写入 TTL 缓存
             return emptyList()
@@ -156,15 +165,17 @@ class CrossSiteVersionResolver(
     private suspend fun probePeerVersionsUncached(
         sourceVideo: Video,
         normSlug: String,
-        peerSiteId: String
+        peerSiteId: String,
+        onPeerDetailFetched: (suspend (VideoDetail) -> Unit)?
     ): List<VideoVersionLink> {
         val peerConfig = siteRegistry.siteConfig(peerSiteId)
         val peerSite = siteRegistry.siteFor(peerSiteId)
+        val detailCallback = onPeerDetailFetched ?: this.onPeerDetailFetched
 
         if (peerSiteId == LTXJAV_SITE_ID) {
             val directPath = "/video/$normSlug"
             var transientFailure = false
-            val directHit = try {
+            val directDetail = try {
                 peerSite.fetchVideoDetail(
                     Video(
                         id = normSlug,
@@ -173,20 +184,28 @@ class CrossSiteVersionResolver(
                         detailPath = directPath,
                         siteId = LTXJAV_SITE_ID
                     )
-                ).video
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
                 transientFailure = true
                 null
             }
+            val directHit = directDetail?.video
 
             if (directHit != null) {
+                val normalizedHit = directHit.copy(
+                    siteId = directHit.siteId.ifBlank { LTXJAV_SITE_ID },
+                    detailPath = directHit.detailPath.ifBlank { directPath }
+                )
+                detailCallback?.let { cb ->
+                    runCatchingCancellable { cb(directDetail.copy(video = normalizedHit)) }
+                }
                 return listOf(
                     VideoVersionLink(
-                        videoId = directHit.id,
+                        videoId = normalizedHit.id,
                         label = "LTX",
-                        path = directHit.detailPath.ifBlank { directPath },
+                        path = normalizedHit.detailPath,
                         siteId = LTXJAV_SITE_ID
                     )
                 )
@@ -223,7 +242,7 @@ class CrossSiteVersionResolver(
         var transientFailure = false
         for (candidateSlug in candidates) {
             val detailPath = "$localePrefix/$videoSeg/$candidateSlug"
-            val hit = try {
+            val detail = try {
                 peerSite.fetchVideoDetail(
                     Video(
                         id = candidateSlug,
@@ -232,32 +251,40 @@ class CrossSiteVersionResolver(
                         detailPath = detailPath,
                         siteId = peerSiteId
                     )
-                ).video
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
                 transientFailure = true
                 null
             }
+            val hit = detail?.video
 
             if (hit != null) {
+                val normalizedHit = hit.copy(
+                    siteId = hit.siteId.ifBlank { peerSiteId },
+                    detailPath = hit.detailPath.ifBlank { detailPath }
+                )
+                detailCallback?.let { cb ->
+                    runCatchingCancellable { cb(detail.copy(video = normalizedHit)) }
+                }
                 val primaryLink = VideoVersionLink(
-                    videoId = hit.id,
+                    videoId = normalizedHit.id,
                     label = VideoCodeNormalizer.inferVersionLabel(
                         siteId = peerSiteId,
-                        slug = hit.id,
-                        code = hit.code.ifBlank { sourceVideo.code }
+                        slug = normalizedHit.id,
+                        code = normalizedHit.code.ifBlank { sourceVideo.code }
                     ),
-                    path = hit.detailPath.ifBlank { detailPath },
+                    path = normalizedHit.detailPath,
                     siteId = peerSiteId
                 )
-                val extras = hit.alternateVersions.map { link ->
+                val extras = normalizedHit.alternateVersions.map { link ->
                     link.copy(
                         siteId = peerSiteId,
                         label = VideoCodeNormalizer.inferVersionLabel(
                             siteId = peerSiteId,
                             slug = link.videoId,
-                            code = hit.code.ifBlank { sourceVideo.code },
+                            code = normalizedHit.code.ifBlank { sourceVideo.code },
                             existingLabel = link.label
                         )
                     )

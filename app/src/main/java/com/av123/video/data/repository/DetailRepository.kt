@@ -23,6 +23,7 @@ import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.SiteUrls
 import com.av123.video.data.source.VideoCodeNormalizer
+import com.av123.video.data.source.VideoDetail
 import com.av123.video.data.source.VideoSite
 import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.extractEnglishActressKeys
@@ -37,7 +38,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -90,6 +93,7 @@ class DetailRepository(
 
     /** 同片切换版本时暂存目标站内相对路径（key = "siteId|videoId"） */
     private val pendingDetailPaths = ConcurrentHashMap<String, String>()
+    private val peerDetailPersistMutex = Mutex()
 
     fun rememberDetailPath(
         videoId: String,
@@ -168,8 +172,15 @@ class DetailRepository(
             } ?: normalized
         }
         val versionsDeferred = async {
-            versionResolver?.let {
-                runCatchingCancellable { it.resolveVersions(normalized) }.getOrNull()
+            versionResolver?.let { resolver ->
+                runCatchingCancellable {
+                    resolver.resolveVersions(normalized) { peerDetail ->
+                        persistProbedPeerDetail(
+                            sourceVideo = normalized,
+                            peerDetail = peerDetail
+                        )
+                    }
+                }.getOrNull()
             }
         }
         val peerDetailDeferred = async {
@@ -248,14 +259,91 @@ class DetailRepository(
         peerVideoIds += currentVideo.id
 
         for (peerVideoId in peerVideoIds) {
-            val cached = pageCacheStore.getDetail(peerVideoId, peerSiteId)?.first ?: continue
-            val merged = appendVersionLink(cached.video, currentLink)
-            if (merged == cached.video) continue
+            peerDetailPersistMutex.withLock {
+                val cached = pageCacheStore.getDetail(peerVideoId, peerSiteId)?.first ?: return@withLock
+                val merged = appendVersionLink(cached.video, currentLink)
+                if (merged == cached.video) return@withLock
+                runCatchingCancellable {
+                    pageCacheStore.putDetail(
+                        videoId = merged.id.ifBlank { peerVideoId },
+                        video = merged,
+                        related = cached.related,
+                        siteId = peerSiteId
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * 跨站探测或补全拉取到完整对端 [VideoDetail] 后立即预热写入 `pageCacheStore`：
+     * - 已有缓存时保留其原有 `alternateVersions` 顺序与更优封面，同时合并新字段与回链；
+     * - 尚无缓存时补全本地演员日文名/头像/封面与反向版本链接后落盘，切到对端页直接命中热缓存。
+     */
+    private suspend fun persistProbedPeerDetail(
+        sourceVideo: Video,
+        peerDetail: VideoDetail
+    ) {
+        val rawPeer = peerDetail.video ?: return
+        val peerId = rawPeer.id.trim()
+        if (peerId.isBlank()) return
+        val peerSiteId = normalizeSiteId(rawPeer.siteId.ifBlank { DEFAULT_SITE_ID })
+        val normalizedPeer = rawPeer.copy(id = peerId, siteId = peerSiteId)
+        val sourceSiteId = normalizeSiteId(sourceVideo.siteId)
+        val backLink = if (sourceVideo.id.isNotBlank() && sourceSiteId != peerSiteId) {
+            VideoVersionLink(
+                videoId = sourceVideo.id,
+                label = VideoCodeNormalizer.inferVersionLabel(
+                    siteId = sourceSiteId,
+                    slug = sourceVideo.id,
+                    code = sourceVideo.code
+                ),
+                path = sourceVideo.detailPath,
+                siteId = sourceSiteId
+            )
+        } else {
+            null
+        }
+
+        val preparedPeer = applyLocalCachedCover(
+            applyLocalCachedActressAvatars(
+                applyLocalCachedActressJapaneseNames(normalizedPeer)
+            )
+        )
+        val rawRelated = dedupRelated(peerDetail.relatedStatic, preparedPeer.id, RELATED_MAX_POOL)
+        val upgradedRelated = coverResolver?.let { resolver ->
+            runCatchingCancellable { resolver.applyCachedCovers(rawRelated) }.getOrNull()
+        } ?: rawRelated
+
+        peerDetailPersistMutex.withLock {
+            val existing = pageCacheStore.getDetail(peerId, peerSiteId)?.first
+            val mergedVideo = if (existing != null) {
+                var merged = mergeVideo(existing.video, preparedPeer, peerSiteId)
+                    .copy(alternateVersions = existing.video.alternateVersions)
+                preparedPeer.alternateVersions.forEach { link ->
+                    merged = appendVersionLink(merged, link)
+                }
+                if (backLink != null) {
+                    merged = appendVersionLink(merged, backLink)
+                }
+                merged
+            } else {
+                var fresh = preparedPeer
+                if (backLink != null) {
+                    fresh = appendVersionLink(fresh, backLink)
+                }
+                fresh
+            }
+            val finalRelated = if (existing != null && existing.related.isNotEmpty() && upgradedRelated.isEmpty()) {
+                existing.related
+            } else {
+                upgradedRelated
+            }
             runCatchingCancellable {
                 pageCacheStore.putDetail(
-                    videoId = merged.id.ifBlank { peerVideoId },
-                    video = merged,
-                    related = cached.related,
+                    videoId = mergedVideo.id,
+                    video = mergedVideo,
+                    related = finalRelated,
                     siteId = peerSiteId
                 )
             }
@@ -672,7 +760,9 @@ class DetailRepository(
             var jaName = chip.japaneseName.ifBlank {
                 if (hasJapaneseScript(chip.text)) chip.text else ""
             }.ifBlank {
-                existingMapping?.normalizedJapaneseName.orEmpty()
+                existingMapping?.let {
+                    it.japaneseDisplayName.ifBlank { it.normalizedJapaneseName }
+                }.orEmpty()
             }.ifBlank {
                 runCatchingCancellable {
                     pageCacheStore.getList(PageCacheStore.channelKey(chip.path, LTXJAV_SITE_ID))
@@ -939,8 +1029,8 @@ class DetailRepository(
             }
 
             val detailPath = "$localePrefix/$videoSeg/$candidateSlug"
-            val fetched = runCatchingCancellable {
-                val fetchAction: suspend () -> Video? = {
+            val fetchedDetail = runCatchingCancellable {
+                val fetchAction: suspend () -> VideoDetail? = {
                     peerSite.fetchVideoDetail(
                         Video(
                             id = candidateSlug,
@@ -949,12 +1039,24 @@ class DetailRepository(
                             detailPath = detailPath,
                             siteId = DEFAULT_SITE_ID
                         )
-                    ).video
+                    )
                 }
                 crossSiteRateLimiter?.dedup("synopsis:$DEFAULT_SITE_ID:$detailPath", fetchAction)
                     ?: fetchAction()
             }.getOrNull()
 
+            val fetched = fetchedDetail?.video
+            if (fetched != null) {
+                persistProbedPeerDetail(
+                    sourceVideo = video,
+                    peerDetail = fetchedDetail.copy(
+                        video = fetched.copy(
+                            siteId = fetched.siteId.ifBlank { DEFAULT_SITE_ID },
+                            detailPath = fetched.detailPath.ifBlank { detailPath }
+                        )
+                    )
+                )
+            }
             val fromNetwork = fetched?.let(::peerDetailEnrichmentOf)
             if (fromNetwork != null && !fromNetwork.isEmpty) return fromNetwork
         }
@@ -1187,7 +1289,9 @@ class DetailRepository(
             val fromMapping = fromFollowed ?: actressResolver?.let { resolver ->
                 runCatchingCancellable {
                     resolver.findCachedMapping(chip.path, chip.japaneseName, chip.text)
-                }.getOrNull()?.normalizedJapaneseName?.takeIf { hasJapaneseScript(it) }
+                }.getOrNull()?.let { mapping ->
+                    mapping.japaneseDisplayName.ifBlank { mapping.normalizedJapaneseName }
+                }?.takeIf { hasJapaneseScript(it) }
             }
             val fromPageCache = fromMapping ?: run {
                 val cachedChannelJa = runCatchingCancellable {

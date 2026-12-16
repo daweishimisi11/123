@@ -32,7 +32,7 @@ data class FavoriteGroupItem(
 }
 
 const val MAX_FAVORITE_GROUPS = 20
-const val MAX_FAVORITE_GROUP_NAME_LENGTH = 12
+const val MAX_FAVORITE_GROUP_NAME_LENGTH = 30
 
 sealed interface GroupEditResult {
     data class Success(val group: FavoriteGroup) : GroupEditResult
@@ -152,7 +152,7 @@ class FavoriteRepository(
         }
 
     suspend fun createGroup(rawName: String): GroupEditResult {
-        val name = rawName.trim()
+        val name = rawName.trim().take(MAX_FAVORITE_GROUP_NAME_LENGTH)
         if (name.isBlank()) return GroupEditResult.DuplicateName
         if (groupDao.count() >= MAX_FAVORITE_GROUPS) return GroupEditResult.LimitReached
         if (groupDao.findByName(name) != null) return GroupEditResult.DuplicateName
@@ -168,7 +168,7 @@ class FavoriteRepository(
     }
 
     suspend fun renameGroup(groupId: Long, rawName: String): GroupEditResult {
-        val name = rawName.trim()
+        val name = rawName.trim().take(MAX_FAVORITE_GROUP_NAME_LENGTH)
         if (name.isBlank()) return GroupEditResult.DuplicateName
         val existing = groupDao.findByName(name)
         if (existing != null && existing.groupId != groupId) {

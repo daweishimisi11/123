@@ -17,6 +17,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -87,6 +88,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.av123.video.MainActivity
 import com.av123.video.R
+import com.av123.video.VideoHubApp
 import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.model.Episode
 import com.av123.video.data.playback.SegmentCacheState
@@ -164,6 +166,12 @@ fun VideoPlayer(
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptics = rememberAppHaptics()
     val playerViewModel: PlayerViewModel = viewModel()
+    remember(playerViewModel, context) {
+        (context.applicationContext as? VideoHubApp)
+            ?.activePlayerCoordinatorOrNull()
+            ?.let(playerViewModel::bindCoordinator)
+        true
+    }
 
     // 初始化/复用 ExoPlayer；ViewModel 保证实例跨配置变更存活
     val player = remember(videoId, url, headers) {
@@ -222,12 +230,13 @@ fun VideoPlayer(
     }
 
     val activity = remember(context) { context.findActivity() }
+    val mainActivity = remember(activity) { activity as? MainActivity }
 
     // 生命周期联动：切后台暂停，返回前台恢复（仅当之前正在播放且未被应用锁锁定）
     val appLockState = LocalAppLockState.current
     val isAppLocked = appLockState?.unlocked == false
     var wasPlayingOnPause by remember { mutableStateOf(false) }
-    DisposableEffect(lifecycleOwner, player, appLockState, episodeIndex, progressEpoch) {
+    DisposableEffect(lifecycleOwner, player, appLockState, episodeIndex, progressEpoch, mainActivity) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
@@ -251,8 +260,11 @@ fun VideoPlayer(
                 Lifecycle.Event.ON_STOP -> {
                     reportProgress()
                     playerViewModel.persistProgressNow()
-                    // PiP 关闭 / 正常退到后台必须停播；从 PiP 恢复回全屏不会经过 ON_STOP。
-                    // 但保留 wasPlayingOnPause：否则"切后台再回来"会丢续播意图，与上方注释矛盾。
+                    // PiP 关闭（点 × / 拖到底部）时彻底清掉续播意图，防止锁屏态关闭 PiP 后下次解锁自动偷播；
+                    // 普通切后台保留 wasPlayingOnPause，以便回前台恢复播放。
+                    if (mainActivity?.pipDismissedOnStop == true) {
+                        wasPlayingOnPause = false
+                    }
                     player.playWhenReady = false
                 }
 
@@ -385,7 +397,6 @@ fun VideoPlayer(
         }
     }
 
-    val mainActivity = activity as? MainActivity
     // 进入 PiP 前由 MainActivity 预置标记：让控制层与缓存秒数在同一帧隐藏（#15）
     val pipHidden = isInPip || mainActivity?.isEnteringPipMode == true
     val supportsPip = remember(mainActivity) { mainActivity?.supportsPictureInPicture() == true }
@@ -503,9 +514,12 @@ fun VideoPlayer(
         uiConfig.pipEnabled,
         videoAspectRatio,
         isPlaying,
-        isAppLocked
+        isAppLocked,
+        isRotationTransitioning
     ) {
-        syncPipParams()
+        if (!isRotationTransitioning) {
+            syncPipParams()
+        }
     }
 
     // 监听播放器事件
@@ -840,11 +854,14 @@ fun VideoPlayer(
                 }
             }
     ) {
+        val currentIsRotationTransitioning by rememberUpdatedState(isRotationTransitioning)
         val pipLayoutListener = remember {
             View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                // 进入/已在 PiP 时窗口已是小窗尺寸，不能再用小窗布局反推 sourceRectHint
+                // 进入/已在 PiP 时窗口已是小窗尺寸，不能再用小窗布局反推 sourceRectHint；
+                // 旋转过渡期间也不触发 Binder IPC，避免高频布局抖动
                 if (mainActivity?.isInPictureInPictureMode != true &&
-                    mainActivity?.isEnteringPipMode != true
+                    mainActivity?.isEnteringPipMode != true &&
+                    !currentIsRotationTransitioning
                 ) {
                     syncPipParams()
                 }
@@ -1016,7 +1033,11 @@ fun VideoPlayer(
             visible = isControllerVisible && error == null && !isLongPressSpeed &&
                 !pipHidden && !isLocked && !isRotationTransitioning,
             enter = fadeIn(Motion.Overlay) + slideInVertically(Motion.overlay<IntOffset>()) { 8 },
-            exit = fadeOut(Motion.Overlay) + slideOutVertically(Motion.overlay<IntOffset>()) { 8 },
+            exit = if (pipHidden) {
+                ExitTransition.None
+            } else {
+                fadeOut(Motion.Overlay) + slideOutVertically(Motion.overlay<IntOffset>()) { 8 }
+            },
             modifier = Modifier.fillMaxSize()
         ) {
             PlayerControls(
@@ -1056,25 +1077,18 @@ fun VideoPlayer(
                 candidateAvatarUrls = uiConfig.actressAvatarUrls,
                 failedUrls = emptySet()
             ) != null
-            // 未呼出-横屏时胶囊跟随 MiniSeekBar 的内缩轨道；呼出态跟随控制栏内边距
-            val miniSeekVisible = isFullscreen && !isControllerVisible
-            val seekTrackInsetDp = if (miniSeekVisible) {
-                resolveMiniSeekTrackInsetDp()
-            } else if (isFullscreen) {
-                PLAYER_CONTROLS_HORIZONTAL_INSET_FULLSCREEN_DP
-            } else {
-                PLAYER_CONTROLS_HORIZONTAL_INSET_PORTRAIT_DP
-            }
-            val seekThumbDiameterDp = if (miniSeekVisible) {
-                resolveMiniSeekThumbDiameterDp(
-                    avatarSizeDp = uiConfig.progressBarActressAvatarSizeDp,
-                    showAvatar = showSeekAvatar,
-                    dragZoomEnabled = uiConfig.progressBarActressAvatarDragZoomEnabled
-                )
-            } else {
-                if (showSeekAvatar) effectiveAvatarDp.toFloat()
-                else DEFAULT_PROGRESS_THUMB_DIAMETER_DP
-            }
+            // 未呼出-横屏时胶囊跟随 MiniSeekBar 的内缩轨道；未呼出-竖屏跟随全宽贴底细进度条；呼出态跟随控制栏内边距
+            val seekTrackInsetDp = resolveHorizontalSeekTrackInsetDp(
+                isControllerVisible = isControllerVisible,
+                isFullscreen = isFullscreen
+            )
+            val seekThumbDiameterDp = resolveHorizontalSeekThumbDiameterDp(
+                isControllerVisible = isControllerVisible,
+                isFullscreen = isFullscreen,
+                avatarSizeDp = uiConfig.progressBarActressAvatarSizeDp,
+                showAvatar = showSeekAvatar,
+                dragZoomEnabled = uiConfig.progressBarActressAvatarDragZoomEnabled
+            )
             HorizontalSeekPreviewOverlay(
                 seekTargetMs = seekTarget,
                 seekStartMs = seekPreviewStartMs,
@@ -1155,7 +1169,7 @@ fun VideoPlayer(
                 !showPlaybackStats &&
                 !isRotationTransitioning,
             enter = fadeIn(Motion.Overlay),
-            exit = fadeOut(Motion.Overlay),
+            exit = if (pipHidden) ExitTransition.None else fadeOut(Motion.Overlay),
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = 16.dp, top = bufferHealthTopPadding)
@@ -1254,8 +1268,8 @@ internal fun HorizontalSeekPreviewOverlay(
     thumbDiameterDp: Float = DEFAULT_PROGRESS_THUMB_DIAMETER_DP,
     sliderContainerHeightDp: Float = 28f,
     miniOverlayHeightDp: Float = 0f,
-    trackInsetDp: Float = PLAYER_SEEK_HORIZONTAL_INSET_DP,
-    trackThumbDiameterDp: Float = DEFAULT_PROGRESS_THUMB_DIAMETER_DP,
+    trackInsetDp: Float = resolveHorizontalSeekTrackInsetDp(isControllerVisible, isFullscreen),
+    trackThumbDiameterDp: Float = if (!isControllerVisible && !isFullscreen) 0f else DEFAULT_PROGRESS_THUMB_DIAMETER_DP,
     modifier: Modifier = Modifier
 ) {
     val duration = progressState.durationMs
@@ -1271,9 +1285,13 @@ internal fun HorizontalSeekPreviewOverlay(
     Layout(
         content = {
             SeekTimeBubble(
-                // 左下角（呼出态）/贴底细进度条两侧已有绝对时间，胶囊只显示相对起点的秒数，
-                // 横竖屏统一，避免同屏出现两份时间
-                timeText = null,
+                // 场景 A（控制层呼出）与场景 C（横屏未呼出）页面已有绝对时间，只显示相对秒数；
+                // 场景 B（竖屏未呼出）无任何时间文本，胶囊必须同时显示目标时间与相对秒数
+                timeText = resolveSeekBubbleTimeText(
+                    isControllerVisible = isControllerVisible,
+                    isFullscreen = isFullscreen,
+                    seekTargetMs = seekTargetMs
+                ),
                 deltaText = formatSeekDeltaSeconds(seekStartMs, seekTargetMs)
             )
         },
@@ -1472,7 +1490,7 @@ internal const val MINI_SEEK_THUMB_TEST_TAG = "mini-seek-thumb"
  * 与横滑时间胶囊共同出现，让「未呼出也能看到拖到哪」在竖屏成立。
  */
 @Composable
-private fun PortraitMiniSeekBar(
+internal fun PortraitMiniSeekBar(
     progressState: PlaybackProgressState,
     overridePositionMs: Long?,
     cachedSlots: List<SegmentCacheState> = emptyList(),
@@ -1486,6 +1504,7 @@ private fun PortraitMiniSeekBar(
     val primaryColor = MaterialTheme.colorScheme.primary
     Canvas(
         modifier = modifier
+            .testTag(PORTRAIT_MINI_SEEK_TEST_TAG)
             .fillMaxWidth()
             .height(PORTRAIT_MINI_SEEK_HEIGHT_DP.dp)
     ) {
@@ -1505,6 +1524,9 @@ private fun PortraitMiniSeekBar(
         )
     }
 }
+
+/** 仪器测试用：竖屏未呼出贴底细进度条，供场景 B 胶囊防遮挡断言读取真实 bounds */
+internal const val PORTRAIT_MINI_SEEK_TEST_TAG = "portrait-mini-seek-bar"
 
 /** 全屏锁定键：锁定时是唯一可点目标，点一下解锁 */
 @Composable

@@ -1,11 +1,18 @@
 package com.av123.video.data.playback
 
 import android.content.Context
+import android.net.Uri
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.av123.video.data.model.Video
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -202,6 +209,163 @@ class MediaCacheTest {
         runCatching { auto.removeResource(seedKey) }
         runCatching { auto.removeResource(scopedOrphan) }
         store.removeVideo("orphan-adopt")
+    }
+
+    @Test
+    fun removeAutoOriginals_defersDeletionWhilePlaybackActiveAndCleansOnRelease() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        MediaCache.tryClear(context)
+        val auto = MediaCache.get(context)
+        val store = MediaCache.getIndexStore(context)
+        val videoId = "active-cleanup-video"
+        val key = "$videoId#0:/s0.ts"
+        store.removeVideo(videoId)
+        writeKey(auto, key, byteArrayOf(1, 2, 3, 4))
+        store.record(key, MediaCacheVideoMeta(videoId = videoId, episodeIndex = 0, title = "播放中清理避让"))
+
+        MediaCache.onPlayerCreated(videoId)
+        try {
+            val removedNow = MediaCache.removeAutoOriginals(context, listOf(key), videoId)
+            assertFalse(removedNow)
+            assertTrue(auto.keys.contains(key))
+            assertTrue(key in MediaCache.pendingAutoCleanupKeysForTest(videoId))
+        } finally {
+            MediaCache.onPlayerReleased(videoId)
+        }
+
+        // 播放器释放后 ioScope 后置清理会移除该自动池原件
+        var cleared = false
+        repeat(40) {
+            if (!auto.keys.contains(key)) {
+                cleared = true
+                return@repeat
+            }
+            delay(50L)
+        }
+        assertTrue(cleared)
+        assertTrue(MediaCache.pendingAutoCleanupKeysForTest(videoId).isEmpty())
+        store.removeVideo(videoId)
+        MediaCache.tryClear(context)
+    }
+
+    @Test
+    fun dynamicAutoOrStagingDataSource_routesDownloadingVideoWritesToOfflineCache() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        MediaCache.tryClear(context)
+        val auto = MediaCache.get(context)
+        val offline = MediaCache.getOffline(context)
+        val store = MediaCache.getIndexStore(context)
+        val videoId = "routing-dl-video"
+        val segUrl = "https://cdn.example.com/routing/seg0.ts"
+        val expectedKey = "$videoId#0:/routing/seg0.ts"
+        val payload = byteArrayOf(9, 8, 7, 6, 5, 4)
+
+        store.removeVideo(videoId)
+        runCatching { auto.removeResource(expectedKey) }
+        runCatching { offline.removeResource(expectedKey) }
+        MediaCache.markDiskCacheUnlocked(videoId)
+        MediaCache.markManualDownloadActive(videoId, 0, token = 99L)
+        try {
+            val upstream = DataSource.Factory {
+                object : BaseDataSource(true) {
+                    private var pos = 0
+                    override fun open(dataSpec: DataSpec): Long {
+                        pos = 0
+                        return payload.size.toLong()
+                    }
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                        if (pos >= payload.size) return C.RESULT_END_OF_INPUT
+                        val n = minOf(length, payload.size - pos)
+                        System.arraycopy(payload, pos, buffer, offset, n)
+                        pos += n
+                        return n
+                    }
+                    override fun getUri(): Uri = Uri.parse(segUrl)
+                    override fun close() = Unit
+                }
+            }
+            val meta = MediaCacheVideoMeta(videoId = videoId, episodeIndex = 0, title = "边播边下分流")
+            val ds = MediaCache.cacheDataSourceFactory(context, upstream, meta).createDataSource()
+            val spec = DataSpec.Builder().setUri(Uri.parse(segUrl)).build()
+            ds.open(spec)
+            val buf = ByteArray(16)
+            var total = 0
+            while (true) {
+                val n = ds.read(buf, total, buf.size - total)
+                if (n == C.RESULT_END_OF_INPUT) break
+                total += n
+            }
+            ds.close()
+
+            assertEquals(payload.size, total)
+            assertTrue(offline.keys.contains(expectedKey))
+            assertFalse(auto.keys.contains(expectedKey))
+        } finally {
+            MediaCache.clearManualDownloadActive(videoId, 0, token = 99L)
+            runCatching { offline.removeResource(expectedKey) }
+            runCatching { auto.removeResource(expectedKey) }
+            store.removeVideo(videoId)
+            MediaCache.tryClear(context)
+        }
+    }
+
+    @Test
+    fun promoteStagingToOffline_movesTargetEpisodeChunksIntoOfflineWithoutTouchingAuto() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        MediaCache.tryClear(context)
+        val auto = MediaCache.get(context)
+        val offline = MediaCache.getOffline(context)
+        val store = MediaCache.getIndexStore(context)
+        val videoId = "staging-promote-video"
+        val ep0Key = "$videoId#0:/seg0.ts"
+        val ep1Key = "$videoId#1:/seg0.ts"
+        val ep0Bytes = byteArrayOf(1, 2, 3, 4)
+        val ep1Bytes = byteArrayOf(5, 6, 7, 8)
+
+        store.removeVideo(videoId)
+        runCatching { offline.removeResource(ep0Key) }
+        runCatching { offline.removeResource(ep1Key) }
+
+        MediaCache.stageOrCommitCapturedChunk(
+            context,
+            StagedMediaChunk(
+                videoId = videoId,
+                episodeIndex = 0,
+                cacheKey = ep0Key,
+                uriString = "https://cdn.example.com/ep0/seg0.ts",
+                position = 0L,
+                length = ep0Bytes.size.toLong(),
+                bytes = ep0Bytes
+            )
+        )
+        MediaCache.stageOrCommitCapturedChunk(
+            context,
+            StagedMediaChunk(
+                videoId = videoId,
+                episodeIndex = 1,
+                cacheKey = ep1Key,
+                uriString = "https://cdn.example.com/ep1/seg0.ts",
+                position = 0L,
+                length = ep1Bytes.size.toLong(),
+                bytes = ep1Bytes
+            )
+        )
+
+        MediaCache.promoteStagingToOffline(
+            context = context,
+            videoId = videoId,
+            episodeIndex = 0,
+            fallbackMeta = MediaCacheVideoMeta(videoId = videoId, episodeIndex = 0, title = "半缓存升格")
+        )
+
+        assertTrue(offline.keys.contains(ep0Key))
+        assertFalse(auto.keys.contains(ep0Key))
+        assertFalse(offline.keys.contains(ep1Key))
+        assertNotNull(MediaCache.readMemoryStagedSlice(ep1Key, 0L, ep1Bytes.size.toLong()))
+
+        runCatching { offline.removeResource(ep0Key) }
+        store.removeVideo(videoId)
+        MediaCache.tryClear(context)
     }
 
     private fun writeKey(cache: SimpleCache, key: String, bytes: ByteArray) {

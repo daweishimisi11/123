@@ -64,6 +64,9 @@ internal class PlayerDetachState {
     /** 同实例已接回后不再允许历史 seek；新建实例/释放重置后恢复 */
     fun shouldApplyInitialSeek(): Boolean = initialSeekAllowed
 
+    /** 仅读取离开前是否处于播放态，不消费续播标记 */
+    fun peekWasPlaying(): Boolean = wasPlayingBeforeDetach
+
     /** 重新挂载时消费一次续播标记，并清掉 detach 状态 */
     fun consumeResumeOnAttach(): Boolean {
         detached = false
@@ -117,6 +120,16 @@ class PlayerViewModel : ViewModel() {
 
     private var player: ExoPlayer? = null
     internal val detachState = PlayerDetachState()
+    private var coordinator: ActivePlayerCoordinator? = null
+
+    private data class EvictedResumeSnapshot(
+        val videoId: String,
+        val episodeIndex: Int,
+        val positionMs: Long,
+        val wasPlaying: Boolean
+    )
+
+    private var evictedSnapshot: EvictedResumeSnapshot? = null
 
     /** 由详情页注入的即时持久化回调：离开/暂停/低内存直调，不依赖播放器周期上报 */
     private var persistProgressCallback: () -> Unit = {}
@@ -150,6 +163,43 @@ class PlayerViewModel : ViewModel() {
         val url: String,
         val headers: Map<String, String>
     )
+
+    /** 绑定全局单槽播放器协调器：若当前已持有活实例则立即登记槽位 */
+    fun bindCoordinator(coordinator: ActivePlayerCoordinator) {
+        if (this.coordinator === coordinator) return
+        this.coordinator?.release(this)
+        this.coordinator = coordinator
+        if (player != null) {
+            acquireCoordinatorSlot()
+        }
+    }
+
+    private fun isIdleDetached(): Boolean = detachState.detached && player?.playWhenReady != true
+
+    private fun acquireCoordinatorSlot() {
+        coordinator?.acquire(
+            owner = this,
+            isIdle = { isIdleDetached() },
+            onRelease = { evictByCoordinator() }
+        )
+    }
+
+    /** 被新页面或全局协调器抢占释放：记下当前位置与播/停意图以便原页返回时无缝重建 */
+    internal fun evictByCoordinator() {
+        val current = player ?: return
+        val pos = current.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = detachState.peekWasPlaying() || current.playWhenReady
+        if (activeVideoId.isNotBlank()) {
+            evictedSnapshot = EvictedResumeSnapshot(
+                videoId = activeVideoId,
+                episodeIndex = initializedEpisodeIndex,
+                positionMs = pos,
+                wasPlaying = wasPlaying
+            )
+        }
+        persistProgressNow()
+        releasePlayerInternal(clearEvictedSnapshot = false, notifyCoordinator = false)
+    }
 
     /** 详情页注入即时落盘通道；解绑时清空，避免持有已销毁的 ViewModel */
     fun setPersistProgressCallback(callback: () -> Unit) {
@@ -202,11 +252,21 @@ class PlayerViewModel : ViewModel() {
     fun shouldApplyInitialSeek(): Boolean = detachState.shouldApplyInitialSeek()
 
     /** 切版本等场景：让下一次 onDispose 立即释放，避免跨版本短暂双解码器 */
-    fun requestReleaseOnDetach() = detachState.requestReleaseOnDetach()
+    fun requestReleaseOnDetach() {
+        when {
+            player == null -> {
+                evictedSnapshot = null
+                detachState.clear()
+                coordinator?.release(this)
+            }
+            detachState.detached -> releasePlayer()
+            else -> detachState.requestReleaseOnDetach()
+        }
+    }
 
     /** 仅在播放器已 detach 且非播放态时释放（低内存兜底） */
     fun releaseIfIdle() {
-        if (detachState.detached && player?.playWhenReady != true) releasePlayer()
+        if (isIdleDetached()) releasePlayer()
     }
 
     /** 低内存兜底：先落盘，再按内存等级释放已 detach 的播放器 */
@@ -217,6 +277,7 @@ class PlayerViewModel : ViewModel() {
         }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
             releaseIfIdle()
+            coordinator?.releaseIfIdle()
         }
     }
 
@@ -242,6 +303,7 @@ class PlayerViewModel : ViewModel() {
         val key = MediaKey(videoId, url, headers.toMap())
         val existing = player
         if (existing != null && initializedKey == key && initializedEpisodeIndex == episodeIndex) {
+            acquireCoordinatorSlot()
             return existing
         }
 
@@ -255,6 +317,7 @@ class PlayerViewModel : ViewModel() {
             initializedKey?.videoId == videoId &&
             initializedEpisodeIndex == episodeIndex
         ) {
+            acquireCoordinatorSlot()
             activeHeadersRef.set(effectiveHeaders)
             initializedKey = key
             val resumePos = existing.currentPosition.coerceAtLeast(0L)
@@ -265,8 +328,13 @@ class PlayerViewModel : ViewModel() {
             return existing
         }
 
-        // 首次初始化或切换影片/选集时先释放旧播放器
-        releasePlayer()
+        // 先向协调器抢占唯一槽位，确保旧页面的 ExoPlayer 与 MediaCodec 在新建实例前释放
+        acquireCoordinatorSlot()
+        val pendingEviction = evictedSnapshot?.takeIf {
+            videoId.isNotBlank() && it.videoId == videoId && it.episodeIndex == episodeIndex
+        }
+        // 首次初始化或切换影片/选集时先释放本 VM 残留的旧播放器（不清空刚抢占到的槽位）
+        releasePlayerInternal(clearEvictedSnapshot = true, notifyCoordinator = false)
 
         val appContext = context.applicationContext
         registerNetworkMonitor(appContext)
@@ -331,8 +399,11 @@ class PlayerViewModel : ViewModel() {
                 setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
                 setHandleAudioBecomingNoisy(true)
                 setMediaItem(MediaItem.fromUri(url))
+                if (pendingEviction != null && pendingEviction.positionMs > 0L) {
+                    seekTo(pendingEviction.positionMs)
+                }
                 prepare()
-                playWhenReady = true
+                playWhenReady = pendingEviction?.wasPlaying ?: true
             }
 
         player = newPlayer
@@ -378,6 +449,13 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun releasePlayer() {
+        releasePlayerInternal(clearEvictedSnapshot = true, notifyCoordinator = true)
+    }
+
+    private fun releasePlayerInternal(
+        clearEvictedSnapshot: Boolean,
+        notifyCoordinator: Boolean
+    ) {
         unregisterNetworkMonitor()
         progressReporter = null
         if (player != null) {
@@ -389,6 +467,12 @@ class PlayerViewModel : ViewModel() {
         initializedEpisodeIndex = -1
         activeVideoId = ""
         detachState.clear()
+        if (clearEvictedSnapshot) {
+            evictedSnapshot = null
+        }
+        if (notifyCoordinator) {
+            coordinator?.release(this)
+        }
     }
 
     /**
