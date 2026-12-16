@@ -24,3 +24,12 @@
 - **保持单 Activity 架构与可控渲染层**：业务界面统一承载在 `MainActivity` 根部 `AppLockGate` 内；禁止绕开 `AppLockGate` 新增独立业务 `Activity`，禁止将播放器改回带 `zOrderOnTop` 的 `SurfaceView`（须保持 `texture_view`），确保 `AppLockDialog` 锁屏窗口与 `FLAG_SECURE` 同步覆盖所有界面。
 - **独立媒体组件须联动 `LocalAppLockState`**：若组件内部持有独立 `ExoPlayer` 或画中画准入判断，必须读取 `LocalAppLockState.current`，在锁定或待重锁期间暂停播放并禁止进入画中画，解锁后再按需恢复。
 - **自查无裸调用残留**：新增或重构弹窗类 UI 后，运行 `git grep -n -E "(^|[^A-Za-z0-9_])(AlertDialog|ModalBottomSheet|DropdownMenu|ExposedDropdownMenu|TooltipBox|Dialog|Popup)\s*\(" app/src/main/java`，确认除 `AppLockGate.kt` 与 `AppModalOverlays.kt` 外无原生调用残留。
+
+## 大文件增量拆分规范
+
+- **改代码时顺带评估拆分，先问后拆**：当有**代码改动需求**（如新增功能、修复 Bug、接入新站点等）且涉及体量较大（如 40KB+）或职责混杂的文件时，同步评估本次触及的区块/逻辑是否适合顺带拆分（例如将纯逻辑抽离以便单测、隔离 Compose 高频重组子树、将新功能独立成文件，或剥离无关站点的专属分支）。若适合拆分，**先向用户说明拟拆分范围与收益并提问确认**；用户同意后再连带着一起拆。
+  - **禁止无需求硬拆**：没有代码改动需求时，不要单纯“为了拆而拆”去主动重排核心播放、缓存、应用锁等大文件，避免无收益的回归风险与真机验证成本。
+  - **控制边界与热修例外**：仅拆本次改动触及的局部职责，不借机全文件大改；遇到线上崩溃或发版前紧急热修时，优先最小改动止血，暂不顺带拆分。
+  - **拆分与改行为分两笔提交**：用户同意顺带拆分后，必须拆分为两笔独立 `git commit`，严禁混在同一提交中：
+    1. **第一笔 commit（纯机械拆分）**：仅做代码搬运、可见性调整与结构提取，保持公开签名与运行时行为 100% 不变，并通过对应范围的编译与测试验证（至少跑通 `:app:testDebugUnitTest`，涉及 UI/AndroidTest/Release 跨文件搬运时补跑 `:app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug`）；
+    2. **第二笔 commit（功能或修复）**：在已拆出的独立模块或纯逻辑上实施本次需求/修复，并补充对应单元测试。

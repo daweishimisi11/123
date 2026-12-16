@@ -1,103 +1,94 @@
 ---
 name: android-ci-release
 description: >-
-  Run local Android Gradle verification on Windows PowerShell, verify repo-local
-  git identity and push over HTTP/1.1, and cut semantic v* release tags without
-  polling CI. 适用于本地构建与测试校验（本地校验）、提交并推送到 origin（提交推送）以及创建并推送新版本标签发版（打标签发版）。
+  Run scoped or full Android Gradle verification on Windows PowerShell, verify
+  repo-local git identity and push over HTTP/1.1, and cut semantic v* release
+  tags without polling CI. 适用于按需本地校验（本地校验）、提交并推送到 origin（提交推送）以及创建并推送新版本标签发版（打标签发版）。
 ---
 
 # Android 本地校验与发版流程
 
-## 执行边界与安全护栏
+## 执行边界与分级原则
 
 按用户意图严格区分三类任务，禁止越权自动推送或发版：
 
-- **仅校验**：只执行第 1 节。
-- **提交推送**：执行第 1–2 节。
-- **发版打标**：仅当用户明确要求发版或打 tag 时才执行第 3 节。
+- **仅校验**：按改动范围执行第 1 节。
+- **提交推送**：按改动范围选择性校验（见下表）后执行第 2 节。
+- **发版打标**：仅当用户明确要求发版或打 tag 时，执行第 1 节全量校验 + 第 2 节 + 第 3 节。
 - 校验失败必须先修复，禁止跳过校验提交；严禁使用 `git push --force`。
 
-## 1. 本地全量校验（Windows PowerShell 5.1）
+### 按改动范围选择校验粒度（避免无效全量构建）
 
-动态定位当前用户的 JDK 17 与 Android SDK，并一次性运行 Lint、单元测试、Debug 构建及 `androidTest` Kotlin 编译检查：
+| 本次改动范围 | 本地推荐校验 | 说明 |
+| --- | --- | --- |
+| 仅文档 / Skill / 规则 / 注释（如 `*.md`、`docs/**`、`.agents/**`） | **跳过 Gradle 校验** | 直接核对 `git diff` 即可，不运行编译或单测 |
+| 仅纯 Kotlin 逻辑 / ViewModel / Repository / 单元测试 | `.\gradlew.bat testDebugUnitTest --console=plain` | 可进一步加 `--tests` 只跑相关测试类 |
+| 涉及 Compose UI / 资源 / Manifest / `androidTest` | `.\gradlew.bat lintDebug testDebugUnitTest compileDebugAndroidTestKotlin --console=plain` | 视需要加 `assembleDebug` |
+| 涉及 Gradle / ProGuard / Release 专用代码，或**发版打标 / 用户明确要求全量校验** | `.\gradlew.bat lintDebug testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin compileReleaseKotlin --console=plain` | 与 `.github/workflows/ci.yml` 门禁一致 |
+
+## 1. 本地校验（Windows PowerShell）
+
+仅当需要运行 Gradle 时执行；优先复用当前环境里已有的 `JAVA_HOME` / `ANDROID_HOME`（或 `local.properties`），仅在缺失时按默认路径兜底定位 JDK 17 与 Android SDK：
 
 ```powershell
-$jdkDir = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.jdks') -Directory -Filter 'jdk-17*' -ErrorAction SilentlyContinue |
-    Sort-Object Name -Descending |
-    Select-Object -First 1
-if (-not $jdkDir) {
-    throw "未在 $env:USERPROFILE\.jdks 下找到 jdk-17*，请先安装 JDK 17。"
+if (-not $env:JAVA_HOME -or -not (Test-Path (Join-Path $env:JAVA_HOME 'bin\java.exe'))) {
+    $jdkDir = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.jdks') -Directory -Filter 'jdk-17*' -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | Select-Object -First 1
+    if (-not $jdkDir) { throw "未配置 JAVA_HOME，且未在 $env:USERPROFILE\.jdks 找到 jdk-17*。" }
+    $env:JAVA_HOME = $jdkDir.FullName
 }
 
-$sdkDir = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
-if (-not (Test-Path $sdkDir)) {
-    throw "未找到 Android SDK：$sdkDir"
+if (-not $env:ANDROID_HOME -and -not (Test-Path 'local.properties')) {
+    $sdkDir = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+    if (-not (Test-Path $sdkDir)) { throw "未配置 ANDROID_HOME / local.properties，且未找到 $sdkDir。" }
+    $env:ANDROID_HOME = $sdkDir
 }
 
-$env:JAVA_HOME = $jdkDir.FullName
-$env:ANDROID_HOME = $sdkDir
-$env:PATH = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:PATH"
-
-.\gradlew.bat lintDebug testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin --console=plain
+$env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+# 按上表替换实际需要运行的任务列表
+.\gradlew.bat testDebugUnitTest --console=plain
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
-> 说明：CI 的 `ci.yml` 运行 `lintDebug testDebugUnitTest assembleDebug`，此处额外保留 `compileDebugAndroidTestKotlin` 以提前拦截 Compose UI 测试编译错误；发版时的 R8 混淆压缩与签名校验（`assembleRelease`）由 `release.yml` 在远端统一执行。
-
 ## 2. 提交与推送
 
-1. **核对当前仓库局部作者身份**（仅检查 `--local`，不匹配时只调整 repo 级配置或提醒用户，禁止修改全局配置或编造邮箱）：
+1. **核对当前仓库局部作者身份**（仅检查 `--local`，不匹配时仅调整 `--local` 或提醒用户）：
 
    ```powershell
    $gitName = git config --local user.name
    $gitEmail = git config --local user.email
    if ($gitName -ne 'daweishimisi11' -or $gitEmail -ne '360553218+daweishimisi11@users.noreply.github.com') {
-       throw "仓库局部作者配置不匹配（当前：$gitName <$gitEmail>），请确认或仅使用 git config --local 修正。"
+       throw "仓库局部作者配置不匹配（当前：$gitName <$gitEmail>），请先确认或使用 git config --local 修正。"
    }
    ```
 
-2. **核对分支与工作区状态**（确认当前分支为 `main`，避免误推其他分支或漏文件）：
+2. **核对当前分支并按简体中文 Conventional Commits 提交，随后强制 `HTTP/1.1` 推送**（避免 Windows 下 HTTP/2 断连及凭据弹窗挂起；若目标是将改动推往 `main` 而当前在其他分支，先确认再切换或同步）：
 
    ```powershell
    $branch = git branch --show-current
-   if ($branch -ne 'main') {
-       throw "当前分支为 '$branch'，请切换或确认后再推送到 main。"
-   }
    git status --short --branch
-   ```
-
-3. 使用简体中文 Conventional Commits 提交变更（`release.yml` 会按提交类型自动归类生成 GitHub Release 与 Telegram 更新日志），随后禁用交互式提示并强制使用 `HTTP/1.1` 推送，规避 Windows 下 HTTP/2、`SSL_ERROR_SYSCALL` 断连及凭据弹窗挂起：
-
-   ```powershell
+   # git add <本次改动文件> && git commit -m "<type>: <简体中文说明>"
    $env:GIT_TERMINAL_PROMPT = '0'
    $env:GCM_INTERACTIVE = 'never'
-   git -c http.version=HTTP/1.1 push origin main
+   git -c http.version=HTTP/1.1 push origin $branch
    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
    ```
 
 ## 3. 打标签发版（无需轮询等待）
 
-1. **拉取远端标签并确定版本号**：默认按语义化版本递增最后一位修订号（如 `v0.2.5` → `v0.2.6`），若用户已指定版本号则以其为准。`versionName` 与 `versionCode` 由 `.github/workflows/release.yml` 通过 `-PversionName` 和 `-PversionCode=${GITHUB_RUN_NUMBER}` 自动注入 `app/build.gradle.kts`，**发版时不要手动修改 `app/build.gradle.kts` 中的版本号**。
+1. **拉取远端标签并确定版本号**：默认按语义化版本递增修订号（如 `v1.8.0` → `v1.8.1`），若用户已指定则以其为准。`versionName` 与 `versionCode` 由 `.github/workflows/release.yml` 自动注入，**不要手动修改 `app/build.gradle.kts` 中的版本号**。
 
    ```powershell
+   $env:GIT_TERMINAL_PROMPT = '0'
+   $env:GCM_INTERACTIVE = 'never'
    git -c http.version=HTTP/1.1 fetch --tags
    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
    git tag --sort=-v:refname | Select-Object -First 5
    ```
 
-2. **更新应用内更新日志与 README**：在 `app/src/main/java/com/av123/video/ui/screens/about/AppChangelog.kt` 顶部 `APP_CHANGELOG` 列表最前方新增一条 `ChangelogEntry`（简体中文），并同步更新 `README.md` 的版本徽章、功能清单及技术栈/结构说明（遵循 `AGENTS.md` 中的公开文档用语规范）：
-
-   ```kotlin
-   ChangelogEntry(
-       version = "vX.Y.Z",
-       highlights = listOf(
-           "本版本主要改动说明"
-       )
-   ),
-   ```
-
-3. **校验、提交并推送主分支**：执行第 1 节与第 2 节，完成后确认工作区已 clean（`git status --short` 无输出）。
-4. **创建并推送标签**（不使用 `&&`，逐行检查 `$LASTEXITCODE` 以兼容 PowerShell 5.1）：
+2. **按 `AGENTS.md` 同步更新日志与 README**：在 `AppChangelog.kt` 的 `APP_CHANGELOG` 顶部补充对应版本的简体中文 `ChangelogEntry`，并同步更新 `README.md`（遵守公开文档中性用语规范）。
+3. **执行第 1 节全量校验 + 第 2 节提交推送 `main`**，确认工作区 clean（`git status --short` 无输出）。
+4. **创建并推送标签**：
 
    ```powershell
    $tag = 'vX.Y.Z'
@@ -109,4 +100,4 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
    ```
 
-5. **禁止挂起等待或轮询 CI**：推送标签后即可结束任务；`.github/workflows/release.yml` 会在签名发布 `123-vX.Y.Z.apk` 前自动执行 `./gradlew lintDebug testDebugUnitTest assembleRelease`，并通过 `Notify Telegram on Release` / `Notify Telegram on Failure` 自动将结果发送到 Telegram。
+5. **禁止挂起等待或轮询 CI**：推送标签后即可结束任务；`.github/workflows/release.yml` 会在发布前自动执行 `lintDebug testDebugUnitTest assembleRelease` 并将结果发送到 Telegram。
