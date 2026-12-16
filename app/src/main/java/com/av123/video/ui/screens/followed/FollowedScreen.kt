@@ -664,23 +664,41 @@ internal fun formatJapaneseNameForCompactDisplay(raw: String): String {
     ).trim()
 }
 
-private fun resolveCompactActressLines(actress: FollowedActress): Pair<String, String> {
-    val compactJa = formatJapaneseNameForCompactDisplay(actress.japaneseName)
-        .takeIf { hasJapaneseScript(it) }
-        .orEmpty()
-    val rawEn = actress.name.trim()
-    val cleanEn = if (rawEn.isNotBlank() && hasJapaneseScript(rawEn) && rawEn.none { it in 'a'..'z' || it in 'A'..'Z' }) {
-        formatJapaneseNameForCompactDisplay(rawEn)
+private fun normalizeCompactPrimaryName(raw: String): String {
+    val trimmed = raw.trim()
+    return if (trimmed.isNotBlank() &&
+        hasJapaneseScript(trimmed) &&
+        trimmed.none { it in 'a'..'z' || it in 'A'..'Z' }
+    ) {
+        formatJapaneseNameForCompactDisplay(trimmed)
     } else {
-        rawEn
+        trimmed
     }
-    val primary = cleanEn.ifBlank { compactJa }
-    val secondaryJa = compactJa.takeIf {
+}
+
+internal fun resolveCompactActressLines(actress: FollowedActress): Pair<String, String> {
+    val compactSecondary = formatJapaneseNameForCompactDisplay(actress.japaneseName)
+    val cleanPrimary = normalizeCompactPrimaryName(actress.name)
+    val primary = cleanPrimary.ifBlank { compactSecondary }
+    val secondary = compactSecondary.takeIf {
         it.isNotBlank() &&
             !primary.equals(it, ignoreCase = true) &&
             !primary.contains(it)
     }.orEmpty()
-    return primary to secondaryJa
+    return primary to secondary
+}
+
+internal fun resolveFeedSectionActressLines(actress: FollowedActress): Pair<String, String> {
+    val compactSecondary = formatJapaneseNameForCompactDisplay(actress.japaneseName)
+    val cleanPrimary = normalizeCompactPrimaryName(actress.name)
+    val primary = compactSecondary.ifBlank { cleanPrimary }
+    val secondary = cleanPrimary.takeIf {
+        compactSecondary.isNotBlank() &&
+            it.isNotBlank() &&
+            !it.equals(compactSecondary, ignoreCase = true) &&
+            !it.contains(compactSecondary)
+    }.orEmpty()
+    return primary to secondary
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -775,23 +793,9 @@ private fun ActressFeedSection(
     onVideoClick: (siteId: String, videoId: String) -> Unit
 ) {
     val haptics = rememberAppHaptics()
-    val jaName = remember(actress.japaneseName) {
-        formatJapaneseNameForCompactDisplay(actress.japaneseName)
-            .takeIf { hasJapaneseScript(it) }
-            .orEmpty()
+    val (primaryName, secondaryName) = remember(actress.name, actress.japaneseName) {
+        resolveFeedSectionActressLines(actress)
     }
-    val rawEn = actress.name.trim()
-    val enName = remember(rawEn) {
-        if (rawEn.isNotBlank() && hasJapaneseScript(rawEn) && rawEn.none { it in 'a'..'z' || it in 'A'..'Z' }) {
-            formatJapaneseNameForCompactDisplay(rawEn)
-        } else {
-            rawEn
-        }
-    }
-    val showSecondaryEn = jaName.isNotBlank() &&
-        enName.isNotBlank() &&
-        !enName.equals(jaName, ignoreCase = true) &&
-        !enName.contains(jaName)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -817,14 +821,14 @@ private fun ActressFeedSection(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = jaName.ifBlank { enName },
+                    text = primaryName,
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (showSecondaryEn) {
+                if (secondaryName.isNotBlank()) {
                     Text(
-                        text = enName,
+                        text = secondaryName,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
