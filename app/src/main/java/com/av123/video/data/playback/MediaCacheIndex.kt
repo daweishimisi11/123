@@ -55,7 +55,8 @@ data class MediaManifestSnapshot(
     val headers: Map<String, String> = emptyMap(),
     val segmentKeys: List<String> = emptyList(),
     val segmentDurationsMs: List<Long> = emptyList(),
-    val totalDurationMs: Long = 0L
+    val totalDurationMs: Long = 0L,
+    val auxiliaryKeys: List<String> = emptyList()
 )
 
 /** 分集粒度观看进度快照，独立存于媒体索引，避免多选集切换后前集进度被覆盖 */
@@ -238,6 +239,12 @@ internal class MediaCacheIndexStore(
             if (segKey.isNotBlank()) {
                 keyToVideo[segKey] = meta.videoId
                 keyToEpisode[segKey] = epIdx
+            }
+        }
+        manifest.auxiliaryKeys.forEach { auxKey ->
+            if (auxKey.isNotBlank()) {
+                keyToVideo[auxKey] = meta.videoId
+                keyToEpisode[auxKey] = epIdx
             }
         }
         val (siteId, rawId) = MediaStorageKeys.parseStorageKey(meta.videoId)
@@ -704,6 +711,9 @@ internal class MediaCacheIndexStore(
                 for (key in manifest.segmentKeys) {
                     if (key.isNotBlank()) ownerByManifestKey.putIfAbsent(key, videoId to epIdx)
                 }
+                for (key in manifest.auxiliaryKeys) {
+                    if (key.isNotBlank()) ownerByManifestKey.putIfAbsent(key, videoId to epIdx)
+                }
             }
         }
 
@@ -1095,7 +1105,10 @@ internal class MediaCacheIndexStore(
         }
         if (entry != null) {
             for ((epIdx, manifest) in entry.manifests) {
-                if (cacheKey == manifest.mediaPlaylistUri || cacheKey in manifest.segmentKeys) {
+                if (cacheKey == manifest.mediaPlaylistUri ||
+                    cacheKey in manifest.segmentKeys ||
+                    cacheKey in manifest.auxiliaryKeys
+                ) {
                     return epIdx.coerceAtLeast(0)
                 }
             }

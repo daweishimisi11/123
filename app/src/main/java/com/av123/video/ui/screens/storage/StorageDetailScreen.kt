@@ -120,10 +120,17 @@ fun StorageDetailScreen(
     var pendingDeleteVideo by remember { mutableStateOf<CachedVideoMedia?>(null) }
     var deletingVideoKey by remember { mutableStateOf<String?>(null) }
     var deletingAllDownloads by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedItemKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+    var showDeleteAllConfirm by remember { mutableStateOf(false) }
     var pinningVideoKey by remember { mutableStateOf<String?>(null) }
     var showCleanFinishedConfirm by remember { mutableStateOf(false) }
     var previewTitleVideo by remember { mutableStateOf<CachedVideoMedia?>(null) }
     var previewCoverVideo by remember { mutableStateOf<CachedVideoMedia?>(null) }
+    val freeSpaceInfo = remember(context, resumeTick, revision) {
+        if (kind == CacheKind.DOWNLOADS) readAvailableStorageSpace(context.filesDir) else null
+    }
 
     suspend fun refreshMediaDetails() {
         breakdown = runCatching { container.cacheManager.breakdown() }.getOrNull()
@@ -137,6 +144,9 @@ fun StorageDetailScreen(
             }.getOrDefault(emptyList())
             val items = rawItems.withLocal123Covers(container.crossSiteCoverResolver)
             mediaVideos = items
+            val validKeys = items.map { it.cacheItemKey }.toSet()
+            selectedItemKeys = selectedItemKeys.intersect(validKeys)
+            if (items.isEmpty()) selectionMode = false
             val records = runCatching { container.historyRepository.getAllRecords() }
                 .getOrDefault(emptyList())
             val recordById = records.associateBy { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }
@@ -211,32 +221,67 @@ fun StorageDetailScreen(
         }
     }
 
+    suspend fun deleteDownloadItems(targets: List<CachedVideoMedia>): Pair<Int, Long> {
+        var deleted = 0
+        var freedBytes = 0L
+        for (item in targets) {
+            val ok = runCatching {
+                container.cacheManager.clearMediaVideo(
+                    videoId = item.videoId,
+                    episodeIndex = item.episodeIndex.takeIf { item.isKnownVideo }
+                )
+            }.getOrDefault(false)
+            if (ok) {
+                deleted++
+                freedBytes += item.bytes
+                container.offlineDownloadManager.removeTask(
+                    item.videoId,
+                    item.episodeIndex.takeIf { item.isKnownVideo }
+                )
+            }
+        }
+        return deleted to freedBytes
+    }
+
     fun deleteAllDownloads() {
         if (deletingAllDownloads || mediaVideos.isEmpty()) return
+        showDeleteAllConfirm = false
         deletingAllDownloads = true
-        val totalBytes = mediaVideos.sumOf { it.bytes }
+        val targets = mediaVideos.toList()
         scope.launch {
-            var deleted = 0
-            for (item in mediaVideos) {
-                val ok = runCatching {
-                    container.cacheManager.clearMediaVideo(
-                        videoId = item.videoId,
-                        episodeIndex = item.episodeIndex.takeIf { item.isKnownVideo }
-                    )
-                }.getOrDefault(false)
-                if (ok) {
-                    deleted++
-                    container.offlineDownloadManager.removeTask(
-                        item.videoId,
-                        item.episodeIndex.takeIf { item.isKnownVideo }
-                    )
-                }
-            }
+            val (deleted, freedBytes) = deleteDownloadItems(targets)
             container.offlineDownloadManager.notifyCacheChanged()
             refreshMediaDetails()
             deletingAllDownloads = false
             snackbarHostState.showAppSnackbar(
-                message = "已删除 $deleted 部手动下载（${formatCacheSize(totalBytes)}）",
+                message = if (deleted > 0) {
+                    "已删除 $deleted 项手动下载（${formatCacheSize(freedBytes)}）"
+                } else {
+                    resources.getString(R.string.storage_media_video_busy)
+                },
+                tone = if (deleted > 0) SnackbarTone.Success else SnackbarTone.Error
+            )
+        }
+    }
+
+    fun deleteSelectedDownloads() {
+        val targets = mediaVideos.filter { it.cacheItemKey in selectedItemKeys }
+        if (deletingAllDownloads || targets.isEmpty()) return
+        showBatchDeleteConfirm = false
+        deletingAllDownloads = true
+        scope.launch {
+            val (deleted, freedBytes) = deleteDownloadItems(targets)
+            selectedItemKeys = emptySet()
+            selectionMode = false
+            container.offlineDownloadManager.notifyCacheChanged()
+            refreshMediaDetails()
+            deletingAllDownloads = false
+            snackbarHostState.showAppSnackbar(
+                message = if (deleted > 0) {
+                    "已删除 $deleted 项手动下载（${formatCacheSize(freedBytes)}）"
+                } else {
+                    resources.getString(R.string.storage_media_video_busy)
+                },
                 tone = if (deleted > 0) SnackbarTone.Success else SnackbarTone.Error
             )
         }
@@ -336,8 +381,22 @@ fun StorageDetailScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item { StorageDetailSummaryCard(kind = kind, breakdown = breakdown) }
-            item { StorageCompositionCard(kind = kind, breakdown = breakdown, settings = appSettings) }
+            item {
+                StorageCompositionCard(
+                    kind = kind,
+                    breakdown = breakdown,
+                    settings = appSettings,
+                    freeSpaceInfo = freeSpaceInfo
+                )
+            }
             if (kind == CacheKind.MEDIA || kind == CacheKind.DOWNLOADS) {
+                val selectableKeys = if (kind == CacheKind.DOWNLOADS) {
+                    mediaVideos.filterNot { container.cacheManager.isMediaVideoActive(it.videoId) }
+                        .map { it.cacheItemKey }
+                        .toSet()
+                } else {
+                    emptySet()
+                }
                 item {
                     StorageCachedVideosCard(
                         videos = mediaVideos,
@@ -379,8 +438,48 @@ fun StorageDetailScreen(
                             pendingDeleteVideo = item
                         },
                         showPinToggle = kind != CacheKind.DOWNLOADS,
+                        selectionMode = kind == CacheKind.DOWNLOADS && selectionMode,
+                        selectedItemKeys = selectedItemKeys,
+                        allSelected = selectableKeys.isNotEmpty() && selectedItemKeys.containsAll(selectableKeys),
+                        deletingBatch = deletingAllDownloads,
+                        onToggleSelectionMode = if (kind == CacheKind.DOWNLOADS) {
+                            {
+                                haptics.tick()
+                                selectionMode = !selectionMode
+                                selectedItemKeys = emptySet()
+                            }
+                        } else {
+                            null
+                        },
+                        onToggleSelectItem = { item ->
+                            if (!container.cacheManager.isMediaVideoActive(item.videoId)) {
+                                haptics.tick()
+                                selectedItemKeys = if (item.cacheItemKey in selectedItemKeys) {
+                                    selectedItemKeys - item.cacheItemKey
+                                } else {
+                                    selectedItemKeys + item.cacheItemKey
+                                }
+                            }
+                        },
+                        onToggleSelectAll = {
+                            haptics.tick()
+                            selectedItemKeys = if (selectableKeys.isNotEmpty() && selectedItemKeys.containsAll(selectableKeys)) {
+                                emptySet()
+                            } else {
+                                selectableKeys
+                            }
+                        },
+                        onDeleteSelectedClick = {
+                            if (selectedItemKeys.isNotEmpty()) {
+                                haptics.confirm()
+                                showBatchDeleteConfirm = true
+                            }
+                        },
                         onDeleteAllClick = if (kind == CacheKind.DOWNLOADS) {
-                            { haptics.confirm(); deleteAllDownloads() }
+                            {
+                                haptics.confirm()
+                                showDeleteAllConfirm = true
+                            }
                         } else {
                             null
                         },
@@ -494,6 +593,75 @@ fun StorageDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteVideo = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            }
+        )
+    }
+
+    if (showBatchDeleteConfirm && selectedItemKeys.isNotEmpty()) {
+        val selectedTargets = mediaVideos.filter { it.cacheItemKey in selectedItemKeys }
+        val totalSelectedBytes = selectedTargets.sumOf { it.bytes }
+        AppAlertDialog(
+            onDismissRequest = { showBatchDeleteConfirm = false },
+            title = { Text(MANUAL_DOWNLOAD_BATCH_DELETE_TITLE) },
+            text = {
+                Text(
+                    MANUAL_DOWNLOAD_BATCH_DELETE_BODY.format(
+                        selectedTargets.size,
+                        formatCacheSize(totalSelectedBytes)
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptics.confirm()
+                        deleteSelectedDownloads()
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text(stringResource(R.string.storage_confirm_clear))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatchDeleteConfirm = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            }
+        )
+    }
+
+    if (showDeleteAllConfirm && mediaVideos.isNotEmpty()) {
+        val totalBytes = mediaVideos.sumOf { it.bytes }
+        AppAlertDialog(
+            onDismissRequest = { showDeleteAllConfirm = false },
+            title = { Text(MANUAL_DOWNLOAD_DELETE_ALL_TITLE) },
+            text = {
+                Text(
+                    MANUAL_DOWNLOAD_DELETE_ALL_BODY.format(
+                        mediaVideos.size,
+                        formatCacheSize(totalBytes)
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptics.confirm()
+                        deleteAllDownloads()
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text(stringResource(R.string.storage_confirm_clear))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteAllConfirm = false }) {
                     Text(stringResource(R.string.common_cancel))
                 }
             }
@@ -614,7 +782,8 @@ private fun StorageDetailSummaryCard(kind: CacheKind, breakdown: CacheBreakdown?
 private fun StorageCompositionCard(
     kind: CacheKind,
     breakdown: CacheBreakdown?,
-    settings: AppSettings
+    settings: AppSettings,
+    freeSpaceInfo: DeviceStorageSpaceInfo? = null
 ) {
     StorageCard {
         Text(
@@ -723,9 +892,38 @@ private fun StorageCompositionCard(
                     value = formatCacheSize(breakdown?.manualDownloadBytes ?: 0L)
                 )
                 StorageMetricRow(
+                    label = "设备可用空间",
+                    value = freeSpaceInfo?.let { formatCacheSize(it.availableBytes) }
+                        ?: stringResource(R.string.storage_dash)
+                )
+                StorageMetricRow(
                     label = stringResource(R.string.storage_media_policy),
                     value = "不参与自动淘汰与一键清理"
                 )
+                if (freeSpaceInfo?.isLowSpace == true) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(AppShapes.Small)
+                            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "可用存储空间不足 1 GB（剩余 ${formatCacheSize(freeSpaceInfo.availableBytes)}），建议先清理缓存或删除部分下载。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
             }
         }
     }
@@ -748,6 +946,14 @@ private fun StorageCachedVideosCard(
     onPinToggle: (CachedVideoMedia) -> Unit,
     onDeleteClick: (CachedVideoMedia) -> Unit,
     showPinToggle: Boolean = true,
+    selectionMode: Boolean = false,
+    selectedItemKeys: Set<String> = emptySet(),
+    allSelected: Boolean = false,
+    deletingBatch: Boolean = false,
+    onToggleSelectionMode: (() -> Unit)? = null,
+    onToggleSelectItem: (CachedVideoMedia) -> Unit = {},
+    onToggleSelectAll: () -> Unit = {},
+    onDeleteSelectedClick: () -> Unit = {},
     onDeleteAllClick: (() -> Unit)? = null,
     listTitle: String? = null,
     emptyText: String? = null
@@ -769,9 +975,52 @@ private fun StorageCachedVideosCard(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
-                if (onDeleteAllClick != null && videos.isNotEmpty()) {
-                    TextButton(onClick = onDeleteAllClick) {
-                        Text("全部删除", style = MaterialTheme.typography.labelMedium)
+                if (videos.isNotEmpty() && selectionMode && onToggleSelectionMode != null) {
+                    TextButton(
+                        onClick = onToggleSelectAll,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = if (allSelected) "取消全选" else "全选",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    TextButton(
+                        onClick = onDeleteSelectedClick,
+                        enabled = selectedItemKeys.isNotEmpty() && !deletingBatch,
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = if (selectedItemKeys.isEmpty()) "选择删除" else "删除(${selectedItemKeys.size})",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    TextButton(
+                        onClick = onToggleSelectionMode,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text("完成", style = MaterialTheme.typography.labelMedium)
+                    }
+                } else {
+                    if (onToggleSelectionMode != null && videos.isNotEmpty()) {
+                        TextButton(
+                            onClick = onToggleSelectionMode,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text("多选", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    if (onDeleteAllClick != null && videos.isNotEmpty()) {
+                        TextButton(
+                            onClick = onDeleteAllClick,
+                            enabled = !deletingBatch,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text("全部删除", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
                 if (completedClearableCount > 0 && completedClearableBytes > 0L) {
@@ -814,14 +1063,18 @@ private fun StorageCachedVideosCard(
                             episodeCounts[item.videoId] ?: 1
                         ),
                         active = isVideoActive(item.videoId),
-                        deleting = deletingVideoKey == item.cacheItemKey,
+                        deleting = deletingVideoKey == item.cacheItemKey ||
+                            (deletingBatch && item.cacheItemKey in selectedItemKeys),
                         pinning = pinningVideoKey == item.cacheItemKey,
                         onClick = { onVideoClick(item) },
                         onTitleLongClick = { onTitleLongClick(item) },
                         onCoverLongClick = { onCoverLongClick(item) },
                         onPinToggle = { onPinToggle(item) },
                         onDeleteClick = { onDeleteClick(item) },
-                        showPinToggle = showPinToggle
+                        showPinToggle = showPinToggle,
+                        selectionMode = selectionMode,
+                        selected = item.cacheItemKey in selectedItemKeys,
+                        onToggleSelect = { onToggleSelectItem(item) }
                     )
                 }
             }
@@ -843,7 +1096,10 @@ internal fun CachedVideoMediaRow(
     onCoverLongClick: () -> Unit,
     onPinToggle: () -> Unit,
     onDeleteClick: () -> Unit,
-    showPinToggle: Boolean = true
+    showPinToggle: Boolean = true,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelect: () -> Unit = {}
 ) {
     val unattributedTitle = stringResource(R.string.storage_media_unattributed_title)
     val compactCode = remember(item.code, item.title, item.videoId) {
@@ -908,6 +1164,14 @@ internal fun CachedVideoMediaRow(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (selectionMode) {
+                CacheCheckbox(
+                    checked = selected,
+                    enabled = !active,
+                    onToggle = onToggleSelect
+                )
+                Spacer(Modifier.width(4.dp))
+            }
             val context = LocalContext.current
             Box(
                 modifier = Modifier
@@ -916,9 +1180,17 @@ internal fun CachedVideoMediaRow(
                     .clip(AppShapes.Small)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .combinedClickable(
-                        enabled = item.isKnownVideo || item.coverUrl.isNotBlank(),
-                        onClick = { if (item.isKnownVideo) onClick() },
-                        onLongClick = { if (item.coverUrl.isNotBlank()) onCoverLongClick() }
+                        enabled = if (selectionMode) !active else (item.isKnownVideo || item.coverUrl.isNotBlank()),
+                        onClick = {
+                            if (selectionMode) {
+                                onToggleSelect()
+                            } else if (item.isKnownVideo) {
+                                onClick()
+                            }
+                        },
+                        onLongClick = {
+                            if (!selectionMode && item.coverUrl.isNotBlank()) onCoverLongClick()
+                        }
                     ),
                 contentAlignment = Alignment.Center
             ) {
@@ -975,8 +1247,15 @@ internal fun CachedVideoMediaRow(
                     .weight(1f)
                     .clip(AppShapes.Small)
                     .combinedClickable(
-                        onClick = { if (item.isKnownVideo) onClick() },
-                        onLongClick = onTitleLongClick
+                        enabled = if (selectionMode) !active else true,
+                        onClick = {
+                            if (selectionMode) {
+                                onToggleSelect()
+                            } else if (item.isKnownVideo) {
+                                onClick()
+                            }
+                        },
+                        onLongClick = { if (!selectionMode) onTitleLongClick() }
                     )
                     .padding(vertical = 2.dp)
             ) {
@@ -1004,7 +1283,10 @@ internal fun CachedVideoMediaRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(AppShapes.Small)
-                .clickable(enabled = item.isKnownVideo, onClick = onClick),
+                .clickable(
+                    enabled = if (selectionMode) !active else item.isKnownVideo,
+                    onClick = { if (selectionMode) onToggleSelect() else onClick() }
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -1053,7 +1335,7 @@ internal fun CachedVideoMediaRow(
                     color = MaterialTheme.colorScheme.tertiary,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
-            } else {
+            } else if (!selectionMode) {
                 IconButton(
                     onClick = onDeleteClick,
                     enabled = !deleting,

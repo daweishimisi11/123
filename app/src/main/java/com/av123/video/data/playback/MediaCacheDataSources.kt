@@ -29,9 +29,27 @@ internal object FailingDataSourceFactory : DataSource.Factory {
     }
 }
 
+/** 动态分流数据源的写入目标路由 */
+internal enum class DynamicPlaybackRoute {
+    OFFLINE_WRITE,
+    AUTO_WRITE,
+    STAGING_OR_READ_ONLY
+}
+
+/** 决定播放读取未命中 `offline` 时的上游路由：手动下载中/已下载直接写离线池，避免泄露到自动池 */
+internal fun resolveDynamicPlaybackRoute(
+    routeToOfflineCache: Boolean,
+    canWriteAutoDiskCache: Boolean
+): DynamicPlaybackRoute = when {
+    routeToOfflineCache -> DynamicPlaybackRoute.OFFLINE_WRITE
+    canWriteAutoDiskCache -> DynamicPlaybackRoute.AUTO_WRITE
+    else -> DynamicPlaybackRoute.STAGING_OR_READ_ONLY
+}
+
 /**
  * 动态分流数据源工厂：
- * - 当影片尚未跨过「真实观看时长阈值」时，优先读内存临时池，未命中则走上游并暂存进内存临时池，
+ * - 当影片正处于手动下载或已归属手动下载时，并发播放写入直接路由到 `offline-media`，绝不泄露进 `exo-media`；
+ * - 否则当影片尚未跨过「真实观看时长阈值」时，优先读内存临时池，未命中则走上游并暂存进内存临时池，
  *   绝不向 `exo-media` 或索引文件写入任何数据；
  * - 一旦达到阈值解锁，后续请求切换为标准可写 `exo-media` CacheDataSource。
  */
@@ -41,6 +59,7 @@ internal class DynamicAutoOrStagingDataSourceFactory(
     private val videoMeta: MediaCacheVideoMeta?,
     private val auto: SimpleCache,
     private val pureKeyFactory: CacheKeyFactory,
+    private val offlineWriteFactory: DataSource.Factory,
     private val autoWriteFactory: DataSource.Factory,
     private val autoReadOnlyFactory: DataSource.Factory,
     private val networkFallbackFactory: DataSource.Factory
@@ -51,6 +70,7 @@ internal class DynamicAutoOrStagingDataSourceFactory(
         videoMeta = videoMeta,
         auto = auto,
         pureKeyFactory = pureKeyFactory,
+        offlineWrite = offlineWriteFactory.createDataSource(),
         autoWrite = autoWriteFactory.createDataSource(),
         autoReadOnly = autoReadOnlyFactory.createDataSource(),
         networkFallback = networkFallbackFactory.createDataSource()
@@ -63,9 +83,19 @@ internal class DynamicAutoOrStagingDataSource(
     private val videoMeta: MediaCacheVideoMeta?,
     private val auto: SimpleCache,
     private val pureKeyFactory: CacheKeyFactory,
+    private val offlineWrite: DataSource,
     private val autoWrite: DataSource,
     private val autoReadOnly: DataSource,
-    private val networkFallback: DataSource
+    private val networkFallback: DataSource,
+    private val shouldRouteToOfflineCache: () -> Boolean = {
+        val videoId = videoMeta?.videoId.orEmpty()
+        val episodeIndex = videoMeta?.episodeIndex ?: 0
+        MediaCache.shouldRoutePlaybackToOfflineCache(appContext, videoId, episodeIndex)
+    },
+    private val canWriteAutoDiskCache: () -> Boolean = {
+        val videoId = videoMeta?.videoId.orEmpty()
+        MediaCache.canWriteAutoDiskCache(appContext, videoId)
+    }
 ) : DataSource {
 
     private var activeDelegate: DataSource? = null
@@ -83,6 +113,7 @@ internal class DynamicAutoOrStagingDataSource(
     private var memoryUri: Uri? = null
 
     override fun addTransferListener(transferListener: TransferListener) {
+        offlineWrite.addTransferListener(transferListener)
         autoWrite.addTransferListener(transferListener)
         autoReadOnly.addTransferListener(transferListener)
         networkFallback.addTransferListener(transferListener)
@@ -90,10 +121,16 @@ internal class DynamicAutoOrStagingDataSource(
 
     override fun open(dataSpec: DataSpec): Long {
         resetState()
-        val videoId = videoMeta?.videoId.orEmpty()
-        if (MediaCache.canWriteAutoDiskCache(appContext, videoId)) {
-            activeDelegate = autoWrite
-            return autoWrite.open(dataSpec)
+        when (resolveDynamicPlaybackRoute(shouldRouteToOfflineCache(), canWriteAutoDiskCache())) {
+            DynamicPlaybackRoute.OFFLINE_WRITE -> {
+                activeDelegate = offlineWrite
+                return offlineWrite.open(dataSpec)
+            }
+            DynamicPlaybackRoute.AUTO_WRITE -> {
+                activeDelegate = autoWrite
+                return autoWrite.open(dataSpec)
+            }
+            DynamicPlaybackRoute.STAGING_OR_READ_ONLY -> Unit
         }
 
         val key = pureKeyFactory.buildCacheKey(dataSpec)

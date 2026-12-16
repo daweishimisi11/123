@@ -1,6 +1,8 @@
 package com.av123.video.ui.screens.storage
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StorageCodeFormatTest {
@@ -87,5 +89,22 @@ class StorageCodeFormatTest {
             "纯中文标题",
             extractCleanCacheTitle("纯中文标题", "")
         )
+    }
+
+    @Test
+    fun `DeviceStorageSpaceInfo flags low space below 1 GB and formats notice`() {
+        val low = DeviceStorageSpaceInfo(
+            availableBytes = 512L * 1024L * 1024L,
+            totalBytes = 64L * 1024L * 1024L * 1024L
+        )
+        assertTrue(low.isLowSpace)
+        assertTrue(formatAvailableSpaceNotice(low).contains("空间不足"))
+
+        val healthy = DeviceStorageSpaceInfo(
+            availableBytes = 4L * 1024L * 1024L * 1024L,
+            totalBytes = 64L * 1024L * 1024L * 1024L
+        )
+        assertFalse(healthy.isLowSpace)
+        assertTrue(formatAvailableSpaceNotice(healthy).contains("设备可用空间"))
     }
 }

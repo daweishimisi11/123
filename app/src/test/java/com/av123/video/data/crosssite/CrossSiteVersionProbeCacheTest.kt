@@ -326,6 +326,60 @@ class CrossSiteVersionProbeCacheTest {
         assertEquals(LTXJAV_SITE_ID, back.single().siteId)
     }
 
+    @Test
+    fun `resolveVersions emits fetched peer VideoDetail for cache warm-up and skips search-only hits`() = runBlocking {
+        val fetchedDetails = mutableListOf<VideoDetail>()
+        val avSite = FakeVideoSite(
+            config = AV_CONFIG,
+            detailHandler = { avDetail() }
+        )
+        val resolver = CrossSiteVersionResolver(
+            siteRegistry = registry(avSite, FakeVideoSite(LTX_CONFIG))
+        )
+        resolver.clearVersionProbeCacheForTest()
+
+        val links = resolver.resolveVersions(ltxVideo()) { detail ->
+            fetchedDetails += detail
+        }
+        assertEquals(1, links.size)
+        assertEquals(1, fetchedDetails.size)
+        assertEquals("snos-461", fetchedDetails.single().video?.id)
+        assertEquals(DEFAULT_SITE_ID, fetchedDetails.single().video?.siteId)
+
+        // 搜索兜底命中的简略卡片不应触发详情缓存预热回调
+        val searchOnlyDetails = mutableListOf<VideoDetail>()
+        val searchOnlyAvSite = FakeVideoSite(
+            config = AV_CONFIG,
+            detailHandler = { VideoDetail(null, emptyList()) },
+            searchHandler = { _, page ->
+                CategoryPage(
+                    videos = listOf(
+                        Video(
+                            id = "snos-461",
+                            code = "SNOS-461",
+                            title = "Search Card",
+                            category = "",
+                            detailPath = "/cn/v/snos-461",
+                            siteId = DEFAULT_SITE_ID
+                        )
+                    ),
+                    pagination = Pagination(page, 1),
+                    siteId = DEFAULT_SITE_ID
+                )
+            }
+        )
+        val searchResolver = CrossSiteVersionResolver(
+            siteRegistry = registry(searchOnlyAvSite, FakeVideoSite(LTX_CONFIG))
+        )
+        searchResolver.clearVersionProbeCacheForTest()
+
+        val searchLinks = searchResolver.resolveVersions(ltxVideo()) { detail ->
+            searchOnlyDetails += detail
+        }
+        assertEquals(1, searchLinks.size)
+        assertTrue(searchOnlyDetails.isEmpty())
+    }
+
     private companion object {
         val AV_CONFIG = JsoupSiteConfig(
             id = DEFAULT_SITE_ID,

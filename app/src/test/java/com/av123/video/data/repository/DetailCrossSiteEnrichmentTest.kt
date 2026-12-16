@@ -863,4 +863,79 @@ class DetailCrossSiteEnrichmentTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `applyLocalCachedActressJapaneseNames prefers japaneseDisplayName over normalizedJapaneseName`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val pageCacheStore = PageCacheStore(InMemoryPageCacheDao())
+            val mappingDao = InMemoryActressMappingDao(
+                listOf(
+                    ActressMappingEntity(
+                        matchKey = "ja:天使もえ",
+                        normalizedJapaneseName = "天使もえ",
+                        japaneseDisplayName = "天使もえ（あまつかもえ）",
+                        normalizedEnglishKey = "amatsuka moe",
+                        site123avPath = "/cn/actresses/moe-amatsuka",
+                        siteLtxPath = "/idol/moe-amatsuka",
+                        displayName = "Amatsuka Moe",
+                        avatarUrl = "https://cdn.example/moe.jpg",
+                        isNegativeHit = false,
+                        expiresAt = Long.MAX_VALUE,
+                        updatedAt = 1L
+                    )
+                )
+            )
+            val ltxSite = FakeVideoSite(
+                siteId = LTXJAV_SITE_ID,
+                detailHandler = {
+                    VideoDetail(
+                        video = Video(
+                            id = "ltx-display-01",
+                            code = "SSIS-001",
+                            title = "SSIS-001",
+                            category = "",
+                            infoRows = listOf(
+                                VideoInfoRow(
+                                    label = "女优",
+                                    value = "Amatsuka Moe",
+                                    chips = listOf(
+                                        InfoChip(
+                                            text = "Amatsuka Moe",
+                                            path = "/idol/moe-amatsuka"
+                                        )
+                                    )
+                                )
+                            ),
+                            siteId = LTXJAV_SITE_ID
+                        ),
+                        relatedStatic = emptyList()
+                    )
+                }
+            )
+            val registry = testRegistry(localePath123 = "/cn", avSite = FakeVideoSite(DEFAULT_SITE_ID), ltxSite = ltxSite)
+            val rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val actressResolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = mappingDao,
+                rateLimiter = rateLimiter
+            )
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                siteRegistry = registry,
+                actressMappingDao = mappingDao,
+                actressResolver = actressResolver,
+                crossSiteRateLimiter = rateLimiter
+            )
+
+            val result = repo.refreshDetail("ltx-display-01", siteId = LTXJAV_SITE_ID) as DetailResult.Success
+            val chip = result.video.infoRows.single().chips.single()
+            assertEquals("天使もえ（あまつかもえ）", chip.japaneseName)
+        } finally {
+            scope.cancel()
+        }
+    }
 }
