@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.av123.video.R
 import com.av123.video.ui.components.AppAlertDialog
@@ -224,6 +225,8 @@ internal fun FolderPickerSheet(
                         Text(
                             text = group.name,
                             style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(start = 12.dp)
@@ -268,6 +271,8 @@ internal fun FolderActionsSheet(
             Text(
                 text = group.name,
                 style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp)
             )
             SheetActionRow(
@@ -319,7 +324,7 @@ internal fun GroupNameDialog(
     onDismiss: () -> Unit,
     onSubmit: suspend (String) -> GroupEditResult
 ) {
-    var name by remember { mutableStateOf(initialName) }
+    var name by remember { mutableStateOf(initialName.take(MAX_FAVORITE_GROUP_NAME_LENGTH)) }
     var errorText by remember { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()

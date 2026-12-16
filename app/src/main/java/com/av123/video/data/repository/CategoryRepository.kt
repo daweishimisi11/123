@@ -25,7 +25,7 @@ import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.isLtxActressAvatarUrl
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.data.source.matchesExactActressName
-import com.av123.video.data.source.normalizeJapaneseKana
+import com.av123.video.data.source.normalizeJapaneseDisplayName
 import com.av123.video.data.source.parseActressSearchQuery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -525,7 +525,7 @@ class CategoryRepository(
     ) {
         val cleanJa = japaneseName.trim().takeIf {
             it.isNotBlank() && hasJapaneseScript(it)
-        }?.let(::normalizeJapaneseKana) ?: return
+        }?.let(::normalizeJapaneseDisplayName) ?: return
         val targetSite = normalizeSiteId(siteId)
         val key = channelStateKey(targetSite, path)
         val currentState = _channelPagesBySite.value[key]
@@ -1046,7 +1046,9 @@ class CategoryRepository(
                                 )
                                 var resolvedName = existingMapping?.displayName?.ifBlank { entry.name } ?: entry.name
                                 var jaName = entry.japaneseName.ifBlank {
-                                    existingMapping?.normalizedJapaneseName.orEmpty()
+                                    existingMapping?.let {
+                                        it.japaneseDisplayName.ifBlank { it.normalizedJapaneseName }
+                                    }.orEmpty()
                                 }.ifBlank {
                                     cachedIdolProfile?.japaneseName.orEmpty()
                                 }
@@ -1284,7 +1286,7 @@ class CategoryRepository(
             entity.toModel().matches(cleanPath, jaName, name)
         } ?: return
         val nextJa = matched.japaneseName.ifBlank {
-            jaName.trim().takeIf { it.isNotBlank() && hasJapaneseScript(it) }?.let(::normalizeJapaneseKana).orEmpty()
+            jaName.trim().takeIf { it.isNotBlank() && hasJapaneseScript(it) }?.let(::normalizeJapaneseDisplayName).orEmpty()
         }
         val mergedPaths = decodeSitePaths(matched.sitePathsJson).toMutableMap()
         if (peerSiteId.isNotBlank() && peerPath.isNotBlank()) {
@@ -1397,7 +1399,9 @@ class CategoryRepository(
             val nextJa = entry.japaneseName.ifBlank {
                 cachedIdolProfile?.japaneseName.orEmpty().ifBlank {
                     followedMatch?.japaneseName.orEmpty().ifBlank {
-                        mappingMatch?.normalizedJapaneseName.orEmpty()
+                        mappingMatch?.let {
+                            it.japaneseDisplayName.ifBlank { it.normalizedJapaneseName }
+                        }.orEmpty()
                     }
                 }
             }

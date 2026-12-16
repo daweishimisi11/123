@@ -640,6 +640,48 @@ private fun ActressFeedState?.isLoadedEmpty(): Boolean =
 
 /** 胶囊名字区行高：日文名与英文名必须使用完全相同的字号和行距 */
 private val CHIP_NAME_LINE_HEIGHT = 14.sp
+private val COMPACT_PAREN_REGEX = Regex("""[（(][^()（）]*[）)]""")
+private val COMPACT_WHITESPACE_REGEX = Regex("""\s+""")
+
+/**
+ * 为关注页紧凑展示（胶囊 / 分段头）格式化日文名：
+ * 剥离 `(...)` / `（...）` 别名后缀；若整串均被括号包裹，则回退保留去括号后的非空文本。
+ */
+internal fun formatJapaneseNameForCompactDisplay(raw: String): String {
+    val trimmed = raw.replace('\u3000', ' ').trim()
+    if (trimmed.isBlank()) return ""
+    var stripped = trimmed
+    while (true) {
+        val next = COMPACT_PAREN_REGEX.replace(stripped, " ")
+        if (next == stripped) break
+        stripped = next
+    }
+    val normalized = COMPACT_WHITESPACE_REGEX.replace(stripped, " ").trim()
+    if (normalized.isNotBlank()) return normalized
+    return COMPACT_WHITESPACE_REGEX.replace(
+        trimmed.replace("(", " ").replace(")", " ").replace("（", " ").replace("）", " "),
+        " "
+    ).trim()
+}
+
+private fun resolveCompactActressLines(actress: FollowedActress): Pair<String, String> {
+    val compactJa = formatJapaneseNameForCompactDisplay(actress.japaneseName)
+        .takeIf { hasJapaneseScript(it) }
+        .orEmpty()
+    val rawEn = actress.name.trim()
+    val cleanEn = if (rawEn.isNotBlank() && hasJapaneseScript(rawEn) && rawEn.none { it in 'a'..'z' || it in 'A'..'Z' }) {
+        formatJapaneseNameForCompactDisplay(rawEn)
+    } else {
+        rawEn
+    }
+    val primary = cleanEn.ifBlank { compactJa }
+    val secondaryJa = compactJa.takeIf {
+        it.isNotBlank() &&
+            !primary.equals(it, ignoreCase = true) &&
+            !primary.contains(it)
+    }.orEmpty()
+    return primary to secondaryJa
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -650,16 +692,10 @@ internal fun FollowedActressChip(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val jaName = remember(actress.japaneseName) {
-        actress.japaneseName.trim().takeIf { hasJapaneseScript(it) }.orEmpty()
+    val (primaryName, secondaryJa) = remember(actress.name, actress.japaneseName) {
+        resolveCompactActressLines(actress)
     }
-    val enName = actress.name.trim()
-    // 英文名始终放在第二行：日文名缺失时第一行留空、第二行照常显示，所有胶囊共用同一套行槽
-    val secondaryEn = enName.takeIf {
-        it.isNotBlank() && (jaName.isBlank() ||
-            (!it.equals(jaName, ignoreCase = true) && !it.contains(jaName)))
-    }.orEmpty()
-    // 两行共用同一 TextStyle，字号、行距、字重完全一致，上缘与下缘自然齐平
+    // 两行共用同一 TextStyle，字号、行距、字重完全一致；单语与双语均固定 2 行占位高度且顶部对齐
     val nameStyle = MaterialTheme.typography.labelSmall.copy(
         fontSize = 11.5.sp,
         lineHeight = CHIP_NAME_LINE_HEIGHT,
@@ -682,17 +718,22 @@ internal fun FollowedActressChip(
             avatarAlpha = if (dimmed) 0.42f else 1f
         )
         Spacer(Modifier.height(6.dp))
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // 第一行：日文名（没有日文名时固定留空）
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(nameRowHeight * 2),
+            verticalArrangement = Arrangement.Top
+        ) {
+            // 第一行：英文/主名（顶部对齐；仅日文时占用第一行）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(nameRowHeight),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.TopCenter
             ) {
-                if (jaName.isNotBlank()) {
+                if (primaryName.isNotBlank()) {
                     Text(
-                        text = jaName,
+                        text = primaryName,
                         style = nameStyle,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
@@ -701,23 +742,18 @@ internal fun FollowedActressChip(
                     )
                 }
             }
-            // 第二行：英文名（与双语胶囊的英文名严格同一基线）
+            // 第二行：日文名（顶部对齐；缺失时下方留白占位，保持胶囊总高一致）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(nameRowHeight),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.TopCenter
             ) {
-                if (secondaryEn.isNotBlank()) {
+                if (secondaryJa.isNotBlank()) {
                     Text(
-                        text = secondaryEn,
+                        text = secondaryJa,
                         style = nameStyle,
-                        // 无日文名时英文名就是主名，保持主色；双语时作为副名弱化
-                        color = if (jaName.isNotBlank()) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -740,9 +776,18 @@ private fun ActressFeedSection(
 ) {
     val haptics = rememberAppHaptics()
     val jaName = remember(actress.japaneseName) {
-        actress.japaneseName.trim().takeIf { hasJapaneseScript(it) }.orEmpty()
+        formatJapaneseNameForCompactDisplay(actress.japaneseName)
+            .takeIf { hasJapaneseScript(it) }
+            .orEmpty()
     }
-    val enName = actress.name.trim()
+    val rawEn = actress.name.trim()
+    val enName = remember(rawEn) {
+        if (rawEn.isNotBlank() && hasJapaneseScript(rawEn) && rawEn.none { it in 'a'..'z' || it in 'A'..'Z' }) {
+            formatJapaneseNameForCompactDisplay(rawEn)
+        } else {
+            rawEn
+        }
+    }
     val showSecondaryEn = jaName.isNotBlank() &&
         enName.isNotBlank() &&
         !enName.equals(jaName, ignoreCase = true) &&
