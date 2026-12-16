@@ -35,7 +35,7 @@
 ### 2. 分级结果统计
 
 - **自动修复（绿名单）**：33 项基础审计修复（已裁剪 `e3bbee1`/`d2448f3` 异步启动竞态并加固 `0d57155` 与 `e8eeafc`）+ `v1.8.0` 复审增补修复（`4e8ddef`、`8ea74fe`、`655de7c`、`1fd9966`），全部通过全量门禁验证。
-- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 8 项（其中 R15 的“删除全部无确认”已在 `v1.8.0` 解决）、P3 若干（合并列出）。
+- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 8 项（含 R21 拆分升级的 R21a/R21b 与仅剩二跳离屏兜底的 R14；其中 R15 的“删除全部无确认”已在 `v1.8.0` 解决）、P3 3 项（合并列出）、P4 2 项（R18、R23，仅折叠屏/多窗口场景触发，当前暂不排期）。
 - **回滚/裁剪说明**：① 合并至 `main` 并同步回本分支时，裁剪了原 `e3bbee1` + `d2448f3` 中导致冷启动配置竞态与缓存静默未命中的 `SiteConfigStore(hydrateAsync = true)` 与 `PlaybackCache(loadSynchronously = false)` 改动（仅保留索引进度异步防抖与切版本非阻塞落盘，对应同步移除 `SiteConfigAsyncHydrationTest` 与 `PlaybackCacheWarmupTest`）；② `0d57155` 进一步收紧前导零八进制 IPv4 正则（`29b0133`）；③ `e8eeafc` 将 `OfflineDownloadTaskCoordinator` 磁盘 I/O 移出 `synchronized(lock)` 锁外（`b735805`）。
 
 ### 3. Top 5 系统性风险
@@ -98,7 +98,7 @@
 
 ---
 
-## 三、红名单：手动决策清单（按 P0 → P1 → P2 → P3）
+## 三、红名单：手动决策清单（按 P0 → P1 → P2 → P3 → P4）
 
 > 以下问题均涉及架构/状态机重写、跨模块业务取舍、需要真机/动态验证或改动高风险公共契约，以及需排期处理的 Lint Warning，未自动修改。
 
@@ -116,65 +116,72 @@
 - **定位**：`data/tpdb/TpdbClient.kt:64`
 - **根因与触发**：注释要求“主名命中足够多高置信候选才停止，少量结果时补充变体”，实现却是 `if (index == 0 && collected.isNotEmpty()) break`，首轮 1 条低置信结果也会终止后续变体查询。
 - **影响**：创作者匹配召回不足。
-- **修复方案**：明确阈值（如主名精确匹配数/总候选数 ≥ N 才提前结束，或仅当命中精确名称且数量 ≥ 3），并保留配额上限；属业务取舍需产品确认阈值。
-- **回归验证**：MockWebServer 测试：首轮仅 1 条候选时仍请求第二变体；首轮足量时不请求。
+- **修复方案**：① 改用 **OR 提前终止条件**：任意一轮命中精确候选（`name`/`japaneseName`/`aliases` 与目标原名、倒序名或日文名忽略大小写与多余空白后精确匹配，1 条即可）或首轮去重候选达到足量阈值（如 `>= 5`）才提前 `break`，既避免首轮 1 条模糊错配即截断后续变体，也避免要求“精确命中 >= 3”导致已精确找到目标却仍浪费配额；② 增加单次多变体检索的最大请求轮次上限（如最多 4 个核心变体）并保留 `collected.size >= 10` 封顶，防止冷门词连续请求触发 429 限流（注意 `buildSearchVariants` 当前将 `japaneseName` 放在末尾，截断上限前需将 `japaneseName` 提前至低优先级拼写回退词之前，避免日文变体被截掉）；③ 返回前按匹配度排序（精确命中置顶），避免首轮模糊错配排在首位被 UI 默认选中。
+- **回归验证**：MockWebServer 测试：首轮仅返回 1 条非精确候选时继续请求后续变体并将精确命中置顶；首轮命中精确候选（即使仅 1 条）或达到足量阈值时提前停止；达到最大请求轮次上限后停止继续请求。
 
-#### R14. 保活 detach 期间低内存回调被注销
-- **定位**：`ui/components/player/VideoPlayer.kt:271,482,595`
-- **根因与触发**：`DisposableEffect` 离开组合时注销 `ComponentCallbacks2`，保活期间收到 `onTrimMemory` 不会触发 `persistProgressNow`/释放。
-- **影响**：后台内存压力下进度丢失或解码器未及时释放。
-- **修复方案**：低内存监听上移到 `PlayerViewModel`/详情页常驻作用域（详情页已有挂载点），避免随播放器组合销毁。
-- **回归验证**：单测验证 `PlayerViewModel.onTrimMemory` 行为；真机/模拟器 `am send-trim-memory`。
+#### R14. 二跳离屏保活期间低内存兜底未触达（已基本解决，仅剩收尾）
+- **定位**：`VideoHubApp.kt:76-89`、`ui/screens/detail/DetailScreen.kt:286-302`、`ui/components/player/ActivePlayerCoordinator.kt:53`（注：原报告定位的 `VideoPlayer.kt` 已无 `ComponentCallbacks2`，监听已上移至 `DetailScreen`）
+- **根因与触发**：`DetailScreen` 虽已挂载 `ComponentCallbacks2`，但当用户从详情页继续跳往演员/下载等二级页时，`DetailScreen` 离开组合触发 `onDispose` 注销回调，而 `PlayerViewModel` 仍在返回栈保活并持有硬件解码器（`ActivePlayerCoordinator` 单槽处于 idle detached 态）；此时系统触发 `onTrimMemory(TRIM_MEMORY_COMPLETE)` 无人回调 `releaseIfIdle()`。
+- **影响**：二级页或切后台遇到极端内存压力时，保活的 `ExoPlayer` 解码器未能及时释放；且 `ActivePlayerCoordinator` 已有 `evictByCoordinator()` 保存恢复快照机制，释放后返回详情页仍可无缝续播。
+- **修复方案**：在 `VideoHubApp` 中重写 `onTrimMemory(level)`（主线程回调，符合 `ExoPlayer.release()` 线程要求），当 `level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE` 时调用 `activePlayerCoordinatorOrNull()?.releaseIfIdle()`（约 6 行改动即可闭环）。
+- **回归验证**：单测验证 `ActivePlayerCoordinator.releaseIfIdle()` 触发 `evictByCoordinator` 保存进度/快照并释放播放器；真机/模拟器 `am send-trim-memory` 验证二跳离屏后可释放。
 
 #### R15. 离线封面读取无上限（删除全部无确认已在 `v1.8.0` 修复）
-- **定位**：`data/playback/OfflineCoverStore.kt:443`（`ui/screens/storage/StorageDetailScreen.kt` 批量删除与全部删除均已接入 `AppAlertDialog` 二次确认）
-- **根因与触发**：`OfflineCoverStore` 中 `src.readBytes()` 仍无大小上限，损坏/超大文件可致 OOM。
-- **影响**：极端损坏文件下存在内存峰值风险。
-- **修复方案**：封面读取加最大字节限制（如 8MB）与尺寸校验。
-- **回归验证**：单测超大文件返回 null。
+- **定位**：`data/playback/OfflineCoverStore.kt:443,452`（`ui/screens/storage/StorageDetailScreen.kt` 批量删除与全部删除均已接入 `AppAlertDialog` 二次确认）
+- **根因与触发**：`OfflineCoverStore.fetchFromCoilOrHttp` 中不仅 Coil 磁盘快照 `src.readBytes()` 无上限，HTTP 兜底的 `response.body.bytes()` 同样一次性将整份响应体读入内存，损坏文件或异常大响应体可致 OOM，且未校验实际解码边界。
+- **影响**：极端损坏文件或异常响应下存在内存峰值/OOM 及写入非图片脏数据风险。
+- **修复方案**：在字节读入内存**前**施加硬上限（如 `MAX_COVER_BYTES = 8MB`）：① Coil 本地文件先判 `src.length() in 1..MAX_COVER_BYTES` 并采用流式限长读取（超出即中止返回 `null`）；② HTTP 响应先拒掉 `contentLength() > MAX_COVER_BYTES`，并用限长缓冲流读取（禁止直接 `response.body.bytes()`）；③ 落盘前用 `BitmapFactory.Options(inJustDecodeBounds = true)` 校验确为合法图片且宽高非零（可选设最大边长上限），防止把 HTML/错误页写入离线封面。
+- **回归验证**：单测覆盖 Coil 超大本地文件、`MockWebServer` 超大响应体（带与不带 `Content-Length`）及非图片载荷均返回 `null` 且不 OOM。
 
 #### R17. Compose 稳定性与副作用细节
-- **定位**：`data/repository/FollowedActressRepository.kt:164`（`isFollowed` 每次重组创建 Flow）、`ui/screens/home/HomeScreen.kt:753`（`@FrequentlyChangingValue` 在组合中读取）、`ui/screens/followed/FollowGroupPickerSheet.kt:79` 及调用方 Lazy item 内状态、`VideoPreviewDialog` 初始动画、`FollowedScreen.kt:433` `viewModel(key=activeSiteId)` 残留实例
-- **根因与触发**：高频重组/滚动时重复创建 Flow 与读取高频变化值，导致额外重组与掉帧；Lazy item 内状态在回收后丢失。
-- **影响**：列表滚动掉帧、弹层状态异常。
-- **修复方案**：Flow 用 `remember(key)` 或直接暴露 `StateFlow<Set<...>>`；高频值改为 lambda/`derivedStateOf` 读取；弹层状态提升到 item 外或使用 `rememberSaveable`；`viewModel` key 改为单例共享。
-- **回归验证**：Compose Lint 清零对应 warning + 滚动帧率对比 + UI 测试。
-
-#### R18. 紧凑/展开外壳切换重建 NavController 丢返回栈
-- **定位**：`ui/navigation/VideoHubNavigation.kt:110-177,238-374`
-- **根因与触发**：宽度跨 840dp 断点时紧凑态单 NavHost 与展开态双 NavHost 分支重建，`rememberNavController` 重新创建，详情页与返回栈丢失。
-- **影响**：折叠屏展开/分屏旋转时页面跳回首页。
-- **修复方案**：将两套 NavController 提升到稳定层级并保存/恢复路由栈，或在断点切换时迁移当前路由；结合 `ExpandedBackStackOrder` 做状态映射。
-- **回归验证**：窗口尺寸切换 instrumentation/手工验证 + 返回顺序单测。
+- **定位**：`data/repository/FollowedActressRepository.kt:166` 及调用方 `ChannelComponents.kt:492-494` / `ChannelVideoComponents.kt:122`（列表/详情卡片每次重组创建 Flow 并重启收集）、`ChannelComponents.kt:495-496,649-680`（Lazy item 内托管 `showGroupPicker` 与分组收集）、`FollowedScreen.kt:142`（`viewModel(key = activeSiteId)` 切站残留旧 VM 实例）、`HomeScreen.kt:750-757`（组合期读取高频 Pager 值，与 R22 联动）、`VideoPreviewDialog.kt:200-221,248`（3 路独立入场动画与组合期读取 `scrimAlpha`）
+- **根因与触发**：列表卡片每次重组新建 `isFollowed` Flow 触发协程反复退订重订；Lazy item 内部持有的弹窗状态在滚出视口回收后直接丢失（`rememberSaveable` 也无法跨 Lazy item 回收恢复弹窗）；`FollowedScreen` 切站用不同 `key` 构造 VM 导致旧实例常驻 `NavBackStackEntry`。
+- **影响**：列表滚动掉帧、切站后多余协程持续收集、长列表操作分组弹层时状态异常丢失。
+- **修复方案**：① `FollowedActressRepository.actresses` 暴露/共享为 `StateFlow`，在列表外层（如 `ChannelScreen`）统一收集一次并下传或按列表状态比对（避免 20 张卡片同时开 20 条 Flow 收集协程，也比 `remember` 单卡 Flow 更省）；② `ChannelComponents` 中 `ActressCard` 的 `showGroupPicker` / `pickerInitialGroups` 状态与 `FollowGroupPickerSheet` 整体提升到 Lazy 列表外层宿主；③ `FollowedScreen.kt:142` 去掉 `key = activeSiteId` 改为单实例 `viewModel()` 并在 VM 内响应 `activeSiteId`；④ `HomeScreen` 轮播合并至 R22 处理；`VideoPreviewDialog` 可选合并为单 `Animatable`/绘制期读取（低优先级）。
+- **回归验证**：Compose Lint 清零对应 warning + 列表滚动/切站/分组弹窗 UI 测试。
 
 #### R19. 备份导入/导出边界不一致与本地头像路径未限制
-- **定位**：`data/repository/BackupRepository.kt`
-- **根因与触发**：导出/导入字段校验不对称，导入的本地头像路径可能指向应用私有目录外。
-- **影响**：备份恢复后路径越界/数据不一致。
-- **修复方案**：统一导入导出 DTO 校验；本地文件路径必须解析后位于允许目录内（`canonicalPath.startsWith`）。
-- **回归验证**：`BackupCodecTest` 增加越界路径与字段不一致用例。
+- **定位**：`data/repository/BackupRepository.kt:88-106,158-163,221-242`
+- **根因与触发**：导出时已将本地裁剪头像转为 `localAvatarData`（Base64）并清空 `customAvatarUrl` 与 `followedActresses.avatarUrl` 中的 `file://` 路径，不存在“只导路径不导 Base64”的历史格式；但导入未命中 `localAvatarData` 时仍以 `avatarFileExists` 放行 JSON 中自带的 `file://` 路径，且 `normalizedActresses` 未清理 `followedActresses.avatarUrl` 中的非 HTTP(S) 路径。
+- **影响**：外部/手工修改的备份恢复后可能写入指向任意本地文件的 `file://` 路径，且导出/导入校验不对称。
+- **修复方案**：直接将导入侧限制加死，不再信任备份 JSON 自带的本地文件路径：① `actressOverrides.customAvatarUrl` 仅在命中 `localAvatarData` 时解码还原为应用私有 `actress-avatars/` 下的新 `file://` 路径；未命中时非空地址仅放行合法 `http://`/`https://` 链接（复用 `isValidCustomAvatarUrl`），所有 `file://`、`content://` 或非法 scheme 一律置空（空串保持为空）；② `normalizedActresses` 同步清理 `followedActresses.avatarUrl` 中的非 `http://`/`https://` 路径，真实本地裁剪头像统一由 `restoredCustomByPath` 回填刚解码生成的新 `file://` 路径。
+- **回归验证**：`BackupCodecTest` / `BackupRepositoryTest` 增加 `customAvatarUrl` 与 `followedActresses.avatarUrl` 携带 `file://`、路径穿越及非法 scheme 时被置空、合法 `https://` 与 `localAvatarData` 正常还原的用例。
+
+#### R21a. 观看时长仅 `onCleared` 刷盘，后台被杀会丢失统计
+- **定位**：`ui/screens/detail/DetailViewModel.kt:530-558,597`、`ui/screens/detail/WatchTimeAccumulator.kt:14-54`
+- **根因与触发**：观看时长每累计满 30 秒才写库，不足阈值的增量仅留在内存；`watchTime.flushNow()` 仅在 `DetailViewModel.onCleared()` 调用，而切后台 `ON_STOP` / 低内存走 `persistProgressNow()` 时只持久化播放进度、不刷出观看时长。
+- **影响**：用户在详情页按 Home 切后台后若被系统回收进程，最后不到 30 秒的观看时长统计丢失。
+- **修复方案**：在 `persistProgressNow()` / `persistProgressNowSuspend()` 入口（`latestPlaybackProgress ?: return` 早退前）同步调用 `watchTime.flushNow()`，将内存中的待落盘观看时长一并写入数据库（通过统一持久队列/事务或现有 `sink.addPlayTime` 路径），并确保 `WatchTimeAccumulator` 线程安全或仅在主线程调用。
+- **回归验证**：`DetailViewModel` / `WatchTimeAccumulator` 单测验证 `persistProgressNow()` 触发未满 30s 的观看时长落盘且不重复累计。
+
+#### R21b. `MediaCache` 待删分片集合并发读写/移除竞态
+- **定位**：`data/playback/MediaCache.kt:209-240,259-296,724-728`
+- **根因与触发**：`pendingOfflineUnpinKeys` 与 `pendingAutoCleanupKeys`（`ConcurrentHashMap<String, MutableSet<String>>`）在 `queuePending*` 里先 `getOrPut` 再 `synchronized(bucket)` 写入，但 `onPlayerReleased`、`cancelPending*`、`deleteVideo` 会并发从 Map 中 `remove(videoId)` 或清空空桶；若 `remove` 发生在 `getOrPut` 与 `synchronized(bucket)` 之间，新写入的待删 key 会落入已从 Map 摘除的孤立桶中丢失或残留。
+- **影响**：正在播放的视频并发解除锁定/删除/释放播放器时，可能出现延迟清理漏删或统计过滤失真。
+- **修复方案**：使用 `ConcurrentHashMap.compute` / `computeIfPresent` 将“获取或创建桶 + 写入/摘除 key + 整桶提取/清理”收敛为同一个原子步骤（或统一在同一把分段/对象锁下维护两个待删映射），消除 `getOrPut` 与 `remove` 之间的窗口期。
+- **回归验证**：并发单测模拟 `queuePendingOfflineUnpin`、`cancelPendingOfflineUnpin` 与 `onPlayerReleased` 交错执行，断言无 key 丢失。
 
 #### R22. Lint 性能类告警：高频状态读取与非 lambda offset 重载
-- **定位**：`ui/screens/home/HomeScreen.kt:753`（`FrequentlyChangingValue`，已并入 R17 范围）、`ui/navigation/AppBottomBar.kt:141`、`androidTest/.../RotationNoStretchTest.kt:68`（`UseOfNonLambdaOffsetOverload`）
-- **根因与触发**：在组合阶段直接读取高频变化的 Pager 偏移/状态值，以及使用 `Modifier.offset(x, y)` 非 lambda 重载，状态每次变化都会触发组合阶段读取或额外重组。
+- **定位**：`ui/screens/home/HomeScreen.kt:750-757,771-775`（`FrequentlyChangingValue`，与 R17 联动）、`ui/navigation/AppBottomBar.kt:141`、`androidTest/.../RotationNoStretchTest.kt:68`（`UseOfNonLambdaOffsetOverload`）
+- **根因与触发**：`HomeScreen` 轮播在组合阶段直接读取连续变化的 `pagerState.currentPageOffsetFraction` 与 `currentPage` 计算 `scale`/`alpha`，导致滑动期间每帧触发组合；`AppBottomBar` 与 `RotationNoStretchTest` 使用 `Modifier.offset(x, y)` 非 lambda 重载，动画每帧触发重新组合与布局。
 - **影响**：首页轮播与底栏动画滚动时可能掉帧，属于性能与体验问题，不影响正确性。
-- **修复方案**：高频值改用 `derivedStateOf` 或下沉到 lambda/绘制阶段读取；`Modifier.offset` 改用 lambda 重载 `offset { IntOffset(...) }`，与 R17 一并处理。
-- **回归验证**：对应 Compose Lint Warning 清零 + 滚动帧率对比 + 相关 UI 测试。
-
-#### R23. 窗口宽度读取使用 `Configuration.screenWidthDp` 而非容器尺寸
-- **定位**：`ui/screens/detail/DetailComponents.kt:570-571`、`ui/util/WindowSize.kt:34`、`androidTest/.../ActressHeroCardTest.kt:104`（`ConfigurationScreenWidthHeight` 4 条）
-- **根因与触发**：使用 `Configuration.screenWidthDp/screenHeightDp` 获取尺寸，它反映整块屏幕配置而非当前窗口容器；在折叠屏展开、分屏、小窗、画中画等场景下与实际可用宽度不一致。
-- **影响**：窗口尺寸断点、卡片/弹层宽度计算在折叠屏与多窗口模式下可能失准。
-- **修复方案**：统一改用 `LocalWindowInfo.current.containerSize` 或 `BoxWithConstraints` 的容器约束计算当前窗口尺寸，并修正测试中的同类读取。
-- **回归验证**：窗口尺寸工具单测 + 折叠屏/分屏/小窗手工或 instrumentation 验证。
+- **修复方案**：① `HomeScreen` 将 `offset`/`scale`/`alpha` 计算整块下沉到 `Modifier.graphicsLayer { ... }` 内部（连续浮点值下沉绘制/图层阶段，不要用 `derivedStateOf`），并把 `currentActualPage` 读取移入 `onClick` 回调中；② `AppBottomBar.kt:141` 与 `RotationNoStretchTest.kt:68` 改用 `.offset { IntOffset(...) }` lambda 重载，将动画读取下沉到放置（placement）阶段。
+- **回归验证**：对应 Compose Lint Warning（`FrequentlyChangingValue` 与 `UseOfNonLambdaOffsetOverload`）清零 + `RotationNoStretchTest` 等相关 UI 测试通过。
 
 ### P3
 
-- **R21**：`MediaCache.kt:237-250` `pendingOfflineUnpinKeys` 并发 `remove`/读写竞态；`MainActivity.kt:320+` PiP 进入失败后控制器隐藏状态未恢复；`DetailViewModel.kt:493` 观看时长仅 `onCleared` 刷盘（进程被杀丢时长）；`PlayerViewModel` 运行期修改 `backBufferSize` 未下发；`CrossSiteActressResolver` 预算耗尽写入 12h 负缓存、123av slug 未剥离 `?/#`、头像负缓存上限非严格；`OfflineCoverStore` 过期负缓存清理；`ChannelScreen` 进度回调并发；`FollowedScreen` 残留 ViewModel；`HomeScreen`/`ChannelScreen` 其他可访问性/稳定性细节。
-- **R24（P3）依赖与 targetSdk 升级**：`GradleDependency` 9 条、`NewerVersionAvailable` 7 条、`AndroidGradlePluginVersion` 2 条、`OldTargetApi` 2 条（`gradle/libs.versions.toml`、`app/build.gradle.kts:55`）。**影响**：不升级不影响当前构建与功能，但会错过依赖安全修复与新系统兼容适配；`targetSdk` 落后时新系统可能启用兼容模式。**方案**：单独开升级分支，分批升级 AGP/Kotlin/Compose BOM/AndroidX 与 `targetSdk`，每批跑全量门禁并做真机回归。
-- **R25（P3）低风险 Lint 清理批次**：`UnusedResources` 28 条（未使用资源，仅包体/维护噪音）、`UseKtx` 14 条、`ModifierParameter` 12 条、`DiscouragedApi` 1 条（`PlayerHelpers.kt:134` 资源反射）、`ConstantLocale` 2 条（`TimeFormat.kt:12-13` 类加载时固定 Locale）、`Typos` 1 条、`EmptySuperCall` 1 条、`ObsoleteSdkInt` 1 条；`RequiresFeature` 2 条已有 `webMessageSupported` 判断，可顺手补显式 Feature 守卫。**影响**：基本无运行时风险，主要是代码整洁、包体与可维护性。**方案**：按资源清理、KTX/Compose 规范、零散修复分小步提交，每步跑单测与 `lintDebug` 对比 Warning 数。
+- **R21（P3 保留项）**：`MainActivity.kt:253-277` PiP 进入失败时 `notifyPipEnterFailed()` 已复位 `isEnteringPipMode` 与 `isInPip`、不会卡在 PiP 形态，仅 `VideoPlayer.kt:460-464` 的 `isControllerVisible` 未主动恢复（点屏即可唤出）；`PlayerViewModel` 运行期修改 `backBufferSize` 未下发；`CrossSiteActressResolver` 预算耗尽写入 12h 负缓存、部分路径归一化仅剥离 `?` 未剥离 `#`、头像负缓存上限非严格；`ChannelScreen` 刷新/头像补全等回调并发细节；`HomeScreen`/`ChannelScreen` 其他可访问性/稳定性细节。（注：原 R21 中观看时长后台刷盘与 `MediaCache` 待删分片竞态已提升至 P2 的 R21a/R21b；`FollowedScreen` 残留 ViewModel 已归入 R17；`OfflineCoverStore` 经核对无负缓存机制。）
+- **R24（P3）依赖与 targetSdk 升级**：`GradleDependency` 9 条、`NewerVersionAvailable` 7 条、`AndroidGradlePluginVersion` 2 条、`OldTargetApi` 2 条（`gradle/libs.versions.toml`、`app/build.gradle.kts:55`）。**影响**：不升级不影响当前构建与功能，但会错过依赖安全修复与新系统兼容适配；`targetSdk` 落后时新系统可能启用兼容模式。**方案**：单独开升级分支，分批升级 AGP/Kotlin/Compose BOM/AndroidX 与 `targetSdk`，每批跑全量门禁并做真机回归。（注：当前版本栈已较新，且 `navigationCompose = "2.9.8"` 因 2.10+ 预测性返回退化而刻意锁定，暂不建议盲目升级。）
+- **R25（P3）低风险 Lint 清理批次**：`UnusedResources` 28 条（未使用资源，仅包体/维护噪音）、`UseKtx` 14 条、`ModifierParameter` 12 条、`DiscouragedApi` 1 条（`PlayerHelpers.kt:135` 资源反射）、`ConstantLocale` 2 条（`TimeFormat.kt:12-13` 类加载时固定 Locale）、`Typos` 1 条、`EmptySuperCall` 1 条、`ObsoleteSdkInt` 1 条；`RequiresFeature` 2 条（`PlaybackResolver.kt:327,566`）已有 `webMessageSupported` 判断，可顺手补显式 Feature 守卫。**影响**：基本无运行时风险，主要是代码整洁、包体与可维护性。**方案**：按资源清理、KTX/Compose 规范、零散修复分小步提交，每步跑单测与 `lintDebug` 对比 Warning 数。
 - **无需处理（已核对误报/非问题）**：`MissingOnRenderProcessGone` 6 条（匿名 `WebViewClient` 已实现回调）、`StaticFieldLeak` 1 条（持有 `applicationContext`，不泄漏 Activity）。
 - **统一建议**：按“纯逻辑提取 → 单测覆盖 → 小步提交”处理，不与 P1 修复混在同一提交。
+
+### P4（暂不排期：仅折叠屏/多窗口场景触发）
+
+> 因 `WindowSize.kt:32-36` 已通过 `smallestScreenWidthDp >= 600` 门控将普通手机横竖屏排除在展开态之外，且当前无折叠屏目标用户，以下两项降级为 P4 留档，后续如有折叠屏/分屏适配计划再启用。
+
+- **R18（P4）紧凑/展开外壳切换重建 NavController 丢返回栈**：`ui/navigation/VideoHubNavigation.kt:110-177,238-374`。宽度跨 840dp 断点时紧凑态单 NavHost 与展开态双 NavHost 分支重建，`rememberNavController` 重新创建，导致折叠屏展开/分屏拖拽跨越断点时跳回首页。**后续方案**：将两套 NavController 提升到稳定层级并保存/恢复路由栈，或结合 `ExpandedBackStackOrder` 做断点迁移与真机验证。
+- **R23（P4）窗口宽度读取使用 `Configuration.screenWidthDp` 而非容器尺寸**：`ui/screens/detail/DetailComponents.kt:570-571`、`ui/util/WindowSize.kt:34`、`androidTest/.../ActressHeroCardTest.kt:104`（`ConfigurationScreenWidthHeight` 4 条）。在折叠屏展开、分屏、小窗下 `screenWidthDp` 与窗口容器实际宽度可能不一致（注：`DetailScreen` 的 PiP 小窗布局已改用 `BoxWithConstraints` 约束，不受此项影响）。**后续方案**：统一改用 `LocalWindowInfo.current.containerSize` 或 `BoxWithConstraints` 计算容器尺寸，注意联动验证 `MainActivity` 启动期 `createConfigurationContext` 配置覆盖逻辑。
 
 ---
 
@@ -187,7 +194,7 @@
 | A：DetailScreen/ViewModel → PlaybackResolver → VideoPlayer → MediaCache | 已修 `onPlaybackReady` 缓存标记、切版本当前帧上报、WebView 渲染崩溃、切集进度竞态、主线程索引/缓存写、进度/历史写入串行队列、竖屏 Seek 目标时间、单槽播放器协调 | 播放器与详情状态耦合在 80KB 级文件中 |
 | B：DetailViewModel → DetailRepository → CrossSite*Resolver → Room | 已修版本探测瞬时失败负缓存、标准封面缓存回填、封面存活保护、URL 解析容错、配置回写异常、`PageCacheStore` 写异常收敛、多表事务回滚、对端详情缓存双写与日文展示名回填 | 跨站解析器多为 60KB+，需拆分 |
 | C：PlaybackResolver/RelatedResolver → WebViewSecurity → HostAllowlist → HttpClient | 已修非规范 IPv4 绕过（含前导零八进制）、渲染进程崩溃、日志脱敏、抓流代次门控；`HostAllowlist` 其余重定向/编码边界经反证未发现可绕过路径 | 建议补充 fuzz/边界单测 |
-| D：MainActivity → AppLockGate → VideoPlayer → WatchTimeAccumulator | 已修 PiP 关闭误判、AppLock 凭据移除锁死与实时重检、息屏同步加固与真实横屏判断、PiP 渐隐尾帧；仍存观看时长落盘时机（R21） | 主状态机改动需真机验证 |
+| D：MainActivity → AppLockGate → VideoPlayer → WatchTimeAccumulator | 已修 PiP 关闭误判、AppLock 凭据移除锁死与实时重检、息屏同步加固与真实横屏判断、PiP 渐隐尾帧；仍存观看时长落盘时机（R21a） | 主状态机改动需真机验证 |
 | E：StorageScreen → CacheManager → MediaCache/OfflineDownloadManager/CoverCacheManager | 已修钉住缓存假删除、索引损坏守卫、落盘失败重试、下载封面保护、下载任务替换竞态与锁外 I/O、下载路由与活跃播放延迟删除、批量/全部删除二次确认与剩余空间提示；仍存离线封面读取上限（R15） | 存储语义最复杂，建议先补状态机单测 |
 
 ### 2. 大文件热点与增量拆分路线图（按风险/收益排序）
