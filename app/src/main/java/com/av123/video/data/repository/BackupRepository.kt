@@ -73,6 +73,51 @@ internal fun encodeBackup(data: BackupData): String =
 internal fun decodeBackup(raw: String): BackupData =
     BackupJson.decodeFromString(BackupData.serializer(), raw)
 
+internal fun sanitizeImportedHttpAvatarUrl(raw: String): String {
+    val trimmed = raw.trim()
+    return if (trimmed.isNotEmpty() && isValidCustomAvatarUrl(trimmed)) trimmed else ""
+}
+
+internal fun sanitizeImportedOverrideCustomAvatarUrl(raw: String): String =
+    sanitizeImportedHttpAvatarUrl(raw)
+
+internal fun restoreImportedOverrideAvatarUrl(
+    overrideKey: String,
+    importedCustomAvatarUrl: String,
+    localAvatarBase64: String?,
+    decodeLocalAvatar: ((keyHint: String, base64: String) -> String?)?
+): String {
+    if (!localAvatarBase64.isNullOrBlank() && decodeLocalAvatar != null) {
+        val restored = runCatching { decodeLocalAvatar(overrideKey, localAvatarBase64) }.getOrNull()
+        if (!restored.isNullOrBlank()) return restored
+    }
+    return sanitizeImportedOverrideCustomAvatarUrl(importedCustomAvatarUrl)
+}
+
+internal fun normalizeImportedFollowedActresses(
+    actresses: List<FollowedActressEntity>,
+    restoredCustomByPath: Map<String, String> = emptyMap()
+): List<FollowedActressEntity> = actresses.map { entity ->
+    val site = entity.primarySiteId.ifBlank { DEFAULT_SITE_ID }
+    val paths = entity.sitePathsJson.ifBlank { "{}" }
+    val model = entity.toModel()
+    val restoredAvatar = restoredCustomByPath[entity.path]
+        ?: model.sitePaths.values.firstNotNullOfOrNull { restoredCustomByPath[it] }
+    val avatarUrl = if (!restoredAvatar.isNullOrBlank()) {
+        restoredAvatar
+    } else {
+        sanitizeImportedHttpAvatarUrl(entity.avatarUrl)
+    }
+    if (entity.primarySiteId == site &&
+        entity.sitePathsJson == paths &&
+        entity.avatarUrl == avatarUrl
+    ) {
+        entity
+    } else {
+        entity.copy(primarySiteId = site, sitePathsJson = paths, avatarUrl = avatarUrl)
+    }
+}
+
 /**
  * 用户数据导出/导入：兼容导入无 `siteId` 的旧版备份（自动补全为 `"123av"`），
  * 同时保留大小与条目安全上限校验及事务隔离。
@@ -155,12 +200,7 @@ class BackupRepository(
         val normalizedHistory = data.history.map { entity ->
             if (entity.siteId.isBlank()) entity.copy(siteId = DEFAULT_SITE_ID) else entity
         }
-        val normalizedActresses = data.followedActresses.map { entity ->
-            val site = entity.primarySiteId.ifBlank { DEFAULT_SITE_ID }
-            val paths = entity.sitePathsJson.ifBlank { "{}" }
-            if (entity.primarySiteId == site && entity.sitePathsJson == paths) entity
-            else entity.copy(primarySiteId = site, sitePathsJson = paths)
-        }
+        val normalizedActresses = normalizeImportedFollowedActresses(data.followedActresses)
         val normalizedManualMappings = data.manualActressMappings.map { entity ->
             entity.copy(
                 isManualBinding = true,
@@ -220,23 +260,32 @@ class BackupRepository(
                     val overrideDao = database.actressOverrideDao()
                     val restoredOverrides = data.actressOverrides.mapNotNull { entity ->
                         val base64 = data.localAvatarData[entity.overrideKey]
-                        val restoredCustom = if (appContext != null && !base64.isNullOrBlank()) {
-                            val existingCustom = overrideDao.getByKey(entity.overrideKey)?.customAvatarUrl.orEmpty()
-                            if (existingCustom.isNotBlank()) {
-                                ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, existingCustom)
-                            }
-                            ActressAvatarStore.decodeBackupAvatarToLocalFile(
-                                context = appContext,
-                                keyHint = entity.overrideKey,
-                                base64 = base64
-                            ).orEmpty()
-                        } else if (ActressAvatarStore.isLocalFileAvatarUrl(entity.customAvatarUrl) &&
-                            !ActressAvatarStore.avatarFileExists(entity.customAvatarUrl)
-                        ) {
-                            ""
+                        val existingCustom = if (appContext != null && !base64.isNullOrBlank()) {
+                            overrideDao.getByKey(entity.overrideKey)?.customAvatarUrl.orEmpty()
                         } else {
-                            entity.customAvatarUrl
+                            ""
                         }
+                        val localAvatarDecoder: ((String, String) -> String?)? =
+                            if (appContext != null && !base64.isNullOrBlank()) {
+                                { keyHint, payload ->
+                                    if (existingCustom.isNotBlank()) {
+                                        ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, existingCustom)
+                                    }
+                                    ActressAvatarStore.decodeBackupAvatarToLocalFile(
+                                        context = appContext,
+                                        keyHint = keyHint,
+                                        base64 = payload
+                                    ).orEmpty()
+                                }
+                            } else {
+                                null
+                            }
+                        val restoredCustom = restoreImportedOverrideAvatarUrl(
+                            overrideKey = entity.overrideKey,
+                            importedCustomAvatarUrl = entity.customAvatarUrl,
+                            localAvatarBase64 = base64,
+                            decodeLocalAvatar = localAvatarDecoder
+                        )
                         val nextEntity = entity.copy(customAvatarUrl = restoredCustom)
                         if (nextEntity.isEmptyOverride()) null else nextEntity
                     }
