@@ -42,13 +42,45 @@ class FollowedCompactNameTest {
     }
 
     @Test
-    fun `compact and feed header lines deduplicate identical English names`() {
-        val duplicate = FollowedActress(
+    fun `compact and feed header lines fall back to first parenthesized alias when outside duplicates English name`() {
+        val singleAlias = FollowedActress(
             path = "/cn/actresses/dup",
             name = "Yua Mikami",
             japaneseName = "yua mikami (三上悠亜)"
         )
-        assertEquals("Yua Mikami" to "", resolveCompactActressLines(duplicate))
-        assertEquals("yua mikami" to "", resolveFeedSectionActressLines(duplicate))
+        assertEquals("Yua Mikami" to "三上悠亜", resolveCompactActressLines(singleAlias))
+        assertEquals("三上悠亜" to "Yua Mikami", resolveFeedSectionActressLines(singleAlias))
+
+        val multiAliasesComma = FollowedActress(
+            path = "/cn/actresses/dup-multi-comma",
+            name = "Yua Mikami",
+            japaneseName = "Yua Mikami (Alice, 鬼頭桃菜)"
+        )
+        assertEquals("Yua Mikami" to "Alice", resolveCompactActressLines(multiAliasesComma))
+        assertEquals("Alice" to "Yua Mikami", resolveFeedSectionActressLines(multiAliasesComma))
+
+        val multiAliasesParens = FollowedActress(
+            path = "/cn/actresses/dup-multi-parens",
+            name = "Yua Mikami",
+            japaneseName = "Yua Mikami (Bob)（鬼頭桃菜）"
+        )
+        assertEquals("Yua Mikami" to "Bob", resolveCompactActressLines(multiAliasesParens))
+        assertEquals("Bob" to "Yua Mikami", resolveFeedSectionActressLines(multiAliasesParens))
+
+        val emptyParenAlias = FollowedActress(
+            path = "/cn/actresses/dup-empty-paren",
+            name = "Yua Mikami",
+            japaneseName = "yua mikami ()"
+        )
+        assertEquals("Yua Mikami" to "", resolveCompactActressLines(emptyParenAlias))
+        assertEquals("Yua Mikami" to "", resolveFeedSectionActressLines(emptyParenAlias))
+
+        val noParenDuplicate = FollowedActress(
+            path = "/cn/actresses/dup-none",
+            name = "Yua Mikami",
+            japaneseName = "yua mikami"
+        )
+        assertEquals("Yua Mikami" to "", resolveCompactActressLines(noParenDuplicate))
+        assertEquals("Yua Mikami" to "", resolveFeedSectionActressLines(noParenDuplicate))
     }
 }
