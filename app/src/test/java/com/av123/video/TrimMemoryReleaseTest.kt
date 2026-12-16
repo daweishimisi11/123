@@ -1,0 +1,82 @@
+package com.av123.video
+
+import android.content.ComponentCallbacks2
+import com.av123.video.ui.components.player.ActivePlayerCoordinator
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * R14：二跳离屏（DetailScreen 已 dispose、PlayerViewModel 仍保活持有硬件解码器）时，
+ * VideoHubApp.onTrimMemory 需在极端内存压力（TRIM_MEMORY_COMPLETE 及以上）下释放空闲播放器；
+ * 阈值判断须可单测，并与 ActivePlayerCoordinator.releaseIfIdle 联动生效。
+ */
+class TrimMemoryReleaseTest {
+
+    @Test
+    fun `trim memory below complete does not release idle player`() {
+        val levels = listOf(
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE,
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+            ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN,
+            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
+            ComponentCallbacks2.TRIM_MEMORY_MODERATE
+        )
+        levels.forEach { level ->
+            assertFalse(
+                "level=$level 不应触发释放",
+                shouldReleaseIdlePlayerOnTrimMemory(level)
+            )
+        }
+    }
+
+    @Test
+    fun `trim memory complete and above triggers release`() {
+        assertTrue(shouldReleaseIdlePlayerOnTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE))
+        assertTrue(shouldReleaseIdlePlayerOnTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE + 1))
+    }
+
+    @Test
+    fun `complete trim memory releases idle kept-alive player through coordinator`() {
+        val coordinator = ActivePlayerCoordinator()
+        val owner = Any()
+        var idle = true
+        var released = 0
+        coordinator.acquire(owner, isIdle = { idle }) {
+            released++
+            coordinator.release(owner)
+        }
+
+        // 低于阈值：不释放
+        if (shouldReleaseIdlePlayerOnTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)) {
+            coordinator.releaseIfIdle()
+        }
+        assertEquals(0, released)
+        assertTrue(coordinator.isActiveOwner(owner))
+
+        // 达到 TRIM_MEMORY_COMPLETE：释放空闲保活实例并清空槽位
+        if (shouldReleaseIdlePlayerOnTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)) {
+            coordinator.releaseIfIdle()
+        }
+        assertEquals(1, released)
+        assertFalse(coordinator.isActiveOwner(owner))
+    }
+
+    @Test
+    fun `complete trim memory does not release playing player`() {
+        val coordinator = ActivePlayerCoordinator()
+        val owner = Any()
+        var released = 0
+        coordinator.acquire(owner, isIdle = { false }) {
+            released++
+        }
+
+        if (shouldReleaseIdlePlayerOnTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)) {
+            coordinator.releaseIfIdle()
+        }
+        assertEquals(0, released)
+        assertTrue(coordinator.isActiveOwner(owner))
+    }
+}

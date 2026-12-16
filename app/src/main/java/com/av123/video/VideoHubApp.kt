@@ -1,6 +1,7 @@
 package com.av123.video
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -87,6 +88,14 @@ class VideoHubApp : Application(), ImageLoaderFactory {
         container = AppContainer(this)
     }
 
+    /** 极端内存压力下释放二跳离屏保活的空闲播放器，返回详情页经 evictByCoordinator 快照续播 */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (shouldReleaseIdlePlayerOnTrimMemory(level)) {
+            activePlayerCoordinatorOrNull()?.releaseIfIdle()
+        }
+    }
+
     /**
      * 全 App 唯一的图片加载器：
      * - 网络层复用 [HttpClient] 的 OkHttpClient（连接池/Dispatcher 共享）；
@@ -165,6 +174,9 @@ class VideoHubApp : Application(), ImageLoaderFactory {
         }
     }
 }
+
+internal fun shouldReleaseIdlePlayerOnTrimMemory(level: Int): Boolean =
+    level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE
 
 /**
  * 全局设置状态：`loaded = false` 时内容区必须保持空白，
