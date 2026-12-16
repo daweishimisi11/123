@@ -2,8 +2,8 @@
 
 - 审计对象：`com.av123.video`（工作目录 `C:\test_code\123_android`）
 - 历史审计基线：`main @ 0081013`（`v1.7.2-test.8`）
-- 当前已同步主线：`main @ 1fd9966`（`v1.8.0`）
-- 工作分支：`audit/deep-review-fixes`（已合并同步 `main @ 1fd9966`）
+- 当前已同步主线：`main @ 31d4e86`（含 `v1.8.0` 及后续关注页名称解析优化）
+- 工作分支：`audit/deep-review-fixes`（已合并同步 `main @ 31d4e86`）
 - 审计方式：7 名子 Agent 并行只读审阅 + 跨层链路反证 + 分级 TDD 修复 + 复审增补修复与 `v1.8.0` 主线同步 + 全量门禁验收
 
 ---
@@ -94,6 +94,7 @@
 | `8ea74fe` | 播放器 / 应用锁 / PiP / 单槽协调 | ① 修复竖屏隐藏控制栏横滑 `PortraitMiniSeekBar` 下 `SeekTimeBubble` 不显示目标时间的回归（同步显示目标时间 + 差值并对齐全宽轨道几何）；② `AppLockGate` 改用 `rememberRealLandscape()`、`ACTION_SCREEN_OFF` 同步更新 `FLAG_SECURE`、生物识别 `onError` 实时重检系统凭据；③ `VideoPlayer` 在 `pipHidden` 时改用 `ExitTransition.None`、PiP 关闭清理 `wasPlayingOnPause`、旋转过渡屏蔽 `pipLayoutListener`；④ 新增 `ActivePlayerCoordinator` 挂载至 `VideoHubApp`，避免跨详情页保留多个活跃 `ExoPlayer` 实例 |
 | `655de7c` | 离线隔离 / 存储 UI / 跨站缓存 | ① `OfflineDownloadManager` 开下前冲刷目标分集 `memoryStaging`、`DynamicAutoOrStagingDataSource` 下载期并发播放直写 `offlineCache`、`removeAutoOriginals` 遇活跃播放延后删除、`MediaManifestSnapshot` 追踪 `auxiliaryKeys`（`initSeg`/`keyUri`）；② `StorageDetailScreen(DOWNLOADS)` 新增多选批量删除与 `AppAlertDialog` 二次确认（同步解决 R15 “删除全部无确认”）及 `StatFs` 可用空间 / `< 1 GB` 预警；③ `CrossSiteVersionResolver` 与 `DetailRepository` 将探测拿到的对端详情写回 `pageCacheStore.putDetail(...)` 并回填 `japaneseDisplayName` |
 | `1fd9966` | 发版文档 | 同步 `AppChangelog.kt`（`v1.8.0`）与 `README.md` |
+| `7d1fe95`、`31d4e86` | 关注页名称解析优化 | 放开内页次要名称日文字符限制（英文与其他语言正常显示），优化 `FollowedScreen` 紧凑名扫描并在主名重复时回退展示括号首别名；`FollowedCompactNameTest` 补充多别名/重复主名回归用例 |
 
 ---
 
