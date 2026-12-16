@@ -12,15 +12,15 @@
 
 ### 1. 基线 vs 修复后
 
-| 指标 | 基线（`0081013`） | 初轮审计分支（`1cd1b3b`） | 同步 `v1.8.0` 后（当前） | 变化（vs 基线） |
-| --- | --- | --- | --- | --- |
-| Debug 单元测试类数 | 74 | 95 | 96 | +22 |
-| Debug 单元测试用例数 | 400 | 500 | 522 | +122 |
-| 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
-| `compileDebugAndroidTestKotlin` | 通过 | 通过 | 通过 | — |
-| `compileReleaseKotlin` | 通过 | 通过 | 通过 | — |
-| `lintDebug` | 0 Error / 102 Warning | 0 Error / 96 Warning | 0 Error / 95 Warning | Warning -7 |
-| 红线文件（`app/schemas/` 等）改动 | — | 无 | 无 | 通过 |
+| 指标 | 基线（`0081013`） | 初轮审计分支（`1cd1b3b`） | 同步 `v1.8.0` 后 | 本轮队列修复后（当前） | 变化（vs 基线） |
+| --- | --- | --- | --- | --- | --- |
+| Debug 单元测试类数 | 74 | 95 | 96 | 97 | +23 |
+| Debug 单元测试用例数 | 400 | 500 | 522 | 526 | +126 |
+| 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
+| `compileDebugAndroidTestKotlin` | 通过 | 通过 | 通过 | 通过 | — |
+| `compileReleaseKotlin` | 通过 | 通过 | 通过 | 通过 | — |
+| `lintDebug` | 0 Error / 102 Warning | 0 Error / 96 Warning | 0 Error / 95 Warning | 0 Error / 95 Warning | Warning -7 |
+| 红线文件（`app/schemas/` 等）改动 | — | 无 | 无 | 无 | 通过 |
 
 全量门禁命令：
 
@@ -34,8 +34,8 @@
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：33 项基础审计修复（已裁剪 `e3bbee1`/`d2448f3` 异步启动竞态并加固 `0d57155` 与 `e8eeafc`）+ `v1.8.0` 复审增补修复（`4e8ddef`、`8ea74fe`、`655de7c`、`1fd9966`），全部通过全量门禁验证。
-- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 8 项（含 R21 拆分升级的 R21a/R21b 与仅剩二跳离屏兜底的 R14；其中 R15 的“删除全部无确认”已在 `v1.8.0` 解决）、P3 3 项（合并列出）、P4 2 项（R18、R23，仅折叠屏/多窗口场景触发，当前暂不排期）。
+- **自动修复（绿名单）**：33 项基础审计修复（已裁剪 `e3bbee1`/`d2448f3` 异步启动竞态并加固 `0d57155` 与 `e8eeafc`）+ `v1.8.0` 复审增补修复（`4e8ddef`、`8ea74fe`、`655de7c`、`1fd9966`）+ 本轮队列修复 1 项（R14），全部通过门禁验证。
+- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 7 项（含 R21 拆分升级的 R21a/R21b；其中 R15 的“删除全部无确认”已在 `v1.8.0` 解决）、P3 3 项（合并列出）、P4 2 项（R18、R23，仅折叠屏/多窗口场景触发，当前暂不排期）。
 - **回滚/裁剪说明**：① 合并至 `main` 并同步回本分支时，裁剪了原 `e3bbee1` + `d2448f3` 中导致冷启动配置竞态与缓存静默未命中的 `SiteConfigStore(hydrateAsync = true)` 与 `PlaybackCache(loadSynchronously = false)` 改动（仅保留索引进度异步防抖与切版本非阻塞落盘，对应同步移除 `SiteConfigAsyncHydrationTest` 与 `PlaybackCacheWarmupTest`）；② `0d57155` 进一步收紧前导零八进制 IPv4 正则（`29b0133`）；③ `e8eeafc` 将 `OfflineDownloadTaskCoordinator` 磁盘 I/O 移出 `synchronized(lock)` 锁外（`b735805`）。
 
 ### 3. Top 5 系统性风险
@@ -48,7 +48,7 @@
 
 ---
 
-## 二、绿名单：自动修复清单（33 项）
+## 二、绿名单：自动修复清单（34 项）
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
@@ -85,6 +85,7 @@
 | 31 | `3c3148f` | P2 | `data/repository/FavoriteRepository.kt:49,102-129,228-255`、`data/repository/FollowedActressRepository.kt:121,179-180,224-226,381-406`、`data/repository/HistoryRepository.kt:28,39-87,112-120`、`data/repository/SearchHistoryRepository.kt:16,26-37`、`data/repository/ActressOverrideRepository.kt:204,337-707`、`data/db/DbTransactionRunner.kt:1-22`、`VideoHubApp.kt:219,285,308-321` | 多表/多步写入缺少事务包裹，中途异常或进程被杀会留下半写状态（收藏恢复只写主表、关注取关跨三表、历史 upsert+trim 等）；现通过可注入的 `DbTransactionRunner`（生产走 `RoomDatabase.withTransaction`）统一包裹 | `RepositoryTransactionRollbackTest`（10 用例：收藏 restore/replaceVideoGroups、关注 unfollow/followWithGroups/replaceActressGroups、历史 addRecord/addPlayTime、搜索历史 add、创作者覆盖 merge/saveCustomAvatar 故障注入回滚）：红（编译）→绿 |
 | 32 | `e9dbb87` | P2 | `ui/components/player/PlayerViewModel.kt:37-115,198-202`、`ui/components/player/VideoPlayer.kt:642-661` | 保活返回时同实例仍按 1.5s 容差用旧历史 `startPositionMs` 重复 seek，覆盖实际播放位置；新增 `initialSeekAllowed` 标记与 `resolvePlayerResumeAction` 纯决策，保活接回跳过历史 seek，仅新建实例首次挂载应用初始进度 | `PlayerKeepAliveResumeTest`（10 用例：新实例首次挂载/历史晚到仍 seek、保活在播/暂停/容差内/外不重复 seek、超容差不 seek、锁屏不续播不 seek、释放重建重置、requestRelease 清理、resume 只消费一次）：红（编译）→绿 |
 | 33 | `4e937c2` | P2 | `ui/screens/detail/DetailViewModel.kt:341,400-429,455-464,530-568` | 非阻塞写入进入单线程 `persistScope` 队列，阻塞写入却另起 `Dispatchers.IO` 的 `runBlocking` 并发执行，阻塞写先完成后队列中旧位置随后覆盖新位置；`savePlaybackProgress`/`commitHistoryNow` 也绕过队列直接写历史。现将所有进度/历史落盘统一入队 `enqueuePersist`（单线程 `persistScope`），阻塞/挂起路径 join 等待队列排空，并用递增版本号丢弃队列中过期旧快照 | `DetailProgressWriteOrderingTest`（4 用例：非阻塞旧写+阻塞新写最终新位置、阻塞旧写+非阻塞新写最终最新、挂起写等待队列排空、onCleared 阻塞写等待队列且最终位置正确）：红→绿 |
+| 34 | `6fcb53a` | P2 | `VideoHubApp.kt:92-97,178-179` | 二跳离屏时 `DetailScreen` 已 `onDispose` 注销 `ComponentCallbacks2`，保活中的 `PlayerViewModel` 仍持有硬件解码器，`onTrimMemory(TRIM_MEMORY_COMPLETE)` 无人调用 `releaseIfIdle()`；现由 `VideoHubApp.onTrimMemory` 在 `level >= TRIM_MEMORY_COMPLETE` 时调用 `activePlayerCoordinatorOrNull()?.releaseIfIdle()`，释放后返回详情页经 `evictByCoordinator` 快照续播 | `TrimMemoryReleaseTest`（4 用例：低于阈值不释放、COMPLETE 及以上触发释放、COMPLETE 经协调器释放空闲保活实例、播放中不释放）：红（编译）→绿 |
 
 ### 二之一、`v1.8.0` 复审与缺口同步修复（已合并自 `main @ 1fd9966`）
 
@@ -119,12 +120,9 @@
 - **修复方案**：① 改用 **OR 提前终止条件**：任意一轮命中精确候选（`name`/`japaneseName`/`aliases` 与目标原名、倒序名或日文名忽略大小写与多余空白后精确匹配，1 条即可）或首轮去重候选达到足量阈值（如 `>= 5`）才提前 `break`，既避免首轮 1 条模糊错配即截断后续变体，也避免要求“精确命中 >= 3”导致已精确找到目标却仍浪费配额；② 增加单次多变体检索的最大请求轮次上限（如最多 4 个核心变体）并保留 `collected.size >= 10` 封顶，防止冷门词连续请求触发 429 限流（注意 `buildSearchVariants` 当前将 `japaneseName` 放在末尾，截断上限前需将 `japaneseName` 提前至低优先级拼写回退词之前，避免日文变体被截掉）；③ 返回前按匹配度排序（精确命中置顶），避免首轮模糊错配排在首位被 UI 默认选中。
 - **回归验证**：MockWebServer 测试：首轮仅返回 1 条非精确候选时继续请求后续变体并将精确命中置顶；首轮命中精确候选（即使仅 1 条）或达到足量阈值时提前停止；达到最大请求轮次上限后停止继续请求。
 
-#### R14. 二跳离屏保活期间低内存兜底未触达（已基本解决，仅剩收尾）
-- **定位**：`VideoHubApp.kt:76-89`、`ui/screens/detail/DetailScreen.kt:286-302`、`ui/components/player/ActivePlayerCoordinator.kt:53`（注：原报告定位的 `VideoPlayer.kt` 已无 `ComponentCallbacks2`，监听已上移至 `DetailScreen`）
-- **根因与触发**：`DetailScreen` 虽已挂载 `ComponentCallbacks2`，但当用户从详情页继续跳往演员/下载等二级页时，`DetailScreen` 离开组合触发 `onDispose` 注销回调，而 `PlayerViewModel` 仍在返回栈保活并持有硬件解码器（`ActivePlayerCoordinator` 单槽处于 idle detached 态）；此时系统触发 `onTrimMemory(TRIM_MEMORY_COMPLETE)` 无人回调 `releaseIfIdle()`。
-- **影响**：二级页或切后台遇到极端内存压力时，保活的 `ExoPlayer` 解码器未能及时释放；且 `ActivePlayerCoordinator` 已有 `evictByCoordinator()` 保存恢复快照机制，释放后返回详情页仍可无缝续播。
-- **修复方案**：在 `VideoHubApp` 中重写 `onTrimMemory(level)`（主线程回调，符合 `ExoPlayer.release()` 线程要求），当 `level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE` 时调用 `activePlayerCoordinatorOrNull()?.releaseIfIdle()`（约 6 行改动即可闭环）。
-- **回归验证**：单测验证 `ActivePlayerCoordinator.releaseIfIdle()` 触发 `evictByCoordinator` 保存进度/快照并释放播放器；真机/模拟器 `am send-trim-memory` 验证二跳离屏后可释放。
+#### R14. 二跳离屏保活期间低内存兜底未触达（已修复并移入绿名单）
+- **状态**：已由 `6fcb53a` 修复（见绿名单第 34 项）。原定位：`VideoHubApp.kt:92-97,178-179`、`ui/screens/detail/DetailScreen.kt:286-302`、`ui/components/player/ActivePlayerCoordinator.kt:53`。
+- **根因**：二跳离屏时 `DetailScreen` 注销 `ComponentCallbacks2`，保活播放器在 `TRIM_MEMORY_COMPLETE` 下无人调用 `releaseIfIdle()`。现由 `VideoHubApp.onTrimMemory` 兜底释放，单测 `TrimMemoryReleaseTest`（4 用例）验证；真机可用 `am send-trim-memory` 复核。
 
 #### R15. 离线封面读取无上限（删除全部无确认已在 `v1.8.0` 修复）
 - **定位**：`data/playback/OfflineCoverStore.kt:443,452`（`ui/screens/storage/StorageDetailScreen.kt` 批量删除与全部删除均已接入 `AppAlertDialog` 二次确认）
