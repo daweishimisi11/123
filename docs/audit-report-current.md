@@ -14,12 +14,12 @@
 
 | 指标 | 基线（`0081013`） | 初轮审计分支（`1cd1b3b`） | 同步 `v1.8.0` 后 | 本轮队列修复后（当前） | 变化（vs 基线） |
 | --- | --- | --- | --- | --- | --- |
-| Debug 单元测试类数 | 74 | 95 | 96 | 102 | +28 |
-| Debug 单元测试用例数 | 400 | 500 | 522 | 551 | +151 |
+| Debug 单元测试类数 | 74 | 95 | 96 | 103 | +29 |
+| Debug 单元测试用例数 | 400 | 500 | 522 | 552 | +152 |
 | 失败/错误/跳过 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 全绿 |
 | `compileDebugAndroidTestKotlin` | 通过 | 通过 | 通过 | 通过 | — |
 | `compileReleaseKotlin` | 通过 | 通过 | 通过 | 通过 | — |
-| `lintDebug` | 0 Error / 102 Warning | 0 Error / 96 Warning | 0 Error / 95 Warning | 0 Error / 95 Warning | Warning -7 |
+| `lintDebug` | 0 Error / 102 Warning | 0 Error / 96 Warning | 0 Error / 95 Warning | 0 Error / 93 Warning | Warning -9 |
 | 红线文件（`app/schemas/` 等）改动 | — | 无 | 无 | 无 | 通过 |
 
 全量门禁命令：
@@ -34,8 +34,8 @@
 
 ### 2. 分级结果统计
 
-- **自动修复（绿名单）**：33 项基础审计修复（已裁剪 `e3bbee1`/`d2448f3` 异步启动竞态并加固 `0d57155` 与 `e8eeafc`）+ `v1.8.0` 复审增补修复（`4e8ddef`、`8ea74fe`、`655de7c`、`1fd9966`）+ 本轮队列修复 6 项（R14、R15、R19、R21a、R10、R21b），全部通过门禁验证。
-- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 2 项（R17、R22；其中 R15 的“删除全部无确认”已在 `v1.8.0` 解决）、P3 3 项（合并列出）、P4 2 项（R18、R23，仅折叠屏/多窗口场景触发，当前暂不排期）。
+- **自动修复（绿名单）**：33 项基础审计修复（已裁剪 `e3bbee1`/`d2448f3` 异步启动竞态并加固 `0d57155` 与 `e8eeafc`）+ `v1.8.0` 复审增补修复（`4e8ddef`、`8ea74fe`、`655de7c`、`1fd9966`）+ 本轮队列修复 8 项（R14、R15、R19、R21a、R10、R21b、R17、R22），全部通过门禁验证。
+- **手动决策（红名单）**：P0 0 项、P1 0 项、P2 0 项（原 P2 8 项已全部修复并移入绿名单；其中 R15 的“删除全部无确认”已在 `v1.8.0` 解决）、P3 3 项（合并列出）、P4 2 项（R18、R23，仅折叠屏/多窗口场景触发，当前暂不排期）。
 - **回滚/裁剪说明**：① 合并至 `main` 并同步回本分支时，裁剪了原 `e3bbee1` + `d2448f3` 中导致冷启动配置竞态与缓存静默未命中的 `SiteConfigStore(hydrateAsync = true)` 与 `PlaybackCache(loadSynchronously = false)` 改动（仅保留索引进度异步防抖与切版本非阻塞落盘，对应同步移除 `SiteConfigAsyncHydrationTest` 与 `PlaybackCacheWarmupTest`）；② `0d57155` 进一步收紧前导零八进制 IPv4 正则（`29b0133`）；③ `e8eeafc` 将 `OfflineDownloadTaskCoordinator` 磁盘 I/O 移出 `synchronized(lock)` 锁外（`b735805`）。
 
 ### 3. Top 5 系统性风险
@@ -48,7 +48,7 @@
 
 ---
 
-## 二、绿名单：自动修复清单（39 项）
+## 二、绿名单：自动修复清单（41 项）
 
 | # | Commit | 级别 | 位置（文件:行号） | 根因 | 新增复现测试 / 验证 |
 | --- | --- | --- | --- | --- | --- |
@@ -91,6 +91,8 @@
 | 37 | `ed1db65` | P2 | `ui/screens/detail/DetailViewModel.kt:530-533,557-560`、`WatchTimeAccumulator.kt:23,37,43` | 观看时长每累计满 30s 才写库，不足阈值的增量仅在内存，`watchTime.flushNow()` 仅在 `onCleared` 调用，切后台/低内存走 `persistProgressNow` 时只落进度不刷时长，进程被杀即丢统计；现 `persistProgressNow()` 与 `persistProgressNowSuspend()` 入口（`latestPlaybackProgress ?: return` 早退前）同步调用 `watchTime.flushNow()`，并给 `WatchTimeAccumulator` 的 `add`/`flushNow`/`pendingMs` 加同步保护 | `WatchTimePersistFlushTest`（4 用例：未满 30s 时 `persistProgressNow` 落盘、重复调用与 `onCleared` 不重复累计、无播放进度时仍刷盘、`persistProgressNowSuspend` 刷盘）：红→绿；回归 `WatchTimeAccumulatorTest` 等 detail 包 16 个测试类通过 |
 | 38 | `a03a366` | P2 | `data/tpdb/TpdbClient.kt:46-71,91-129,131-166,195-197` | `searchPerformersMultiVariant` 首轮 `collected.isNotEmpty()` 即停，首轮 1 条低置信模糊结果会截断后续变体；且 `buildSearchVariants` 将 `japaneseName` 放在拼写回退词之后、返回未按匹配度排序。现改为“任意一轮命中精确候选（name/japaneseName/aliases 与原名、倒序名或日文名忽略大小写与空白后精确匹配）或首轮去重候选 >= 5”才提前终止，最多请求 4 轮并保留 10 条封顶，`japaneseName` 提前至低优先级拼写回退词之前，返回前精确命中置顶 | `TpdbClientMultiVariantTest`（4 用例：首轮 1 条模糊结果继续请求后续变体并置顶精确命中、首轮精确命中提前停止、首轮 >= 5 条提前停止、最大轮次上限与变体顺序）：红→绿；回归 `TpdbClientTest` 通过 |
 | 39 | `e838acd` | P2 | `data/playback/MediaCache.kt:207-217,259-349,777-786` | `pendingOfflineUnpinKeys`/`pendingAutoCleanupKeys` 在 `queuePending*` 中 `getOrPut` 后再 `synchronized(bucket)` 写入，而 `onPlayerReleased`/`cancelPending*`/`deleteVideo` 会并发 `remove(videoId)`；`remove` 若落在 `getOrPut` 与写入之间，新 key 会落入已摘除的孤立桶丢失或残留。现用 `ConcurrentHashMap.compute`/`computeIfPresent` 将建桶+写入（`enqueuePendingKeys`）、移除+空桶清理（`removePendingKeys`）、整桶提取（`drainPendingKeys`）收敛为同一原子步骤，`deleteVideo` 改用 `cancelPendingOfflineUnpin` | `MediaCachePendingBucketConcurrencyTest`（5 用例：offline unpin/auto cleanup 并发写入与 release/cancel 交错无 key 丢失、无孤立/空桶残留、drain 语义正确）：红→绿；回归 data.playback 包既有测试通过 |
+| 40 | `10d69b7` | P2 | `data/repository/FollowedActressRepository.kt:124-140`、`ui/screens/channels/ChannelComponents.kt:83-91,112-280,521-677`、`ChannelScreen.kt:1046-1048,1094-1096,1325-1333,1631-1668`、`ChannelVideoComponents.kt:121-125`、`ui/screens/followed/FollowedScreen.kt:142-154`、`FollowedViewModel.kt:93,188-295,453-476` | 列表/详情卡片每次重组新建 `isFollowed` Flow 重启收集；`ActressCard` 的 `showGroupPicker`/分组弹层状态位于 Lazy item 内滚出回收即丢失；`FollowedScreen` 用 `viewModel(key = activeSiteId)` 切站残留旧 VM 实例。现将关注列表共享为 `StateFlow`、`ChannelScreen` 外层统一收集并下传关注态、分组弹层状态与 `FollowGroupPickerSheet` 提升到 `ChannelScreen` 宿主、`FollowedScreen` 改单实例 VM 并由 `FollowedViewModel` 响应 `activeSiteIdFlow` | `FollowedViewModelActiveSiteTest`（1 用例：切站后 `preferredSiteAndPath` 跟随新站点）：红（编译）→绿；回归 `FollowedViewModelTest`、`FollowedActressRepositoryTest`、`RepositoryTransactionRollbackTest` 通过 |
+| 41 | `10d69b7` | P2 | `ui/screens/home/HomeScreen.kt:747-775`、`ui/navigation/AppBottomBar.kt:141`、`androidTest/.../RotationNoStretchTest.kt:69` | 首页轮播在组合阶段读取高频 `pagerState.currentPage`/`currentPageOffsetFraction` 计算 scale/alpha，滑动每帧触发重组；底栏指示器与旋转测试使用非 lambda `Modifier.offset(x, y)` 重载。现将轮播 `offset/scale/alpha` 下沉到 `Modifier.graphicsLayer { ... }`、`currentActualPage` 读取移入 `onClick`，两处 `offset` 改用 lambda 重载将读取下沉到放置阶段 | Lint `FrequentlyChangingValue` 与 `UseOfNonLambdaOffsetOverload` 告警清零（`lintDebug` 0 Error / 93 Warning，较基线 -9）；`RotationNoStretchTest` 断言未改动，`compileDebugAndroidTestKotlin` 通过 |
 
 ### 二之一、`v1.8.0` 复审与缺口同步修复（已合并自 `main @ 1fd9966`）
 
@@ -118,38 +120,7 @@
 
 ### P2
 
-#### R10. TPDB 多变体检索首轮非空即停（已修复并移入绿名单）
-- **状态**：已由 `a03a366` 修复（见绿名单第 38 项）。单测 `TpdbClientMultiVariantTest`（4 用例）验证。
-
-#### R14. 二跳离屏保活期间低内存兜底未触达（已修复并移入绿名单）
-- **状态**：已由 `6fcb53a` 修复（见绿名单第 34 项）。原定位：`VideoHubApp.kt:92-97,178-179`、`ui/screens/detail/DetailScreen.kt:286-302`、`ui/components/player/ActivePlayerCoordinator.kt:53`。
-- **根因**：二跳离屏时 `DetailScreen` 注销 `ComponentCallbacks2`，保活播放器在 `TRIM_MEMORY_COMPLETE` 下无人调用 `releaseIfIdle()`。现由 `VideoHubApp.onTrimMemory` 兜底释放，单测 `TrimMemoryReleaseTest`（4 用例）验证；真机可用 `am send-trim-memory` 复核。
-
-#### R15. 离线封面读取无上限（已修复并移入绿名单）
-- **状态**：已由 `6dffd79` 修复（见绿名单第 35 项）；原“删除全部无确认”已在 `v1.8.0` 修复。单测 `OfflineCoverFetchBoundsTest`（8 用例）验证。
-
-#### R17. Compose 稳定性与副作用细节
-- **定位**：`data/repository/FollowedActressRepository.kt:166` 及调用方 `ChannelComponents.kt:492-494` / `ChannelVideoComponents.kt:122`（列表/详情卡片每次重组创建 Flow 并重启收集）、`ChannelComponents.kt:495-496,649-680`（Lazy item 内托管 `showGroupPicker` 与分组收集）、`FollowedScreen.kt:142`（`viewModel(key = activeSiteId)` 切站残留旧 VM 实例）、`HomeScreen.kt:750-757`（组合期读取高频 Pager 值，与 R22 联动）、`VideoPreviewDialog.kt:200-221,248`（3 路独立入场动画与组合期读取 `scrimAlpha`）
-- **根因与触发**：列表卡片每次重组新建 `isFollowed` Flow 触发协程反复退订重订；Lazy item 内部持有的弹窗状态在滚出视口回收后直接丢失（`rememberSaveable` 也无法跨 Lazy item 回收恢复弹窗）；`FollowedScreen` 切站用不同 `key` 构造 VM 导致旧实例常驻 `NavBackStackEntry`。
-- **影响**：列表滚动掉帧、切站后多余协程持续收集、长列表操作分组弹层时状态异常丢失。
-- **修复方案**：① `FollowedActressRepository.actresses` 暴露/共享为 `StateFlow`，在列表外层（如 `ChannelScreen`）统一收集一次并下传或按列表状态比对（避免 20 张卡片同时开 20 条 Flow 收集协程，也比 `remember` 单卡 Flow 更省）；② `ChannelComponents` 中 `ActressCard` 的 `showGroupPicker` / `pickerInitialGroups` 状态与 `FollowGroupPickerSheet` 整体提升到 Lazy 列表外层宿主；③ `FollowedScreen.kt:142` 去掉 `key = activeSiteId` 改为单实例 `viewModel()` 并在 VM 内响应 `activeSiteId`；④ `HomeScreen` 轮播合并至 R22 处理；`VideoPreviewDialog` 可选合并为单 `Animatable`/绘制期读取（低优先级）。
-- **回归验证**：Compose Lint 清零对应 warning + 列表滚动/切站/分组弹窗 UI 测试。
-
-#### R19. 备份导入/导出边界不一致与本地头像路径未限制（已修复并移入绿名单）
-- **状态**：已由 `db40b58` 修复（见绿名单第 36 项）。单测 `BackupImportSanitizationTest`（4 用例）验证。
-
-#### R21a. 观看时长仅 `onCleared` 刷盘，后台被杀会丢失统计（已修复并移入绿名单）
-- **状态**：已由 `ed1db65` 修复（见绿名单第 37 项）。单测 `WatchTimePersistFlushTest`（4 用例）验证。
-
-#### R21b. `MediaCache` 待删分片集合并发读写/移除竞态（已修复并移入绿名单）
-- **状态**：已由 `e838acd` 修复（见绿名单第 39 项）。单测 `MediaCachePendingBucketConcurrencyTest`（5 用例）验证。
-
-#### R22. Lint 性能类告警：高频状态读取与非 lambda offset 重载
-- **定位**：`ui/screens/home/HomeScreen.kt:750-757,771-775`（`FrequentlyChangingValue`，与 R17 联动）、`ui/navigation/AppBottomBar.kt:141`、`androidTest/.../RotationNoStretchTest.kt:68`（`UseOfNonLambdaOffsetOverload`）
-- **根因与触发**：`HomeScreen` 轮播在组合阶段直接读取连续变化的 `pagerState.currentPageOffsetFraction` 与 `currentPage` 计算 `scale`/`alpha`，导致滑动期间每帧触发组合；`AppBottomBar` 与 `RotationNoStretchTest` 使用 `Modifier.offset(x, y)` 非 lambda 重载，动画每帧触发重新组合与布局。
-- **影响**：首页轮播与底栏动画滚动时可能掉帧，属于性能与体验问题，不影响正确性。
-- **修复方案**：① `HomeScreen` 将 `offset`/`scale`/`alpha` 计算整块下沉到 `Modifier.graphicsLayer { ... }` 内部（连续浮点值下沉绘制/图层阶段，不要用 `derivedStateOf`），并把 `currentActualPage` 读取移入 `onClick` 回调中；② `AppBottomBar.kt:141` 与 `RotationNoStretchTest.kt:68` 改用 `.offset { IntOffset(...) }` lambda 重载，将动画读取下沉到放置（placement）阶段。
-- **回归验证**：对应 Compose Lint Warning（`FrequentlyChangingValue` 与 `UseOfNonLambdaOffsetOverload`）清零 + `RotationNoStretchTest` 等相关 UI 测试通过。
+- 无（R10、R14、R15、R17、R19、R21a、R21b、R22 已全部修复并移入绿名单）。
 
 ### P3
 
