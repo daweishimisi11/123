@@ -31,5 +31,5 @@
   - **禁止无需求硬拆**：没有代码改动需求时，不要单纯“为了拆而拆”去主动重排核心播放、缓存、应用锁等大文件，避免无收益的回归风险与真机验证成本。
   - **控制边界与热修例外**：仅拆本次改动触及的局部职责，不借机全文件大改；遇到线上崩溃或发版前紧急热修时，优先最小改动止血，暂不顺带拆分。
   - **拆分与改行为分两笔提交**：用户同意顺带拆分后，必须拆分为两笔独立 `git commit`，严禁混在同一提交中：
-    1. **第一笔 commit（纯机械拆分）**：仅做代码搬运、可见性调整与结构提取，保持公开签名与运行时行为 100% 不变，并通过全量验证门禁（`:app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug`）；
+    1. **第一笔 commit（纯机械拆分）**：仅做代码搬运、可见性调整与结构提取，保持公开签名与运行时行为 100% 不变，并通过对应范围的编译与测试验证（至少跑通 `:app:testDebugUnitTest`，涉及 UI/AndroidTest/Release 跨文件搬运时补跑 `:app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug`）；
     2. **第二笔 commit（功能或修复）**：在已拆出的独立模块或纯逻辑上实施本次需求/修复，并补充对应单元测试。
