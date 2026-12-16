@@ -358,15 +358,18 @@ object MediaCache {
     internal fun markManualDownloadActive(videoId: String, episodeIndex: Int, token: Long) {
         if (videoId.isBlank()) return
         val scopeKey = "$videoId#${episodeIndex.coerceAtLeast(0)}"
-        activeManualDownloadGenerations.getOrPut(scopeKey) { ConcurrentHashMap.newKeySet() }.add(token)
+        activeManualDownloadGenerations.compute(scopeKey) { _, existing ->
+            (existing ?: ConcurrentHashMap.newKeySet()).apply { add(token) }
+        }
     }
 
     internal fun clearManualDownloadActive(videoId: String, episodeIndex: Int, token: Long) {
         if (videoId.isBlank()) return
         val scopeKey = "$videoId#${episodeIndex.coerceAtLeast(0)}"
-        val bucket = activeManualDownloadGenerations[scopeKey] ?: return
-        bucket.remove(token)
-        if (bucket.isEmpty()) activeManualDownloadGenerations.remove(scopeKey, bucket)
+        activeManualDownloadGenerations.computeIfPresent(scopeKey) { _, bucket ->
+            bucket.remove(token)
+            if (bucket.isEmpty()) null else bucket
+        }
     }
 
     internal fun isManualDownloadActive(videoId: String, episodeIndex: Int): Boolean {

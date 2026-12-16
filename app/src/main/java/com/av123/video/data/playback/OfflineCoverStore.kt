@@ -316,10 +316,15 @@ object OfflineCoverStore {
         if (normCode.isBlank()) {
             val target = coverFileForUrl(dir, coverUrl)
             if (target.isFile && target.length() > 0L) return true
-            dir.mkdirs()
             val bytes = byteFetcher(coverUrl) ?: return false
             if (bytes.isEmpty()) return false
-            return writeAtomically(target) { it.write(bytes) }
+            return synchronized(indexLock) {
+                if (target.isFile && target.length() > 0L) return@synchronized true
+                dir.mkdirs()
+                runCatching {
+                    writeAtomically(target) { it.write(bytes) }
+                }.getOrDefault(false)
+            }
         }
 
         val canonical = canonicalCoverFile(dir, normCode)
@@ -448,6 +453,7 @@ object OfflineCoverStore {
         input: InputStream,
         maxBytes: Int = MAX_COVER_BYTES
     ): ByteArray? {
+        if (maxBytes <= 0) return null
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
         var total = 0
@@ -455,8 +461,8 @@ object OfflineCoverStore {
             val read = input.read(buffer)
             if (read < 0) break
             if (read == 0) continue
+            if (read > maxBytes - total) return null
             total += read
-            if (total > maxBytes) return null
             out.write(buffer, 0, read)
         }
         val bytes = out.toByteArray()
@@ -479,9 +485,10 @@ object OfflineCoverStore {
         response: Response,
         maxBytes: Int = MAX_COVER_BYTES
     ): ByteArray? {
-        if (!response.isSuccessful) return null
+        if (!response.isSuccessful || maxBytes <= 0) return null
         val body = response.body
-        if (body.contentLength() > maxBytes.toLong()) return null
+        val contentLength = body.contentLength()
+        if (contentLength == 0L || contentLength > maxBytes.toLong()) return null
         return body.byteStream().use { readLimitedBytes(it, maxBytes) }
     }
 
@@ -596,17 +603,23 @@ object OfflineCoverStore {
     }
 
     private inline fun writeAtomically(target: File, writer: (OutputStream) -> Unit): Boolean {
+        target.parentFile?.mkdirs()
         val temp = File(target.parentFile, "${target.name}.tmp")
-        temp.outputStream().use(writer)
-        if (temp.length() <= 0L) {
-            temp.delete()
-            return false
+        return try {
+            temp.outputStream().use(writer)
+            if (temp.length() <= 0L) {
+                false
+            } else {
+                if (!temp.renameTo(target)) {
+                    temp.copyTo(target, overwrite = true)
+                }
+                true
+            }
+        } finally {
+            if (temp.exists()) {
+                runCatching { temp.delete() }
+            }
         }
-        if (!temp.renameTo(target)) {
-            temp.copyTo(target, overwrite = true)
-            temp.delete()
-        }
-        return true
     }
 
     internal fun canonicalCoverFile(dir: File, normalizedCode: String): File {

@@ -238,4 +238,47 @@ class MediaCachePendingBucketConcurrencyTest {
         assertTrue(MediaCache.pendingAutoCleanupKeysForTest(videoId).isEmpty())
         assertEquals(0, MediaCache.pendingAutoCleanupBucketCountForTest(videoId))
     }
+
+    @Test
+    fun `concurrent mark and clear manual download generation never loses active token`() {
+        val videoId = newVideoId("manual-dl-gen")
+        val rounds = 8_000
+        repeat(rounds) { round ->
+            val oldToken = round * 2L + 1L
+            val newToken = round * 2L + 2L
+            MediaCache.markManualDownloadActive(videoId, 0, oldToken)
+
+            val start = CountDownLatch(1)
+            val markDone = CountDownLatch(1)
+            val clearDone = CountDownLatch(1)
+            val markTask = executor.submit {
+                start.await()
+                try {
+                    MediaCache.markManualDownloadActive(videoId, 0, newToken)
+                } finally {
+                    markDone.countDown()
+                }
+            }
+            val clearTask = executor.submit {
+                start.await()
+                try {
+                    MediaCache.clearManualDownloadActive(videoId, 0, oldToken)
+                } finally {
+                    clearDone.countDown()
+                }
+            }
+            start.countDown()
+            assertTrue(markDone.await(5, TimeUnit.SECONDS))
+            assertTrue(clearDone.await(5, TimeUnit.SECONDS))
+            markTask.get(5, TimeUnit.SECONDS)
+            clearTask.get(5, TimeUnit.SECONDS)
+
+            assertTrue(
+                "round $round lost active download token $newToken",
+                MediaCache.isManualDownloadActive(videoId, 0)
+            )
+            MediaCache.clearManualDownloadActive(videoId, 0, newToken)
+            assertFalse(MediaCache.isManualDownloadActive(videoId, 0))
+        }
+    }
 }

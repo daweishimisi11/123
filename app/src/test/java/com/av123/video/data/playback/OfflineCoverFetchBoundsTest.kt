@@ -7,7 +7,9 @@ import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -46,7 +48,11 @@ class OfflineCoverFetchBoundsTest {
         val small = ByteArray(16) { it.toByte() }
         assertArrayEquals(small, OfflineCoverStore.readLimitedBytes(ByteArrayInputStream(small), 16))
         assertNull(OfflineCoverStore.readLimitedBytes(ByteArrayInputStream(small), 15))
+        assertNull(OfflineCoverStore.readLimitedBytes(ByteArrayInputStream(small), 0))
+        assertNull(OfflineCoverStore.readLimitedBytes(ByteArrayInputStream(small), -1))
         assertNull(OfflineCoverStore.readLimitedBytes(ByteArrayInputStream(ByteArray(0)), 16))
+        // maxBytes = Int.MAX_VALUE 时 total + read 不得发生整型溢出
+        assertArrayEquals(small, OfflineCoverStore.readLimitedBytes(ByteArrayInputStream(small), Int.MAX_VALUE))
     }
 
     @Test
@@ -184,5 +190,53 @@ class OfflineCoverFetchBoundsTest {
         )
         assertNull(OfflineCoverStore.validateCoverImageBytes(ByteArray(0), decodeBounds = validDecoder))
         assertNull(OfflineCoverStore.validateCoverImageBytes(null, decodeBounds = validDecoder))
+    }
+
+    @Test
+    fun `http non-2xx and zero content-length responses return null`() {
+        server.enqueue(MockResponse().setResponseCode(404).setBody("not found"))
+        assertNull(
+            OfflineCoverStore.fetchCoverBytesFromHttp(
+                coverUrl = server.url("/missing.jpg").toString(),
+                client = client
+            )
+        )
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Length", "0")
+        )
+        assertNull(
+            OfflineCoverStore.fetchCoverBytesFromHttp(
+                coverUrl = server.url("/empty.jpg").toString(),
+                client = client
+            )
+        )
+    }
+
+    @Test
+    fun `ensureCachedInDir without code cleans temp files and stores payload cleanly`() {
+        val dir = Files.createTempDirectory("offline-cover-nocode").toFile()
+        try {
+            val url = "https://cdn.example/no-code-cover.jpg"
+            val payload = byteArrayOf(1, 2, 3, 4, 5)
+            assertTrue(
+                OfflineCoverStore.ensureCachedInDir(
+                    dir = dir,
+                    coverUrl = url,
+                    codeOrId = "",
+                    byteFetcher = { payload }
+                )
+            )
+            val saved = OfflineCoverStore.coverFileForUrl(dir, url)
+            assertTrue(saved.isFile)
+            assertArrayEquals(payload, saved.readBytes())
+            val leftoverTmps = dir.listFiles { _, name -> name.endsWith(".tmp") }.orEmpty()
+            assertTrue("unexpected temp files: ${leftoverTmps.toList()}", leftoverTmps.isEmpty())
+            assertFalse(OfflineCoverStore.ensureCachedInDir(dir = dir, coverUrl = "", byteFetcher = { payload }))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }
