@@ -18,7 +18,8 @@ import kotlinx.coroutines.flow.map
 data class FavoriteGroup(
     val id: Long,
     val name: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val sortOrder: Int = 0
 )
 
 data class FavoriteGroupItem(
@@ -136,7 +137,7 @@ class FavoriteRepository(
 
     val groups: Flow<List<FavoriteGroup>> =
         groupDao.observeGroups().map { entities ->
-            entities.map { FavoriteGroup(it.groupId, it.name, it.createdAt) }
+            entities.map { FavoriteGroup(it.groupId, it.name, it.createdAt, it.sortOrder) }
         }
 
     val groupItems: Flow<List<FavoriteGroupItem>> =
@@ -157,11 +158,17 @@ class FavoriteRepository(
         if (groupDao.count() >= MAX_FAVORITE_GROUPS) return GroupEditResult.LimitReached
         if (groupDao.findByName(name) != null) return GroupEditResult.DuplicateName
         val id = groupDao.insert(
-            FavoriteGroupEntity(name = name, createdAt = System.currentTimeMillis())
+            FavoriteGroupEntity(
+                name = name,
+                createdAt = System.currentTimeMillis(),
+                sortOrder = groupDao.nextSortOrder()
+            )
         )
         val entity = if (id >= 0) groupDao.get(id) else groupDao.findByName(name)
         return if (entity != null) {
-            GroupEditResult.Success(FavoriteGroup(entity.groupId, entity.name, entity.createdAt))
+            GroupEditResult.Success(
+                FavoriteGroup(entity.groupId, entity.name, entity.createdAt, entity.sortOrder)
+            )
         } else {
             GroupEditResult.DuplicateName
         }
@@ -177,10 +184,29 @@ class FavoriteRepository(
         groupDao.rename(groupId, name)
         val entity = groupDao.get(groupId)
         return if (entity != null) {
-            GroupEditResult.Success(FavoriteGroup(entity.groupId, entity.name, entity.createdAt))
+            GroupEditResult.Success(
+                FavoriteGroup(entity.groupId, entity.name, entity.createdAt, entity.sortOrder)
+            )
         } else {
             GroupEditResult.DuplicateName
         }
+    }
+
+    /**
+     * 按拖拽后的完整顺序写回收藏夹显示位次。
+     * [orderedGroupIds] 必须与现有收藏夹集合完全一致（不重不漏），否则拒绝写入；
+     * 位次统一写回 0..n-1 连续值，兼容历史重复/空洞值。顺序未变化时返回 false。
+     */
+    suspend fun reorderGroups(orderedGroupIds: List<Long>): Boolean {
+        val existing = groupDao.getAll()
+        if (orderedGroupIds.size != existing.size) return false
+        if (orderedGroupIds.toSet() != existing.map { it.groupId }.toSet()) return false
+        if (orderedGroupIds == existing.map { it.groupId }) return false
+        groupDao.updateGroupOrder(
+            groupIds = orderedGroupIds,
+            sortOrders = orderedGroupIds.indices.toList()
+        )
+        return true
     }
 
     suspend fun deleteGroup(groupId: Long) {

@@ -41,7 +41,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(11, sqlite.version)
+        assertEquals(12, sqlite.version)
 
         // v1 的历史/收藏/搜索词/列表缓存必须原样保留，并默认补齐 siteId = '123av'
         sqlite.query(
@@ -110,7 +110,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(11, sqlite.version)
+        assertEquals(12, sqlite.version)
         assertTrue(sqlite.hasTable("cover_mappings"))
         assertTrue(sqlite.hasTable("actress_mappings"))
         assertTrue(sqlite.hasTable("actress_overrides"))
@@ -152,7 +152,7 @@ class VideoHubDatabaseMigrationTest {
         val firstOpen = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = firstOpen.openHelper.writableDatabase
 
-        assertEquals(11, sqlite.version)
+        assertEquals(12, sqlite.version)
         sqlite.execSQL("INSERT INTO followed_actress_groups(groupId, name, createdAt) VALUES(1, '常看', 100)")
         sqlite.execSQL("INSERT INTO followed_actress_group_items(groupId, actressPath, addedAt) VALUES(1, '/cn/actresses/a1', 101)")
         sqlite.execSQL("INSERT INTO followed_actress_feeds(actressPath, siteId, videosJson, updatedAt) VALUES('/cn/actresses/a1', '123av', '[]', 102)")
@@ -185,7 +185,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(11, sqlite.version)
+        assertEquals(12, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT matchKey, normalizedJapaneseName, normalizedEnglishKey, site123avPath FROM actress_mappings").use { c ->
@@ -222,7 +222,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(11, sqlite.version)
+        assertEquals(12, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT isManualBinding FROM actress_mappings WHERE matchKey = 'en:aika'").use { c ->
@@ -287,7 +287,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(11, sqlite.version)
+        assertEquals(12, sqlite.version)
 
         sqlite.query("SELECT COUNT(*) FROM actress_mappings WHERE matchKey = 'en:alice miyuki'").use { c ->
             assertTrue(c.moveToFirst())
@@ -325,7 +325,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(11, sqlite.version)
+        assertEquals(12, sqlite.version)
 
         sqlite.query("SELECT hasUnreadUpdate FROM followed_actresses WHERE path = '/cn/actresses/a1'").use { c ->
             assertTrue(c.moveToFirst())
@@ -346,7 +346,8 @@ class VideoHubDatabaseMigrationTest {
             "INSERT INTO `followed_actress_groups` (`name`, `createdAt`) VALUES ('A', 100), ('B', 200), ('C', 200)"
         )
 
-        // 还原成 v10 的分组表结构（无 sortOrder），令正式迁移链只跑 v10 -> v11
+        // 还原成 v10 的分组表与收藏夹表结构（均无 sortOrder），令正式迁移链只跑 v10 -> v12
+        sqlite.execSQL("PRAGMA foreign_keys = OFF")
         sqlite.execSQL(
             """
             CREATE TABLE `followed_actress_groups_v10` (
@@ -366,14 +367,85 @@ class VideoHubDatabaseMigrationTest {
             "CREATE UNIQUE INDEX IF NOT EXISTS `index_followed_actress_groups_name` " +
                 "ON `followed_actress_groups` (`name`)"
         )
+        sqlite.execSQL(
+            """
+            CREATE TABLE `favorite_groups_v10` (
+                `groupId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `name` TEXT NOT NULL,
+                `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL(
+            "INSERT INTO `favorite_groups_v10` (`groupId`, `name`, `createdAt`) " +
+                "SELECT `groupId`, `name`, `createdAt` FROM `favorite_groups`"
+        )
+        sqlite.execSQL("DROP TABLE `favorite_groups`")
+        sqlite.execSQL("ALTER TABLE `favorite_groups_v10` RENAME TO `favorite_groups`")
+        sqlite.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_favorite_groups_name` " +
+                "ON `favorite_groups` (`name`)"
+        )
         sqlite.version = 10
         initial.close()
         database = null
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(11, after.version)
+        assertEquals(12, after.version)
         after.query("SELECT `name`, `sortOrder` FROM `followed_actress_groups` ORDER BY `sortOrder` ASC")
+            .use { cursor ->
+                val names = mutableListOf<String>()
+                val orders = mutableListOf<Int>()
+                while (cursor.moveToNext()) {
+                    names += cursor.getString(0)
+                    orders += cursor.getInt(1)
+                }
+                // 迁移前界面按 createdAt DESC 显示，同时间按 groupId DESC 稳定
+                assertEquals(listOf("C", "B", "A"), names)
+                assertEquals(listOf(0, 1, 2), orders)
+            }
+    }
+
+    @Test
+    fun migrateFromV11_backfillsFavoriteGroupSortOrderInPreviousDisplayOrder() {
+        createV3Database()
+        val initial = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val sqlite = initial.openHelper.writableDatabase
+        sqlite.execSQL("PRAGMA foreign_keys = OFF")
+        sqlite.execSQL("DELETE FROM `favorite_groups`")
+        sqlite.execSQL(
+            "INSERT INTO `favorite_groups` (`name`, `createdAt`) VALUES ('A', 100), ('B', 200), ('C', 200)"
+        )
+
+        // 还原成 v11 的收藏夹表结构（无 sortOrder），令正式迁移链只跑 v11 -> v12
+        sqlite.execSQL(
+            """
+            CREATE TABLE `favorite_groups_v11` (
+                `groupId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `name` TEXT NOT NULL,
+                `createdAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL(
+            "INSERT INTO `favorite_groups_v11` (`groupId`, `name`, `createdAt`) " +
+                "SELECT `groupId`, `name`, `createdAt` FROM `favorite_groups`"
+        )
+        sqlite.execSQL("DROP TABLE `favorite_groups`")
+        sqlite.execSQL("ALTER TABLE `favorite_groups_v11` RENAME TO `favorite_groups`")
+        sqlite.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_favorite_groups_name` " +
+                "ON `favorite_groups` (`name`)"
+        )
+        sqlite.version = 11
+        initial.close()
+        database = null
+
+        val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val after = migrated.openHelper.writableDatabase
+        assertEquals(12, after.version)
+        after.query("SELECT `name`, `sortOrder` FROM `favorite_groups` ORDER BY `sortOrder` ASC")
             .use { cursor ->
                 val names = mutableListOf<String>()
                 val orders = mutableListOf<Int>()

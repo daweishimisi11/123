@@ -1,5 +1,6 @@
 package com.av123.video.ui.screens.followed
 
+import com.av123.video.ui.components.moveItemInList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test

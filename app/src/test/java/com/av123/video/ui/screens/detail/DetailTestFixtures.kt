@@ -146,14 +146,23 @@ internal class FakeFavoriteGroupDao : FavoriteGroupDao {
     private val _groups = MutableStateFlow<List<FavoriteGroupEntity>>(emptyList())
     private val _items = MutableStateFlow<List<FavoriteGroupItemEntity>>(emptyList())
 
+    private fun List<FavoriteGroupEntity>.sortedByOrder() =
+        sortedWith(
+            compareBy<FavoriteGroupEntity> { it.sortOrder }
+                .thenByDescending { it.createdAt }
+                .thenBy { it.groupId }
+        )
+
     private fun publish() {
-        _groups.value = groups.values.sortedByDescending { it.createdAt }
+        _groups.value = groups.values.toList().sortedByOrder()
         _items.value = items.values.toList()
     }
 
     override fun observeGroups(): Flow<List<FavoriteGroupEntity>> = _groups
     override fun observeItems(): Flow<List<FavoriteGroupItemEntity>> = _items
-    override suspend fun getAll(): List<FavoriteGroupEntity> = groups.values.toList()
+    override suspend fun getAll(): List<FavoriteGroupEntity> = groups.values.toList().sortedByOrder()
+    override suspend fun nextSortOrder(): Int =
+        (groups.values.maxOfOrNull { it.sortOrder } ?: -1) + 1
     override suspend fun getAllItems(): List<FavoriteGroupItemEntity> = items.values.toList()
     override suspend fun count(): Int = groups.size
     override suspend fun findByName(name: String): FavoriteGroupEntity? =
@@ -169,6 +178,11 @@ internal class FakeFavoriteGroupDao : FavoriteGroupDao {
 
     override suspend fun rename(groupId: Long, name: String) {
         groups[groupId]?.let { groups[groupId] = it.copy(name = name) }
+        publish()
+    }
+
+    override suspend fun setSortOrder(groupId: Long, sortOrder: Int) {
+        groups[groupId]?.let { groups[groupId] = it.copy(sortOrder = sortOrder) }
         publish()
     }
 

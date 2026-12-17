@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -50,9 +51,19 @@ class FavoriteRepositoryTest {
         private val groupsState = MutableStateFlow<List<FavoriteGroupEntity>>(emptyList())
         private val itemsState = MutableStateFlow<List<FavoriteGroupItemEntity>>(emptyList())
 
-        override fun observeGroups(): Flow<List<FavoriteGroupEntity>> = groupsState
+        override fun observeGroups(): Flow<List<FavoriteGroupEntity>> =
+            groupsState.map { list -> list.sortedByOrder() }
         override fun observeItems(): Flow<List<FavoriteGroupItemEntity>> = itemsState
-        override suspend fun getAll(): List<FavoriteGroupEntity> = groupsState.value
+        override suspend fun getAll(): List<FavoriteGroupEntity> =
+            groupsState.value.sortedByOrder()
+        private fun List<FavoriteGroupEntity>.sortedByOrder() =
+            sortedWith(
+                compareBy<FavoriteGroupEntity> { it.sortOrder }
+                    .thenByDescending { it.createdAt }
+                    .thenBy { it.groupId }
+            )
+        override suspend fun nextSortOrder(): Int =
+            (groupsState.value.maxOfOrNull { it.sortOrder } ?: -1) + 1
         override suspend fun getAllItems(): List<FavoriteGroupItemEntity> = itemsState.value
         override suspend fun count(): Int = groupsState.value.size
         override suspend fun findByName(name: String): FavoriteGroupEntity? =
@@ -68,6 +79,11 @@ class FavoriteRepositoryTest {
         override suspend fun rename(groupId: Long, name: String) {
             groupsState.value = groupsState.value.map {
                 if (it.groupId == groupId) it.copy(name = name) else it
+            }
+        }
+        override suspend fun setSortOrder(groupId: Long, sortOrder: Int) {
+            groupsState.value = groupsState.value.map {
+                if (it.groupId == groupId) it.copy(sortOrder = sortOrder) else it
             }
         }
         override suspend fun delete(groupId: Long) {
@@ -147,5 +163,39 @@ class FavoriteRepositoryTest {
         val renamed = repo.renameGroup(created.group.id, "z".repeat(MAX_FAVORITE_GROUP_NAME_LENGTH + 5)) as GroupEditResult.Success
         assertEquals(MAX_FAVORITE_GROUP_NAME_LENGTH, renamed.group.name.length)
         assertEquals("z".repeat(MAX_FAVORITE_GROUP_NAME_LENGTH), renamed.group.name)
+    }
+
+    @Test
+    fun `groups are reorderable by full order and new groups append last`() = runBlocking {
+        val repo = FavoriteRepository(FakeFavoriteDao(), FakeFavoriteGroupDao())
+        val a = (repo.createGroup("A") as GroupEditResult.Success).group
+        val b = (repo.createGroup("B") as GroupEditResult.Success).group
+        val c = (repo.createGroup("C") as GroupEditResult.Success).group
+        assertEquals(listOf(0, 1, 2), listOf(a.sortOrder, b.sortOrder, c.sortOrder))
+        assertEquals(listOf("A", "B", "C"), repo.groups.first().map { it.name })
+
+        // 顺序未变化、缺项或包含不存在的 id 都拒绝写入
+        assertFalse(repo.reorderGroups(listOf(a.id, b.id, c.id)))
+        assertFalse(repo.reorderGroups(listOf(a.id, b.id)))
+        assertFalse(repo.reorderGroups(listOf(a.id, b.id, 999L)))
+        assertEquals(listOf("A", "B", "C"), repo.groups.first().map { it.name })
+
+        assertTrue(repo.reorderGroups(listOf(b.id, a.id, c.id)))
+        assertEquals(listOf("B", "A", "C"), repo.groups.first().map { it.name })
+        assertTrue(repo.reorderGroups(listOf(c.id, b.id, a.id)))
+        assertEquals(listOf("C", "B", "A"), repo.groups.first().map { it.name })
+        // 位次写回连续值，不残留空洞
+        assertEquals(listOf(0, 1, 2), repo.groups.first().map { it.sortOrder })
+
+        val d = (repo.createGroup("D") as GroupEditResult.Success).group
+        assertEquals(3, d.sortOrder)
+        assertEquals(listOf("C", "B", "A", "D"), repo.groups.first().map { it.name })
+
+        repo.deleteGroup(b.id)
+        assertEquals(listOf("C", "A", "D"), repo.groups.first().map { it.name })
+        assertTrue(repo.reorderGroups(listOf(d.id, a.id, c.id)))
+        assertEquals(listOf("D", "A", "C"), repo.groups.first().map { it.name })
+        // 删除与重排后位次重新连续
+        assertEquals(listOf(0, 1, 2), repo.groups.first().map { it.sortOrder })
     }
 }

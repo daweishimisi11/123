@@ -46,6 +46,8 @@ import com.av123.video.data.prefs.VideoLayout
 import com.av123.video.data.repository.FavoriteGroup
 import com.av123.video.data.repository.GroupEditResult
 import com.av123.video.ui.components.AppSnackbarHost
+import com.av123.video.ui.components.GroupSortItem
+import com.av123.video.ui.components.GroupSortSheet
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.util.rememberAppHaptics
@@ -129,6 +131,8 @@ fun FavoritesScreen(
     var showPicker by remember { mutableStateOf(false) }
     // 长按文件夹弹出的操作表；null 不展示
     var folderActionsFor by remember { mutableStateOf<FavoriteGroup?>(null) }
+    // 收藏夹顺序编辑面板
+    var groupSortEditor by remember { mutableStateOf(false) }
 
     val contentFilter = (destination as? FavoritesDestination.Content)?.filter
     val selectedGroup = contentFilter as? FavoritesFilter.Group
@@ -286,7 +290,8 @@ fun FavoritesScreen(
                         onNewGroup = {
                             groupEditor = GroupEditorState(renaming = null, initialName = "")
                         },
-                        onFolderActions = { group -> folderActionsFor = group }
+                        onFolderActions = { group -> folderActionsFor = group },
+                        onEditGroups = { groupSortEditor = true }
                     )
 
                 is FavoritesDestination.Content -> {
@@ -490,6 +495,17 @@ fun FavoritesScreen(
                 folderActionsFor = null
                 pendingDeleteGroup = group
             }
+        )
+    }
+
+    if (groupSortEditor) {
+        GroupSortSheet(
+            items = state.groups.map { GroupSortItem(id = it.id, name = it.name) },
+            title = stringResource(R.string.favorites_group_sort_title),
+            hint = stringResource(R.string.followed_group_sort_hint),
+            doneText = stringResource(R.string.favorites_dialog_done),
+            onConfirm = { orderedIds -> viewModel.reorderGroups(orderedIds) },
+            onDismiss = { groupSortEditor = false }
         )
     }
 }

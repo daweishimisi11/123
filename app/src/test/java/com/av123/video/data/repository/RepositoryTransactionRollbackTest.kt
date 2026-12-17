@@ -124,6 +124,8 @@ class RepositoryTransactionRollbackTest {
         override fun observeGroups(): Flow<List<FavoriteGroupEntity>> = groupsState
         override fun observeItems(): Flow<List<FavoriteGroupItemEntity>> = itemsState
         override suspend fun getAll(): List<FavoriteGroupEntity> = groupsState.value
+        override suspend fun nextSortOrder(): Int =
+            (groupsState.value.maxOfOrNull { it.sortOrder } ?: -1) + 1
         override suspend fun getAllItems(): List<FavoriteGroupItemEntity> = itemsState.value
         override suspend fun count(): Int = groupsState.value.size
         override suspend fun findByName(name: String): FavoriteGroupEntity? =
@@ -139,6 +141,11 @@ class RepositoryTransactionRollbackTest {
         override suspend fun rename(groupId: Long, name: String) {
             groupsState.value = groupsState.value.map {
                 if (it.groupId == groupId) it.copy(name = name) else it
+            }
+        }
+        override suspend fun setSortOrder(groupId: Long, sortOrder: Int) {
+            groupsState.value = groupsState.value.map {
+                if (it.groupId == groupId) it.copy(sortOrder = sortOrder) else it
             }
         }
         override suspend fun delete(groupId: Long) {

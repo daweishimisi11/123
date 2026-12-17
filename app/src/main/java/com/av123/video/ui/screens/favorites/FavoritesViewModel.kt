@@ -164,6 +164,12 @@ class FavoritesViewModel(
         viewModelScope.launch { favoriteRepository.deleteGroup(groupId) }
     }
 
+    fun reorderGroups(orderedGroupIds: List<Long>) {
+        viewModelScope.launch {
+            favoriteRepository.reorderGroups(orderedGroupIds)
+        }
+    }
+
     /** 把选中视频加入某收藏夹（单选选择器确认后调用） */
     fun addToGroup(groupId: Long, storageKeys: Collection<String>) {
         if (storageKeys.isEmpty()) return

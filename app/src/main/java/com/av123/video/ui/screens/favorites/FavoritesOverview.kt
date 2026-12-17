@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -60,7 +61,8 @@ internal fun FavoritesOverview(
     state: FavoritesUiState,
     onOpenFilter: (FavoritesFilter) -> Unit,
     onNewGroup: () -> Unit,
-    onFolderActions: (FavoriteGroup) -> Unit
+    onFolderActions: (FavoriteGroup) -> Unit,
+    onEditGroups: () -> Unit
 ) {
     if (state.records.isEmpty() && state.groups.isEmpty()) {
         EmptyState(
@@ -97,22 +99,38 @@ internal fun FavoritesOverview(
             )
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
+            val haptics = rememberAppHaptics()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 4.dp, top = 8.dp, bottom = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = stringResource(R.string.favorites_section_groups),
-                    style = MaterialTheme.typography.titleSmall
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = stringResource(R.string.favorites_group_total, state.groups.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (state.groups.isNotEmpty()) {
+                    TextButton(
+                        onClick = {
+                            haptics.tick()
+                            onEditGroups()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.heightIn(min = 32.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.favorites_edit_groups),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
             }
         }
         items(state.groups, key = { it.id }) { group ->

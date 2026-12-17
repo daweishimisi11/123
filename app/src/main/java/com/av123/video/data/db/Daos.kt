@@ -233,15 +233,19 @@ interface PageCacheDao {
 @Dao
 interface FavoriteGroupDao {
 
-    // 新建的收藏夹排在最前：总览封面墙与选择器都以这个顺序展示
-    @Query("SELECT * FROM favorite_groups ORDER BY createdAt DESC")
+    // 按手动排序位次升序展示（兜底按创建时间倒序、groupId 升序），新建收藏夹通过 nextSortOrder 追加到末尾
+    @Query("SELECT * FROM favorite_groups ORDER BY sortOrder ASC, createdAt DESC, groupId ASC")
     fun observeGroups(): Flow<List<FavoriteGroupEntity>>
 
     @Query("SELECT * FROM favorite_group_items")
     fun observeItems(): Flow<List<FavoriteGroupItemEntity>>
 
-    @Query("SELECT * FROM favorite_groups ORDER BY createdAt ASC")
+    @Query("SELECT * FROM favorite_groups ORDER BY sortOrder ASC, createdAt DESC, groupId ASC")
     suspend fun getAll(): List<FavoriteGroupEntity>
+
+    /** 新建收藏夹的排序位次：当前最大值 + 1 */
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM favorite_groups")
+    suspend fun nextSortOrder(): Int
 
     @Query("SELECT * FROM favorite_group_items")
     suspend fun getAllItems(): List<FavoriteGroupItemEntity>
@@ -261,6 +265,17 @@ interface FavoriteGroupDao {
 
     @Query("UPDATE favorite_groups SET name = :name WHERE groupId = :groupId")
     suspend fun rename(groupId: Long, name: String)
+
+    @Query("UPDATE favorite_groups SET sortOrder = :sortOrder WHERE groupId = :groupId")
+    suspend fun setSortOrder(groupId: Long, sortOrder: Int)
+
+    /** 整体写回 0..n-1 的排序位次，同时消除历史重复/空洞值 */
+    @Transaction
+    suspend fun updateGroupOrder(groupIds: List<Long>, sortOrders: List<Int>) {
+        groupIds.indices.forEach { index ->
+            setSortOrder(groupIds[index], sortOrders[index])
+        }
+    }
 
     /** 成员关系由外键级联删除 */
     @Query("DELETE FROM favorite_groups WHERE groupId = :groupId")

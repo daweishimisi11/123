@@ -154,6 +154,8 @@
     <string name="favorites_picker_done">完成</string>
     <string name="favorites_added_group">已添加到“%1$s”</string>
     <string name="favorites_folder_actions">收藏夹操作</string>
+    <string name="favorites_edit_groups">编辑排序</string>
+    <string name="favorites_group_sort_title">调整收藏夹顺序</string>
 
     <!-- 本地关注女演员 -->
     <string name="followed_title">我的关注</string>

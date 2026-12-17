@@ -60,7 +60,9 @@ data class SearchKeywordEntity(
 data class FavoriteGroupEntity(
     @PrimaryKey(autoGenerate = true) val groupId: Long = 0,
     val name: String,
-    val createdAt: Long
+    val createdAt: Long,
+    /** 手动排序位次，越小越靠前；新建收藏夹追加到末尾 */
+    val sortOrder: Int = 0
 )
 
 /**

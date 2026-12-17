@@ -29,7 +29,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActressMappingEntity::class,
         ActressOverrideEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = true
 )
 abstract class VideoHubDatabase : RoomDatabase() {
@@ -558,6 +558,31 @@ abstract class VideoHubDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v11 -> v12：`favorite_groups` 新增 `sortOrder` 列（手动收藏夹排序）。
+         * 按升级前界面顺序 `createdAt DESC` 回填（同一时间按 groupId DESC 稳定排序），
+         * 使已有收藏夹保持原顺序，后续新建收藏夹追加到末尾。
+         */
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `favorite_groups` " +
+                        "ADD COLUMN `sortOrder` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    """
+                    UPDATE `favorite_groups`
+                    SET `sortOrder` = (
+                        SELECT COUNT(*) FROM `favorite_groups` AS `other`
+                        WHERE `other`.`createdAt` > `favorite_groups`.`createdAt`
+                            OR (`other`.`createdAt` = `favorite_groups`.`createdAt`
+                                AND `other`.`groupId` > `favorite_groups`.`groupId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         private const val DATABASE_NAME = "videohub.db"
 
         /**
@@ -580,7 +605,8 @@ abstract class VideoHubDatabase : RoomDatabase() {
                     MIGRATION_7_8,
                     MIGRATION_8_9,
                     MIGRATION_9_10,
-                    MIGRATION_10_11
+                    MIGRATION_10_11,
+                    MIGRATION_11_12
                 )
                 .build()
 
