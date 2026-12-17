@@ -162,7 +162,7 @@
 | D：MainActivity → AppLockGate → VideoPlayer → WatchTimeAccumulator | 已修 PiP 关闭误判、AppLock 凭据移除锁死与实时重检、息屏同步加固与真实横屏判断、PiP 渐隐尾帧、观看时长随进度落盘刷出（R21a） | 主状态机改动需真机验证 |
 | E：StorageScreen → CacheManager → MediaCache/OfflineDownloadManager/CoverCacheManager | 已修钉住缓存假删除、索引损坏守卫、落盘失败重试、下载封面保护、下载任务替换竞态与锁外 I/O、下载路由与活跃播放延迟删除、批量/全部删除二次确认与剩余空间提示、离线封面限长读取与图片校验（R15） | 存储语义最复杂，建议先补状态机单测 |
 
-> 说明：原「大文件热点与增量拆分路线图（按风险/收益排序）」及实施原则已抽离为独立文档 `docs/audits/v1.8.1-deep-audit/大文件拆分报告1.md`，配套评审分析见 `docs/audits/v1.8.1-deep-audit/大文件拆分报告2.md`。
+> 说明：原「大文件热点与增量拆分路线图（按风险/收益排序）」及实施原则已抽离并归档至 `docs/audits/v1.8.2-大文件拆分/大文件拆分报告1-草案.md`，配套评审分析见 `docs/audits/v1.8.2-大文件拆分/大文件拆分报告2-草案.md`（均为历史草案），最终综合实施方案见 `docs/audits/v1.8.2-大文件拆分/大文件拆分最终实施方案.md`。
 
 ---
 
