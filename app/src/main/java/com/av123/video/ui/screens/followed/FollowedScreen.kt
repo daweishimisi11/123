@@ -58,13 +58,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -639,8 +647,9 @@ private fun FollowedContent(
 private fun ActressFeedState?.isLoadedEmpty(): Boolean =
     this != null && !loading && !error && videos.isEmpty()
 
-/** 胶囊名字区行高：日文名与英文名必须使用完全相同的字号和行距 */
-private val CHIP_NAME_LINE_HEIGHT = 14.sp
+/** 胶囊名字区单行槽位高度与基线偏移：按 FirstBaseline 对齐，消除跨字体/跨语种度量差异 */
+private val CHIP_NAME_ROW_HEIGHT = 15.sp
+private val CHIP_NAME_BASELINE_OFFSET = 12.sp
 
 private fun isCompactSpace(ch: Char): Boolean = ch == '\u3000' || ch.isWhitespace()
 private fun isOpenParen(ch: Char): Boolean = ch == '(' || ch == '（'
@@ -856,13 +865,13 @@ internal fun FollowedActressChip(
     val (primaryName, secondaryJa) = remember(actress.name, actress.japaneseName) {
         resolveCompactActressLines(actress)
     }
-    // 两行共用同一 TextStyle，字号、行距、字重完全一致；单语与双语均固定 2 行占位高度且顶部对齐
+    // 两行共用同一 TextStyle；按 FirstBaseline 对齐到固定基线槽位，避免英文与日文（汉字/假名）因系统字体回退度量差异导致上下错位
     val nameStyle = MaterialTheme.typography.labelSmall.copy(
         fontSize = 11.5.sp,
-        lineHeight = CHIP_NAME_LINE_HEIGHT,
+        lineHeight = TextUnit.Unspecified,
         fontWeight = FontWeight.Medium
     )
-    val nameRowHeight = with(LocalDensity.current) { CHIP_NAME_LINE_HEIGHT.toDp() }
+    val nameRowHeight = with(LocalDensity.current) { CHIP_NAME_ROW_HEIGHT.toDp() }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -880,47 +889,79 @@ internal fun FollowedActressChip(
         )
         Spacer(Modifier.height(6.dp))
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(nameRowHeight * 2),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.Top
         ) {
-            // 第一行：英文/主名（顶部对齐；仅日文时占用第一行）
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(nameRowHeight),
-                contentAlignment = Alignment.TopCenter
-            ) {
-                if (primaryName.isNotBlank()) {
-                    Text(
-                        text = primaryName,
-                        style = nameStyle,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            // 第二行：日文名（顶部对齐；缺失时下方留白占位，保持胶囊总高一致）
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(nameRowHeight),
-                contentAlignment = Alignment.TopCenter
-            ) {
-                if (secondaryJa.isNotBlank()) {
-                    Text(
-                        text = secondaryJa,
-                        style = nameStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            // 第一行：英文/主名（按基线对齐；仅日文时占用第一行）
+            ChipBaselineAlignedLine(
+                text = primaryName,
+                style = nameStyle,
+                color = MaterialTheme.colorScheme.onSurface,
+                rowHeight = nameRowHeight,
+                baselineOffset = CHIP_NAME_BASELINE_OFFSET
+            )
+            // 第二行：日文/次要名（按基线对齐；缺失时占位留白，保持胶囊总高一致）
+            ChipBaselineAlignedLine(
+                text = secondaryJa,
+                style = nameStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                rowHeight = nameRowHeight,
+                baselineOffset = CHIP_NAME_BASELINE_OFFSET
+            )
+        }
+    }
+}
+
+/**
+ * 将单行文本按实际渲染的 [FirstBaseline] 固定对齐到 [baselineOffset]，
+ * 不受拉丁字体与 CJK（汉字/平假名/片假名）回退字体 ascent/descent 差异影响，
+ * 也不受 `lineHeight` 过紧触发的 `topPadding` 向下偏移影响。
+ */
+@Composable
+private fun ChipBaselineAlignedLine(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    rowHeight: Dp,
+    baselineOffset: TextUnit,
+    modifier: Modifier = Modifier
+) {
+    if (text.isBlank()) {
+        Spacer(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(rowHeight)
+        )
+        return
+    }
+    Layout(
+        content = {
+            Text(
+                text = text,
+                style = style,
+                color = color,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        modifier = modifier
+            .fillMaxWidth()
+            .height(rowHeight)
+    ) { measurables, constraints ->
+        val placeable = measurables.first().measure(
+            constraints.copy(minWidth = 0, minHeight = 0, maxHeight = Constraints.Infinity)
+        )
+        val baseline = placeable[FirstBaseline]
+        val targetBaselinePx = baselineOffset.roundToPx()
+        val y = if (baseline != AlignmentLine.Unspecified) {
+            targetBaselinePx - baseline
+        } else {
+            ((constraints.maxHeight - placeable.height) / 2).coerceAtLeast(0)
+        }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            val x = ((constraints.maxWidth - placeable.width) / 2).coerceAtLeast(0)
+            placeable.placeRelative(x = x, y = y)
         }
     }
 }
