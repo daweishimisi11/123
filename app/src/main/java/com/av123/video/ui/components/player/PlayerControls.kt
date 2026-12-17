@@ -211,7 +211,7 @@ internal fun PlayerControls(
         )
     }
 
-    // 设置面板打开时，返回键先关面板，不直接退出全屏；三类底部浮层由 Popup(focusable=true) 自行拦截返回键
+    // 设置面板打开时，返回键先关面板，不直接退出全屏；三类底部浮层由可聚焦弹层自行拦截返回键
     BackHandler(enabled = showSettingsSheet) {
         showSettingsSheet = false
     }

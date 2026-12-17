@@ -207,6 +207,29 @@
     <string name="followed_site_pref_follow_option">跟随当前站（%1$s）</string>
     <string name="followed_site_pref_123_option">123 优先</string>
     <string name="followed_site_pref_ltx_option">LTX 优先</string>
+    <string name="followed_manage_aliases_action">管理同站主页</string>
+    <string name="followed_manage_merge_action">合并到其他关注创作者</string>
+    <string name="followed_merge_target_title">合并到已有关注</string>
+    <string name="followed_merge_source_label">当前创作者：%1$s</string>
+    <string name="followed_merge_search_hint">搜索创作者名称</string>
+    <string name="followed_merge_empty">没有可合并的其他关注创作者</string>
+    <string name="followed_merge_confirm_title">确认合并创作者</string>
+    <string name="followed_merge_confirm_text">合并后，当前创作者的分组与作品缓存将并入“%1$s”，原条目会被移除且不可撤销。</string>
+    <string name="followed_merge_confirm_yes">合并</string>
+    <string name="followed_merge_success">已合并到 %1$s</string>
+    <string name="followed_merge_failed">合并失败，请稍后重试</string>
+    <string name="actress_alias_manage_entry">已聚合 %1$d 个同站主页</string>
+    <string name="actress_alias_manage_title">同站主页管理</string>
+    <string name="actress_alias_preferred_badge">首选</string>
+    <string name="actress_alias_current_badge">当前页</string>
+    <string name="actress_alias_open">查看此主页</string>
+    <string name="actress_alias_set_preferred">设为首选主页</string>
+    <string name="actress_alias_remove">移除此别名</string>
+    <string name="actress_alias_remove_confirm_title">移除别名主页</string>
+    <string name="actress_alias_remove_confirm_text">确定从该创作者移除主页“%1$s”吗？移除后此主页的作品将不再聚合到该创作者。</string>
+    <string name="actress_alias_promoted">已设为首选主页</string>
+    <string name="actress_alias_removed">已移除别名主页</string>
+    <string name="actress_alias_no_change">未发生变化</string>
 
     <!-- 我的 -->
     <string name="profile_title">我的</string>
@@ -867,6 +890,7 @@
     <string name="actress_menu_fetch_tpdb">从 TPDB 拉取资料</string>
     <string name="actress_menu_rematch_tpdb">重新匹配 TPDB</string>
     <string name="actress_menu_clear_tpdb">清除 TPDB 资料</string>
+    <string name="actress_menu_merge_followed">合并到已有关注</string>
 
     <string name="actress_cover_picker_title">选择视频封面</string>
     <string name="actress_cover_picker_empty">当前页暂无可用视频封面</string>

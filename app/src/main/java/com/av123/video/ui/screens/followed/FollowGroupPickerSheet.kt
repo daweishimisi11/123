@@ -83,6 +83,8 @@ internal fun FollowGroupPickerSheet(
     createGroup: suspend (String) -> FollowGroupEditResult,
     onConfirm: (Set<Long>) -> Unit,
     onUnfollow: (() -> Unit)? = null,
+    onManageAliases: (() -> Unit)? = null,
+    onMergeToOther: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val haptics = rememberAppHaptics()
@@ -231,6 +233,32 @@ internal fun FollowGroupPickerSheet(
                             } else {
                                 selectedGroupIds + group.id
                             }
+                        }
+                    )
+                }
+            }
+
+            if (onManageAliases != null || onMergeToOther != null) {
+                Spacer(Modifier.height(6.dp))
+                onManageAliases?.let { open ->
+                    FollowSheetActionRow(
+                        icon = AppIcons.DeviceHub,
+                        label = stringResource(R.string.followed_manage_aliases_action),
+                        onClick = {
+                            haptics.tick()
+                            onDismiss()
+                            open()
+                        }
+                    )
+                }
+                onMergeToOther?.let { open ->
+                    FollowSheetActionRow(
+                        icon = AppIcons.SwapHoriz,
+                        label = stringResource(R.string.followed_manage_merge_action),
+                        onClick = {
+                            haptics.tick()
+                            onDismiss()
+                            open()
                         }
                     )
                 }

@@ -102,6 +102,7 @@ fun ChannelScreen(
             label = title,
             crossSiteActressResolver = container.crossSiteActressResolver,
             followedActressRepository = container.followedActressRepository,
+            followedActressMergeService = container.followedActressMergeService,
             actressOverrideRepository = container.actressOverrideRepository,
             tpdbClient = container.tpdbClient,
             settingsStore = container.settingsStore,
@@ -427,9 +428,28 @@ fun ChannelScreen(
                             onPageSelected = viewModel::loadPage,
                             modifier = Modifier.fillMaxSize(),
                             actressPath = path,
+                            siteId = resolvedSiteId,
                             peerActress = peerActress,
                             onSwitchPeerSite = { match ->
                                 onSwitchActressSite(match.siteId, match.name.ifBlank { title }, match.path)
+                            },
+                            onOpenActressPath = { targetSiteId, targetPath ->
+                                onSwitchActressSite(targetSiteId, title, targetPath)
+                            },
+                            onPromotePreferredSitePath = { actress, targetSiteId, preferredPath ->
+                                viewModel.promotePreferredSitePath(actress, targetSiteId, preferredPath)
+                            },
+                            onRemoveAliasPath = { actress, targetSiteId, aliasPath ->
+                                viewModel.removeAliasPath(actress, targetSiteId, aliasPath)
+                            },
+                            onMergeFollowedActress = { primaryPath, duplicatePath ->
+                                viewModel.mergeFollowedActress(primaryPath, duplicatePath)
+                            },
+                            onFollowedActressMerged = { primaryPath ->
+                                viewModel.onFollowedActressMerged(primaryPath)
+                            },
+                            onAliasFeedback = { message, tone ->
+                                viewModel.showMessage(message, tone)
                             },
                             listLayout = listLayout,
                             filterSelections = filterSelections,
@@ -499,9 +519,28 @@ fun ChannelScreen(
                         .fillMaxSize()
                         .then(refreshFlashModifier),
                     actressPath = path,
+                    siteId = resolvedSiteId,
                     peerActress = peerActress,
                     onSwitchPeerSite = { match ->
                         onSwitchActressSite(match.siteId, match.name.ifBlank { title }, match.path)
+                    },
+                    onOpenActressPath = { targetSiteId, targetPath ->
+                        onSwitchActressSite(targetSiteId, title, targetPath)
+                    },
+                    onPromotePreferredSitePath = { actress, targetSiteId, preferredPath ->
+                        viewModel.promotePreferredSitePath(actress, targetSiteId, preferredPath)
+                    },
+                    onRemoveAliasPath = { actress, targetSiteId, aliasPath ->
+                        viewModel.removeAliasPath(actress, targetSiteId, aliasPath)
+                    },
+                    onMergeFollowedActress = { primaryPath, duplicatePath ->
+                        viewModel.mergeFollowedActress(primaryPath, duplicatePath)
+                    },
+                    onFollowedActressMerged = { primaryPath ->
+                        viewModel.onFollowedActressMerged(primaryPath)
+                    },
+                    onAliasFeedback = { message, tone ->
+                        viewModel.showMessage(message, tone)
                     },
                     listLayout = listLayout,
                     filterSelections = filterSelections,

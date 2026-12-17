@@ -156,6 +156,8 @@ fun FollowedScreen(
     var groupActionsFor by remember { mutableStateOf<FollowedActressGroup?>(null) }
     var groupSortEditor by remember { mutableStateOf(false) }
     var editingActressGroups by remember { mutableStateOf<FollowedActress?>(null) }
+    var aliasManageRequest by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var mergeTargetSource by remember { mutableStateOf<FollowedActress?>(null) }
 
     val contentFilter = (destination as? FollowedDestination.Content)?.filter
     val activeGroup = (contentFilter as? FollowedFilter.Group)?.let { filter ->
@@ -413,6 +415,7 @@ fun FollowedScreen(
     }
 
     editingActressGroups?.let { target ->
+        val aliasSiteId = pickAliasSiteId(target)
         FollowGroupPickerSheet(
             groups = groups,
             initialGroupIds = memberships[target.path].orEmpty(),
@@ -422,7 +425,72 @@ fun FollowedScreen(
                 viewModel.replaceActressGroups(target.path, newGroupIds, target.japaneseName)
             },
             onUnfollow = { performUnfollow(target) },
+            onManageAliases = aliasSiteId?.let { siteId ->
+                { aliasManageRequest = target.path to siteId }
+            },
+            onMergeToOther = if (actresses.size > 1) {
+                { mergeTargetSource = target }
+            } else {
+                null
+            },
             onDismiss = { editingActressGroups = null }
+        )
+    }
+
+    aliasManageRequest?.let { (actressPath, siteId) ->
+        actresses.firstOrNull { it.path == actressPath }?.let { actress ->
+            FollowedAliasManageSheet(
+                actress = actress,
+                siteId = siteId,
+                siteLabel = container.siteRegistry.shortBadge(siteId),
+                currentPath = null,
+                onOpenPath = { targetPath ->
+                    aliasManageRequest = null
+                    onOpenChannel(siteId, actress.name, targetPath)
+                },
+                onPromotePreferred = { target, site, preferred ->
+                    container.followedActressRepository.promotePreferredSitePath(
+                        target.path,
+                        site,
+                        preferred
+                    )
+                },
+                onRemoveAlias = { target, site, aliasPath ->
+                    container.followedActressMergeService.removeAliasPath(
+                        target.path,
+                        site,
+                        aliasPath
+                    )
+                },
+                onChanged = { primaryPath -> viewModel.onActressMerged(primaryPath) },
+                onFeedback = { message, tone ->
+                    scope.launch {
+                        snackbarHostState.showAppSnackbar(message = message, tone = tone)
+                    }
+                },
+                onDismiss = { aliasManageRequest = null }
+            )
+        }
+    }
+
+    mergeTargetSource?.let { source ->
+        val currentSource = actresses.firstOrNull { it.path == source.path } ?: source
+        FollowedMergeTargetSheet(
+            source = currentSource,
+            candidates = actresses,
+            onMerge = { primaryPath, duplicatePath ->
+                container.followedActressMergeService.mergeFollowedActresses(
+                    primaryPath,
+                    duplicatePath
+                )
+            },
+            onMerged = { primaryPath -> viewModel.onActressMerged(primaryPath) },
+            onFeedback = { message, tone ->
+                scope.launch {
+                    snackbarHostState.showAppSnackbar(message = message, tone = tone)
+                }
+            },
+            onDismiss = { mergeTargetSource = null }
         )
     }
 }

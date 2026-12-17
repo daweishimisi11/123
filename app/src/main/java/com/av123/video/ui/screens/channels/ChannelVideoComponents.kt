@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +50,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.av123.video.ui.screens.followed.FollowGroupPickerSheet
+import com.av123.video.ui.screens.followed.FollowedAliasManageSheet
+import com.av123.video.ui.screens.followed.FollowedMergeTargetSheet
+import com.av123.video.ui.screens.followed.buildFollowedAliasEntries
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +81,7 @@ import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.normalizeJapaneseKana
 import com.av123.video.ui.components.ActressAvatar
 import com.av123.video.ui.components.PaginationBar
+import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.rememberTogglePopScale
 import com.av123.video.ui.components.VideoGridCard
 import com.av123.video.ui.components.VideoListRow
@@ -114,7 +119,14 @@ internal fun ActressHero(
     onOpenBindPeer: (() -> Unit)? = null,
     onUnbindPeer: (() -> Unit)? = null,
     onOpenTpdbMatch: (() -> Unit)? = null,
-    onClearTpdb: (() -> Unit)? = null
+    onClearTpdb: (() -> Unit)? = null,
+    pageSiteId: String? = null,
+    onOpenActressPath: ((siteId: String, path: String) -> Unit)? = null,
+    onPromotePreferredSitePath: (suspend (FollowedActress, String, String) -> Boolean)? = null,
+    onRemoveAliasPath: (suspend (FollowedActress, String, String) -> Boolean)? = null,
+    onMergeFollowedActress: (suspend (String, String) -> Boolean)? = null,
+    onFollowedActressMerged: ((String) -> Unit)? = null,
+    onAliasFeedback: ((String, SnackbarTone) -> Unit)? = null
 ) {
     val container = LocalAppContainer.current
     val followScope = rememberCoroutineScope()
@@ -122,15 +134,38 @@ internal fun ActressHero(
     val followPath = actressPath?.substringBefore('?')
     val followedActresses by container.followedActressRepository.actresses
         .collectAsStateWithLifecycle()
-    val isFollowed = remember(followedActresses, followPath, profile.japaneseName, profile.name) {
-        followPath != null && followedActresses.any {
-            it.matches(followPath, profile.japaneseName, profile.name)
+    val followedMatch = remember(followedActresses, followPath, profile.japaneseName, profile.name) {
+        followPath?.let { path ->
+            followedActresses.firstOrNull { it.matches(path, profile.japaneseName, profile.name) }
         }
     }
-    val siteId = profile.siteId.ifBlank { DEFAULT_SITE_ID }
+    val isFollowed = followedMatch != null
+    val resolvedSiteId = pageSiteId?.takeIf { it.isNotBlank() }
+        ?: profile.siteId.ifBlank { DEFAULT_SITE_ID }
+    val aliasEntries = remember(followedMatch, resolvedSiteId, followPath) {
+        followedMatch?.let { buildFollowedAliasEntries(it, resolvedSiteId, followPath) }.orEmpty()
+    }
     val peerSiteLabel = peerActress?.let { container.siteRegistry.shortBadge(it.siteId) }
     var showGroupPicker by remember { mutableStateOf(false) }
     var pickerInitialGroups by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showAliasManageSheet by remember { mutableStateOf(false) }
+    var showMergeTargetSheet by remember { mutableStateOf(false) }
+    LaunchedEffect(followedMatch) {
+        if (followedMatch == null) {
+            showAliasManageSheet = false
+            showMergeTargetSheet = false
+        }
+    }
+    val onOpenAliasManage: (() -> Unit)? = if (isFollowed && aliasEntries.size >= 2) {
+        { showAliasManageSheet = true }
+    } else {
+        null
+    }
+    val onOpenMergeTarget: (() -> Unit)? = if (isFollowed && followPath != null) {
+        { showMergeTargetSheet = true }
+    } else {
+        null
+    }
     val canEditManualJapaneseName = onOpenManualJapaneseName != null && (
         profile.hasCustomJapaneseName ||
             (!hasJapaneseScript(profile.japaneseName) &&
@@ -167,7 +202,10 @@ internal fun ActressHero(
         onOpenBindPeer = onOpenBindPeer,
         onUnbindPeer = onUnbindPeer,
         onOpenTpdbMatch = onOpenTpdbMatch,
-        onClearTpdb = onClearTpdb
+        onClearTpdb = onClearTpdb,
+        aliasPathsCount = aliasEntries.size,
+        onOpenAliasManage = onOpenAliasManage,
+        onOpenMergeTarget = onOpenMergeTarget
     )
 
     if (showGroupPicker && !followPath.isNullOrBlank()) {
@@ -186,10 +224,10 @@ internal fun ActressHero(
                             name = profile.name,
                             avatarUrl = profile.avatarUrl,
                             meta = profile.meta,
-                            primarySiteId = siteId,
+                            primarySiteId = resolvedSiteId,
                             japaneseName = profile.japaneseName,
                             sitePaths = buildMap {
-                                put(siteId, followPath)
+                                put(resolvedSiteId, followPath)
                                 peerActress?.let { put(it.siteId, it.path) }
                             }
                         ),
@@ -203,6 +241,43 @@ internal fun ActressHero(
                 }
             },
             onDismiss = { showGroupPicker = false }
+        )
+    }
+
+    if (showAliasManageSheet && followedMatch != null) {
+        val current = followedMatch
+        FollowedAliasManageSheet(
+            actress = current,
+            siteId = resolvedSiteId,
+            siteLabel = container.siteRegistry.shortBadge(resolvedSiteId),
+            currentPath = followPath,
+            onOpenPath = { targetPath ->
+                showAliasManageSheet = false
+                onOpenActressPath?.invoke(resolvedSiteId, targetPath)
+            },
+            onPromotePreferred = onPromotePreferredSitePath ?: { actress, siteId, preferred ->
+                container.followedActressRepository.promotePreferredSitePath(actress.path, siteId, preferred)
+            },
+            onRemoveAlias = onRemoveAliasPath ?: { actress, siteId, alias ->
+                container.followedActressMergeService.removeAliasPath(actress.path, siteId, alias)
+            },
+            onChanged = { primaryPath -> onFollowedActressMerged?.invoke(primaryPath) },
+            onFeedback = { message, tone -> onAliasFeedback?.invoke(message, tone) },
+            onDismiss = { showAliasManageSheet = false }
+        )
+    }
+
+    if (showMergeTargetSheet && followedMatch != null) {
+        val current = followedMatch
+        FollowedMergeTargetSheet(
+            source = current,
+            candidates = followedActresses,
+            onMerge = onMergeFollowedActress ?: { primaryPath, duplicatePath ->
+                container.followedActressMergeService.mergeFollowedActresses(primaryPath, duplicatePath)
+            },
+            onMerged = { primaryPath -> onFollowedActressMerged?.invoke(primaryPath) },
+            onFeedback = { message, tone -> onAliasFeedback?.invoke(message, tone) },
+            onDismiss = { showMergeTargetSheet = false }
         )
     }
 }
@@ -229,7 +304,10 @@ internal fun ActressHeroCard(
     onOpenBindPeer: (() -> Unit)? = null,
     onUnbindPeer: (() -> Unit)? = null,
     onOpenTpdbMatch: (() -> Unit)? = null,
-    onClearTpdb: (() -> Unit)? = null
+    onClearTpdb: (() -> Unit)? = null,
+    aliasPathsCount: Int = 0,
+    onOpenAliasManage: (() -> Unit)? = null,
+    onOpenMergeTarget: (() -> Unit)? = null
 ) {
     val haptics = rememberAppHaptics()
     var menuExpanded by remember { mutableStateOf(false) }
@@ -238,6 +316,7 @@ internal fun ActressHeroCard(
         (canEditManualJapaneseName && onOpenManualJapaneseName != null) ||
         onOpenInBrowser != null ||
         onOpenBindPeer != null ||
+        onOpenMergeTarget != null ||
         (tpdbEnabled && onOpenTpdbMatch != null)
     val (primaryDisplayName, secondaryJapaneseName) = remember(profile.name, profile.japaneseName) {
         splitActressBilingualLines(profile.name, profile.japaneseName)
@@ -416,6 +495,15 @@ internal fun ActressHeroCard(
                                     }
                                 )
                             }
+                            if (onOpenMergeTarget != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.actress_menu_merge_followed)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onOpenMergeTarget()
+                                    }
+                                )
+                            }
                             if (tpdbEnabled && onOpenTpdbMatch != null) {
                                 HorizontalDivider()
                                 DropdownMenuItem(
@@ -531,6 +619,45 @@ internal fun ActressHeroCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
+                }
+            }
+            if (aliasPathsCount >= 2 && onOpenAliasManage != null) {
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = AppShapes.Small,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(AppShapes.Small)
+                        .clickable {
+                            haptics.tick()
+                            onOpenAliasManage()
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.DeviceHub,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.actress_alias_manage_entry, aliasPathsCount),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = AppIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -688,7 +815,14 @@ internal fun VideosGrid(
     onOpenBindPeer: (() -> Unit)? = null,
     onUnbindPeer: (() -> Unit)? = null,
     onOpenTpdbMatch: (() -> Unit)? = null,
-    onClearTpdb: (() -> Unit)? = null
+    onClearTpdb: (() -> Unit)? = null,
+    siteId: String? = null,
+    onOpenActressPath: ((siteId: String, path: String) -> Unit)? = null,
+    onPromotePreferredSitePath: (suspend (FollowedActress, String, String) -> Boolean)? = null,
+    onRemoveAliasPath: (suspend (FollowedActress, String, String) -> Boolean)? = null,
+    onMergeFollowedActress: (suspend (String, String) -> Boolean)? = null,
+    onFollowedActressMerged: ((String) -> Unit)? = null,
+    onAliasFeedback: ((String, SnackbarTone) -> Unit)? = null
 ) {
     val gridState = rememberLazyGridState()
     // 翻页或切换筛选条件后回到列表顶部；从详情页返回时保持原滚动位置
@@ -723,7 +857,14 @@ internal fun VideosGrid(
                     onOpenBindPeer = onOpenBindPeer,
                     onUnbindPeer = onUnbindPeer,
                     onOpenTpdbMatch = onOpenTpdbMatch,
-                    onClearTpdb = onClearTpdb
+                    onClearTpdb = onClearTpdb,
+                    pageSiteId = siteId,
+                    onOpenActressPath = onOpenActressPath,
+                    onPromotePreferredSitePath = onPromotePreferredSitePath,
+                    onRemoveAliasPath = onRemoveAliasPath,
+                    onMergeFollowedActress = onMergeFollowedActress,
+                    onFollowedActressMerged = onFollowedActressMerged,
+                    onAliasFeedback = onAliasFeedback
                 )
             }
         }

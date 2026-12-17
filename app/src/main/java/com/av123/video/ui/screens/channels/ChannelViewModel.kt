@@ -14,6 +14,8 @@ import com.av123.video.data.repository.ActressAvatarStore
 import com.av123.video.data.repository.ActressOverrideRepository
 import com.av123.video.data.repository.CategoryPageState
 import com.av123.video.data.repository.CategoryRepository
+import com.av123.video.data.repository.FollowedActress
+import com.av123.video.data.repository.FollowedActressMergeService
 import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.runCatchingCancellable
@@ -42,6 +44,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -67,6 +70,7 @@ class ChannelViewModel(
     private val label: String,
     private val crossSiteActressResolver: CrossSiteActressResolver? = null,
     private val followedActressRepository: FollowedActressRepository? = null,
+    private val followedActressMergeService: FollowedActressMergeService? = null,
     private val actressOverrideRepository: ActressOverrideRepository? = null,
     private val tpdbClient: TpdbClient? = null,
     private val settingsStore: SettingsStore? = null,
@@ -86,6 +90,10 @@ class ChannelViewModel(
 
     private val _peerActress = MutableStateFlow<CrossSiteActressMatch?>(null)
     val peerActress: StateFlow<CrossSiteActressMatch?> = _peerActress.asStateFlow()
+
+    /** 当前页创作者匹配到的已关注行（随关注列表与页面资料变化自动刷新） */
+    private val _followedActress = MutableStateFlow<FollowedActress?>(null)
+    internal val followedActress: StateFlow<FollowedActress?> = _followedActress.asStateFlow()
 
     // 各筛选维度当前选中值（key=type/year/actress/sort）。
     // 首次拿到带表单的列表后按服务端 is-on/默认值初始化一次，之后以用户选择为准，
@@ -136,6 +144,16 @@ class ChannelViewModel(
                             groups.associate { it.key to it.selectedValue }
                     }
                 }
+        }
+        if (followedActressRepository != null) {
+            viewModelScope.launch {
+                combine(
+                    followedActressRepository.actresses,
+                    repository.channelPagesBySite.map { it[stateKey]?.actressProfile }
+                ) { list, profile ->
+                    matchFollowedActress(list, profile?.japaneseName.orEmpty(), profile?.name.orEmpty())
+                }.collect { _followedActress.value = it }
+            }
         }
         if (crossSiteActressResolver != null) {
             viewModelScope.launch {
@@ -366,6 +384,69 @@ class ChannelViewModel(
 
     fun showMessage(message: String, tone: SnackbarTone = SnackbarTone.Neutral) {
         _snackbarEvents.tryEmit(message to tone)
+    }
+
+    /** 设为首选同站主页（返回是否发生变更） */
+    suspend fun promotePreferredSitePath(
+        actress: FollowedActress,
+        siteId: String,
+        preferredPath: String
+    ): Boolean {
+        val repo = followedActressRepository ?: return false
+        val changed = runCatchingCancellable {
+            repo.promotePreferredSitePath(actress.path, siteId, preferredPath)
+        }.getOrDefault(false)
+        refreshFollowedMatch()
+        return changed
+    }
+
+    /** 移除非主别名主页（返回是否发生变更） */
+    suspend fun removeAliasPath(
+        actress: FollowedActress,
+        siteId: String,
+        aliasPath: String
+    ): Boolean {
+        val service = followedActressMergeService ?: return false
+        val changed = runCatchingCancellable {
+            service.removeAliasPath(actress.path, siteId, aliasPath)
+        }.getOrDefault(false)
+        refreshFollowedMatch()
+        return changed
+    }
+
+    /** 把当前创作者合并到已有关注目标（返回是否合并成功） */
+    suspend fun mergeFollowedActress(primaryPath: String, duplicatePath: String): Boolean {
+        val service = followedActressMergeService ?: return false
+        val merged = runCatchingCancellable {
+            service.mergeFollowedActresses(primaryPath, duplicatePath)
+        }.getOrDefault(false)
+        if (merged) onFollowedActressMerged(primaryPath)
+        return merged
+    }
+
+    /** 合并完成后刷新当前页面匹配到的关注创作者 */
+    fun onFollowedActressMerged(primaryPath: String) {
+        if (primaryPath.isBlank()) return
+        refreshFollowedMatch()
+    }
+
+    private fun refreshFollowedMatch() {
+        val list = followedActressRepository?.actresses?.value ?: return
+        val profile = repository.channelPagesBySite.value[stateKey]?.actressProfile
+        _followedActress.value = matchFollowedActress(
+            list = list,
+            japaneseName = profile?.japaneseName.orEmpty(),
+            name = profile?.name.orEmpty()
+        )
+    }
+
+    private fun matchFollowedActress(
+        list: List<FollowedActress>,
+        japaneseName: String,
+        name: String
+    ): FollowedActress? {
+        val cleanPath = path.substringBefore('?').trim()
+        return list.firstOrNull { it.matches(cleanPath, japaneseName, name) }
     }
 
     fun clearCustomAvatar() {
