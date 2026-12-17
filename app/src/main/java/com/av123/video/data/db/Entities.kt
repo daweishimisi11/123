@@ -104,7 +104,8 @@ data class FavoriteGroupItemEntity(
  * v13 起新增同站多路径聚合字段：
  * - [sitePathsJson]：`Map<String, String>`，各站点当前首选存活主路径（`siteId -> path`）；
  * - [siteAliasPathsJson]：`Map<String, List<String>>`，各站点全部已知存活路径有序列表（`siteId -> paths`）；
- * - [retiredPathsJson]：`List<String>`，已由 404/410 清理或 301/302 重定向退役的路径墓碑集合。
+ * - [retiredPathsJson]：`List<String>`，已由 404/410 清理或 301/302 重定向退役的路径墓碑集合；
+ * - v14 起新增 [lastUpdatedAt]：最近一次刷新检测到新作品的时间戳（毫秒），用于永久按最近更新/关注活动排序。
  */
 @Serializable
 @Entity(tableName = "followed_actresses")
@@ -121,7 +122,9 @@ data class FollowedActressEntity(
     @ColumnInfo(defaultValue = "'{}'")
     val siteAliasPathsJson: String = "{}",
     @ColumnInfo(defaultValue = "'[]'")
-    val retiredPathsJson: String = "[]"
+    val retiredPathsJson: String = "[]",
+    @ColumnInfo(defaultValue = "0")
+    val lastUpdatedAt: Long = 0L
 )
 
 /**

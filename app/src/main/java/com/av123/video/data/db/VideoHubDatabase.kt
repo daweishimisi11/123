@@ -29,7 +29,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActressMappingEntity::class,
         ActressOverrideEntity::class
     ],
-    version = 13,
+    version = 14,
     exportSchema = true
 )
 abstract class VideoHubDatabase : RoomDatabase() {
@@ -599,6 +599,29 @@ abstract class VideoHubDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v13 -> v14：`followed_actresses` 新增 `lastUpdatedAt` 列（默认 `0`），
+         * 将原处于未读置顶态（`hasUnreadUpdate = 1`）的记录回填为高于当前最大 `followedAt` 的基准值，
+         * 确保升级后已有的更新置顶顺序不断档，且后续点击仅消红点不退回。
+         */
+        private val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `followed_actresses` ADD COLUMN `lastUpdatedAt` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    """
+                    UPDATE `followed_actresses`
+                    SET `lastUpdatedAt` = COALESCE(
+                        (SELECT MAX(`followedAt`) FROM `followed_actresses`),
+                        0
+                    ) + 1
+                    WHERE `hasUnreadUpdate` = 1
+                    """.trimIndent()
+                )
+            }
+        }
+
         private const val DATABASE_NAME = "videohub.db"
 
         /**
@@ -623,7 +646,8 @@ abstract class VideoHubDatabase : RoomDatabase() {
                     MIGRATION_9_10,
                     MIGRATION_10_11,
                     MIGRATION_11_12,
-                    MIGRATION_12_13
+                    MIGRATION_12_13,
+                    MIGRATION_13_14
                 )
                 .build()
 

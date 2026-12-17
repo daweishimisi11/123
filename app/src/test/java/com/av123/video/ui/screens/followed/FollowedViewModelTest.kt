@@ -550,9 +550,9 @@ class FollowedViewModelTest {
             assertEquals("早川早", enriched.first { it.path == "/cn/actresses/early" }.japaneseName)
             assertEquals("佐藤新", enriched.first { it.path == "/cn/actresses/late" }.japaneseName)
 
-            // 1. Ungrouped sorts earliest followedAt first; All sorts latest followedAt first
+            // 1. All and Ungrouped both sort latest activity/followedAt first
             assertEquals(
-                listOf("/cn/actresses/early", "/cn/actresses/late"),
+                listOf("/cn/actresses/late", "/cn/actresses/early"),
                 vm.filterActresses(FollowedFilter.Ungrouped).map { it.path }
             )
             assertEquals(
@@ -568,7 +568,7 @@ class FollowedViewModelTest {
             assertEquals(DEFAULT_SITE_ID to "/cn/actresses/late", vm.preferredSiteAndPath(lateActress, FollowedFilter.All))
             assertEquals("ltx-1", vm.feeds.value.getValue("/cn/actresses/late").videos.single().id)
 
-            // 3. Manual refresh detects new video on All filter and pins updated actress to top of Ungrouped too
+            // 3. Manual refresh detects new video on All filter and keeps updated actress ahead even after clearing red dot
             vm.setActiveFilter(FollowedFilter.All)
             vm.refresh(vm.actresses.value, filter = FollowedFilter.All)
             val afterRefresh = vm.actresses.first { list -> list.any { it.hasUnreadUpdate } }
@@ -579,9 +579,119 @@ class FollowedViewModelTest {
             assertEquals(true, afterRefresh.first { it.path == "/cn/actresses/late" }.hasUnreadUpdate)
             assertEquals(false, afterRefresh.first { it.path == "/cn/actresses/early" }.hasUnreadUpdate)
 
-            // 4. Entering actress detail clears unread update and restores Ungrouped ASC order
+            // 4. Entering actress detail clears unread update while keeping permanent activity order
             vm.clearUnreadUpdate(afterRefresh.first { it.path == "/cn/actresses/late" })
             val afterClear = vm.actresses.first { list -> list.none { it.hasUnreadUpdate } }
+            assertEquals(
+                listOf("/cn/actresses/late", "/cn/actresses/early"),
+                vm.filterActresses(FollowedFilter.Ungrouped, afterClear, emptyMap()).map { it.path }
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `filterActresses permanently keeps updated actress ahead after clearing red dot across all filters`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val actressDao = InMemoryActressDao()
+            val groupDao = InMemoryGroupDao()
+            val feedDao = InMemoryFeedDao()
+            val repo = FollowedActressRepository(dao = actressDao, groupDao = groupDao, feedDao = feedDao)
+            val group = (repo.createGroup("常看") as FollowGroupEditResult.Success).group
+
+            actressDao.upsertAll(
+                listOf(
+                    FollowedActressEntity(
+                        path = "/cn/actresses/early",
+                        name = "Early",
+                        avatarUrl = "",
+                        meta = "",
+                        followedAt = 100L
+                    ),
+                    FollowedActressEntity(
+                        path = "/cn/actresses/late",
+                        name = "Late",
+                        avatarUrl = "",
+                        meta = "",
+                        followedAt = 200L
+                    )
+                )
+            )
+            repo.replaceActressGroups("/cn/actresses/early", setOf(group.id))
+            repo.replaceActressGroups("/cn/actresses/late", setOf(group.id))
+            repo.saveFeed("/cn/actresses/early", DEFAULT_SITE_ID, listOf(Video(id = "e1", title = "E1", category = "")))
+            repo.saveFeed("/cn/actresses/late", DEFAULT_SITE_ID, listOf(Video(id = "l1", title = "L1", category = "")))
+
+            val site = object : VideoSite {
+                override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = throw NotImplementedError()
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+                override suspend fun fetchByPath(path: String, label: String, page: Int, params: Map<String, String>): CategoryPage {
+                    val videos = if (path.endsWith("early")) {
+                        listOf(
+                            Video(id = "e2", title = "E2", category = ""),
+                            Video(id = "e1", title = "E1", category = "")
+                        )
+                    } else {
+                        listOf(Video(id = "l1", title = "L1", category = ""))
+                    }
+                    return CategoryPage(videos = videos, siteId = DEFAULT_SITE_ID)
+                }
+            }
+
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = site123Registry(site),
+                preferredSiteId = DEFAULT_SITE_ID,
+                coverResolver = null,
+                injectedScope = scope,
+                crossSiteActressResolver = null
+            )
+
+            // 初始：全部与分组均按 followedAt 倒序（late 在前）
+            vm.actresses.first { it.size == 2 }
+            val initialMemberships = vm.memberships.first { it.size == 2 }
+            assertEquals(
+                listOf("/cn/actresses/late", "/cn/actresses/early"),
+                vm.filterActresses(FollowedFilter.All, vm.actresses.value, initialMemberships).map { it.path }
+            )
+            assertEquals(
+                listOf("/cn/actresses/late", "/cn/actresses/early"),
+                vm.filterActresses(FollowedFilter.Group(group.id), vm.actresses.value, initialMemberships).map { it.path }
+            )
+
+            // 刷新检测到 early 有新片 -> early 提到最前且带红点
+            vm.refresh(vm.actresses.value, filter = FollowedFilter.All)
+            val afterRefresh = vm.actresses.first { list -> list.any { it.hasUnreadUpdate } }
+            assertTrue(afterRefresh.first { it.path == "/cn/actresses/early" }.hasUnreadUpdate)
+            assertEquals(
+                listOf("/cn/actresses/early", "/cn/actresses/late"),
+                vm.filterActresses(FollowedFilter.All, afterRefresh, initialMemberships).map { it.path }
+            )
+            assertEquals(
+                listOf("/cn/actresses/early", "/cn/actresses/late"),
+                vm.filterActresses(FollowedFilter.Group(group.id), afterRefresh, initialMemberships).map { it.path }
+            )
+            assertEquals(
+                listOf("/cn/actresses/early", "/cn/actresses/late"),
+                vm.filterActresses(FollowedFilter.Ungrouped, afterRefresh, emptyMap()).map { it.path }
+            )
+
+            // 点击进入详情消红点后：红点消失，但 early 永久保持在前（不再退回原位）
+            vm.clearUnreadUpdate(afterRefresh.first { it.path == "/cn/actresses/early" })
+            val afterClear = vm.actresses.first { list -> list.none { it.hasUnreadUpdate } }
+            assertEquals(
+                listOf("/cn/actresses/early", "/cn/actresses/late"),
+                vm.filterActresses(FollowedFilter.All, afterClear, initialMemberships).map { it.path }
+            )
+            assertEquals(
+                listOf("/cn/actresses/early", "/cn/actresses/late"),
+                vm.filterActresses(FollowedFilter.Group(group.id), afterClear, initialMemberships).map { it.path }
+            )
             assertEquals(
                 listOf("/cn/actresses/early", "/cn/actresses/late"),
                 vm.filterActresses(FollowedFilter.Ungrouped, afterClear, emptyMap()).map { it.path }

@@ -320,7 +320,7 @@ class FollowedActressRepositoryTest {
     }
 
     @Test
-    fun `unread update flag persists and clears cleanly without touching feed`() = runBlocking {
+    fun `unread update flag persists and clears cleanly without resetting lastUpdatedAt or touching feed`() = runBlocking {
         val repo = FollowedActressRepository(
             dao = FakeFollowedActressDao(),
             feedDao = FakeFollowedActressFeedDao()
@@ -330,13 +330,28 @@ class FollowedActressRepositoryTest {
         repo.saveFeed(actress.path, DEFAULT_SITE_ID, listOf(Video(id = "v1", title = "V1", category = "")))
 
         assertEquals(1, repo.getFeed(actress.path, DEFAULT_SITE_ID)?.videos?.size)
-        assertFalse(repo.actresses.first().single().hasUnreadUpdate)
+        val initial = repo.actresses.first().single()
+        assertFalse(initial.hasUnreadUpdate)
+        assertEquals(0L, initial.lastUpdatedAt)
 
-        repo.markUnreadUpdate(actress.path, hasUpdate = true)
-        assertTrue(repo.actresses.first().single().hasUnreadUpdate)
+        val firstUpdateTs = initial.followedAt + 10_000L
+        repo.markUnreadUpdate(actress.path, hasUpdate = true, updatedAtMs = firstUpdateTs)
+        val afterFirstMark = repo.actresses.first().single()
+        assertTrue(afterFirstMark.hasUnreadUpdate)
+        assertEquals(firstUpdateTs, afterFirstMark.lastUpdatedAt)
 
+        // 即使已有未读标记，后续再次发现更新仍会推进 lastUpdatedAt
+        val secondUpdateTs = firstUpdateTs + 5_000L
+        repo.markUnreadUpdate(actress.path, hasUpdate = true, updatedAtMs = secondUpdateTs)
+        val afterSecondMark = repo.actresses.first().single()
+        assertTrue(afterSecondMark.hasUnreadUpdate)
+        assertEquals(secondUpdateTs, afterSecondMark.lastUpdatedAt)
+
+        // 点击进入详情仅消除小红点，不回退 lastUpdatedAt
         repo.clearUnreadUpdate(actress.path)
-        assertFalse(repo.actresses.first().single().hasUnreadUpdate)
+        val afterClear = repo.actresses.first().single()
+        assertFalse(afterClear.hasUnreadUpdate)
+        assertEquals(secondUpdateTs, afterClear.lastUpdatedAt)
     }
 
     @Test

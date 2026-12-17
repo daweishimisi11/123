@@ -61,7 +61,8 @@ data class FollowedActress(
     val sitePaths: Map<String, String> = emptyMap(),
     val hasUnreadUpdate: Boolean = false,
     val siteAliasPaths: Map<String, List<String>> = emptyMap(),
-    val retiredPaths: Set<String> = emptySet()
+    val retiredPaths: Set<String> = emptySet(),
+    val lastUpdatedAt: Long = 0L
 ) {
     private fun normalizedRetired(): Set<String> =
         retiredPaths.map(::normalizeActressSitePath).filter { it.isNotBlank() }.toSet()
@@ -293,6 +294,7 @@ internal fun FollowedActressEntity.toModel(): FollowedActress {
         sitePaths = decodedPaths,
         hasUnreadUpdate = hasUnreadUpdate,
         siteAliasPaths = normalizedAliases,
-        retiredPaths = retiredSet
+        retiredPaths = retiredSet,
+        lastUpdatedAt = lastUpdatedAt
     )
 }

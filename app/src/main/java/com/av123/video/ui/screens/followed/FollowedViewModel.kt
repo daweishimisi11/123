@@ -319,7 +319,7 @@ class FollowedViewModel(
         onSaveSitePreference(followedFilterViewKey(filter), preference)
     }
 
-    /** 按筛选范围过滤并排序关注创作者：有更新置顶；「未分组」按最早关注正序，其余按最新关注倒序 */
+    /** 按筛选范围过滤并排序关注创作者：全部、未分组与分组统一按最近更新/关注时间倒序排列（消红点不退回） */
     fun filterActresses(
         filter: FollowedFilter,
         list: List<FollowedActress> = actresses.value,
@@ -330,15 +330,14 @@ class FollowedViewModel(
             FollowedFilter.Ungrouped -> list.filter { memberMap[it.path].isNullOrEmpty() }
             is FollowedFilter.Group -> list.filter { filter.groupId in memberMap[it.path].orEmpty() }
         }
-        val baseOrdered = when (filter) {
-            FollowedFilter.Ungrouped -> filtered.sortedBy { it.followedAt }
-            FollowedFilter.All, is FollowedFilter.Group -> filtered.sortedByDescending { it.followedAt }
-        }
-        val (updated, normal) = baseOrdered.partition { it.hasUnreadUpdate }
-        return updated + normal
+        return filtered.sortedWith(
+            compareByDescending<FollowedActress> { maxOf(it.lastUpdatedAt, it.followedAt) }
+                .thenByDescending { it.followedAt }
+                .thenBy { it.path }
+        )
     }
 
-    /** 手动刷新：默认刷新全部，可传入当前分组内的创作者做局部刷新，对比新片后持久化标记红点 */
+    /** 手动刷新：默认刷新全部，可传入当前分组内的创作者做局部刷新，对比新片后持久化标记红点与更新时间 */
     fun refresh(
         targets: List<FollowedActress> = actresses.value,
         filter: FollowedFilter = _currentFilter.value
@@ -352,7 +351,12 @@ class FollowedViewModel(
             val feedKey = feedCompositeKey(actress.path, targetSite)
             initialSyncHandled.add(feedKey)
             coverEnrichJobs.remove(feedKey)?.cancel()
-            loadActress(actress, filter = filter, isManualRefresh = true)
+            loadActress(
+                actress = actress,
+                filter = filter,
+                isManualRefresh = true,
+                refreshTimestampMs = startMs
+            )
         }
         pullRefreshJob = vmScope.launch {
             jobs.forEach { it.join() }
@@ -398,7 +402,7 @@ class FollowedViewModel(
         loadActress(actress, filter = _currentFilter.value, isManualRefresh = false)
     }
 
-    /** 点击进入演员详情页后消除小红点并恢复常规排序 */
+    /** 点击进入演员详情页后仅消除小红点，不改变当前排序位置 */
     fun clearUnreadUpdate(actress: FollowedActress) {
         if (!actress.hasUnreadUpdate) return
         vmScope.launch {
@@ -571,7 +575,8 @@ class FollowedViewModel(
     private fun loadActress(
         actress: FollowedActress,
         filter: FollowedFilter = _currentFilter.value,
-        isManualRefresh: Boolean = false
+        isManualRefresh: Boolean = false,
+        refreshTimestampMs: Long = System.currentTimeMillis()
     ): Job {
         val (targetSiteId, targetPath) = preferredSiteAndPath(actress, filter)
         val feedKey = feedCompositeKey(actress.path, targetSiteId)
@@ -650,7 +655,8 @@ class FollowedViewModel(
                             path = actress.path,
                             hasUpdate = true,
                             japaneseName = actress.japaneseName,
-                            name = actress.name
+                            name = actress.name,
+                            updatedAtMs = refreshTimestampMs
                         )
                     }
                 }

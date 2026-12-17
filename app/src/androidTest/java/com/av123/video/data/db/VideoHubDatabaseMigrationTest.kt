@@ -41,7 +41,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(13, sqlite.version)
+        assertEquals(14, sqlite.version)
 
         // v1 的历史/收藏/搜索词/列表缓存必须原样保留，并默认补齐 siteId = '123av'
         sqlite.query(
@@ -110,7 +110,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(13, sqlite.version)
+        assertEquals(14, sqlite.version)
         assertTrue(sqlite.hasTable("cover_mappings"))
         assertTrue(sqlite.hasTable("actress_mappings"))
         assertTrue(sqlite.hasTable("actress_overrides"))
@@ -152,7 +152,7 @@ class VideoHubDatabaseMigrationTest {
         val firstOpen = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = firstOpen.openHelper.writableDatabase
 
-        assertEquals(13, sqlite.version)
+        assertEquals(14, sqlite.version)
         sqlite.execSQL("INSERT INTO followed_actress_groups(groupId, name, createdAt) VALUES(1, '常看', 100)")
         sqlite.execSQL("INSERT INTO followed_actress_group_items(groupId, actressPath, addedAt) VALUES(1, '/cn/actresses/a1', 101)")
         sqlite.execSQL("INSERT INTO followed_actress_feeds(actressPath, siteId, videosJson, updatedAt) VALUES('/cn/actresses/a1', '123av', '[]', 102)")
@@ -185,7 +185,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(13, sqlite.version)
+        assertEquals(14, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT matchKey, normalizedJapaneseName, normalizedEnglishKey, site123avPath FROM actress_mappings").use { c ->
@@ -222,7 +222,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(13, sqlite.version)
+        assertEquals(14, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT isManualBinding FROM actress_mappings WHERE matchKey = 'en:aika'").use { c ->
@@ -287,7 +287,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(13, sqlite.version)
+        assertEquals(14, sqlite.version)
 
         sqlite.query("SELECT COUNT(*) FROM actress_mappings WHERE matchKey = 'en:alice miyuki'").use { c ->
             assertTrue(c.moveToFirst())
@@ -325,7 +325,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(13, sqlite.version)
+        assertEquals(14, sqlite.version)
 
         sqlite.query("SELECT hasUnreadUpdate FROM followed_actresses WHERE path = '/cn/actresses/a1'").use { c ->
             assertTrue(c.moveToFirst())
@@ -392,7 +392,7 @@ class VideoHubDatabaseMigrationTest {
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(13, after.version)
+        assertEquals(14, after.version)
         after.query("SELECT `name`, `sortOrder` FROM `followed_actress_groups` ORDER BY `sortOrder` ASC")
             .use { cursor ->
                 val names = mutableListOf<String>()
@@ -444,7 +444,7 @@ class VideoHubDatabaseMigrationTest {
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(13, after.version)
+        assertEquals(14, after.version)
         after.query("SELECT `name`, `sortOrder` FROM `favorite_groups` ORDER BY `sortOrder` ASC")
             .use { cursor ->
                 val names = mutableListOf<String>()
@@ -510,7 +510,7 @@ class VideoHubDatabaseMigrationTest {
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(13, after.version)
+        assertEquals(14, after.version)
 
         after.query(
             "SELECT name, followedAt, primarySiteId, sitePathsJson, hasUnreadUpdate, " +
@@ -556,6 +556,81 @@ class VideoHubDatabaseMigrationTest {
         ).use { c ->
             assertTrue(c.moveToFirst())
             assertEquals(0, c.getInt(0))
+        }
+    }
+
+    @Test
+    fun migrateFromV13_addsLastUpdatedAtAndBackfillsUnreadRows() {
+        createV3Database()
+        val initial = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val sqlite = initial.openHelper.writableDatabase
+        sqlite.execSQL("DELETE FROM `followed_actresses`")
+        sqlite.execSQL(
+            "INSERT INTO `followed_actresses` (" +
+                "`path`, `name`, `avatarUrl`, `meta`, `followedAt`, `primarySiteId`, " +
+                "`japaneseName`, `sitePathsJson`, `hasUnreadUpdate`, `siteAliasPathsJson`, `retiredPathsJson`) " +
+                "VALUES ('/cn/actresses/unread', 'Unread', '', '', 100, '123av', '', '{}', 1, '{}', '[]')"
+        )
+        sqlite.execSQL(
+            "INSERT INTO `followed_actresses` (" +
+                "`path`, `name`, `avatarUrl`, `meta`, `followedAt`, `primarySiteId`, " +
+                "`japaneseName`, `sitePathsJson`, `hasUnreadUpdate`, `siteAliasPathsJson`, `retiredPathsJson`) " +
+                "VALUES ('/cn/actresses/read', 'Read', '', '', 200, '123av', '', '{}', 0, '{}', '[]')"
+        )
+
+        // 还原成 v13 的 followed_actresses 结构（无 lastUpdatedAt），令正式迁移链只跑 v13 -> v14
+        sqlite.execSQL("PRAGMA foreign_keys = OFF")
+        sqlite.execSQL(
+            """
+            CREATE TABLE `followed_actresses_v13` (
+                `path` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `avatarUrl` TEXT NOT NULL,
+                `meta` TEXT NOT NULL,
+                `followedAt` INTEGER NOT NULL,
+                `primarySiteId` TEXT NOT NULL,
+                `japaneseName` TEXT NOT NULL,
+                `sitePathsJson` TEXT NOT NULL DEFAULT '{}',
+                `hasUnreadUpdate` INTEGER NOT NULL,
+                `siteAliasPathsJson` TEXT NOT NULL DEFAULT '{}',
+                `retiredPathsJson` TEXT NOT NULL DEFAULT '[]',
+                PRIMARY KEY(`path`)
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL(
+            "INSERT INTO `followed_actresses_v13` (" +
+                "`path`, `name`, `avatarUrl`, `meta`, `followedAt`, `primarySiteId`, " +
+                "`japaneseName`, `sitePathsJson`, `hasUnreadUpdate`, `siteAliasPathsJson`, `retiredPathsJson`) " +
+                "SELECT `path`, `name`, `avatarUrl`, `meta`, `followedAt`, `primarySiteId`, " +
+                "`japaneseName`, `sitePathsJson`, `hasUnreadUpdate`, `siteAliasPathsJson`, `retiredPathsJson` " +
+                "FROM `followed_actresses`"
+        )
+        sqlite.execSQL("DROP TABLE `followed_actresses`")
+        sqlite.execSQL("ALTER TABLE `followed_actresses_v13` RENAME TO `followed_actresses`")
+        sqlite.version = 13
+        initial.close()
+        database = null
+
+        val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val after = migrated.openHelper.writableDatabase
+        assertEquals(14, after.version)
+
+        after.query(
+            "SELECT `lastUpdatedAt`, `hasUnreadUpdate` FROM `followed_actresses` WHERE `path` = ?",
+            arrayOf<Any?>("/cn/actresses/unread")
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(201L, cursor.getLong(0))
+            assertEquals(1, cursor.getInt(1))
+        }
+        after.query(
+            "SELECT `lastUpdatedAt`, `hasUnreadUpdate` FROM `followed_actresses` WHERE `path` = ?",
+            arrayOf<Any?>("/cn/actresses/read")
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(0L, cursor.getLong(0))
+            assertEquals(0, cursor.getInt(1))
         }
     }
 

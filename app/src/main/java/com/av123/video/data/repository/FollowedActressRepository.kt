@@ -180,7 +180,8 @@ class FollowedActressRepository(
                 sitePathsJson = encodeSitePaths(normalizedSitePaths),
                 hasUnreadUpdate = existing?.hasUnreadUpdate ?: actress.hasUnreadUpdate,
                 siteAliasPathsJson = encodeSiteAliasPaths(normalizedAliases),
-                retiredPathsJson = encodeRetiredPaths(retired)
+                retiredPathsJson = encodeRetiredPaths(retired),
+                lastUpdatedAt = existing?.lastUpdatedAt ?: actress.lastUpdatedAt
             )
             if (candidate != existing) dao.upsert(candidate)
         }
@@ -432,11 +433,28 @@ class FollowedActressRepository(
         path: String,
         hasUpdate: Boolean = true,
         japaneseName: String = "",
-        name: String = ""
+        name: String = "",
+        updatedAtMs: Long = System.currentTimeMillis()
     ) {
-        val existing = findExisting(path, japaneseName, name) ?: return
-        if (existing.hasUnreadUpdate != hasUpdate) {
-            dao.updateUnreadFlag(existing.path, hasUpdate)
+        transactionRunner.run {
+            val existing = findExisting(path, japaneseName, name) ?: return@run
+            if (hasUpdate) {
+                val nextUpdatedAt = maxOf(
+                    updatedAtMs,
+                    existing.lastUpdatedAt + 1L,
+                    existing.followedAt + 1L
+                )
+                if (!existing.hasUnreadUpdate || existing.lastUpdatedAt != nextUpdatedAt) {
+                    dao.upsert(
+                        existing.copy(
+                            hasUnreadUpdate = true,
+                            lastUpdatedAt = nextUpdatedAt
+                        )
+                    )
+                }
+            } else if (existing.hasUnreadUpdate) {
+                dao.updateUnreadFlag(existing.path, false)
+            }
         }
     }
 
