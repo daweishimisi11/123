@@ -68,6 +68,8 @@ import com.av123.video.R
 import com.av123.video.ui.theme.Motion
 import com.av123.video.data.model.FilterGroup
 import com.av123.video.data.model.IndexEntry
+import com.av123.video.data.model.Video
+import com.av123.video.data.source.VideoCodeNormalizer
 import com.av123.video.data.source.hasExactActressPrefix
 import com.av123.video.data.source.matchesExactActressName
 import com.av123.video.data.source.parseActressSearchQuery
@@ -762,3 +764,10 @@ internal fun EntryRow(entry: IndexEntry, onClick: () -> Unit) {
     }
 }
 
+internal fun extractDeduplicatedPageCodeVideos(videos: List<Video>): List<Pair<String, Video>> {
+    val seen = LinkedHashSet<String>()
+    return videos.mapNotNull { video ->
+        val code = VideoCodeNormalizer.normalizeCode(video.code.ifBlank { video.id })
+        if (code.isBlank() || !seen.add(code)) null else code to video
+    }.take(6)
+}
