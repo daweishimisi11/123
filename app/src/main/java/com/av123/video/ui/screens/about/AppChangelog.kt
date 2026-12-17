@@ -9,6 +9,14 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.8.2",
+        date = "2026-12-17 09:56",
+        highlights = listOf(
+            "自建收藏夹手动拖拽排序：收藏总览「我的收藏夹」旁新增「编辑排序」入口，支持在底部排序面板内按住条目拖动换位、边缘自动滚动并持久化保存顺序（数据库升级至 v12，已有收藏夹按原顺序平滑迁移，新建收藏夹追加至末尾）",
+            "关注页胶囊双语对齐修复：关注页顶部创作者胶囊改为按实际渲染的首行基线对齐，消除英文/主名与日文/次要名在不同字体回退与行高下出现的高低错位"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.8.1",
         date = "2026-12-16 18:02",
         highlights = listOf(
