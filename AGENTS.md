@@ -18,6 +18,17 @@
 - 本仓库提交作者必须保持为 `daweishimisi11 <360553218+daweishimisi11@users.noreply.github.com>`，严禁混用全局其他账号。
 - 仅向 `origin`（`https://github.com/daweishimisi11/123.git`）推送分支或标签
 
+## 文档分类与存放规范
+
+- **禁止将报告、计划或设计文档散落放在 `docs/` 根目录**（`docs/` 根目录仅保留 `README.md` 与 `app-icon.svg` 等全局静态资源）。
+- 后续新建或沉淀文档时，必须按**文档类型 + 对应版本/阶段**放入以下子目录（目录与文件名遵守「文档与提交用语规范」，不得包含敏感词）：
+  - `docs/designs/<version>-<topic>/`：站点接入技术调研、脱敏样本与功能设计方案（如 `docs/designs/v1.0-ltx/`、`docs/designs/v1.5.3-actress-tpdb/`）。
+  - `docs/plans/<version>-<topic>/`：阶段性改造、功能实现或重构实施计划包（如 `docs/plans/v1.7.1-refactor/`）。
+  - `docs/audits/<version>-<topic>/`：版本改动审阅、深度代码审计、大文件拆分评审等报告（如 `docs/audits/v1.7.2-review/`、`docs/audits/v1.8.1-deep-audit/`）。
+  - `docs/baselines/<version>/`：冷启动、内存、体积等性能与基准测试基线记录（如 `docs/baselines/v0.1/`）。
+  - `docs/release/`：持续维护的发版检查、冒烟与回滚清单等长期运维文档。
+- 若移动或归档既有文档，需同步检查并更新 `README.md`、代码注释及文档内部交叉引用链接。
+
 ## 应用锁与弹窗层级开发规范
 
 - **统一使用受应用锁保护的弹窗/浮层组件**：业务代码中新增弹窗、对话框、底部抽屉、下拉菜单或悬浮层时，必须使用 `app/src/main/java/com/av123/video/ui/components/AppModalOverlays.kt` 提供的 `AppDialog`、`AppAlertDialog`、`AppModalBottomSheet`、`AppDropdownMenu`、`AppPopup`，禁止直接调用 `androidx.compose.ui.window.Dialog`、`androidx.compose.ui.window.Popup` 或 Material3 原生 `AlertDialog`、`ModalBottomSheet`、`DropdownMenu`。

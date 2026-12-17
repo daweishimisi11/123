@@ -6,20 +6,20 @@
 
 ---
 
-## 0. 脱敏 HTML 样本目录 (`docs/ltxjav-fixtures/`)
+## 0. 脱敏 HTML 样本目录 (`docs/designs/v1.0-ltx/ltx-fixtures/`)
 
 以下核心 DOM 片段均自线上响应提取并已完成脱敏（剔除 `csrfToken`、`jwplayer.key`、GA ID 与重复卡片）：
 
 | 页面类型 | 线上示例路由 | 样本文件 |
 | --- | --- | --- |
-| 首页 | `https://ltxjav.com/` | [home.html](file:///c:/code/123_android/docs/ltxjav-fixtures/home.html) |
-| 分类/筛选列表页 | `https://ltxjav.com/videos` | [category-videos.html](file:///c:/code/123_android/docs/ltxjav-fixtures/category-videos.html) |
-| 女优列表页 | `https://ltxjav.com/idols` | [idols-list.html](file:///c:/code/123_android/docs/ltxjav-fixtures/idols-list.html) |
-| 女优搜索结果页 | `https://ltxjav.com/search?q=三上悠亜` | [idols-search.html](file:///c:/code/123_android/docs/ltxjav-fixtures/idols-search.html) |
-| 女优详情页 | `https://ltxjav.com/idol/yua-mikami` | [idol-detail.html](file:///c:/code/123_android/docs/ltxjav-fixtures/idol-detail.html) |
-| 视频/番号搜索页 | `https://ltxjav.com/search?q=snos-461` | [video-search.html](file:///c:/code/123_android/docs/ltxjav-fixtures/video-search.html) |
-| 视频详情页 | `https://ltxjav.com/video/snos-461` | [video-detail.html](file:///c:/code/123_android/docs/ltxjav-fixtures/video-detail.html) |
-| 播放器 iframe 页 | `https://ltxjav.com/embed/snos-461` | [embed-player.html](file:///c:/code/123_android/docs/ltxjav-fixtures/embed-player.html) |
+| 首页 | `https://ltxjav.com/` | [home.html](ltx-fixtures/home.html) |
+| 分类/筛选列表页 | `https://ltxjav.com/videos` | [category-videos.html](ltx-fixtures/category-videos.html) |
+| 女优列表页 | `https://ltxjav.com/idols` | [idols-list.html](ltx-fixtures/idols-list.html) |
+| 女优搜索结果页 | `https://ltxjav.com/search?q=三上悠亜` | [idols-search.html](ltx-fixtures/idols-search.html) |
+| 女优详情页 | `https://ltxjav.com/idol/yua-mikami` | [idol-detail.html](ltx-fixtures/idol-detail.html) |
+| 视频/番号搜索页 | `https://ltxjav.com/search?q=snos-461` | [video-search.html](ltx-fixtures/video-search.html) |
+| 视频详情页 | `https://ltxjav.com/video/snos-461` | [video-detail.html](ltx-fixtures/video-detail.html) |
+| 播放器 iframe 页 | `https://ltxjav.com/embed/snos-461` | [embed-player.html](ltx-fixtures/embed-player.html) |
 
 ---
 
@@ -65,7 +65,7 @@
 
 ## 2. 首页板块、分类路由与视频卡片结构
 
-### 2.1 导航入口与首页板块（对应 [home.html](file:///c:/code/123_android/docs/ltxjav-fixtures/home.html)）
+### 2.1 导航入口与首页板块（对应 [home.html](ltx-fixtures/home.html)）
 
 1. **主导航**（桌面左侧 `#railDesktop` 与移动端抽屉 `#drawer` / 底部 `#tabBarMobile` 一致）：
    - `Home` -> `/`
@@ -88,7 +88,7 @@
    - **板块 5：`Top Idols`**（容器 `#topIdolsRow`，"All Idols" 链接 `/idols`）
      - 卡片选择器 `a.idol-card`，⚠️ 头像同样使用 `data-src="/avatars/{slug}.webp"` 懒加载
 
-### 2.2 分类页路由、排序筛选与分页规律（对应 [category-videos.html](file:///c:/code/123_android/docs/ltxjav-fixtures/category-videos.html)）
+### 2.2 分类页路由、排序筛选与分页规律（对应 [category-videos.html](ltx-fixtures/category-videos.html)）
 
 `/videos` 页面存在 **SSR 直出 + 前端 AJAX JSON 分页** 双通道，非常适合对接现有的 `HomeScreen` / `CategoryFilter`：
 
@@ -112,7 +112,7 @@
    - `series`（隐藏系列过滤 param）：URL 支持 `?series=...`
    - `page`：页码从 `1` 开始，第 1 页 URL 省略 `page=1`
 
-### 2.3 视频搜索接口与按番号搜索实测（对应 [video-search.html](file:///c:/code/123_android/docs/ltxjav-fixtures/video-search.html)）
+### 2.3 视频搜索接口与按番号搜索实测（对应 [video-search.html](ltx-fixtures/video-search.html)）
 
 1. **搜索接口（支持 `keyword` 改为 `q`）**：
    - **SSR 页面**：`GET https://ltxjav.com/search?q={encodedKeyword}`
@@ -171,7 +171,7 @@
 2. **女优列表页 (`/idols`)、搜索与详情页分页规律**：
    - **列表页**：`GET https://ltxjav.com/idols` 或 JSON `GET https://ltxjav.com/idols/list?sort=trending&page=1`（共 `1044` 位女优 / `33` 页 / `32` 人每页）。支持排序 `trending`、`newest`、`oldest` 与 20 项 `FILTER_KEYS`（`hairColor`、`cupSize`、`height`、`bust`、`waist`、`hip`、`shape`、`debut`、`birthplace`、`blood` 等）。
    - **女优搜索**：`/idols` **没有独立的文本搜索框**（实测 `/idols/list?q=yua` 会忽略 `q` 直接返回排名第 1 起的数据）。女优搜索统一复用 `/search?q={kw}`（返回 `#searchIdolRow`）与 `/search/list?q={kw}`（返回 `idols[]`）。**关键限制**：实测搜索 `"mikami"`、`"ito"`、`"jinguji"` 时 `idols[]` **均为空数组**，只有传入**完整英文名（如 `"Yua Mikami"`）或日文原名（如 `"三上悠亜"`、`"伊藤舞雪"`、`"神宮寺ナオ"`）**时 `idols[]` 才命中。
-   - **详情页分页与头像/展示名**（见 [idol-detail.html](file:///c:/code/123_android/docs/ltxjav-fixtures/idol-detail.html)）：
+   - **详情页分页与头像/展示名**（见 [idol-detail.html](ltx-fixtures/idol-detail.html)）：
      - 头像固定为 `https://ltxjav.com/avatars/{user_name}.webp`。
      - 主页直接提供英文展示名（`h1.idol-name`）与 `#aliasOf` 日文原名（`Also known as: 三上悠亜`），且 `/ja/idol/{slug}` 直接将 `h1` 变为标准全角日文原名、`#aliasOf` 变为 `別名: Yua Mikami`——**单次请求 `/idol/{slug}` 即可同时拿到双语姓名，无需像 `123av` 那样额外并发抓一次 `/ja/`**。
      - 视频流支持 SSR 分页 `/idol/{slug}?page=2` 及 JSON 接口 `/idol/media?u={user_name}&type=videos&sort={recent|views|longest}&page=1`（如 `yua-mikami` 返回 `totalPages: 2`）。
@@ -187,12 +187,12 @@
 
 实测 `snos-461`、`nhdtc-222`、`91kcm-145`、`cawd-400`、`tek-071`、`waaa-644` 共 6 部视频，链路高度统一且全部为**单版本、单码率 HLS VOD**：
 
-1. **Step 1：请求视频详情页** `GET https://ltxjav.com/video/{slug}`（见 [video-detail.html](file:///c:/code/123_android/docs/ltxjav-fixtures/video-detail.html)）
+1. **Step 1：请求视频详情页** `GET https://ltxjav.com/video/{slug}`（见 [video-detail.html](ltx-fixtures/video-detail.html)）
    - 内嵌播放器容器节点为：
      ```html
      <iframe id="vidFrame" src="/embed/snos-461" ...></iframe>
      ```
-2. **Step 2：请求同源 Embed 页** `GET https://ltxjav.com/embed/{slug}`（见 [embed-player.html](file:///c:/code/123_android/docs/ltxjav-fixtures/embed-player.html)）
+2. **Step 2：请求同源 Embed 页** `GET https://ltxjav.com/embed/{slug}`（见 [embed-player.html](ltx-fixtures/embed-player.html)）
    - 无需任何前置 AJAX 请求、无需签名计算、无需执行 JS，页面底部的内联 `<script>` 直接写死了 JWPlayer 初始化对象：
      ```js
      jwplayer('vidPlayer').setup({

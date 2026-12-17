@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
 
 /**
  * 冷启动基线：每次先回桌面，再以 COLD 模式启动应用。
- * 结果由 Macrobenchmark 输出，供 docs/p4-baseline.md 记录。
+ * 结果由 Macrobenchmark 输出，供 docs/baselines/v0.1/p4-baseline.md 记录。
  *
  * 采用 3 轮 + [CompilationMode.None]，避免默认 5 轮 AOT 编译在真机上耗时数分钟；
  * 需要 release 编译态的严格对比时，可改回 CompilationMode.DEFAULT。

@@ -1,0 +1,15 @@
+# 文档目录索引
+
+本目录按**文档类型 + 版本阶段**分类存放历史调研、改造计划、代码审阅/审计报告、性能基线与发版清单。
+
+## 目录结构
+
+| 目录 | 用途 | 当前包含 |
+| --- | --- | --- |
+| `release/` | 持续维护的发版与运维检查清单 | [p5-release-checklist.md](release/p5-release-checklist.md)（`v0.1.0` → `v0.1.1` 引入） |
+| `baselines/` | 按版本归档的性能与构建基线 | [v0.1/](baselines/v0.1/p0-baseline.md)：`p0-baseline.md`、`p4-baseline.md`（`2026-10-18 ~ 10-19`，`v0.1.0` → `v0.1.1`） |
+| `designs/` | 站点接入调研、HTML 样本与功能设计方案 | [v1.0-ltx/](designs/v1.0-ltx/ltx-implementation-plan.md)（`v1.0.0` ~ `v1.1.0` LTX 接入与调研）、[v1.5.3-actress-tpdb/](designs/v1.5.3-actress-tpdb/tpdb-and-actress-override-design.md)（`v1.5.3` 创作者资料增强设计） |
+| `plans/` | 按阶段拆分的改造与实施计划包 | [v1.7.1-refactor/](plans/v1.7.1-refactor/README.md)（`v1.7.1` → `v1.7.2` 19 项改造包 `01~11`） |
+| `audits/` | 版本审阅、深度代码审计与重构路线报告 | [v1.7.2-review/](audits/v1.7.2-review/review-1.7.2.md)（`v1.7.2-test.6` → `test.7`）、[v1.8.1-deep-audit/](audits/v1.8.1-deep-audit/audit-report-current.md)（`v1.7.2-test.8` 基线至 `v1.8.1` 深度审计与大文件拆分报告 1/2） |
+
+> 根目录仅保留 [app-icon.svg](app-icon.svg)（供项目首页 README 引用）与本索引文档。后续新增报告、计划或设计文档请按 [AGENTS.md](../AGENTS.md) 中的「文档分类与存放规范」归入对应子目录。

@@ -2,7 +2,7 @@
 
 > 规划日期：2026-11-30（已于 2026-12-01 对齐最新重构架构）  
 > 文档状态：已完成架构对齐与 5 阶段核心改造，并纳入 Compose 稳定性配置与全量验证。  
-> 技术调研依据：[ltxjav-analysis.md](file:///c:/code/123_android/docs/ltxjav-analysis.md)、[ltxjav-fixtures/](file:///c:/code/123_android/docs/ltxjav-fixtures/)。
+> 技术调研依据：[ltx-adapter-analysis.md](ltx-adapter-analysis.md)、[ltx-fixtures/](ltx-fixtures/)。
 
 ---
 
@@ -133,7 +133,7 @@
 ---
 
 ### 阶段 5：单元测试、Fixture 与数据库迁移验证
-- **[新增 Fixture]** 基于 [docs/ltxjav-fixtures/](file:///c:/code/123_android/docs/ltxjav-fixtures/) 整理置入 `app/src/test/resources/fixtures/ltxjav/`：
+- **[新增 Fixture]** 基于 [docs/designs/v1.0-ltx/ltx-fixtures/](ltx-fixtures/) 整理置入 `app/src/test/resources/fixtures/ltxjav/`：
   - `home.html`、`category-videos.html`、`idols-list.html`、`idols-search.html`、`idol-detail.html`、`video-search.html`、`video-detail.html`、`embed-player.html`
   - 外加真实接口脱敏 JSON 样本：`videos-list.json`、`search-list.json`、`idols-list.json`、`idol-media.json`
 - **[修改]** 既有兼容单测：

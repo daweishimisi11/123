@@ -120,7 +120,7 @@ powershell -File scripts\release-smoke.ps1 -Apk app-release.apk -Serial <serial>
 | Gradle | **9.8.1**（内置 SHA-256 Wrapper 校验） |
 | SDK | compileSdk 37 · targetSdk 36 · minSdk 26（Android 8.0，由 `gradle/libs.versions.toml` 统一管理） |
 
-> 💡 发布前请按 [发布检查清单](docs/p5-release-checklist.md) 完成真机冒烟（`scripts/release-smoke.ps1` 支持传 `-Apk` 安装验证，或配合 `-SkipInstall` 直接对已安装应用冒烟）与回滚验证。
+> 💡 发布前请按 [发布检查清单](docs/release/p5-release-checklist.md) 完成真机冒烟（`scripts/release-smoke.ps1` 支持传 `-Apk` 安装验证，或配合 `-SkipInstall` 直接对已安装应用冒烟）与回滚验证。
 
 ---
 
