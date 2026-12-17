@@ -6,34 +6,25 @@ import androidx.lifecycle.viewModelScope
 import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.db.ActressMappingDao
-import com.av123.video.data.db.ActressMappingEntity
 import com.av123.video.data.db.ActressOverrideDao
-import com.av123.video.data.db.ActressOverrideEntity
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
-import com.av123.video.data.model.isUsableAvatarUrl
+import com.av123.video.data.net.HttpStatusException
 import com.av123.video.data.prefs.FollowedSitePreference
 import com.av123.video.data.repository.FollowGroupEditResult
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.repository.FollowedActressFeed
 import com.av123.video.data.repository.FollowedActressGroup
 import com.av123.video.data.repository.FollowedActressGroupItem
+import com.av123.video.data.repository.FollowedActressMergeService
 import com.av123.video.data.repository.FollowedActressRepository
-import com.av123.video.data.repository.resolveOverrideAvatarUrl
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.SiteConfigBundle
 import com.av123.video.data.source.SiteRegistry
-import com.av123.video.data.source.VideoCodeNormalizer
 import com.av123.video.data.source.VideoDataSource
-import com.av123.video.data.source.extractActressSlugFromPath
-import com.av123.video.data.source.extractEnglishActressKeys
-import com.av123.video.data.source.extractJapaneseActressKeys
 import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
-import com.av123.video.data.source.normalizeActressMatchKey
-import com.av123.video.data.source.normalizeJapaneseDisplayName
-import com.av123.video.data.source.normalizeJapaneseKana
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -90,7 +81,8 @@ class FollowedViewModel(
     private val actressMappingDao: ActressMappingDao? = null,
     private val sitePreferencesFlow: StateFlow<Map<String, FollowedSitePreference>> = MutableStateFlow(emptyMap()),
     private val onSaveSitePreference: (viewKey: String, FollowedSitePreference) -> Unit = { _, _ -> },
-    private val activeSiteIdFlow: StateFlow<String>? = null
+    private val activeSiteIdFlow: StateFlow<String>? = null,
+    private val followedActressMergeService: FollowedActressMergeService? = null
 ) : ViewModel() {
 
     private val vmScope: CoroutineScope = injectedScope ?: viewModelScope
@@ -385,6 +377,27 @@ class FollowedViewModel(
         }
     }
 
+    /** 合并/别名变更后清理同步标记并局部刷新该创作者，避免本地缓存命中跳过刷新 */
+    fun onActressMerged(primaryPath: String) {
+        val path = primaryPath.trim()
+        if (path.isBlank()) return
+        initialSyncHandled.removeAll { it.startsWith("$path|") }
+        refreshActressByPath(path)
+    }
+
+    /** 局部刷新指定创作者（忽略本地缓存命中） */
+    fun refreshActressByPath(actressPath: String) {
+        val path = actressPath.trim()
+        val actress = actresses.value.firstOrNull { it.path == path }
+            ?: followedActressRepository.actresses.value.firstOrNull { it.path == path }
+            ?: return
+        val (targetSite, _) = preferredSiteAndPath(actress, _currentFilter.value)
+        val feedKey = feedCompositeKey(actress.path, targetSite)
+        initialSyncHandled.add(feedKey)
+        coverEnrichJobs.remove(feedKey)?.cancel()
+        loadActress(actress, filter = _currentFilter.value, isManualRefresh = false)
+    }
+
     /** 点击进入演员详情页后消除小红点并恢复常规排序 */
     fun clearUnreadUpdate(actress: FollowedActress) {
         if (!actress.hasUnreadUpdate) return
@@ -575,12 +588,32 @@ class FollowedViewModel(
             } else {
                 null
             }
-            val result = fetchLock.withPermit {
-                runCatchingCancellable {
-                    siteRegistry.siteFor(targetSiteId).fetchByPath(targetPath, actress.name, page = 1)
-                }
+            val site = siteRegistry.siteFor(targetSiteId)
+            val paths = actress.pathsForSite(targetSiteId).ifEmpty { listOf(targetPath) }
+            // permit 下沉到单路径请求，避免多别名创作者嵌套持锁死锁
+            val result = aggregateSiteFeeds(paths, targetPath) { path ->
+                fetchLock.withPermit {
+                    runCatchingCancellable {
+                        site.fetchByPath(path, actress.name, page = 1)
+                    }
+                }.fold(
+                    onSuccess = { page ->
+                        AliasPathFetchOutcome.Success(page.videos, page.finalRelativePath)
+                    },
+                    onFailure = { error ->
+                        val status = error as? HttpStatusException
+                        if (status != null && (status.code == 404 || status.code == 410)) {
+                            AliasPathFetchOutcome.NotFound
+                        } else {
+                            AliasPathFetchOutcome.TransientError
+                        }
+                    }
+                )
             }
-            val preResolvedVideos = result.getOrNull()?.videos?.let { rawVideos ->
+            val preResolvedVideos = if (!result.succeeded) {
+                null
+            } else {
+                val rawVideos = result.videos
                 val resolver = coverResolver
                 if (resolver == null || rawVideos.isEmpty()) {
                     rawVideos
@@ -592,25 +625,22 @@ class FollowedViewModel(
                 }
             }
             updateFeedState(actress.path, targetSiteId) { previous ->
-                result.fold(
-                    onSuccess = {
-                        ActressFeedState(
-                            videos = preResolvedVideos.orEmpty(),
-                            loading = false,
-                            error = false
-                        )
-                    },
-                    onFailure = {
-                        // 保留已加载内容（手动刷新失败时不清空）
-                        ActressFeedState(
-                            videos = previous?.videos.orEmpty(),
-                            loading = false,
-                            error = previous?.videos.isNullOrEmpty()
-                        )
-                    }
-                )
+                if (result.succeeded) {
+                    ActressFeedState(
+                        videos = preResolvedVideos.orEmpty(),
+                        loading = false,
+                        error = false
+                    )
+                } else {
+                    // 保留已加载内容（手动刷新失败时不清空）
+                    ActressFeedState(
+                        videos = previous?.videos.orEmpty(),
+                        loading = false,
+                        error = previous?.videos.isNullOrEmpty()
+                    )
+                }
             }
-            if (result.isSuccess) {
+            if (result.succeeded) {
                 val fetchedVideos = preResolvedVideos.orEmpty()
                 if (isManualRefresh && previousSnapshot != null &&
                     hasNewVideos(previousSnapshot.videos, fetchedVideos)
@@ -632,6 +662,7 @@ class FollowedViewModel(
                     )
                 }
             }
+            applyFeedSelfHealIfNeeded(actress, targetSiteId, feedKey, paths.size, result)
             val resolver = coverResolver
             if (resolver != null && !preResolvedVideos.isNullOrEmpty()) {
                 scheduleCoverEnrichment(actress.path, targetSiteId, preResolvedVideos, resolver)
@@ -639,6 +670,31 @@ class FollowedViewModel(
         }
         activeFetchJobs[feedKey] = job
         return job
+    }
+
+    /** 404/410（≥2 存活路径）、301/302 收敛与空壳晋升写回；成功后清理同步标记便于后续按需重载 */
+    private suspend fun applyFeedSelfHealIfNeeded(
+        actress: FollowedActress,
+        siteId: String,
+        feedKey: String,
+        pathCount: Int,
+        result: AggregatedFeedResult
+    ) {
+        val service = followedActressMergeService ?: return
+        val deadPaths = if (pathCount >= 2) result.deadPaths else emptyList()
+        val redirects = result.redirectedPaths
+        val promote = result.nonEmptyPreferredCandidate
+        if (deadPaths.isEmpty() && redirects.isEmpty() && promote == null) return
+        runCatchingCancellable {
+            service.applyFeedSelfHeal(
+                actressPath = actress.path,
+                deadPathsBySite = if (deadPaths.isNotEmpty()) mapOf(siteId to deadPaths) else emptyMap(),
+                redirectedPathsBySite = if (redirects.isNotEmpty()) mapOf(siteId to redirects) else emptyMap(),
+                preferredPathBySite = if (promote != null) mapOf(siteId to promote) else emptyMap()
+            )
+        }.onSuccess {
+            initialSyncHandled.remove(feedKey)
+        }
     }
 
     private fun scheduleCoverEnrichment(
@@ -711,202 +767,3 @@ class FollowedViewModel(
     }
 }
 
-internal fun hasNewVideos(previous: List<Video>, current: List<Video>): Boolean {
-    if (current.isEmpty()) return false
-    if (previous.isEmpty()) return true
-    val prevIds = previous.mapTo(HashSet()) { it.id }
-    val prevCodes = previous.mapNotNullTo(HashSet()) { video ->
-        VideoCodeNormalizer.normalizeCode(video.code.ifBlank { video.id }).takeIf { it.isNotBlank() }
-    }
-    return current.any { video ->
-        if (video.id in prevIds) return@any false
-        val code = VideoCodeNormalizer.normalizeCode(video.code.ifBlank { video.id })
-        code.isBlank() || code !in prevCodes
-    }
-}
-
-private fun enrichFollowedActressesFromLocalCache(
-    list: List<FollowedActress>,
-    overrides: List<ActressOverrideEntity>,
-    mappings: List<ActressMappingEntity>,
-    ltxBaseUrl: String
-): List<FollowedActress> {
-    if (list.isEmpty()) return list
-    if (overrides.isEmpty() && mappings.isEmpty()) return list
-
-    return list.map { actress ->
-        val matchedOverride = findMatchingOverride(actress, overrides)
-        val matchedMapping = findMatchingMapping(actress, mappings)
-        if (matchedOverride == null && matchedMapping == null) return@map actress
-
-        val customJa = matchedOverride?.customJapaneseName?.trim()
-            ?.takeIf { hasJapaneseScript(it) }
-            ?.let(::normalizeJapaneseKana)
-            .orEmpty()
-        val existingJa = actress.japaneseName.trim()
-            .takeIf { hasJapaneseScript(it) }
-            ?.let(::normalizeJapaneseKana)
-            .orEmpty()
-        val tpdbJa = matchedOverride?.tpdbJapaneseName?.trim()
-            ?.takeIf { hasJapaneseScript(it) }
-            ?.let(::normalizeJapaneseKana)
-            .orEmpty()
-        val mappingJa = matchedMapping?.let { mapping ->
-            val jaDisplay = mapping.japaneseDisplayName.trim()
-            if (jaDisplay.isNotBlank() && hasJapaneseScript(jaDisplay)) {
-                normalizeJapaneseDisplayName(jaDisplay)
-            } else {
-                val display = mapping.displayName.trim()
-                val normJa = mapping.normalizedJapaneseName.trim()
-                when {
-                    display.isNotBlank() && hasJapaneseScript(display) &&
-                        (normJa.isBlank() || normalizeActressMatchKey(display) == normJa) ->
-                        normalizeJapaneseDisplayName(display)
-                    // 不再把匹配 key 当显示名：宁可留空，退化为英文单行
-                    else -> ""
-                }
-            }
-        }.orEmpty()
-
-        val resolvedJa = customJa
-            .ifBlank { existingJa }
-            .ifBlank { tpdbJa }
-            .ifBlank { mappingJa }
-
-        val nextPaths = actress.sitePaths.toMutableMap()
-        matchedOverride?.site123avPath?.takeIf { it.isNotBlank() }?.let { p ->
-            nextPaths.putIfAbsent(DEFAULT_SITE_ID, p)
-        }
-        matchedOverride?.siteLtxPath?.takeIf { it.isNotBlank() }?.let { p ->
-            nextPaths.putIfAbsent(LTXJAV_SITE_ID, p)
-        }
-        if (matchedMapping != null && !matchedMapping.isNegativeHit) {
-            matchedMapping.site123avPath.takeIf { it.isNotBlank() }?.let { p ->
-                nextPaths.putIfAbsent(DEFAULT_SITE_ID, p)
-            }
-            matchedMapping.siteLtxPath.takeIf { it.isNotBlank() }?.let { p ->
-                nextPaths.putIfAbsent(LTXJAV_SITE_ID, p)
-            }
-        }
-
-        val resolvedAvatar = resolveOverrideAvatarUrl(
-            baseAvatarUrl = actress.avatarUrl,
-            override = matchedOverride,
-            ltxBaseUrl = ltxBaseUrl
-        ).let { afterOverride ->
-            val mappingAvatar = matchedMapping?.avatarUrl.orEmpty()
-            if (!isPreferred123ActressAvatarUrl(afterOverride, ltxBaseUrl) &&
-                isUsableAvatarUrl(mappingAvatar) &&
-                isPreferred123ActressAvatarUrl(mappingAvatar, ltxBaseUrl) &&
-                matchedOverride?.customAvatarUrl.isNullOrBlank()
-            ) {
-                mappingAvatar
-            } else {
-                afterOverride
-            }
-        }
-
-        if (resolvedJa == actress.japaneseName &&
-            nextPaths == actress.sitePaths &&
-            resolvedAvatar == actress.avatarUrl
-        ) {
-            actress
-        } else {
-            actress.copy(
-                japaneseName = resolvedJa,
-                sitePaths = nextPaths,
-                avatarUrl = resolvedAvatar
-            )
-        }
-    }
-}
-
-private fun findMatchingOverride(
-    actress: FollowedActress,
-    overrides: List<ActressOverrideEntity>
-): ActressOverrideEntity? {
-    if (overrides.isEmpty()) return null
-    val paths = collectActressPaths(actress)
-    val slugs123 = collect123Slugs(paths)
-    overrides.firstOrNull { ov ->
-        (ov.site123avPath.isNotBlank() && ov.site123avPath in paths) ||
-            (ov.siteLtxPath.isNotBlank() && ov.siteLtxPath in paths)
-    }?.let { return it }
-
-    if (slugs123.isNotEmpty()) {
-        overrides.firstOrNull { ov ->
-            extractActressSlugFromPath(ov.site123avPath)?.lowercase() in slugs123
-        }?.let { return it }
-    }
-
-    val jaKeys = buildSet {
-        addAll(extractJapaneseActressKeys(actress.japaneseName))
-        addAll(extractJapaneseActressKeys(actress.name))
-    }
-    if (jaKeys.isNotEmpty()) {
-        overrides.firstOrNull { it.normalizedJapaneseName in jaKeys }?.let { return it }
-    }
-
-    val enKeys = extractEnglishActressKeys(actress.name).filter { it.count { ch -> ch == ' ' } + 1 >= 2 }
-    if (enKeys.isNotEmpty()) {
-        overrides.firstOrNull { ov ->
-            ov.normalizedEnglishKey in enKeys &&
-                (jaKeys.isEmpty() || ov.normalizedJapaneseName.isBlank() || ov.normalizedJapaneseName in jaKeys)
-        }?.let { return it }
-    }
-    return null
-}
-
-private fun findMatchingMapping(
-    actress: FollowedActress,
-    mappings: List<ActressMappingEntity>
-): ActressMappingEntity? {
-    if (mappings.isEmpty()) return null
-    val validMappings = mappings.filter { !it.isNegativeHit || it.normalizedJapaneseName.isNotBlank() }
-    if (validMappings.isEmpty()) return null
-
-    val paths = collectActressPaths(actress)
-    val slugs123 = collect123Slugs(paths)
-    validMappings.firstOrNull { m ->
-        (m.site123avPath.isNotBlank() && m.site123avPath in paths) ||
-            (m.siteLtxPath.isNotBlank() && m.siteLtxPath in paths)
-    }?.let { return it }
-
-    if (slugs123.isNotEmpty()) {
-        validMappings.firstOrNull { m ->
-            extractActressSlugFromPath(m.site123avPath)?.lowercase() in slugs123
-        }?.let { return it }
-    }
-
-    val jaKeys = buildSet {
-        addAll(extractJapaneseActressKeys(actress.japaneseName))
-        addAll(extractJapaneseActressKeys(actress.name))
-    }
-    if (jaKeys.isNotEmpty()) {
-        validMappings.firstOrNull { it.normalizedJapaneseName in jaKeys }?.let { return it }
-    }
-
-    val enKeys = extractEnglishActressKeys(actress.name).filter { it.count { ch -> ch == ' ' } + 1 >= 2 }
-    if (enKeys.isNotEmpty()) {
-        validMappings.firstOrNull { m ->
-            m.normalizedEnglishKey in enKeys &&
-                (jaKeys.isEmpty() || m.normalizedJapaneseName.isBlank() || m.normalizedJapaneseName in jaKeys)
-        }?.let { return it }
-    }
-    return null
-}
-
-private fun collectActressPaths(actress: FollowedActress): Set<String> = buildSet {
-    actress.path.substringBefore('?').trim().takeIf { it.isNotBlank() }?.let(::add)
-    actress.sitePaths.values.forEach { raw ->
-        raw.substringBefore('?').trim().takeIf { it.isNotBlank() }?.let(::add)
-    }
-}
-
-private fun collect123Slugs(paths: Set<String>): Set<String> = buildSet {
-    paths.forEach { p ->
-        if (!p.startsWith("/idol/", ignoreCase = true) && !p.startsWith("/ja/idol/", ignoreCase = true)) {
-            extractActressSlugFromPath(p)?.lowercase()?.let(::add)
-        }
-    }
-}

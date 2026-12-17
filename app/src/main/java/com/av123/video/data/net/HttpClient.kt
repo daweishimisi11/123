@@ -42,7 +42,15 @@ data class HttpResponse(
     val code: Int,
     val body: String,
     /** 响应头（保留原始大小写）；远程配置用 ETag 做条件请求 */
-    val headers: Map<String, String> = emptyMap()
+    val headers: Map<String, String> = emptyMap(),
+    /** OkHttp 自动跟随重定向后的最终落地 URL */
+    val finalUrl: String = ""
+)
+
+/** 成功 GET 的响应体与最终落地 URL（重定向检测用） */
+data class HttpStringResult(
+    val body: String,
+    val finalUrl: String
 )
 
 /**
@@ -196,7 +204,8 @@ object HttpClient {
                 HttpResponse(
                     code = r.code,
                     body = readBodyCapped(r.body),
-                    headers = responseHeaders
+                    headers = responseHeaders,
+                    finalUrl = r.request.url.toString()
                 )
             }
         }
@@ -244,7 +253,14 @@ object HttpClient {
         url: String,
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Int? = null
-    ): String {
+    ): String = getStringWithFinalUrl(url, headers, timeoutMs).body
+
+    /** 同 [getString]，额外透出重定向后的最终落地 URL */
+    suspend fun getStringWithFinalUrl(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Int? = null
+    ): HttpStringResult {
         val response = execute(url, headers, timeoutMs)
         if (response.code !in 200..399) {
             throw HttpStatusException(
@@ -253,7 +269,10 @@ object HttpClient {
                 responseSnippet = response.body.trim().take(400)
             )
         }
-        return response.body
+        return HttpStringResult(
+            body = response.body,
+            finalUrl = response.finalUrl.ifBlank { url }
+        )
     }
 
     /** 429 与 5xx 可重试；其余 4xx（鉴权/不存在等）重试无意义 */

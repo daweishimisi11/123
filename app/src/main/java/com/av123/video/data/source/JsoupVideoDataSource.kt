@@ -160,7 +160,8 @@ class JsoupVideoDataSource(
             val path = config.categoryPaths[category]
                 ?: return@withContext CategoryPage(emptyList(), siteId = config.id)
             val url = buildListUrl(config.localePath + path, page, emptyMap())
-            parseCategoryDocument(fetchDoc(url), category, page)
+            val (doc, finalPath) = fetchDocWithFinalUrl(url)
+            parseCategoryDocument(doc, category, page).copy(finalRelativePath = finalPath)
         }
 
     /** 分类列表页文档解析（与网络请求分离，便于单元测试） */
@@ -203,16 +204,18 @@ class JsoupVideoDataSource(
                     toJapaneseLocaleUrl(url, config.baseUrl, config.localePath)
                 else -> null
             }
-            val (doc, jaDoc) = if (jaActressUrl != null && !jaActressUrl.equals(url, ignoreCase = true)) {
+            val (doc, finalPath, jaDoc) = if (jaActressUrl != null && !jaActressUrl.equals(url, ignoreCase = true)) {
                 coroutineScope {
-                    val mainDeferred = async { fetchDoc(url) }
+                    val mainDeferred = async { fetchDocWithFinalUrl(url) }
                     val jaDeferred = async { runCatchingCancellable { fetchDoc(jaActressUrl) }.getOrNull() }
-                    mainDeferred.await() to jaDeferred.await()
+                    val main = mainDeferred.await()
+                    Triple(main.first, main.second, jaDeferred.await())
                 }
             } else {
-                fetchDoc(url) to null
+                val main = fetchDocWithFinalUrl(url)
+                Triple(main.first, main.second, null)
             }
-            parseChannelDocument(doc, label, page, jaDoc)
+            parseChannelDocument(doc, label, page, jaDoc).copy(finalRelativePath = finalPath)
         }
 
     /** 分栏栏目/索引聚合页文档解析（与网络请求分离，便于单元测试） */
@@ -537,6 +540,19 @@ class JsoupVideoDataSource(
             timeoutMs = config.timeoutMs
         )
         return Jsoup.parse(html, url)
+    }
+
+    /** 主请求：透出重定向后的最终相对路径，供关注流聚合检测 301/302 收敛 */
+    private suspend fun fetchDocWithFinalUrl(url: String): Pair<Document, String?> {
+        val result = HttpClient.getStringWithFinalUrl(
+            url = url,
+            headers = mapOf("User-Agent" to config.userAgent),
+            timeoutMs = config.timeoutMs
+        )
+        val finalPath = SiteUrls.pathAndQuery(result.finalUrl)
+            .substringBefore('?')
+            .takeIf { it.isNotBlank() }
+        return Jsoup.parse(result.body, result.finalUrl.ifBlank { url }) to finalPath
     }
 
     /** baseUrl 与路径拼接，自动收拢首尾斜杠，避免出现 "site.com//cn/v/.." 双斜杠 */

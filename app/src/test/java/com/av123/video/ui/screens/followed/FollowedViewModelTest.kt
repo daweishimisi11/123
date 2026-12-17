@@ -19,9 +19,11 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Video
+import com.av123.video.data.net.HttpStatusException
 import com.av123.video.data.prefs.FollowedSitePreference
 import com.av123.video.data.repository.FollowGroupEditResult
 import com.av123.video.data.repository.FollowedActress
+import com.av123.video.data.repository.FollowedActressMergeService
 import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.data.source.LTXJAV_SITE_ID
@@ -42,6 +44,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class FollowedViewModelTest {
 
@@ -606,6 +609,424 @@ class FollowedViewModelTest {
 
             vm.reorderGroups(listOf(b.id, a.id))
             assertEquals(listOf("B", "A"), repo.groups.first().map { it.name })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private fun site123Registry(site: VideoSite): SiteRegistry = SiteRegistry(
+        bundleProvider = {
+            SiteConfigBundle(
+                sites = listOf(JsoupSiteConfig(id = DEFAULT_SITE_ID, baseUrl = "https://123av.example"))
+            )
+        },
+        customSiteFactory = { site }
+    )
+
+    private fun ltxRegistry(site: VideoSite): SiteRegistry = SiteRegistry(
+        bundleProvider = {
+            SiteConfigBundle(
+                sites = listOf(JsoupSiteConfig(id = LTXJAV_SITE_ID, baseUrl = "https://ltx.example"))
+            )
+        },
+        customSiteFactory = { site }
+    )
+
+    @Test
+    fun `single path 404 keeps record sitePaths and old cached feed`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val actressDao = InMemoryActressDao()
+            val feedDao = InMemoryFeedDao()
+            val repo = FollowedActressRepository(
+                dao = actressDao,
+                groupDao = InMemoryGroupDao(),
+                feedDao = feedDao
+            )
+            val mergeService = FollowedActressMergeService(
+                followedDao = actressDao,
+                feedDao = feedDao,
+                followedRepository = repo
+            )
+            val path = "/cn/actresses/solo"
+            repo.follow(
+                FollowedActress(
+                    path = path,
+                    name = "Solo",
+                    primarySiteId = DEFAULT_SITE_ID,
+                    sitePaths = mapOf(DEFAULT_SITE_ID to path)
+                )
+            )
+            repo.saveFeed(path, DEFAULT_SITE_ID, listOf(Video(id = "cached-1", title = "Cached", category = "")))
+            var fetchCount = 0
+            val site = object : VideoSite {
+                override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = throw NotImplementedError()
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+                override suspend fun fetchByPath(path: String, label: String, page: Int, params: Map<String, String>): CategoryPage {
+                    fetchCount += 1
+                    throw HttpStatusException(404, path)
+                }
+            }
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = site123Registry(site),
+                preferredSiteId = DEFAULT_SITE_ID,
+                injectedScope = scope,
+                followedActressMergeService = mergeService
+            )
+            val storedActress = vm.actresses.first { it.isNotEmpty() }
+            assertEquals(0, fetchCount)
+
+            vm.refresh(storedActress, filter = FollowedFilter.All)
+
+            assertEquals(1, fetchCount)
+            val stored = repo.actresses.value.single()
+            assertEquals(listOf(path), stored.pathsForSite(DEFAULT_SITE_ID))
+            assertTrue(stored.retiredPaths.isEmpty())
+            val feed = vm.feeds.value.getValue(path)
+            assertEquals("cached-1", feed.videos.single().id)
+            assertFalse(feed.error)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `dual path 404 prunes dead alias and merges surviving feed`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val actressDao = InMemoryActressDao()
+            val feedDao = InMemoryFeedDao()
+            val repo = FollowedActressRepository(
+                dao = actressDao,
+                groupDao = InMemoryGroupDao(),
+                feedDao = feedDao
+            )
+            val mergeService = FollowedActressMergeService(
+                followedDao = actressDao,
+                feedDao = feedDao,
+                followedRepository = repo
+            )
+            val primary = "/cn/actresses/a"
+            val deadAlias = "/cn/actresses/a-old"
+            repo.follow(
+                FollowedActress(
+                    path = primary,
+                    name = "A",
+                    primarySiteId = DEFAULT_SITE_ID,
+                    sitePaths = mapOf(DEFAULT_SITE_ID to primary),
+                    siteAliasPaths = mapOf(DEFAULT_SITE_ID to listOf(primary, deadAlias))
+                )
+            )
+            val fetchCounts = linkedMapOf<String, Int>()
+            val site = object : VideoSite {
+                override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = throw NotImplementedError()
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+                override suspend fun fetchByPath(path: String, label: String, page: Int, params: Map<String, String>): CategoryPage {
+                    fetchCounts[path] = (fetchCounts[path] ?: 0) + 1
+                    if (path == deadAlias) throw HttpStatusException(404, path)
+                    return CategoryPage(
+                        videos = listOf(Video(id = "v-new", code = "NEW-001", title = "New", category = "")),
+                        siteId = DEFAULT_SITE_ID
+                    )
+                }
+            }
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = site123Registry(site),
+                preferredSiteId = DEFAULT_SITE_ID,
+                injectedScope = scope,
+                followedActressMergeService = mergeService
+            )
+            vm.actresses.first { it.isNotEmpty() }
+            vm.feeds.first { it[primary]?.loading == false && it[primary]?.videos?.isNotEmpty() == true }
+
+            val stored = repo.actresses.value.single()
+            assertEquals(listOf(primary), stored.pathsForSite(DEFAULT_SITE_ID))
+            assertTrue(deadAlias in stored.retiredPaths)
+            assertEquals("v-new", vm.feeds.value.getValue(primary).videos.single().id)
+            assertFalse(vm.feeds.value.getValue(primary).error)
+            assertEquals(1, fetchCounts[primary])
+            assertEquals(1, fetchCounts[deadAlias])
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `redirected final path converges site path and retires old path`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val actressDao = InMemoryActressDao()
+            val repo = FollowedActressRepository(dao = actressDao)
+            val mergeService = FollowedActressMergeService(followedDao = actressDao, followedRepository = repo)
+            val oldPath = "/idol/old"
+            val newPath = "/idol/new"
+            repo.follow(
+                FollowedActress(
+                    path = oldPath,
+                    name = "Redirected",
+                    primarySiteId = LTXJAV_SITE_ID,
+                    sitePaths = mapOf(LTXJAV_SITE_ID to oldPath)
+                )
+            )
+            val site = object : VideoSite {
+                override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = throw NotImplementedError()
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+                override suspend fun fetchByPath(path: String, label: String, page: Int, params: Map<String, String>): CategoryPage =
+                    CategoryPage(
+                        videos = listOf(Video(id = "v1", code = "V-001", title = "V", category = "", siteId = LTXJAV_SITE_ID)),
+                        siteId = LTXJAV_SITE_ID,
+                        finalRelativePath = newPath
+                    )
+            }
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = ltxRegistry(site),
+                preferredSiteId = LTXJAV_SITE_ID,
+                injectedScope = scope,
+                followedActressMergeService = mergeService
+            )
+            vm.actresses.first { it.isNotEmpty() }
+            vm.feeds.first { it[oldPath]?.videos?.isNotEmpty() == true }
+
+            val stored = repo.actresses.value.single()
+            assertEquals(newPath, stored.sitePaths[LTXJAV_SITE_ID])
+            assertEquals(listOf(newPath), stored.pathsForSite(LTXJAV_SITE_ID))
+            assertTrue(oldPath in stored.retiredPaths)
+            assertEquals("v1", vm.feeds.value.getValue(oldPath).videos.single().id)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `empty shell preferred path is promoted to non empty alias`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val actressDao = InMemoryActressDao()
+            val feedDao = InMemoryFeedDao()
+            val repo = FollowedActressRepository(dao = actressDao, feedDao = feedDao)
+            val mergeService = FollowedActressMergeService(
+                followedDao = actressDao,
+                feedDao = feedDao,
+                followedRepository = repo
+            )
+            val shellPath = "/idol/shell"
+            val realPath = "/idol/real"
+            repo.follow(
+                FollowedActress(
+                    path = shellPath,
+                    name = "Shell",
+                    primarySiteId = LTXJAV_SITE_ID,
+                    sitePaths = mapOf(LTXJAV_SITE_ID to shellPath),
+                    siteAliasPaths = mapOf(LTXJAV_SITE_ID to listOf(shellPath, realPath))
+                )
+            )
+            val fetchCounts = linkedMapOf<String, Int>()
+            val site = object : VideoSite {
+                override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = throw NotImplementedError()
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+                override suspend fun fetchByPath(path: String, label: String, page: Int, params: Map<String, String>): CategoryPage {
+                    fetchCounts[path] = (fetchCounts[path] ?: 0) + 1
+                    val videos = if (path == realPath) {
+                        listOf(Video(id = "v-real", code = "REAL-001", title = "Real", category = "", siteId = LTXJAV_SITE_ID))
+                    } else {
+                        emptyList()
+                    }
+                    return CategoryPage(videos = videos, siteId = LTXJAV_SITE_ID, finalRelativePath = path)
+                }
+            }
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = ltxRegistry(site),
+                preferredSiteId = LTXJAV_SITE_ID,
+                injectedScope = scope,
+                followedActressMergeService = mergeService
+            )
+            vm.actresses.first { it.isNotEmpty() }
+            vm.feeds.first { it[shellPath]?.videos?.isNotEmpty() == true }
+
+            val stored = repo.actresses.value.single()
+            assertEquals(realPath, stored.sitePaths[LTXJAV_SITE_ID])
+            assertEquals(listOf(realPath, shellPath), stored.pathsForSite(LTXJAV_SITE_ID))
+            assertEquals("v-real", vm.feeds.value.getValue(shellPath).videos.single().id)
+            assertEquals(1, fetchCounts[shellPath])
+            assertEquals(1, fetchCounts[realPath])
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `all transient errors keep aliases and do not delete paths`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val actressDao = InMemoryActressDao()
+            val repo = FollowedActressRepository(dao = actressDao)
+            val mergeService = FollowedActressMergeService(followedDao = actressDao, followedRepository = repo)
+            val primary = "/cn/actresses/a"
+            val alias = "/cn/actresses/a2"
+            repo.follow(
+                FollowedActress(
+                    path = primary,
+                    name = "A",
+                    primarySiteId = DEFAULT_SITE_ID,
+                    sitePaths = mapOf(DEFAULT_SITE_ID to primary),
+                    siteAliasPaths = mapOf(DEFAULT_SITE_ID to listOf(primary, alias))
+                )
+            )
+            val fetchCounts = linkedMapOf<String, Int>()
+            val site = object : VideoSite {
+                override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = throw NotImplementedError()
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+                override suspend fun fetchByPath(path: String, label: String, page: Int, params: Map<String, String>): CategoryPage {
+                    fetchCounts[path] = (fetchCounts[path] ?: 0) + 1
+                    throw IOException("timeout")
+                }
+            }
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = site123Registry(site),
+                preferredSiteId = DEFAULT_SITE_ID,
+                injectedScope = scope,
+                followedActressMergeService = mergeService
+            )
+            vm.actresses.first { it.isNotEmpty() }
+            vm.feeds.first { it[primary]?.loading == false }
+
+            val stored = repo.actresses.value.single()
+            assertEquals(listOf(primary, alias), stored.pathsForSite(DEFAULT_SITE_ID))
+            assertTrue(stored.retiredPaths.isEmpty())
+            assertTrue(vm.feeds.value.getValue(primary).videos.isEmpty())
+            assertTrue(vm.feeds.value.getValue(primary).error)
+            assertEquals(1, fetchCounts[primary])
+            assertEquals(1, fetchCounts[alias])
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `onActressMerged refreshes creator even when local cache exists`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val repo = FollowedActressRepository(
+                dao = InMemoryActressDao(),
+                groupDao = InMemoryGroupDao(),
+                feedDao = InMemoryFeedDao()
+            )
+            val path = "/cn/actresses/a1"
+            repo.follow(FollowedActress(path = path, name = "A1", primarySiteId = DEFAULT_SITE_ID))
+            repo.saveFeed(path, DEFAULT_SITE_ID, listOf(Video(id = "cached-1", title = "Cached", category = "")))
+            var fetchCount = 0
+            val site = object : VideoSite {
+                override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun search(keyword: String, page: Int): CategoryPage = throw NotImplementedError()
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = throw NotImplementedError()
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+                override suspend fun fetchByPath(path: String, label: String, page: Int, params: Map<String, String>): CategoryPage {
+                    fetchCount += 1
+                    return CategoryPage(
+                        videos = listOf(Video(id = "v2", code = "V-002", title = "V2", category = "")),
+                        siteId = DEFAULT_SITE_ID
+                    )
+                }
+            }
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = site123Registry(site),
+                preferredSiteId = DEFAULT_SITE_ID,
+                injectedScope = scope
+            )
+            vm.actresses.first { it.isNotEmpty() }
+            assertEquals(0, fetchCount)
+
+            vm.onActressMerged(path)
+
+            assertEquals(1, fetchCount)
+            vm.feeds.first { it[path]?.videos?.singleOrNull()?.id == "v2" }
+            assertEquals("v2", vm.feeds.value.getValue(path).videos.single().id)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `local cache mapping path merges into aliases when site already has another primary`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val actressDao = InMemoryActressDao()
+            val repo = FollowedActressRepository(dao = actressDao)
+            val primary = "/cn/actresses/primary"
+            repo.follow(
+                FollowedActress(
+                    path = primary,
+                    name = "Mikami",
+                    primarySiteId = DEFAULT_SITE_ID,
+                    japaneseName = "三上悠亜",
+                    sitePaths = mapOf(DEFAULT_SITE_ID to primary)
+                )
+            )
+            val mappingDao = object : ActressMappingDao {
+                private val rows = listOf(
+                    ActressMappingEntity(
+                        matchKey = "ja:三上悠亜",
+                        normalizedJapaneseName = "三上悠亜",
+                        normalizedEnglishKey = "mikami yua",
+                        site123avPath = "/cn/actresses/other",
+                        siteLtxPath = "/idol/yua-mikami",
+                        displayName = "Yua Mikami",
+                        avatarUrl = "",
+                        isNegativeHit = false,
+                        expiresAt = Long.MAX_VALUE,
+                        updatedAt = 1L
+                    )
+                )
+                override fun observeAll(): Flow<List<ActressMappingEntity>> = MutableStateFlow(rows)
+                override suspend fun getByMatchKey(matchKey: String): ActressMappingEntity? = rows.firstOrNull { it.matchKey == matchKey }
+                override suspend fun get(normalizedJapaneseName: String): ActressMappingEntity? = rows.firstOrNull { it.normalizedJapaneseName == normalizedJapaneseName }
+                override suspend fun findByEnglishKey(normalizedEnglishKey: String): ActressMappingEntity? = null
+                override suspend fun findBySitePath(path: String): ActressMappingEntity? = null
+                override suspend fun findAllBySitePath(path: String): List<ActressMappingEntity> = emptyList()
+                override suspend fun getAll(): List<ActressMappingEntity> = rows
+                override suspend fun getManualBindings(): List<ActressMappingEntity> = emptyList()
+                override suspend fun upsert(entity: ActressMappingEntity) {}
+                override suspend fun upsertAll(entities: List<ActressMappingEntity>) {}
+                override suspend fun deleteByMatchKey(matchKey: String) {}
+                override suspend fun clear() {}
+            }
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = SiteRegistry(bundleProvider = { SiteConfigBundle() }),
+                preferredSiteId = DEFAULT_SITE_ID,
+                injectedScope = scope,
+                actressMappingDao = mappingDao
+            )
+            val enriched = vm.actresses.first { it.isNotEmpty() }.single()
+            assertEquals(primary, enriched.sitePaths[DEFAULT_SITE_ID])
+            assertTrue(enriched.siteAliasPaths[DEFAULT_SITE_ID].orEmpty().contains("/cn/actresses/other"))
+            assertEquals("/idol/yua-mikami", enriched.sitePaths[LTXJAV_SITE_ID])
+            assertEquals(
+                listOf(primary, "/cn/actresses/other"),
+                enriched.pathsForSite(DEFAULT_SITE_ID)
+            )
         } finally {
             scope.cancel()
         }

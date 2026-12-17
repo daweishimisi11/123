@@ -119,4 +119,51 @@ class HttpClientTest {
         assertEquals(404, (error as HttpStatusException).code)
         assertEquals(1, server.requestCount)
     }
+
+    @Test
+    fun httpResponse_finalUrlDefaultsToEmpty() {
+        assertEquals("", HttpResponse(200, "ok").finalUrl)
+    }
+
+    @Test
+    fun execute_and_getStringWithFinalUrl_exposeRedirectedFinalUrl() = runBlocking {
+        val finalUrl = server.url("/final").toString()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(301)
+                .addHeader("Location", finalUrl)
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("landed"))
+
+        val response = HttpClient.execute(server.url("/old").toString())
+        assertEquals(200, response.code)
+        assertEquals("landed", response.body)
+        assertEquals(finalUrl, response.finalUrl)
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(302)
+                .addHeader("Location", finalUrl)
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("second"))
+        val result = HttpClient.getStringWithFinalUrl(server.url("/old2").toString())
+        assertEquals("second", result.body)
+        assertEquals(finalUrl, result.finalUrl)
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody("plain"))
+        assertEquals("plain", HttpClient.getString(server.url("/plain").toString()))
+    }
+
+    @Test
+    fun getStringWithFinalUrl_throwsHttpStatusFor404() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(404).setBody("missing"))
+
+        val error = runCatching {
+            HttpClient.getStringWithFinalUrl(server.url("/page").toString())
+        }.exceptionOrNull()
+
+        assertTrue(error is HttpStatusException)
+        assertEquals(404, (error as HttpStatusException).code)
+        assertEquals("missing", error.responseSnippet)
+    }
 }

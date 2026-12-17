@@ -9,6 +9,7 @@ import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.AppError
 import com.av123.video.data.net.HttpClient
+import com.av123.video.data.net.HttpStringResult
 import com.av123.video.data.repository.PlaybackSource
 import com.av123.video.data.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
@@ -30,12 +31,23 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class LtxJavVideoDataSource(
     private val configProvider: () -> JsoupSiteConfig,
-    private val httpGet: suspend (url: String, headers: Map<String, String>) -> String = { url, headers ->
-        HttpClient.getString(url, headers)
-    }
+    private val httpGet: suspend (url: String, headers: Map<String, String>) -> String = DEFAULT_HTTP_GET,
+    private val httpGetWithFinalUrl: (suspend (url: String, headers: Map<String, String>) -> HttpStringResult)? = null
 ) : VideoDataSource {
 
     constructor(config: JsoupSiteConfig) : this(configProvider = { config })
+
+    /** 未注入自定义 [httpGet] 时走生产网络并可获取重定向落地 URL；单测注入时回退 finalUrl = url */
+    private val usesDefaultHttpGet: Boolean = httpGet === DEFAULT_HTTP_GET
+
+    private suspend fun httpGetWithFinal(
+        url: String,
+        headers: Map<String, String>
+    ): HttpStringResult {
+        httpGetWithFinalUrl?.let { return it(url, headers) }
+        if (usesDefaultHttpGet) return HttpClient.getStringWithFinalUrl(url, headers)
+        return HttpStringResult(body = httpGet(url, headers), finalUrl = url)
+    }
 
     private val config: JsoupSiteConfig
         get() = configProvider()
@@ -435,7 +447,7 @@ class LtxJavVideoDataSource(
 
         val profileDeferred = async {
             val profilePath = if (!needMediaApi && page > 1) "$pathOnly?page=$page" else pathOnly
-            httpGet(SiteUrls.resolve(baseUrl, profilePath), emptyMap())
+            httpGetWithFinal(SiteUrls.resolve(baseUrl, profilePath), emptyMap())
         }
         val jaProfileDeferred = if (slug.isNotBlank() && page == 1 && !pathOnly.startsWith("/ja/", ignoreCase = true)) {
             async {
@@ -464,24 +476,27 @@ class LtxJavVideoDataSource(
             null
         }
 
-        val profileHtml = profileDeferred.await()
+        val profileResult = profileDeferred.await()
         val jaProfileHtml = jaProfileDeferred?.await()
         val mediaJson = mediaDeferred?.await()
-        val html = if (needMediaApi && mediaJson == null && page > 1) {
-            httpGet(SiteUrls.resolve(baseUrl, "$pathOnly?page=$page"), emptyMap())
+        val mainResult = if (needMediaApi && mediaJson == null && page > 1) {
+            httpGetWithFinal(SiteUrls.resolve(baseUrl, "$pathOnly?page=$page"), emptyMap())
         } else {
-            profileHtml
+            profileResult
         }
         val query = buildQueryString(mergedParams)
         val reqPath = if (query.isBlank()) pathOnly else "$pathOnly?$query"
+        val finalRelativePath = SiteUrls.pathAndQuery(mainResult.finalUrl)
+            .substringBefore('?')
+            .takeIf { it.isNotBlank() }
         LtxJavParsers.parseIdolDetailHtml(
-            html = html,
+            html = mainResult.body,
             baseUrl = baseUrl,
             page = page,
             requestPathAndQuery = reqPath,
             mediaJsonText = mediaJson,
             jaHtml = jaProfileHtml
-        )
+        ).copy(finalRelativePath = finalRelativePath)
     }
 
     private fun resolveCategoryPath(category: String): String {
@@ -549,5 +564,8 @@ class LtxJavVideoDataSource(
 
     private companion object {
         val JSON_HEADERS = mapOf("Accept" to "application/json")
+        val DEFAULT_HTTP_GET: suspend (url: String, headers: Map<String, String>) -> String = { url, headers ->
+            HttpClient.getString(url, headers)
+        }
     }
 }

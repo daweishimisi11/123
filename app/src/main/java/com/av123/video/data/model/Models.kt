@@ -230,7 +230,9 @@ data class CategoryPage(
     /** 女演员个人页（/cn/actresses/&lt;slug&gt;）头部 .ahero 资料；其他页为 null */
     val actressProfile: ActressProfile? = null,
     /** 所属站点标识 */
-    val siteId: String = DEFAULT_SITE_ID
+    val siteId: String = DEFAULT_SITE_ID,
+    /** 主请求自动跟随重定向后的最终相对路径（如 `/idol/suzu-mitake`）；未知为 null */
+    val finalRelativePath: String? = null
 )
 
 /**

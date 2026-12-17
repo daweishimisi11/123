@@ -131,7 +131,8 @@ fun FollowedScreen(
             actressMappingDao = container.database.actressMappingDao(),
             sitePreferencesFlow = container.followedViewSitePreferencesState,
             onSaveSitePreference = container::setFollowedViewSitePreference,
-            activeSiteIdFlow = container.videoRepository.activeSiteId
+            activeSiteIdFlow = container.videoRepository.activeSiteId,
+            followedActressMergeService = container.followedActressMergeService
         )
     }
     val actresses by viewModel.actresses.collectAsStateWithLifecycle()
