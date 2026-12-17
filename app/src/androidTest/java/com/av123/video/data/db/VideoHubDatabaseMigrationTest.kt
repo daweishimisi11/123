@@ -41,7 +41,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(12, sqlite.version)
+        assertEquals(13, sqlite.version)
 
         // v1 的历史/收藏/搜索词/列表缓存必须原样保留，并默认补齐 siteId = '123av'
         sqlite.query(
@@ -110,7 +110,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(12, sqlite.version)
+        assertEquals(13, sqlite.version)
         assertTrue(sqlite.hasTable("cover_mappings"))
         assertTrue(sqlite.hasTable("actress_mappings"))
         assertTrue(sqlite.hasTable("actress_overrides"))
@@ -152,7 +152,7 @@ class VideoHubDatabaseMigrationTest {
         val firstOpen = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = firstOpen.openHelper.writableDatabase
 
-        assertEquals(12, sqlite.version)
+        assertEquals(13, sqlite.version)
         sqlite.execSQL("INSERT INTO followed_actress_groups(groupId, name, createdAt) VALUES(1, '常看', 100)")
         sqlite.execSQL("INSERT INTO followed_actress_group_items(groupId, actressPath, addedAt) VALUES(1, '/cn/actresses/a1', 101)")
         sqlite.execSQL("INSERT INTO followed_actress_feeds(actressPath, siteId, videosJson, updatedAt) VALUES('/cn/actresses/a1', '123av', '[]', 102)")
@@ -185,7 +185,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(12, sqlite.version)
+        assertEquals(13, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT matchKey, normalizedJapaneseName, normalizedEnglishKey, site123avPath FROM actress_mappings").use { c ->
@@ -222,7 +222,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(12, sqlite.version)
+        assertEquals(13, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT isManualBinding FROM actress_mappings WHERE matchKey = 'en:aika'").use { c ->
@@ -287,7 +287,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(12, sqlite.version)
+        assertEquals(13, sqlite.version)
 
         sqlite.query("SELECT COUNT(*) FROM actress_mappings WHERE matchKey = 'en:alice miyuki'").use { c ->
             assertTrue(c.moveToFirst())
@@ -325,7 +325,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(12, sqlite.version)
+        assertEquals(13, sqlite.version)
 
         sqlite.query("SELECT hasUnreadUpdate FROM followed_actresses WHERE path = '/cn/actresses/a1'").use { c ->
             assertTrue(c.moveToFirst())
@@ -392,7 +392,7 @@ class VideoHubDatabaseMigrationTest {
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(12, after.version)
+        assertEquals(13, after.version)
         after.query("SELECT `name`, `sortOrder` FROM `followed_actress_groups` ORDER BY `sortOrder` ASC")
             .use { cursor ->
                 val names = mutableListOf<String>()
@@ -444,7 +444,7 @@ class VideoHubDatabaseMigrationTest {
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(12, after.version)
+        assertEquals(13, after.version)
         after.query("SELECT `name`, `sortOrder` FROM `favorite_groups` ORDER BY `sortOrder` ASC")
             .use { cursor ->
                 val names = mutableListOf<String>()
@@ -457,6 +457,106 @@ class VideoHubDatabaseMigrationTest {
                 assertEquals(listOf("C", "B", "A"), names)
                 assertEquals(listOf(0, 1, 2), orders)
             }
+    }
+
+    @Test
+    fun migrateFromV12_addsAliasAndRetiredColumnsPreservingDataAndForeignKeys() {
+        createV3Database()
+        val initial = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val sqlite = initial.openHelper.writableDatabase
+        sqlite.execSQL(
+            "INSERT INTO `followed_actress_groups` (`groupId`, `name`, `createdAt`, `sortOrder`) " +
+                "VALUES (1, '常看', 100, 0)"
+        )
+        sqlite.execSQL(
+            "INSERT INTO `followed_actress_group_items` (`groupId`, `actressPath`, `addedAt`) " +
+                "VALUES (1, '/cn/actresses/a1', 101)"
+        )
+        sqlite.execSQL(
+            "INSERT INTO `followed_actress_feeds` (`actressPath`, `siteId`, `videosJson`, `updatedAt`) " +
+                "VALUES ('/cn/actresses/a1', '123av', '[]', 102)"
+        )
+
+        // 还原成 v12 的 followed_actresses 结构（无 v13 新增两列），令正式迁移链只跑 v12 -> v13
+        sqlite.execSQL("PRAGMA foreign_keys = OFF")
+        sqlite.execSQL(
+            """
+            CREATE TABLE `followed_actresses_v12` (
+                `path` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `avatarUrl` TEXT NOT NULL,
+                `meta` TEXT NOT NULL,
+                `followedAt` INTEGER NOT NULL,
+                `primarySiteId` TEXT NOT NULL,
+                `japaneseName` TEXT NOT NULL,
+                `sitePathsJson` TEXT NOT NULL,
+                `hasUnreadUpdate` INTEGER NOT NULL,
+                PRIMARY KEY(`path`)
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL(
+            "INSERT INTO `followed_actresses_v12` (" +
+                "`path`, `name`, `avatarUrl`, `meta`, `followedAt`, `primarySiteId`, " +
+                "`japaneseName`, `sitePathsJson`, `hasUnreadUpdate`) " +
+                "SELECT `path`, `name`, `avatarUrl`, `meta`, `followedAt`, `primarySiteId`, " +
+                "`japaneseName`, `sitePathsJson`, `hasUnreadUpdate` FROM `followed_actresses`"
+        )
+        sqlite.execSQL("DROP TABLE `followed_actresses`")
+        sqlite.execSQL("ALTER TABLE `followed_actresses_v12` RENAME TO `followed_actresses`")
+        sqlite.version = 12
+        initial.close()
+        database = null
+
+        val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val after = migrated.openHelper.writableDatabase
+        assertEquals(13, after.version)
+
+        after.query(
+            "SELECT name, followedAt, primarySiteId, sitePathsJson, hasUnreadUpdate, " +
+                "siteAliasPathsJson, retiredPathsJson FROM followed_actresses WHERE path = ?",
+            arrayOf<Any?>("/cn/actresses/a1")
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("Actor1", cursor.getString(0))
+            assertEquals(50L, cursor.getLong(1))
+            assertEquals("123av", cursor.getString(2))
+            assertEquals("{}", cursor.getString(3))
+            assertEquals(0, cursor.getInt(4))
+            assertEquals("{}", cursor.getString(5))
+            assertEquals("[]", cursor.getString(6))
+        }
+        after.query(
+            "SELECT COUNT(*) FROM followed_actress_group_items WHERE actressPath = '/cn/actresses/a1'"
+        ).use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(1, c.getInt(0))
+        }
+        after.query(
+            "SELECT COUNT(*) FROM followed_actress_feeds WHERE actressPath = '/cn/actresses/a1'"
+        ).use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(1, c.getInt(0))
+        }
+        after.query("PRAGMA foreign_key_check").use { c ->
+            assertTrue("迁移后不应存在外键破坏", !c.moveToFirst())
+        }
+
+        // 外键级联完整性：删除关注主行后分组项与作品缓存应一并清理
+        after.execSQL("PRAGMA foreign_keys = ON")
+        after.execSQL("DELETE FROM followed_actresses WHERE path = '/cn/actresses/a1'")
+        after.query(
+            "SELECT COUNT(*) FROM followed_actress_group_items WHERE actressPath = '/cn/actresses/a1'"
+        ).use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(0, c.getInt(0))
+        }
+        after.query(
+            "SELECT COUNT(*) FROM followed_actress_feeds WHERE actressPath = '/cn/actresses/a1'"
+        ).use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(0, c.getInt(0))
+        }
     }
 
     private fun SupportSQLiteDatabase.hasTable(table: String): Boolean =

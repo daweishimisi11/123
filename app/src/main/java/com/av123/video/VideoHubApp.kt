@@ -39,6 +39,7 @@ import com.av123.video.data.repository.BackupRepository
 import com.av123.video.data.repository.CacheManager
 import com.av123.video.data.repository.CategoryCacheLimits
 import com.av123.video.data.repository.FavoriteRepository
+import com.av123.video.data.repository.FollowedActressMergeService
 import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.repository.HistoryRepository
 import com.av123.video.data.repository.PageCacheStore
@@ -345,7 +346,23 @@ class AppContainer(context: Context) {
             if (siteRegistry.hasSite(LTXJAV_SITE_ID)) siteRegistry.siteConfig(LTXJAV_SITE_ID).baseUrl else ""
         },
         onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) },
-        transactionRunner = dbTransactionRunner
+        transactionRunner = dbTransactionRunner,
+        actressMappingDao = database.actressMappingDao(),
+        actressOverrideDao = database.actressOverrideDao()
+    )
+    val followedActressMergeService: FollowedActressMergeService = FollowedActressMergeService(
+        followedDao = database.followedActressDao(),
+        groupDao = database.followedActressGroupDao(),
+        feedDao = database.followedActressFeedDao(),
+        mappingDao = database.actressMappingDao(),
+        overrideDao = database.actressOverrideDao(),
+        overrideRepository = actressOverrideRepository,
+        transactionRunner = dbTransactionRunner,
+        ltxBaseUrlProvider = {
+            if (siteRegistry.hasSite(LTXJAV_SITE_ID)) siteRegistry.siteConfig(LTXJAV_SITE_ID).baseUrl else ""
+        },
+        onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) },
+        followedRepository = followedActressRepository
     )
     val searchHistoryRepository: SearchHistoryRepository =
         SearchHistoryRepository(database.searchKeywordDao(), dbTransactionRunner)

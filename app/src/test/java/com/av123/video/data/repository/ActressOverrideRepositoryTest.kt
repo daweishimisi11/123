@@ -434,4 +434,92 @@ class ActressOverrideRepositoryTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun mergeOverridesForPaths_mergesAllRelatedRecordsAndPrefersPrimaryPaths() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val overrideDao = FakeOverrideDao()
+            val followedDao = FakeFollowedDao()
+            val mappingDao = FakeMappingDao()
+            val registry = SiteRegistry(
+                bundleProvider = {
+                    SiteConfigBundle(
+                        sites = listOf(
+                            JsoupSiteConfig(id = DEFAULT_SITE_ID, baseUrl = "https://123av.example", localePath = "cn"),
+                            JsoupSiteConfig(id = LTXJAV_SITE_ID, baseUrl = "https://ltxjav.example")
+                        )
+                    )
+                }
+            )
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = mappingDao,
+                rateLimiter = CrossSiteRateLimiter(scope = scope)
+            )
+            val repo = ActressOverrideRepository(
+                overrideDao = overrideDao,
+                followedActressDao = followedDao,
+                crossSiteActressResolver = resolver,
+                ltxBaseUrlProvider = { "https://ltxjav.example" },
+                clockMs = { 5000L }
+            )
+            overrideDao.upsert(
+                ActressOverrideEntity(
+                    overrideKey = "ja:x",
+                    site123avPath = "/cn/actresses/a",
+                    normalizedJapaneseName = "x",
+                    customAvatarUrl = "https://custom.example/a.jpg",
+                    updatedAt = 10L
+                )
+            )
+            overrideDao.upsert(
+                ActressOverrideEntity(
+                    overrideKey = "ja:y",
+                    siteLtxPath = "/idol/a",
+                    normalizedJapaneseName = "x",
+                    normalizedEnglishKey = "a",
+                    tpdbName = "TPDB",
+                    updatedAt = 20L
+                )
+            )
+            overrideDao.upsert(
+                ActressOverrideEntity(
+                    overrideKey = "path:/idol/a2",
+                    siteLtxPath = "/idol/a2",
+                    tpdbPerformerId = "p1",
+                    tpdbName = "TPDB",
+                    updatedAt = 30L
+                )
+            )
+
+            val merged = repo.mergeOverridesForPaths(
+                paths123av = listOf("/cn/actresses/a?x=1"),
+                pathsLtx = listOf("/idol/a", "/idol/a2/"),
+                name = "A",
+                japaneseName = "あ"
+            )
+            assertNotNull(merged)
+            assertEquals(1, overrideDao.store.size)
+            assertEquals("/cn/actresses/a", merged?.site123avPath)
+            assertEquals("/idol/a", merged?.siteLtxPath)
+            assertEquals("https://custom.example/a.jpg", merged?.customAvatarUrl)
+            assertEquals("TPDB", merged?.tpdbName)
+            assertEquals("p1", merged?.tpdbPerformerId)
+            assertEquals(5000L, merged?.updatedAt)
+
+            val again = repo.mergeOverridesForPaths(
+                paths123av = listOf("/cn/actresses/a"),
+                pathsLtx = listOf("/idol/a", "/idol/a2"),
+                name = "A",
+                japaneseName = "あ"
+            )
+            assertNotNull(again)
+            assertEquals(1, overrideDao.store.size)
+            assertEquals("/cn/actresses/a", again?.site123avPath)
+            assertEquals("/idol/a", again?.siteLtxPath)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

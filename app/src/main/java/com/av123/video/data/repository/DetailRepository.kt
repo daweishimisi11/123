@@ -692,11 +692,10 @@ class DetailRepository(
     ): Boolean {
         if (followed.matches(chip.path, chip.japaneseName, chip.text)) return true
         if (!slug.isNullOrBlank() && !chip.path.startsWith("/idol/", ignoreCase = true)) {
-            if (extractActressSlugFromPath(followed.path)?.equals(slug, ignoreCase = true) == true) {
-                return true
-            }
-            if (followed.sitePaths.values.any {
-                    extractActressSlugFromPath(it)?.equals(slug, ignoreCase = true) == true
+            if (followed.allLivePaths().any { livePath ->
+                    !livePath.startsWith("/idol/", ignoreCase = true) &&
+                        !livePath.startsWith("/ja/idol/", ignoreCase = true) &&
+                        extractActressSlugFromPath(livePath)?.equals(slug, ignoreCase = true) == true
                 }
             ) {
                 return true

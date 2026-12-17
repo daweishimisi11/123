@@ -127,10 +127,16 @@ internal fun normalizeImportedFollowedActresses(
     restoredCustomByPath: Map<String, String> = emptyMap()
 ): List<FollowedActressEntity> = actresses.map { entity ->
     val site = entity.primarySiteId.ifBlank { DEFAULT_SITE_ID }
-    val paths = entity.sitePathsJson.ifBlank { "{}" }
-    val model = entity.toModel()
+    val paths = encodeSitePaths(
+        normalizeSitePathsMap(decodeSitePaths(entity.sitePathsJson.ifBlank { "{}" }))
+    )
+    val model = entity.copy(primarySiteId = site, sitePathsJson = paths).toModel()
+    val aliasJson = encodeSiteAliasPaths(
+        normalizeSiteAliasMap(model.siteAliasPaths, model.sitePaths, model.retiredPaths)
+    )
+    val retiredJson = encodeRetiredPaths(model.retiredPaths)
     val restoredAvatar = restoredCustomByPath[entity.path]
-        ?: model.sitePaths.values.firstNotNullOfOrNull { restoredCustomByPath[it] }
+        ?: model.allLivePaths().firstNotNullOfOrNull { restoredCustomByPath[it] }
     val avatarUrl = if (!restoredAvatar.isNullOrBlank()) {
         restoredAvatar
     } else {
@@ -138,11 +144,19 @@ internal fun normalizeImportedFollowedActresses(
     }
     if (entity.primarySiteId == site &&
         entity.sitePathsJson == paths &&
+        entity.siteAliasPathsJson == aliasJson &&
+        entity.retiredPathsJson == retiredJson &&
         entity.avatarUrl == avatarUrl
     ) {
         entity
     } else {
-        entity.copy(primarySiteId = site, sitePathsJson = paths, avatarUrl = avatarUrl)
+        entity.copy(
+            primarySiteId = site,
+            sitePathsJson = paths,
+            siteAliasPathsJson = aliasJson,
+            retiredPathsJson = retiredJson,
+            avatarUrl = avatarUrl
+        )
     }
 }
 
@@ -343,7 +357,7 @@ class BackupRepository(
                             followedActressDao.getAll().forEach { followed ->
                                 val model = followed.toModel()
                                 val matchedAvatar = restoredCustomByPath[followed.path]
-                                    ?: model.sitePaths.values.firstNotNullOfOrNull { restoredCustomByPath[it] }
+                                    ?: model.allLivePaths().firstNotNullOfOrNull { restoredCustomByPath[it] }
                                     ?: extractJapaneseActressKeys(followed.japaneseName)
                                         .firstNotNullOfOrNull { restoredCustomByJa[it] }
                                 if (!matchedAvatar.isNullOrBlank() && matchedAvatar != followed.avatarUrl) {

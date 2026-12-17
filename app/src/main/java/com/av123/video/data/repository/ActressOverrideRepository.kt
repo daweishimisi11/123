@@ -633,18 +633,50 @@ class ActressOverrideRepository(
         pathLtx: String,
         name: String = "",
         japaneseName: String = ""
+    ): ActressOverrideEntity? = mergeOverridesForPathsInternal(
+        paths123av = listOf(path123av),
+        pathsLtx = listOf(pathLtx),
+        name = name,
+        japaneseName = japaneseName,
+        preferPaths = false
+    )
+
+    /**
+     * 同人同站多路径合并时调用：涉及的全部旧 override 记录合并为同一条，并补齐存活路径（首选路径优先）。
+     */
+    suspend fun mergeOverridesForPaths(
+        paths123av: List<String>,
+        pathsLtx: List<String>,
+        name: String = "",
+        japaneseName: String = ""
+    ): ActressOverrideEntity? = mergeOverridesForPathsInternal(
+        paths123av = paths123av,
+        pathsLtx = pathsLtx,
+        name = name,
+        japaneseName = japaneseName,
+        preferPaths = true
+    )
+
+    private suspend fun mergeOverridesForPathsInternal(
+        paths123av: List<String>,
+        pathsLtx: List<String>,
+        name: String,
+        japaneseName: String,
+        preferPaths: Boolean
     ): ActressOverrideEntity? {
-        val clean123 = path123av.substringBefore('?').trim()
-        val cleanLtx = pathLtx.substringBefore('?').trim()
+        val clean123List = normalizeActressSitePathList(paths123av)
+        val cleanLtxList = normalizeActressSitePathList(pathsLtx)
+        val preferred123 = clean123List.firstOrNull().orEmpty()
+        val preferredLtx = cleanLtxList.firstOrNull().orEmpty()
         val now = clockMs()
 
         var result: ActressOverrideEntity? = null
         transactionRunner.run {
             val candidates = buildList {
-                if (clean123.isNotBlank()) addAll(overrideDao.findAllBySitePath(clean123))
-                if (cleanLtx.isNotBlank()) addAll(overrideDao.findAllBySitePath(cleanLtx))
-                findOverride(DEFAULT_SITE_ID, clean123, name, japaneseName)?.let(::add)
-                findOverride(LTXJAV_SITE_ID, cleanLtx, name, japaneseName)?.let(::add)
+                clean123List.forEach { addAll(overrideDao.findAllBySitePath(it)) }
+                cleanLtxList.forEach { addAll(overrideDao.findAllBySitePath(it)) }
+                if (preferred123.isNotBlank()) findOverride(DEFAULT_SITE_ID, preferred123, name, japaneseName)?.let(::add)
+                if (preferredLtx.isNotBlank()) findOverride(LTXJAV_SITE_ID, preferredLtx, name, japaneseName)?.let(::add)
             }.distinctBy { it.overrideKey }
 
             if (candidates.isEmpty()) {
@@ -652,8 +684,10 @@ class ActressOverrideRepository(
             } else if (candidates.size == 1) {
                 val single = candidates.single()
                 val updated = single.copy(
-                    site123avPath = single.site123avPath.ifBlank { clean123 },
-                    siteLtxPath = single.siteLtxPath.ifBlank { cleanLtx },
+                    site123avPath = if (preferPaths && preferred123.isNotBlank()) preferred123
+                    else single.site123avPath.ifBlank { preferred123 },
+                    siteLtxPath = if (preferPaths && preferredLtx.isNotBlank()) preferredLtx
+                    else single.siteLtxPath.ifBlank { preferredLtx },
                     updatedAt = now
                 )
                 if (updated != single) overrideDao.upsert(updated)
@@ -662,8 +696,8 @@ class ActressOverrideRepository(
                 val sorted = candidates.sortedByDescending { it.updatedAt }
                 val primary = sorted.first()
                 var merged = primary.copy(
-                    site123avPath = clean123.ifBlank { sorted.firstNotNullOfOrNull { it.site123avPath.ifBlank { null } }.orEmpty() },
-                    siteLtxPath = cleanLtx.ifBlank { sorted.firstNotNullOfOrNull { it.siteLtxPath.ifBlank { null } }.orEmpty() },
+                    site123avPath = preferred123.ifBlank { sorted.firstNotNullOfOrNull { it.site123avPath.ifBlank { null } }.orEmpty() },
+                    siteLtxPath = preferredLtx.ifBlank { sorted.firstNotNullOfOrNull { it.siteLtxPath.ifBlank { null } }.orEmpty() },
                     normalizedJapaneseName = sorted.firstNotNullOfOrNull { it.normalizedJapaneseName.ifBlank { null } }.orEmpty(),
                     normalizedEnglishKey = sorted.firstNotNullOfOrNull { it.normalizedEnglishKey.ifBlank { null } }.orEmpty(),
                     customAvatarUrl = sorted.firstNotNullOfOrNull { it.customAvatarUrl.ifBlank { null } }.orEmpty(),
@@ -688,9 +722,7 @@ class ActressOverrideRepository(
                     )
                 }
                 overrideDao.upsert(merged)
-                sorted.drop(1).forEach { dup ->
-                    overrideDao.deleteByKey(dup.overrideKey)
-                }
+                sorted.drop(1).forEach { dup -> overrideDao.deleteByKey(dup.overrideKey) }
                 result = merged
             }
         }

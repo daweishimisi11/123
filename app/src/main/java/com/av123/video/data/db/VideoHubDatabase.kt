@@ -29,7 +29,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActressMappingEntity::class,
         ActressOverrideEntity::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = true
 )
 abstract class VideoHubDatabase : RoomDatabase() {
@@ -583,6 +583,22 @@ abstract class VideoHubDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v12 -> v13：`followed_actresses` 新增同站多路径聚合字段：
+         * 1. `siteAliasPathsJson`：各站全部存活路径有序列表（默认 `'{}'`）；
+         * 2. `retiredPathsJson`：已清理/重定向退役路径墓碑集合（默认 `'[]'`）。
+         */
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `followed_actresses` ADD COLUMN `siteAliasPathsJson` TEXT NOT NULL DEFAULT '{}'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `followed_actresses` ADD COLUMN `retiredPathsJson` TEXT NOT NULL DEFAULT '[]'"
+                )
+            }
+        }
+
         private const val DATABASE_NAME = "videohub.db"
 
         /**
@@ -606,7 +622,8 @@ abstract class VideoHubDatabase : RoomDatabase() {
                     MIGRATION_8_9,
                     MIGRATION_9_10,
                     MIGRATION_10_11,
-                    MIGRATION_11_12
+                    MIGRATION_11_12,
+                    MIGRATION_12_13
                 )
                 .build()
 

@@ -3,6 +3,8 @@ package com.av123.video.data.repository
 import com.av123.video.data.db.ActressMappingEntity
 import com.av123.video.data.db.ActressOverrideEntity
 import com.av123.video.data.db.FollowedActressEntity
+import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -210,5 +212,49 @@ class BackupImportSanitizationTest {
             )
         )
         assertEquals("https://cdn.example/m.jpg", validMapping.avatarUrl)
+    }
+
+    @Test
+    fun `followedActresses normalize alias and retired path json and stay unchanged on repeat`() {
+        val entity = FollowedActressEntity(
+            path = "/cn/actresses/a1",
+            name = "A1",
+            avatarUrl = "",
+            meta = "",
+            followedAt = 1L,
+            primarySiteId = DEFAULT_SITE_ID,
+            sitePathsJson = """{"ltxjav":"/idol/a?page=2/"}""",
+            siteAliasPathsJson = """{"ltxjav":["/idol/a/","/idol/a?x=1","/idol/old"],"123av":["/cn/actresses/a1/"]}""",
+            retiredPathsJson = """["/idol/old/","/idol/old",""]"""
+        )
+        val normalized = normalizeImportedFollowedActresses(listOf(entity)).single()
+        assertEquals("""{"ltxjav":"/idol/a"}""", normalized.sitePathsJson)
+        val model = normalized.toModel()
+        assertEquals(setOf("/idol/old"), model.retiredPaths)
+        assertEquals(listOf("/idol/a"), model.siteAliasPaths[LTXJAV_SITE_ID])
+        assertEquals(listOf("/cn/actresses/a1"), model.siteAliasPaths[DEFAULT_SITE_ID])
+
+        val again = normalizeImportedFollowedActresses(listOf(normalized)).single()
+        assertEquals(normalized, again)
+    }
+
+    @Test
+    fun `followedActresses restores custom avatar matched by alias path`() {
+        val entity = FollowedActressEntity(
+            path = "/idol/a",
+            name = "A",
+            avatarUrl = "",
+            meta = "",
+            followedAt = 1L,
+            primarySiteId = LTXJAV_SITE_ID,
+            sitePathsJson = """{"ltxjav":"/idol/a"}""",
+            siteAliasPathsJson = """{"ltxjav":["/idol/a","/idol/b"]}"""
+        )
+        val restored = "file:///data/user/0/com.av123.video/files/actress-avatars/avatar_alias.jpg"
+        val normalized = normalizeImportedFollowedActresses(
+            actresses = listOf(entity),
+            restoredCustomByPath = mapOf("/idol/b" to restored)
+        ).single()
+        assertEquals(restored, normalized.avatarUrl)
     }
 }

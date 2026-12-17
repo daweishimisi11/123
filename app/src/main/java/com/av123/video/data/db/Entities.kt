@@ -1,5 +1,6 @@
 package com.av123.video.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -98,8 +99,12 @@ data class FavoriteGroupItemEntity(
 
 /**
  * 本地关注的女演员（不依赖站点账号）：
- * path 为主站点女演员个人页相对路径（兼作主键）；
- * v4 起扩展 [primarySiteId]、[japaneseName]、[sitePathsJson]，支持双站统一关注状态与跨站切换。
+ * path 为首次关注时的个人页相对路径（仅作不可变行主键，不再等同于唯一存活路径）；
+ * v4 起扩展 [primarySiteId]、[japaneseName]、[sitePathsJson]，支持双站统一关注状态与跨站切换；
+ * v13 起新增同站多路径聚合字段：
+ * - [sitePathsJson]：`Map<String, String>`，各站点当前首选存活主路径（`siteId -> path`）；
+ * - [siteAliasPathsJson]：`Map<String, List<String>>`，各站点全部已知存活路径有序列表（`siteId -> paths`）；
+ * - [retiredPathsJson]：`List<String>`，已由 404/410 清理或 301/302 重定向退役的路径墓碑集合。
  */
 @Serializable
 @Entity(tableName = "followed_actresses")
@@ -112,7 +117,11 @@ data class FollowedActressEntity(
     val primarySiteId: String = DEFAULT_SITE_ID,
     val japaneseName: String = "",
     val sitePathsJson: String = "{}",
-    val hasUnreadUpdate: Boolean = false
+    val hasUnreadUpdate: Boolean = false,
+    @ColumnInfo(defaultValue = "'{}'")
+    val siteAliasPathsJson: String = "{}",
+    @ColumnInfo(defaultValue = "'[]'")
+    val retiredPathsJson: String = "[]"
 )
 
 /**
