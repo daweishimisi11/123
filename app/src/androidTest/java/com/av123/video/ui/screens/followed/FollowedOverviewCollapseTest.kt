@@ -14,6 +14,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.av123.video.data.repository.FollowedActress
+import com.av123.video.data.repository.FollowedActressGroup
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -74,6 +76,44 @@ class FollowedOverviewCollapseTest {
         composeRule.onNodeWithTag(FOLLOWED_OVERVIEW_TOGGLE_TAG).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(rowTag(3)).assertDoesNotExist()
+    }
+
+    @Test
+    fun unreadBadgeAvatarInOverviewAndGroupIsDisplayedAndClickable() {
+        val actress = FollowedActress(
+            path = "/cn/actresses/unread-1",
+            name = "Unread Actress",
+            followedAt = 1L,
+            hasUnreadUpdate = true
+        )
+        val group = FollowedActressGroup(id = 1L, name = "Group A", createdAt = 1L, sortOrder = 0)
+        var clickedPath: String? = null
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(width = 360.dp, height = 720.dp)) {
+                    FollowedOverview(
+                        actresses = listOf(actress),
+                        groups = listOf(group),
+                        memberships = mapOf(actress.path to setOf(group.id)),
+                        sortActresses = { _, list, _ -> list },
+                        onOpenFilter = {},
+                        onOpenActress = { clicked, _ -> clickedPath = clicked.path },
+                        onNewGroup = {},
+                        onGroupActions = {},
+                        onEditGroups = {},
+                        allExpanded = false,
+                        onToggleAllExpanded = {}
+                    )
+                }
+            }
+        }
+
+        val avatarTag = "$FOLLOWED_OVERVIEW_ALL_AVATAR_TAG_PREFIX-${actress.path}"
+        composeRule.onNodeWithTag(avatarTag).assertIsDisplayed()
+        composeRule.onNodeWithTag(avatarTag).performClick()
+        composeRule.waitForIdle()
+        assertEquals(actress.path, clickedPath)
     }
 
     private fun rowTag(rowIndex: Int): String =

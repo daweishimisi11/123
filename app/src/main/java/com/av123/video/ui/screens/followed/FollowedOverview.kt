@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -488,12 +489,17 @@ private fun AvatarGridRow(
                     .height(OVERVIEW_AVATAR_SIZE)
                     .then(
                         if (actress != null && onAvatarClick != null) {
-                            Modifier
-                                .clip(AppShapes.Medium)
-                                .clickable {
-                                    haptics.tick()
-                                    onAvatarClick(actress)
-                                }
+                            // 不对单元格做圆角裁剪，避免 AppShapes.Medium 裁掉头像右上角更新红点；改用无边界圆形波纹反馈点击
+                            Modifier.clickable(
+                                interactionSource = null,
+                                indication = ripple(
+                                    bounded = false,
+                                    radius = OVERVIEW_AVATAR_SIZE / 2 + 4.dp
+                                )
+                            ) {
+                                haptics.tick()
+                                onAvatarClick(actress)
+                            }
                         } else {
                             Modifier
                         }
