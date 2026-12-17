@@ -9,6 +9,14 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.8.3",
+        date = "2026-12-17 11:57",
+        highlights = listOf(
+            "修复关注总览页头像更新红点被裁切：移除头像格单元格圆角裁剪并改用无边界圆形点击波纹，完整保留「全部关注」「未分组」与各分组卡头像右上角更新红点",
+            "关注页结构拆分：按大文件拆分方案将名称紧凑化逻辑与展示组件从主屏幕拆出为独立文件，保持界面与交互行为不变"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.8.2",
         date = "2026-12-17 09:56",
         highlights = listOf(
