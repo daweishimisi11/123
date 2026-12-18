@@ -102,20 +102,22 @@ class RotationNoStretchTest {
     @Test
     fun playerViewUsesFitResizeMode() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        // PlayerView 初始化 PlayerControlView 时依赖主线程 Looper，必须在主线程 inflate
-        lateinit var playerView: PlayerView
+        // PlayerView 初始化与 setPlayer 都要求主线程 Looper，必须在主线程完成 inflate 与配置
+        var resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        var useController = true
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            playerView = LayoutInflater.from(context)
+            val playerView = LayoutInflater.from(context)
                 .inflate(R.layout.detail_player_view, FrameLayout(context), false) as PlayerView
+            playerView.applyPlaybackSurfaceConfig(player = null, keepScreenOn = false)
+            resizeMode = playerView.resizeMode
+            useController = playerView.useController
         }
-
-        playerView.applyPlaybackSurfaceConfig(player = null, keepScreenOn = false)
 
         assertEquals(
             "画面比例不变依赖 RESIZE_MODE_FIT；改成 FILL/ZOOM 会让旋转时画面被拉伸",
             AspectRatioFrameLayout.RESIZE_MODE_FIT,
-            playerView.resizeMode
+            resizeMode
         )
-        assertFalse("播放器自带控制栏会与自绘控制层叠在一起", playerView.useController)
+        assertFalse("播放器自带控制栏会与自绘控制层叠在一起", useController)
     }
 }

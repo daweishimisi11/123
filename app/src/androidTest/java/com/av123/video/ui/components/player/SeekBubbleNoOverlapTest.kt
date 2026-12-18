@@ -7,7 +7,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -60,7 +59,8 @@ class SeekBubbleNoOverlapTest {
 
         val thumbBounds = composeRule.onNodeWithTag(MINI_SEEK_THUMB_TEST_TAG)
             .getUnclippedBoundsInRoot()
-        val bubbleBounds = composeRule.onNodeWithText("+1s").getUnclippedBoundsInRoot()
+        val bubbleBounds = composeRule.onNodeWithTag(HORIZONTAL_SEEK_BUBBLE_TEST_TAG)
+            .getUnclippedBoundsInRoot()
 
         val gap = thumbBounds.top.value - bubbleBounds.bottom.value
         assertEquals(

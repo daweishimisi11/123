@@ -1292,7 +1292,8 @@ internal fun HorizontalSeekPreviewOverlay(
                     isFullscreen = isFullscreen,
                     seekTargetMs = seekTargetMs
                 ),
-                deltaText = formatSeekDeltaSeconds(seekStartMs, seekTargetMs)
+                deltaText = formatSeekDeltaSeconds(seekStartMs, seekTargetMs),
+                modifier = Modifier.testTag(HORIZONTAL_SEEK_BUBBLE_TEST_TAG)
             )
         },
         modifier = modifier
@@ -1484,6 +1485,9 @@ private fun MiniSeekBar(
 
 /** 仪器测试用：未呼出-全屏细进度条头像/圆点，供胶囊对齐断言读取真实 bounds */
 internal const val MINI_SEEK_THUMB_TEST_TAG = "mini-seek-thumb"
+
+/** 仪器测试用：横滑 Seek 时间胶囊本体（含内边距），供间距断言读取真实底边 */
+internal const val HORIZONTAL_SEEK_BUBBLE_TEST_TAG = "horizontal-seek-bubble"
 
 /**
  * 竖屏未呼出时贴播放器下沿的细进度条：无圆点、无渐变、无两侧时间，只保留轨道与缓存分段，
