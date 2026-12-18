@@ -386,6 +386,8 @@ class VideoHubDatabaseMigrationTest {
             "CREATE UNIQUE INDEX IF NOT EXISTS `index_favorite_groups_name` " +
                 "ON `favorite_groups` (`name`)"
         )
+        // followed_actresses 也必须回到 v12 之前的表结构，否则正式迁移链执行 12 -> 13 时会重复加列
+        downgradeFollowedActressesToV12Schema(sqlite)
         sqlite.version = 10
         initial.close()
         database = null
@@ -438,6 +440,8 @@ class VideoHubDatabaseMigrationTest {
             "CREATE UNIQUE INDEX IF NOT EXISTS `index_favorite_groups_name` " +
                 "ON `favorite_groups` (`name`)"
         )
+        // followed_actresses 也必须回到 v12 之前的表结构，否则正式迁移链执行 12 -> 13 时会重复加列
+        downgradeFollowedActressesToV12Schema(sqlite)
         sqlite.version = 11
         initial.close()
         database = null
@@ -632,6 +636,41 @@ class VideoHubDatabaseMigrationTest {
             assertEquals(0L, cursor.getLong(0))
             assertEquals(0, cursor.getInt(1))
         }
+    }
+
+    /**
+     * 把 `followed_actresses` 还原成 v12 及之前的结构（无 v13/v14 新增列）。
+     *
+     * v10/v11 用例的初始库由当前 Room 直接建出，表里已带 `siteAliasPathsJson`、
+     * `retiredPathsJson` 与 `lastUpdatedAt`；若只回退收藏夹/分组表，后续迁移链
+     * 执行 12 -> 13 时会对已存在的列再次 `ADD COLUMN` 而失败。
+     */
+    private fun downgradeFollowedActressesToV12Schema(sqlite: SupportSQLiteDatabase) {
+        sqlite.execSQL(
+            """
+            CREATE TABLE `followed_actresses_v12` (
+                `path` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `avatarUrl` TEXT NOT NULL,
+                `meta` TEXT NOT NULL,
+                `followedAt` INTEGER NOT NULL,
+                `primarySiteId` TEXT NOT NULL,
+                `japaneseName` TEXT NOT NULL,
+                `sitePathsJson` TEXT NOT NULL,
+                `hasUnreadUpdate` INTEGER NOT NULL,
+                PRIMARY KEY(`path`)
+            )
+            """.trimIndent()
+        )
+        sqlite.execSQL(
+            "INSERT INTO `followed_actresses_v12` (" +
+                "`path`, `name`, `avatarUrl`, `meta`, `followedAt`, `primarySiteId`, " +
+                "`japaneseName`, `sitePathsJson`, `hasUnreadUpdate`) " +
+                "SELECT `path`, `name`, `avatarUrl`, `meta`, `followedAt`, `primarySiteId`, " +
+                "`japaneseName`, `sitePathsJson`, `hasUnreadUpdate` FROM `followed_actresses`"
+        )
+        sqlite.execSQL("DROP TABLE `followed_actresses`")
+        sqlite.execSQL("ALTER TABLE `followed_actresses_v12` RENAME TO `followed_actresses`")
     }
 
     private fun SupportSQLiteDatabase.hasTable(table: String): Boolean =

@@ -127,6 +127,8 @@ class PipPlatformTimingTest {
                 detector.pipDismissedOnStop
             )
             assertTrue(detector.shouldMarkBackground(isCurrentlyInPip = false))
+            // 回到前台再让 ActivityScenario 关闭，避免在 STOPPED 状态下直接销毁被系统延迟数十秒
+            scenario.moveToState(Lifecycle.State.RESUMED)
         }
     }
 

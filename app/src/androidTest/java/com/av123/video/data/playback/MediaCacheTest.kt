@@ -212,7 +212,7 @@ class MediaCacheTest {
     }
 
     @Test
-    fun removeAutoOriginals_defersDeletionWhilePlaybackActiveAndCleansOnRelease() = runBlocking {
+    fun removeAutoOriginals_defersDeletionWhilePlaybackActiveAndCleansOnRelease(): Unit = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         MediaCache.tryClear(context)
         val auto = MediaCache.get(context)
