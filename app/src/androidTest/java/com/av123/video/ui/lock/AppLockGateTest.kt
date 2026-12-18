@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.av123.video.R
 import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.AppModalBottomSheet
@@ -46,9 +48,23 @@ class AppLockGateTest {
             }
         }
         composeRule.onNodeWithText("主界面内容").assertDoesNotExist()
-        composeRule.onNodeWithText("应用已锁定").assertIsDisplayed()
-        composeRule.onNodeWithText("验证身份以继续观看").assertIsDisplayed()
+        composeRule.onNodeWithText(lockTitle()).assertIsDisplayed()
+        composeRule.onNodeWithText(lockSubtitle()).assertIsDisplayed()
     }
+
+    private fun targetContext() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    private fun credentialAvailable(): Boolean = canAuthenticateAppLock(targetContext())
+
+    private fun lockTitle(): String = targetContext().getString(
+        if (credentialAvailable()) R.string.app_lock_title
+        else R.string.app_lock_credential_unavailable_title
+    )
+
+    private fun lockSubtitle(): String = targetContext().getString(
+        if (credentialAvailable()) R.string.app_lock_unlock
+        else R.string.app_lock_credential_unavailable_msg
+    )
 
     @Test
     fun runtimeEnable_keepsContentVisibleWithoutImmediateRelockPrompt() {
@@ -86,7 +102,7 @@ class AppLockGateTest {
             lockState.evaluateOnResume(nowMs = 40_000L)
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("应用已锁定").assertIsDisplayed()
+        composeRule.onNodeWithText(lockTitle()).assertIsDisplayed()
 
         // 指纹解锁后恢复显示锁定前的内部状态（计数仍为 1，未被重建归零）
         composeRule.runOnUiThread {
@@ -116,7 +132,7 @@ class AppLockGateTest {
             lockState.lockImmediately()
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("应用已锁定").assertIsDisplayed()
+        composeRule.onNodeWithText(lockTitle()).assertIsDisplayed()
 
         composeRule.runOnUiThread {
             lockState.unlock()
@@ -143,7 +159,7 @@ class AppLockGateTest {
             lockState.lockImmediately()
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("应用已锁定").assertIsDisplayed()
+        composeRule.onNodeWithText(lockTitle()).assertIsDisplayed()
         org.junit.Assert.assertTrue(lockState.isFullscreenContentActive)
 
         composeRule.runOnUiThread {
@@ -197,7 +213,7 @@ class AppLockGateTest {
             lockState.lockImmediately()
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("应用已锁定").assertIsDisplayed()
+        composeRule.onNodeWithText(lockTitle()).assertIsDisplayed()
         composeRule.onNodeWithText("选择封面:1").assertIsNotDisplayed()
         composeRule.onNodeWithText("裁剪头像").assertIsNotDisplayed()
 
@@ -206,7 +222,7 @@ class AppLockGateTest {
             lockState.unlock()
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("应用已锁定").assertDoesNotExist()
+        composeRule.onNodeWithText(lockTitle()).assertDoesNotExist()
         composeRule.onNodeWithText("选择封面:1").assertIsDisplayed()
         composeRule.onNodeWithText("裁剪头像").assertIsDisplayed()
     }
@@ -236,12 +252,12 @@ class AppLockGateTest {
             lockState.lockImmediately()
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("应用已锁定").assertIsDisplayed()
+        composeRule.onNodeWithText(lockTitle()).assertIsDisplayed()
 
         // 锁定期间异步触发的新弹窗也不能浮在应用锁上方
         showAsyncDialog = true
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("应用已锁定").assertIsDisplayed()
+        composeRule.onNodeWithText(lockTitle()).assertIsDisplayed()
         composeRule.onNodeWithText("异步提示弹窗").assertIsNotDisplayed()
 
         composeRule.runOnUiThread {
@@ -292,7 +308,7 @@ class AppLockGateTest {
             lockState.lockImmediately()
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("应用已锁定").assertIsDisplayed()
+        composeRule.onNodeWithText(lockTitle()).assertIsDisplayed()
         composeRule.onNodeWithText("从封面截取头像").assertIsNotDisplayed()
         composeRule.onNodeWithText("倍速浮层").assertIsNotDisplayed()
 

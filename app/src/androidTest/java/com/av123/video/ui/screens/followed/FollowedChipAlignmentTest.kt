@@ -108,18 +108,18 @@ class FollowedChipAlignmentTest {
         }
 
         // 第 1 行（拉丁/日文混合）真实基线严格齐平
-        val row1EnBaseline = composeRule.onNodeWithText("Yua Mikami").firstBaselineInRoot()
-        val row1KanaChipEnBaseline = composeRule.onNodeWithText("Eimi Fukada").firstBaselineInRoot()
-        val row1SingleBaseline = composeRule.onNodeWithText("Solo Name").firstBaselineInRoot()
-        val row1JaOnlyBaseline = composeRule.onNodeWithText("日本語のみ").firstBaselineInRoot()
+        val row1EnBaseline = composeRule.onNodeWithText("Yua Mikami", useUnmergedTree = true).firstBaselineInRoot()
+        val row1KanaChipEnBaseline = composeRule.onNodeWithText("Eimi Fukada", useUnmergedTree = true).firstBaselineInRoot()
+        val row1SingleBaseline = composeRule.onNodeWithText("Solo Name", useUnmergedTree = true).firstBaselineInRoot()
+        val row1JaOnlyBaseline = composeRule.onNodeWithText("日本語のみ", useUnmergedTree = true).firstBaselineInRoot()
         assertEquals(row1EnBaseline, row1KanaChipEnBaseline, 1f)
         assertEquals(row1EnBaseline, row1SingleBaseline, 1f)
         assertEquals(row1EnBaseline, row1JaOnlyBaseline, 1f)
 
         // 第 2 行（纯汉字 / 汉字+假名 / 拉丁次要名）真实基线严格齐平，且位于第 1 行下方
-        val row2KanjiBaseline = composeRule.onNodeWithText("三上悠亜").firstBaselineInRoot()
-        val row2KanaBaseline = composeRule.onNodeWithText("深田えいみ").firstBaselineInRoot()
-        val row2LatinBaseline = composeRule.onNodeWithText("Alice").firstBaselineInRoot()
+        val row2KanjiBaseline = composeRule.onNodeWithText("三上悠亜", useUnmergedTree = true).firstBaselineInRoot()
+        val row2KanaBaseline = composeRule.onNodeWithText("深田えいみ", useUnmergedTree = true).firstBaselineInRoot()
+        val row2LatinBaseline = composeRule.onNodeWithText("Alice", useUnmergedTree = true).firstBaselineInRoot()
         assertEquals(row2KanjiBaseline, row2KanaBaseline, 1f)
         assertEquals(row2KanjiBaseline, row2LatinBaseline, 1f)
         assertTrue(row2KanjiBaseline > row1EnBaseline)
@@ -131,7 +131,8 @@ class FollowedChipAlignmentTest {
         val action = node.config[SemanticsActions.GetTextLayoutResult].action
             ?: error("Text node missing GetTextLayoutResult action")
         assertTrue(action(results))
-        return node.boundsInRoot.top + results.first().firstBaseline
+        // 用未裁剪的 positionInRoot，避免文字上沿超出固定行槽时 boundsInRoot 被裁剪导致基线算偏
+        return node.positionInRoot.y + results.first().firstBaseline
     }
 
     private companion object {

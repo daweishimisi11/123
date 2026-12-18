@@ -33,12 +33,15 @@ class SeekBubbleNoOverlapTest {
 
         composeRule.setContent {
             Box(Modifier.fillMaxSize()) {
-                MiniSeekOverlay(
-                    progressState = PlaybackProgressState(initialDurationMs = durationMs),
-                    overridePositionMs = targetMs,
-                    useActressAvatar = useAvatar,
-                    avatarSizeDp = avatarSizeDp
-                )
+                // 与生产播放器一致：未呼出细进度条贴底居中，否则 thumb 会落在容器顶部导致间距失真
+                Box(Modifier.align(Alignment.BottomCenter)) {
+                    MiniSeekOverlay(
+                        progressState = PlaybackProgressState(initialDurationMs = durationMs),
+                        overridePositionMs = targetMs,
+                        useActressAvatar = useAvatar,
+                        avatarSizeDp = avatarSizeDp
+                    )
+                }
                 HorizontalSeekPreviewOverlay(
                     seekTargetMs = targetMs,
                     seekStartMs = targetMs - 1_000L,

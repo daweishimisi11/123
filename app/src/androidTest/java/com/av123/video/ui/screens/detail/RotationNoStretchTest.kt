@@ -102,8 +102,12 @@ class RotationNoStretchTest {
     @Test
     fun playerViewUsesFitResizeMode() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val playerView = LayoutInflater.from(context)
-            .inflate(R.layout.detail_player_view, FrameLayout(context), false) as PlayerView
+        // PlayerView 初始化 PlayerControlView 时依赖主线程 Looper，必须在主线程 inflate
+        lateinit var playerView: PlayerView
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            playerView = LayoutInflater.from(context)
+                .inflate(R.layout.detail_player_view, FrameLayout(context), false) as PlayerView
+        }
 
         playerView.applyPlaybackSurfaceConfig(player = null, keepScreenOn = false)
 
