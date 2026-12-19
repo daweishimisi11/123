@@ -74,27 +74,38 @@ object CoverUrlPolicy {
         return raw.coerceIn(MIN_CARD_COVER_WIDTH_PX, MAX_COVER_WIDTH_PX)
     }
 
+    /** 去掉 query 与 fragment，用于稳定比较 123 封面与生成缓存 key */
+    fun stripQueryAndFragment(url: String): String =
+        url.trim().substringBefore('#').substringBefore('?')
+
+    /** 仅在可缩放 123 封面时剥离 query/fragment，其余 URL 原样返回 */
+    fun normalize123CoverUrl(url: String): String {
+        val trimmed = url.trim()
+        return if (isResizableCoverUrl(trimmed)) stripQueryAndFragment(trimmed) else trimmed
+    }
+
     /** 判断 URL 是否为支持 `/img2/s{width}/` 动态调整尺寸的 123av 封面地址 */
     fun isResizableCoverUrl(url: String): Boolean {
-        val trimmed = url.trim()
-        if (!isHttpUrl(trimmed)) return false
-        return RESIZABLE_COVER_PATH_REGEX.containsMatchIn(trimmed)
+        val clean = stripQueryAndFragment(url)
+        if (!isHttpUrl(clean)) return false
+        return RESIZABLE_COVER_PATH_REGEX.containsMatchIn(clean)
     }
 
     /** 提取 `/img2/s{width}/` 中的整数宽度；非动态尺寸 URL 返回 null */
     fun extractCoverWidthPx(url: String): Int? {
-        val trimmed = url.trim()
-        if (!isHttpUrl(trimmed)) return null
-        return RESIZABLE_COVER_PATH_REGEX.find(trimmed)?.groupValues?.getOrNull(2)?.toIntOrNull()
+        val clean = stripQueryAndFragment(url)
+        if (!isHttpUrl(clean)) return null
+        return RESIZABLE_COVER_PATH_REGEX.find(clean)?.groupValues?.getOrNull(2)?.toIntOrNull()
     }
 
-    /** 将动态尺寸封面 URL 重写为指定宽度；非动态尺寸 URL 原样返回 */
+    /** 将动态尺寸封面 URL 重写为指定宽度（丢弃 query/fragment）；非动态尺寸 URL 原样返回 */
     fun rewriteCoverWidth(url: String, targetWidthPx: Int): String {
         val trimmed = url.trim()
-        if (!isHttpUrl(trimmed)) return trimmed
+        val clean = stripQueryAndFragment(trimmed)
+        if (!isHttpUrl(clean)) return trimmed
         val clamped = targetWidthPx.coerceIn(MIN_CARD_COVER_WIDTH_PX, MAX_COVER_WIDTH_PX)
-        val match = RESIZABLE_COVER_PATH_REGEX.find(trimmed) ?: return trimmed
-        return trimmed.replaceRange(match.range, "/img2/s$clamped/")
+        val match = RESIZABLE_COVER_PATH_REGEX.find(clean) ?: return trimmed
+        return clean.replaceRange(match.range, "/img2/s$clamped/")
     }
 
     /** 转换为卡片/列表统一分辨率封面 URL */
@@ -105,12 +116,12 @@ object CoverUrlPolicy {
     fun toHighResolutionUrl(url: String): String =
         rewriteCoverWidth(url, MAX_COVER_WIDTH_PX)
 
-    /** 剥离 `/img2/s{width}/` 具体数字后的规范标识，用于判断两个 URL 是否指向同一张封面 */
+    /** 剥离 query/fragment 与 `/img2/s{width}/` 具体数字后的规范标识，用于判断两个 URL 是否指向同一张封面 */
     fun canonicalCoverKey(url: String): String {
-        val trimmed = url.trim()
-        if (trimmed.isBlank()) return ""
-        val match = RESIZABLE_COVER_PATH_REGEX.find(trimmed) ?: return trimmed
-        return trimmed.replaceRange(match.range, "/img2/s*/")
+        val clean = stripQueryAndFragment(url)
+        if (clean.isBlank()) return ""
+        val match = RESIZABLE_COVER_PATH_REGEX.find(clean) ?: return clean
+        return clean.replaceRange(match.range, "/img2/s*/")
     }
 
     fun sameResizableCoverOrEqual(urlA: String, urlB: String): Boolean {

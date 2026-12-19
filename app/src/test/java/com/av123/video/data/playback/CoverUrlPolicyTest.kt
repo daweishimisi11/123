@@ -59,6 +59,57 @@ class CoverUrlPolicyTest {
     }
 
     @Test
+    fun `query and fragment are stripped for resizable cover comparisons and rewriting`() {
+        val withQuery = "https://icdn.123av.me/img2/s500/16/sdab-047/cover.jpg?6b240443"
+        val withFragment = "https://icdn.123av.me/img2/s500/16/sdab-047/cover.jpg#top"
+        val plain = "https://icdn.123av.me/img2/s800/16/sdab-047/cover.jpg"
+
+        assertEquals("https://icdn.123av.me/img2/s500/16/sdab-047/cover.jpg", CoverUrlPolicy.stripQueryAndFragment(withQuery))
+        assertEquals("https://icdn.123av.me/img2/s500/16/sdab-047/cover.jpg", CoverUrlPolicy.stripQueryAndFragment(withFragment))
+        assertEquals("", CoverUrlPolicy.stripQueryAndFragment("   "))
+
+        assertTrue(CoverUrlPolicy.isResizableCoverUrl(withQuery))
+        assertEquals(500, CoverUrlPolicy.extractCoverWidthPx(withQuery))
+        assertTrue(CoverUrlPolicy.isResizableCoverUrl(withFragment))
+        assertEquals(500, CoverUrlPolicy.extractCoverWidthPx(withFragment))
+
+        assertEquals(CoverUrlPolicy.canonicalCoverKey(plain), CoverUrlPolicy.canonicalCoverKey(withQuery))
+        assertEquals(CoverUrlPolicy.canonicalCoverKey(plain), CoverUrlPolicy.canonicalCoverKey(withFragment))
+        assertEquals("https://icdn.123av.me/img2/s*/16/sdab-047/cover.jpg", CoverUrlPolicy.canonicalCoverKey(withQuery))
+        assertTrue(CoverUrlPolicy.sameResizableCoverOrEqual(withQuery, plain))
+        assertEquals(plain, CoverUrlPolicy.selectHigherResolutionUrl(withQuery, plain))
+
+        assertEquals(
+            "https://icdn.123av.me/img2/s477/16/sdab-047/cover.jpg",
+            CoverUrlPolicy.toCardResolutionUrl(withQuery, 477)
+        )
+        assertEquals(
+            "https://icdn.123av.me/img2/s800/16/sdab-047/cover.jpg",
+            CoverUrlPolicy.toHighResolutionUrl(withQuery)
+        )
+        assertEquals(
+            "https://icdn.123av.me/img2/s500/16/sdab-047/cover.jpg",
+            CoverUrlPolicy.normalize123CoverUrl(withQuery)
+        )
+
+        // 非 123 可缩放 URL 的 query 不被剥离
+        val ltxWithQuery = "https://media6.ltxjav.com/poster/snos-461/cover.jpg?token=abc"
+        assertFalse(CoverUrlPolicy.isResizableCoverUrl(ltxWithQuery))
+        assertNull(CoverUrlPolicy.extractCoverWidthPx(ltxWithQuery))
+        assertEquals(ltxWithQuery, CoverUrlPolicy.toCardResolutionUrl(ltxWithQuery, 477))
+        assertEquals(ltxWithQuery, CoverUrlPolicy.toHighResolutionUrl(ltxWithQuery))
+        assertEquals(ltxWithQuery, CoverUrlPolicy.normalize123CoverUrl(ltxWithQuery))
+        assertEquals("https://media6.ltxjav.com/poster/snos-461/cover.jpg", CoverUrlPolicy.canonicalCoverKey(ltxWithQuery))
+
+        // 空串、非 http 边界
+        assertEquals("", CoverUrlPolicy.canonicalCoverKey(""))
+        assertEquals("", CoverUrlPolicy.canonicalCoverKey("   "))
+        assertEquals("ftp://icdn.123av.me/img2/s*/a.jpg", CoverUrlPolicy.canonicalCoverKey("ftp://icdn.123av.me/img2/s500/a.jpg"))
+        assertFalse(CoverUrlPolicy.isResizableCoverUrl("not a url?x=1"))
+        assertNull(CoverUrlPolicy.extractCoverWidthPx("ftp://icdn.123av.me/img2/s500/a.jpg"))
+    }
+
+    @Test
     fun `mergePreferBetterCover keeps 123av over LTX and larger width over smaller`() {
         val ltxRaw = Video(
             id = "snos-461",
