@@ -233,6 +233,14 @@ class PageCacheStore(private val dao: PageCacheDao) {
         }
     )
 
+    /** 失效指定影片的详情页缓存（含旧版无站点前缀键） */
+    suspend fun invalidateDetail(videoId: String, siteId: String = DEFAULT_SITE_ID) {
+        runCatchingCancellable {
+            dao.delete(detailKey(videoId, siteId))
+            if (normalizeSite(siteId) == DEFAULT_SITE_ID) dao.delete("$DET_KEY_PREFIX$videoId")
+        }.onFailure { logWriteFailure("invalidateDetail", it) }
+    }
+
     /** 写详情页缓存（合并后的完整影片 + 相关推荐），覆盖同影片旧缓存 */
     suspend fun putDetail(
         videoId: String,

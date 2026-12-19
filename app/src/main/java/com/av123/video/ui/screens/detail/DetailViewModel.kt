@@ -23,15 +23,21 @@ import com.av123.video.data.repository.FavoriteGroup
 import com.av123.video.data.repository.FavoriteRepository
 import com.av123.video.data.repository.GroupEditResult
 import com.av123.video.data.repository.HistoryRepository
+import com.av123.video.data.repository.ManualCoverRepository
+import com.av123.video.data.repository.ManualCoverResult
 import com.av123.video.data.repository.PlaybackSource
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.repository.mergePeerReleaseDateRow
 import com.av123.video.data.repository.watchDayKey
+import com.av123.video.data.source.VideoCodeNormalizer
 import com.av123.video.data.source.isLtxActressAvatarUrl
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.ui.util.AppLog
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -62,6 +68,16 @@ internal fun cachedPlaybackTimeoutMs(siteId: String): Long =
     } else {
         CACHED_PLAYBACK_TIMEOUT_DEFAULT_MS
     }
+
+/** 手动封面操作反馈事件（由页面映射为对应 Snackbar 文案） */
+enum class CoverActionFeedback {
+    REPLACING,
+    REPLACED,
+    FALLBACK_LTX,
+    REPLACE_FAILED,
+    RESTORED,
+    RESTORE_FAILED
+}
 
 /**
  * 进度落盘出口：生产实现走 MediaCache + HistoryRepository，单元测试可注入假实现计数，
@@ -169,7 +185,8 @@ internal class DetailViewModel(
     private val playbackValidator: suspend (url: String, headers: Map<String, String>) -> Boolean = { url, headers ->
         PlaybackValidator.isPlayable(url, headers)
     },
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val manualCoverRepository: ManualCoverRepository? = null
 ) : ViewModel() {
 
     private data class PendingProgress(
@@ -187,6 +204,14 @@ internal class DetailViewModel(
 
     private val _video = MutableStateFlow<Video?>(null)
     val video: StateFlow<Video?> = _video.asStateFlow()
+
+    /** 手动替换/恢复封面操作进行中，用于忽略重复点击 */
+    private val _coverActionInFlight = MutableStateFlow(false)
+    val coverActionInFlight: StateFlow<Boolean> = _coverActionInFlight.asStateFlow()
+
+    /** 手动封面操作反馈事件，由页面统一转成 Snackbar 提示 */
+    private val _coverActionFeedback = MutableSharedFlow<CoverActionFeedback>(extraBufferCapacity = 4)
+    val coverActionFeedback: SharedFlow<CoverActionFeedback> = _coverActionFeedback.asSharedFlow()
 
     /** 当前视频是否已收藏，收藏列表变化（其他页面取消收藏）时自动同步 */
     val isFavorite: StateFlow<Boolean> = favoriteRepository.favoriteKeys
@@ -828,6 +853,162 @@ internal class DetailViewModel(
                 }
             }
         }
+    }
+
+    /**
+     * 详情页三点菜单「替换封面 / 恢复默认封面」入口：
+     * - 仅更新封面相关字段，不重置播放源、进度与选集状态；
+     * - 已固定时恢复默认：删除固定记录、清理旧缓存并重新解析默认封面；
+     * - 未固定时抓取外部封面：失败时 LTX 条目回退并固定原封面，123 占位条目保持原状。
+     */
+    fun toggleManualCover() {
+        if (_coverActionInFlight.value) return
+        val current = _video.value ?: return
+        val repository = manualCoverRepository
+        if (repository == null) {
+            emitCoverFeedback(
+                if (current.isManualCover) CoverActionFeedback.RESTORE_FAILED
+                else CoverActionFeedback.REPLACE_FAILED
+            )
+            return
+        }
+        _coverActionInFlight.value = true
+        viewModelScope.launch {
+            try {
+                val normalizedCode = VideoCodeNormalizer.normalizeCode(current.code.ifBlank { current.id })
+                val hasManualRecord = current.isManualCover ||
+                    (normalizedCode.isNotBlank() && repository.lookup(normalizedCode) != null)
+                if (hasManualRecord) {
+                    restoreDefaultCover(current, repository)
+                } else {
+                    replaceManualCover(current, repository)
+                }
+            } finally {
+                _coverActionInFlight.value = false
+            }
+        }
+    }
+
+    private suspend fun replaceManualCover(current: Video, repository: ManualCoverRepository) {
+        val oldCover = current.coverUrl
+        val oldFallback = current.fallbackCoverUrl
+        emitCoverFeedback(CoverActionFeedback.REPLACING)
+        when (val result = repository.replaceCover(current)) {
+            is ManualCoverResult.Failed -> {
+                emitCoverFeedback(CoverActionFeedback.REPLACE_FAILED)
+            }
+            is ManualCoverResult.Replaced -> {
+                val newFallback = result.fallbackUrl.trim().ifBlank {
+                    oldFallback.trim().takeIf { it.isNotBlank() && it != result.coverUrl }.orEmpty()
+                }
+                val updated = current.copy(
+                    coverUrl = result.coverUrl,
+                    fallbackCoverUrl = newFallback,
+                    isCoverResolvedFromPeer = false,
+                    isManualCover = true
+                )
+                applyCoverOnlyUpdate(updated, oldCover, oldFallback)
+                emitCoverFeedback(CoverActionFeedback.REPLACED)
+            }
+            is ManualCoverResult.FallbackLtx -> {
+                val newFallback = oldFallback.trim()
+                    .takeIf { it.isNotBlank() && it != result.coverUrl }
+                    .orEmpty()
+                val updated = current.copy(
+                    coverUrl = result.coverUrl,
+                    fallbackCoverUrl = newFallback,
+                    isCoverResolvedFromPeer = false,
+                    isManualCover = true
+                )
+                applyCoverOnlyUpdate(updated, oldCover, oldFallback)
+                emitCoverFeedback(CoverActionFeedback.FALLBACK_LTX)
+            }
+        }
+    }
+
+    private suspend fun restoreDefaultCover(current: Video, repository: ManualCoverRepository) {
+        val oldManualUrl = current.coverUrl
+        val oldFallbackUrl = current.fallbackCoverUrl
+        repository.restoreDefault(current)
+        val result = runCatching {
+            videoRepository.refreshDetail(
+                videoId = videoId,
+                reportFailureSnackbar = false,
+                siteId = normalizedSiteId
+            )
+        }.getOrNull()
+        when (result) {
+            is DetailResult.Success -> {
+                val latest = _video.value ?: current
+                val refreshed = result.video
+                val updated = latest.copy(
+                    coverUrl = refreshed.coverUrl,
+                    fallbackCoverUrl = refreshed.fallbackCoverUrl,
+                    isCoverResolvedFromPeer = refreshed.isCoverResolvedFromPeer,
+                    isManualCover = false
+                )
+                applyCoverOnlyUpdate(updated, oldManualUrl, oldFallbackUrl)
+                emitCoverFeedback(CoverActionFeedback.RESTORED)
+            }
+            else -> {
+                // 刷新失败时固定记录已删除，仍需复位菜单状态并尽量切回旧 fallback 封面
+                val latest = _video.value ?: current
+                val fallbackRestore = oldFallbackUrl.trim()
+                    .takeIf { it.isNotBlank() && it != oldManualUrl.trim() }
+                val updated = latest.copy(
+                    coverUrl = fallbackRestore ?: latest.coverUrl,
+                    fallbackCoverUrl = if (fallbackRestore != null) "" else latest.fallbackCoverUrl,
+                    isCoverResolvedFromPeer = if (fallbackRestore != null) false else latest.isCoverResolvedFromPeer,
+                    isManualCover = false
+                )
+                applyCoverOnlyUpdate(updated, oldManualUrl, oldFallbackUrl)
+                emitCoverFeedback(CoverActionFeedback.RESTORE_FAILED)
+            }
+        }
+    }
+
+    private suspend fun applyCoverOnlyUpdate(updated: Video, oldCover: String, oldFallback: String) {
+        val latest = _video.value
+        if (latest == null || latest.id != updated.id || latest.siteId != updated.siteId) return
+        val merged = latest.copy(
+            coverUrl = updated.coverUrl,
+            fallbackCoverUrl = updated.fallbackCoverUrl,
+            isCoverResolvedFromPeer = updated.isCoverResolvedFromPeer,
+            isManualCover = updated.isManualCover
+        )
+        _video.value = merged
+        preloadHighResCover(merged)
+        context?.let { ctx ->
+            val evictTargets = listOf(oldCover, oldFallback)
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != merged.coverUrl && it != merged.fallbackCoverUrl }
+                .distinct()
+            if (evictTargets.isNotEmpty()) {
+                CoverCacheManager.evictCoilEntries(ctx, *evictTargets.toTypedArray())
+            }
+            withContext(ioDispatcher) {
+                val pinned = MediaCache.isVideoPinned(ctx, storageVideoKey)
+                val unlocked = pinned || MediaCache.isVideoDiskCacheUnlocked(ctx, storageVideoKey)
+                if (unlocked) {
+                    MediaCache.saveOfflineVideo(ctx, merged, pinned = pinned)
+                }
+                if (pinned && merged.coverUrl.isNotBlank()) {
+                    MediaCache.ensureOfflineCoversCached(
+                        context = ctx,
+                        primaryCoverUrl = merged.coverUrl,
+                        fallbackCoverUrl = merged.fallbackCoverUrl,
+                        normalizedCode = merged.code.ifBlank { merged.id },
+                        siteId = merged.siteId,
+                        isCoverResolvedFromPeer = merged.isCoverResolvedFromPeer,
+                        isManualCover = merged.isManualCover
+                    )
+                }
+            }
+        }
+    }
+
+    private fun emitCoverFeedback(feedback: CoverActionFeedback) {
+        _coverActionFeedback.tryEmit(feedback)
     }
 
     private fun mergePreserveEnrichedFields(incoming: Video, previous: Video?): Video {

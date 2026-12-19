@@ -16,6 +16,7 @@ import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.crosssite.CrossSiteRateLimiter
 import com.av123.video.data.crosssite.CrossSiteVersionResolver
+import com.av123.video.data.crosssite.HornyjavCoverFetcher
 import com.av123.video.data.db.DbTransactionRunner
 import com.av123.video.data.db.LegacyDataMigrator
 import com.av123.video.data.db.runLegacyMigrationSafely
@@ -42,6 +43,7 @@ import com.av123.video.data.repository.FavoriteRepository
 import com.av123.video.data.repository.FollowedActressMergeService
 import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.repository.HistoryRepository
+import com.av123.video.data.repository.ManualCoverRepository
 import com.av123.video.data.repository.PageCacheStore
 import com.av123.video.data.repository.SearchHistoryRepository
 import com.av123.video.data.repository.VideoRepository
@@ -288,6 +290,13 @@ class AppContainer(context: Context) {
             OfflineCoverStore.existingStandard123CoverUrl(appContext, normCode)
         },
         manualCoverDao = database.manualCoverDao()
+    )
+    val manualCoverRepository: ManualCoverRepository = ManualCoverRepository(
+        manualCoverDao = database.manualCoverDao(),
+        coverMappingDao = database.coverMappingDao(),
+        hornyjavCoverFetcher = HornyjavCoverFetcher(),
+        coverResolver = crossSiteCoverResolver,
+        pageCacheStore = pageCacheStore
     )
     val crossSiteVersionResolver: CrossSiteVersionResolver = CrossSiteVersionResolver(
         siteRegistry = siteRegistry,

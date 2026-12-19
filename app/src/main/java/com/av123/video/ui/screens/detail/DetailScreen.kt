@@ -6,6 +6,7 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -40,6 +41,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -94,6 +96,7 @@ import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
 import com.av123.video.data.source.VideoCodeNormalizer
 import com.av123.video.ui.components.AppAlertDialog
+import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.LoadingSkeleton
@@ -213,7 +216,8 @@ fun DetailScreen(
             videoId = videoId,
             appContext = appContext,
             onDiskCacheCommitted = { container.offlineDownloadManager.notifyCacheChanged() },
-            siteId = resolvedSiteId
+            siteId = resolvedSiteId,
+            manualCoverRepository = container.manualCoverRepository
         )
     }
     // 与 VideoPlayer 内部的 viewModel() 共用同一个 NavBackStackEntry 实例：
@@ -508,6 +512,39 @@ fun DetailScreen(
         val snackbarHostState = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         val resources = LocalResources.current
+        val browserContext = LocalContext.current
+        LaunchedEffect(detailViewModel, resources) {
+            detailViewModel.coverActionFeedback.collect { feedback ->
+                val messageRes = when (feedback) {
+                    CoverActionFeedback.REPLACING -> R.string.detail_cover_replacing
+                    CoverActionFeedback.REPLACED -> R.string.detail_cover_replaced
+                    CoverActionFeedback.FALLBACK_LTX -> R.string.detail_cover_fallback_ltx
+                    CoverActionFeedback.REPLACE_FAILED -> R.string.detail_cover_replace_failed
+                    CoverActionFeedback.RESTORED -> R.string.detail_cover_restored
+                    CoverActionFeedback.RESTORE_FAILED -> R.string.detail_cover_restore_failed
+                }
+                val tone = when (feedback) {
+                    CoverActionFeedback.REPLACED, CoverActionFeedback.RESTORED -> SnackbarTone.Success
+                    CoverActionFeedback.REPLACE_FAILED, CoverActionFeedback.RESTORE_FAILED -> SnackbarTone.Error
+                    else -> SnackbarTone.Neutral
+                }
+                snackbarHostState.showAppSnackbar(
+                    message = resources.getString(messageRes),
+                    tone = tone
+                )
+            }
+        }
+        val openInBrowser: (String) -> Unit = { url ->
+            runCatching {
+                browserContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            }.onFailure {
+                scope.launch {
+                    snackbarHostState.showAppSnackbar(
+                        resources.getString(R.string.detail_open_browser_failed)
+                    )
+                }
+            }
+        }
         // 收藏分组弹层：详情页收藏按钮点开，可就地选择收藏夹或取消收藏
         var showFavoritePicker by remember(storageKey) { mutableStateOf(false) }
         var showOfflineSheet by remember(storageKey) { mutableStateOf(false) }
@@ -520,7 +557,7 @@ fun DetailScreen(
         val siteBaseUrl = remember(resolvedSiteId) {
             container.siteRegistry.siteConfig(resolvedSiteId).baseUrl
         }
-        val shareUrl = remember(video, siteBaseUrl) {
+        val detailPageUrl = remember(video, siteBaseUrl) {
             val v = video ?: return@remember null
             when {
                 v.sourcePageUrl.isNotBlank() -> v.sourcePageUrl
@@ -733,30 +770,45 @@ fun DetailScreen(
                     }
                 },
                 actions = {
-                    // 系统分享：标题 + 详情页链接（纯文本，交给系统选择器）
-                    shareUrl?.let { url ->
-                        val shareDescription = stringResource(R.string.detail_share)
-                        val shareContext = LocalContext.current
-                        IconButton(onClick = {
-                            haptics.tick()
-                            val intent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(
-                                    Intent.EXTRA_TEXT,
-                                    "${video?.title.orEmpty()}\n$url"
-                                )
-                            }
-                            runCatching {
-                                shareContext.startActivity(
-                                    Intent.createChooser(intent, shareDescription)
-                                )
-                            }
-                        }) {
-                            Icon(
-                                imageVector = AppIcons.IosShare,
-                                contentDescription = shareDescription
+                    var menuExpanded by remember(video?.siteId, video?.id) { mutableStateOf(false) }
+                    IconButton(onClick = {
+                        haptics.tick()
+                        menuExpanded = true
+                    }) {
+                        Icon(
+                            imageVector = AppIcons.MoreVert,
+                            contentDescription = stringResource(R.string.detail_more_actions)
+                        )
+                    }
+                    AppDropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        detailPageUrl?.let { url ->
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.detail_menu_open_in_browser)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    haptics.tick()
+                                    openInBrowser(url)
+                                }
                             )
                         }
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(
+                                        if (video?.isManualCover == true) R.string.detail_menu_restore_cover
+                                        else R.string.detail_menu_replace_cover
+                                    )
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                haptics.tick()
+                                detailViewModel.toggleManualCover()
+                            }
+                        )
                     }
                 },
                 windowInsets = WindowInsets(0, 0, 0, 0)
