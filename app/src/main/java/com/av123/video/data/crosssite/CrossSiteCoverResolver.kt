@@ -43,7 +43,8 @@ class CrossSiteCoverResolver(
     private val httpFetcher: suspend (String) -> HttpResponse = { url -> HttpClient.execute(url) },
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val local123CoverLookup: ((normalizedCode: String) -> String?)? = null,
-    private val manualCoverDao: ManualCoverDao? = null
+    private val manualCoverDao: ManualCoverDao? = null,
+    private val hornyjavCoverFetcher: HornyjavCoverFetcher? = null
 ) {
 
     private val _mappingRevision = MutableStateFlow(0L)
@@ -106,24 +107,24 @@ class CrossSiteCoverResolver(
             return applyPeerCover(effectiveVideo, offlineLocalUrl)
         }
 
-        if (cached != null &&
-            cached.isNegativeHit &&
-            cached.expiresAt > now &&
-            (!shouldAllowSearch || cached.canonicalSlug.endsWith(SEARCHED_NEGATIVE_SUFFIX))
-        ) {
-            return effectiveVideo
+        if (cached != null && cached.isNegativeHit && cached.expiresAt > now) {
+            val needSearch = shouldAllowSearch && !hasSearchedMarker(cached.canonicalSlug)
+            val needHornyjav = canAutoTryHornyjav(effectiveVideo) && !hasHornyjavMarker(cached.canonicalSlug)
+            if (!needSearch && !needHornyjav) {
+                return effectiveVideo
+            }
         }
 
-        val resolvedUrl = runCatchingCancellable {
+        val outcome = runCatchingCancellable {
             rateLimiter.dedup("cover:$normalizedCode:$shouldAllowSearch") {
                 probeAndCache(effectiveVideo, normalizedCode, normalizedSlug, shouldAllowSearch)
             }
         }.getOrNull()
 
-        return if (!resolvedUrl.isNullOrBlank()) {
-            applyPeerCover(effectiveVideo, resolvedUrl)
-        } else {
-            effectiveVideo
+        return when (outcome) {
+            is ProbeOutcome.PeerCover -> applyPeerCover(effectiveVideo, outcome.url)
+            is ProbeOutcome.ManualCover -> applyManualCover(effectiveVideo, outcome.entity)
+            ProbeOutcome.None, null -> effectiveVideo
         }
     }
 
@@ -383,13 +384,12 @@ class CrossSiteCoverResolver(
                 }
                 continue
             }
-            if (cached != null) {
+            if (cached != null && cached.isNegativeHit && cached.expiresAt > now) {
                 val shouldAllowSearch = allowSearchFallback ||
                     !video.id.trim().equals(normSlug, ignoreCase = true)
-                if (cached.isNegativeHit &&
-                    cached.expiresAt > now &&
-                    (!shouldAllowSearch || cached.canonicalSlug.endsWith(SEARCHED_NEGATIVE_SUFFIX))
-                ) {
+                val needSearch = shouldAllowSearch && !hasSearchedMarker(cached.canonicalSlug)
+                val needHornyjav = canAutoTryHornyjav(video) && !hasHornyjavMarker(cached.canonicalSlug)
+                if (!needSearch && !needHornyjav) {
                     continue
                 }
             }
@@ -574,22 +574,44 @@ class CrossSiteCoverResolver(
         normalizedCode: String,
         normalizedSlug: String,
         allowSearchFallback: Boolean
-    ): String? {
+    ): ProbeOutcome {
+        manualCoverDao?.get(normalizedCode)?.let { return ProbeOutcome.ManualCover(it) }
+
         val now = clockMs()
         val cached = coverMappingDao.get(normalizedCode)
+        var alreadyNegativeUnexpired = false
+        var alreadySearched = false
+        var alreadyHornyjavTried = false
         if (cached != null) {
-            if (!cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) return cached.coverUrl123av
-            if (cached.isNegativeHit &&
-                cached.expiresAt > now &&
-                (!allowSearchFallback || cached.canonicalSlug.endsWith(SEARCHED_NEGATIVE_SUFFIX))
-            ) {
-                return null
+            if (!cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) {
+                return ProbeOutcome.PeerCover(cached.coverUrl123av)
             }
+            if (cached.isNegativeHit && cached.expiresAt > now) {
+                alreadyNegativeUnexpired = true
+                alreadySearched = hasSearchedMarker(cached.canonicalSlug)
+                alreadyHornyjavTried = hasHornyjavMarker(cached.canonicalSlug)
+                val needSearch = allowSearchFallback && !alreadySearched
+                val needHornyjav = canAutoTryHornyjav(video) && !alreadyHornyjavTried
+                if (!needSearch && !needHornyjav) {
+                    return ProbeOutcome.None
+                }
+            }
+        }
+
+        val need123Probe = !alreadyNegativeUnexpired || (allowSearchFallback && !alreadySearched)
+        if (!need123Probe) {
+            return tryAutoHornyjavOrCacheNegative(
+                video = video,
+                normalizedCode = normalizedCode,
+                normalizedSlug = normalizedSlug,
+                searched = alreadySearched,
+                alreadyHornyjavTried = alreadyHornyjavTried
+            )
         }
 
         val peerConfig = siteRegistry.siteConfig(DEFAULT_SITE_ID)
         val baseUrl = peerConfig.baseUrl.trimEnd('/')
-        if (baseUrl.isBlank()) return null
+        if (baseUrl.isBlank()) return ProbeOutcome.None
 
         val localePrefix = peerConfig.localePath.trim('/').let { if (it.isBlank()) "" else "/$it" }
         val videoSeg = peerConfig.videoPathSegment.trim('/').ifBlank { "v" }
@@ -630,7 +652,7 @@ class CrossSiteCoverResolver(
                     val cover = if (rawCover.isNotBlank()) SiteUrls.resolve(baseUrl, rawCover) else ""
                     if (cover.isNotBlank()) {
                         upsertPositiveMapping(normalizedCode, candidateSlug, cover)
-                        return cover
+                        return ProbeOutcome.PeerCover(cover)
                     } else {
                         sawDefinitiveMiss = true
                     }
@@ -655,7 +677,7 @@ class CrossSiteCoverResolver(
             when (searchCover) {
                 is SearchProbeResult.Hit -> {
                     upsertPositiveMapping(normalizedCode, searchCover.videoId, searchCover.coverUrl)
-                    return searchCover.coverUrl
+                    return ProbeOutcome.PeerCover(searchCover.coverUrl)
                 }
                 SearchProbeResult.Miss -> {
                     sawDefinitiveMiss = true
@@ -667,24 +689,83 @@ class CrossSiteCoverResolver(
         }
 
         if (!sawTransientError && sawDefinitiveMiss) {
-            val checkedAt = clockMs()
-            val storedSlug = if (allowSearchFallback) {
-                "$normalizedSlug$SEARCHED_NEGATIVE_SUFFIX"
-            } else {
-                normalizedSlug
-            }
-            coverMappingDao.upsert(
-                CoverMappingEntity(
-                    normalizedCode = normalizedCode,
-                    canonicalSlug = storedSlug,
-                    coverUrl123av = "",
-                    isNegativeHit = true,
-                    expiresAt = checkedAt + NEGATIVE_CACHE_TTL_MS,
-                    updatedAt = checkedAt
-                )
+            return tryAutoHornyjavOrCacheNegative(
+                video = video,
+                normalizedCode = normalizedCode,
+                normalizedSlug = normalizedSlug,
+                searched = alreadySearched || allowSearchFallback,
+                alreadyHornyjavTried = alreadyHornyjavTried
             )
         }
-        return null
+        return ProbeOutcome.None
+    }
+
+    private suspend fun tryAutoHornyjavOrCacheNegative(
+        video: Video,
+        normalizedCode: String,
+        normalizedSlug: String,
+        searched: Boolean,
+        alreadyHornyjavTried: Boolean
+    ): ProbeOutcome {
+        var hornyjavTried = alreadyHornyjavTried
+        if (!alreadyHornyjavTried && canAutoTryHornyjav(video)) {
+            val dao = manualCoverDao
+            val fetcher = hornyjavCoverFetcher
+            if (dao != null && fetcher != null) {
+                dao.get(normalizedCode)?.let { return ProbeOutcome.ManualCover(it) }
+                val fetched = runCatchingCancellable { fetcher.fetch(video) }.getOrNull()
+                if (fetched != null) {
+                    val entity = ManualCoverEntity(
+                        normalizedCode = normalizedCode,
+                        coverUrl = fetched.url,
+                        source = HornyjavCoverFetcher.SOURCE_HORNYJAV_AUTO,
+                        updatedAt = clockMs()
+                    )
+                    dao.upsert(entity)
+                    coverMappingDao.delete(normalizedCode)
+                    _mappingRevision.update { it + 1L }
+                    return ProbeOutcome.ManualCover(entity)
+                }
+                hornyjavTried = true
+            }
+        }
+        val checkedAt = clockMs()
+        coverMappingDao.upsert(
+            CoverMappingEntity(
+                normalizedCode = normalizedCode,
+                canonicalSlug = formatNegativeSlug(normalizedSlug, searched, hornyjavTried),
+                coverUrl123av = "",
+                isNegativeHit = true,
+                expiresAt = checkedAt + NEGATIVE_CACHE_TTL_MS,
+                updatedAt = checkedAt
+            )
+        )
+        return ProbeOutcome.None
+    }
+
+    /** 仅对 LTX 归一化的 CODE-L（或 [LTX ...]）条目且非 uncensored 类别自动尝试外部封面源 */
+    private fun canAutoTryHornyjav(video: Video): Boolean {
+        if (hornyjavCoverFetcher == null || manualCoverDao == null) return false
+        val siteId = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
+        if (siteId != LTXJAV_SITE_ID) return false
+        if (video.category.contains("uncensored", ignoreCase = true)) return false
+        return VideoCodeNormalizer.isLtxRestoredPresentation(video)
+    }
+
+    private fun hasSearchedMarker(canonicalSlug: String): Boolean =
+        canonicalSlug.contains(SEARCHED_NEGATIVE_SUFFIX)
+
+    private fun hasHornyjavMarker(canonicalSlug: String): Boolean =
+        canonicalSlug.contains(HORNYJAV_NEGATIVE_SUFFIX)
+
+    private fun formatNegativeSlug(
+        baseSlug: String,
+        searched: Boolean,
+        hornyjavTried: Boolean
+    ): String = buildString {
+        append(baseSlug)
+        if (searched) append(SEARCHED_NEGATIVE_SUFFIX)
+        if (hornyjavTried) append(HORNYJAV_NEGATIVE_SUFFIX)
     }
 
     private suspend fun probeSearchFallback(
@@ -766,6 +847,12 @@ class CrossSiteCoverResolver(
         )
     }
 
+    private sealed interface ProbeOutcome {
+        data class PeerCover(val url: String) : ProbeOutcome
+        data class ManualCover(val entity: ManualCoverEntity) : ProbeOutcome
+        data object None : ProbeOutcome
+    }
+
     private sealed interface SearchProbeResult {
         data class Hit(val videoId: String, val coverUrl: String) : SearchProbeResult
         data object Miss : SearchProbeResult
@@ -776,6 +863,7 @@ class CrossSiteCoverResolver(
         const val NEGATIVE_CACHE_TTL_MS = 12L * 60L * 60L * 1000L
         const val POSITIVE_CACHE_TTL_MS = 30L * 24L * 60L * 60L * 1000L
         private const val SEARCHED_NEGATIVE_SUFFIX = "#searched"
+        private const val HORNYJAV_NEGATIVE_SUFFIX = "#hj"
         private const val SQLITE_BATCH_CHUNK = 200
         private const val INITIAL_IMMEDIATE_EMIT_COUNT = 4
         private const val PROGRESS_EMIT_BATCH_SIZE = 2

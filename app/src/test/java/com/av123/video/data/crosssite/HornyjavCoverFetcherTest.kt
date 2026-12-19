@@ -168,4 +168,9 @@ class HornyjavCoverFetcherTest {
         )
         assertNull(fetcher.fetch(Video(id = "   ", title = "", category = "", code = "")))
     }
+
+    @Test
+    fun `uses 4 second call timeout`() {
+        assertEquals(4L, HornyjavCoverFetcher.FETCH_TIMEOUT_SECONDS)
+    }
 }

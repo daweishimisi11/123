@@ -244,7 +244,7 @@ data class CoverMappingEntity(
 /**
  * 用户手动固定的封面记录（v15 新增）：
  * - 独立于可丢弃的 `cover_mappings` 缓存，永久有效，不会被 123 缓存覆盖或随缓存清理丢失；
- * - [source] 为 "hornyjav" | "ltx_fallback"。
+ * - [source] 为 "hornyjav" | "hornyjav_auto" | "ltx_fallback"。
  */
 @Entity(tableName = "manual_covers")
 data class ManualCoverEntity(

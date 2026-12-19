@@ -282,6 +282,7 @@ class AppContainer(context: Context) {
     val activePlayerCoordinator: ActivePlayerCoordinator = ActivePlayerCoordinator()
 
     private val crossSiteRateLimiter = CrossSiteRateLimiter(scope = appScope)
+    private val hornyjavCoverFetcher: HornyjavCoverFetcher = HornyjavCoverFetcher()
     val crossSiteCoverResolver: CrossSiteCoverResolver = CrossSiteCoverResolver(
         siteRegistry = siteRegistry,
         coverMappingDao = database.coverMappingDao(),
@@ -289,12 +290,13 @@ class AppContainer(context: Context) {
         local123CoverLookup = { normCode ->
             OfflineCoverStore.existingStandard123CoverUrl(appContext, normCode)
         },
-        manualCoverDao = database.manualCoverDao()
+        manualCoverDao = database.manualCoverDao(),
+        hornyjavCoverFetcher = hornyjavCoverFetcher
     )
     val manualCoverRepository: ManualCoverRepository = ManualCoverRepository(
         manualCoverDao = database.manualCoverDao(),
         coverMappingDao = database.coverMappingDao(),
-        hornyjavCoverFetcher = HornyjavCoverFetcher(),
+        hornyjavCoverFetcher = hornyjavCoverFetcher,
         coverResolver = crossSiteCoverResolver,
         pageCacheStore = pageCacheStore
     )

@@ -9,6 +9,15 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.8.6",
+        date = "2026-12-19 21:00",
+        highlights = listOf(
+            "LTX 未命中 123 封面自动补全：列表与详情页在 123 确认无匹配时，对标题/编号为 CODE-L（非无码类）的 LTX 条目自动尝试抓取外部封面，命中后复用 manual_covers 存储并标记来源，失败时保留 LTX 原封面并记录 12 小时负缓存（不写入 ltx_fallback 锁定）",
+            "外部封面抓取超时收紧：单次请求总超时由 10 秒调整为 4 秒，减少网络异常时的等待耗时",
+            "防重复探测与详情兜底衔接：已缓存 123 未命中的列表条目直接尝试外部封面而不再重复请求 123；外部封面也未命中后详情页仍会补跑 123 搜索兜底，且不会重复请求外部封面"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.8.5",
         date = "2026-12-19 18:50",
         highlights = listOf(

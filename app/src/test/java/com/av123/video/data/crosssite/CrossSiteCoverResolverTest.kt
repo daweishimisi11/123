@@ -951,4 +951,289 @@ class CrossSiteCoverResolverTest {
         resolver.notifyManualCoverChanged()
         assertEquals(before + 2L, resolver.mappingRevision.value)
     }
+
+    private fun fakeHornyjavFetcher(
+        validUrls: Set<String>,
+        requestedUrls: MutableList<String>? = null
+    ): HornyjavCoverFetcher {
+        val validBytes = "VALID-HORNYJAV".toByteArray()
+        return HornyjavCoverFetcher(
+            fetchBytes = { url ->
+                requestedUrls?.add(url)
+                if (url in validUrls) validBytes else null
+            },
+            decodeBounds = { bytes ->
+                if (bytes.contentEquals(validBytes)) 800 to 538 else null
+            }
+        )
+    }
+
+    @Test
+    fun `auto triggers hornyjav for unmatched LTX CODE-L and saves to manual_covers`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeCoverMappingDao()
+            val manualDao = FakeManualCoverDao()
+            val hjRequested = mutableListOf<String>()
+            val hjUrl = "https://image.hornyjav.com/image/abc-123-rm.jpg"
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { HttpResponse(code = 404, body = "", headers = emptyMap()) },
+                clockMs = { 1_000L },
+                manualCoverDao = manualDao,
+                hornyjavCoverFetcher = fakeHornyjavFetcher(setOf(hjUrl), hjRequested)
+            )
+            val ltx = Video(
+                id = "abc-123",
+                code = "ABC-123-L",
+                title = "ABC-123-L Sample Restored Video",
+                category = "",
+                coverUrl = "https://ltx.example/abc-123.webp",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            val revBefore = resolver.mappingRevision.value
+            val resolved = resolver.resolveCover(ltx, allowSearchFallback = false)
+
+            assertTrue(resolved.isManualCover)
+            assertFalse(resolved.isCoverResolvedFromPeer)
+            assertEquals(hjUrl, resolved.coverUrl)
+            assertEquals("https://ltx.example/abc-123.webp", resolved.fallbackCoverUrl)
+            assertEquals(listOf(hjUrl), hjRequested)
+            assertEquals(HornyjavCoverFetcher.SOURCE_HORNYJAV_AUTO, manualDao.store["ABC-123"]?.source)
+            assertNull(dao.store["ABC-123"])
+            assertEquals(revBefore + 1L, resolver.mappingRevision.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `does not auto trigger hornyjav when 123 matches or hits transient error`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val ltx = Video(
+                id = "abc-123",
+                code = "ABC-123-L",
+                title = "ABC-123-L Sample",
+                category = "",
+                coverUrl = "https://ltx.example/abc-123.webp",
+                siteId = LTXJAV_SITE_ID
+            )
+            val hjRequested = mutableListOf<String>()
+            val dao = FakeCoverMappingDao()
+            val manualDao = FakeManualCoverDao()
+
+            // 场景 1：123 正常命中，绝不请求 hornyjav
+            val hitResolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = {
+                    HttpResponse(
+                        code = 200,
+                        body = """
+                            <html>
+                              <head><meta property="og:image" content="https://img.123.example/img2/s800/16/abc-123/cover.jpg" /></head>
+                              <body><h1>ABC-123</h1></body>
+                            </html>
+                        """.trimIndent(),
+                        headers = emptyMap()
+                    )
+                },
+                manualCoverDao = manualDao,
+                hornyjavCoverFetcher = fakeHornyjavFetcher(emptySet(), hjRequested)
+            )
+            val hit = hitResolver.resolveCover(ltx)
+            assertTrue(hit.isCoverResolvedFromPeer)
+            assertFalse(hit.isManualCover)
+            assertTrue(hjRequested.isEmpty())
+
+            // 场景 2：123 瞬时故障（503），不触发 hornyjav，也不写入负缓存
+            val dao2 = FakeCoverMappingDao()
+            val manualDao2 = FakeManualCoverDao()
+            val errResolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = dao2,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { HttpResponse(code = 503, body = "", headers = emptyMap()) },
+                manualCoverDao = manualDao2,
+                hornyjavCoverFetcher = fakeHornyjavFetcher(emptySet(), hjRequested)
+            )
+            val err = errResolver.resolveCover(ltx)
+            assertEquals("https://ltx.example/abc-123.webp", err.coverUrl)
+            assertFalse(err.isManualCover)
+            assertTrue(hjRequested.isEmpty())
+            assertNull(dao2.store["ABC-123"])
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `skips auto hornyjav for non CODE-L uncensored LTX entries`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeCoverMappingDao()
+            val manualDao = FakeManualCoverDao()
+            val hjRequested = mutableListOf<String>()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { HttpResponse(code = 404, body = "", headers = emptyMap()) },
+                clockMs = { 1_000L },
+                manualCoverDao = manualDao,
+                hornyjavCoverFetcher = fakeHornyjavFetcher(emptySet(), hjRequested)
+            )
+            val uncensored = Video(
+                id = "91kcm-145",
+                code = "91KCM-145",
+                title = "91KCM-145 Sample Uncensored",
+                category = "",
+                coverUrl = "https://ltx.example/91kcm-145.webp",
+                siteId = LTXJAV_SITE_ID
+            )
+            val resolved = resolver.resolveCover(uncensored, allowSearchFallback = true)
+            assertFalse(resolved.isManualCover)
+            assertEquals("https://ltx.example/91kcm-145.webp", resolved.coverUrl)
+            assertTrue(hjRequested.isEmpty())
+            assertEquals("91kcm-145#searched", dao.store["91KCM-145"]?.canonicalSlug)
+
+            // 显式带 uncensored 类别时即使标题含 -L 也跳过
+            val explicitUncensored = Video(
+                id = "xyz-001",
+                code = "XYZ-001-L",
+                title = "XYZ-001-L Sample",
+                category = "Uncensored",
+                coverUrl = "https://ltx.example/xyz-001.webp",
+                siteId = LTXJAV_SITE_ID
+            )
+            resolver.resolveCover(explicitUncensored, allowSearchFallback = false)
+            assertTrue(hjRequested.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `auto hornyjav miss does not lock ltx_fallback and caches negative marker`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeCoverMappingDao()
+            val manualDao = FakeManualCoverDao()
+            val httpRequested = mutableListOf<String>()
+            val hjRequested = mutableListOf<String>()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    httpRequested += url
+                    HttpResponse(code = 404, body = "", headers = emptyMap())
+                },
+                clockMs = { 5_000L },
+                manualCoverDao = manualDao,
+                hornyjavCoverFetcher = fakeHornyjavFetcher(emptySet(), hjRequested)
+            )
+            val ltx = Video(
+                id = "miss-001",
+                code = "MISS-001-L",
+                title = "MISS-001-L No Match",
+                category = "",
+                coverUrl = "https://ltx.example/miss-001.webp",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            // 列表首轮：123 404 + hornyjav 双候选失败 -> 不写入 ltx_fallback，记录 #hj 负缓存
+            val first = resolver.resolveCover(ltx, allowSearchFallback = false)
+            assertFalse(first.isManualCover)
+            assertEquals("https://ltx.example/miss-001.webp", first.coverUrl)
+            assertNull(manualDao.store["MISS-001"])
+            assertEquals("miss-001#hj", dao.store["MISS-001"]?.canonicalSlug)
+            assertEquals(2, hjRequested.size)
+
+            // 列表次轮：命中 #hj 负缓存，不再请求 123 也不再请求 hornyjav
+            httpRequested.clear()
+            hjRequested.clear()
+            resolver.resolveCover(ltx, allowSearchFallback = false)
+            assertTrue(httpRequested.isEmpty())
+            assertTrue(hjRequested.isEmpty())
+
+            // applyCachedCovers 始终保持零网络
+            resolver.applyCachedCovers(listOf(ltx))
+            assertTrue(httpRequested.isEmpty())
+            assertTrue(hjRequested.isEmpty())
+
+            // 详情页（允许搜索兜底）：仍会补跑 123 搜索，但不会再请求 hornyjav
+            resolver.resolveCover(ltx, allowSearchFallback = true)
+            assertTrue(httpRequested.any { it.contains("search") || it.contains("keyword=") })
+            assertTrue(hjRequested.isEmpty())
+            assertEquals("miss-001#searched#hj", dao.store["MISS-001"]?.canonicalSlug)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `list batch runs auto hornyjav and reuses cached 123 miss without re-probing 123`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeCoverMappingDao()
+            val manualDao = FakeManualCoverDao()
+            dao.store["OLD-007"] = CoverMappingEntity(
+                normalizedCode = "OLD-007",
+                canonicalSlug = "old-007",
+                coverUrl123av = "",
+                isNegativeHit = true,
+                expiresAt = 1_000L + CrossSiteCoverResolver.NEGATIVE_CACHE_TTL_MS,
+                updatedAt = 1_000L
+            )
+            val httpRequested = mutableListOf<String>()
+            val hjUrl = "https://image.hornyjav.com/image/old-007.jpg"
+            val hjRequested = mutableListOf<String>()
+            val emitted = mutableListOf<List<Video>>()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    httpRequested += url
+                    HttpResponse(code = 404, body = "", headers = emptyMap())
+                },
+                clockMs = { 2_000L },
+                manualCoverDao = manualDao,
+                hornyjavCoverFetcher = fakeHornyjavFetcher(setOf(hjUrl), hjRequested)
+            )
+            val ltx = Video(
+                id = "old-007",
+                code = "OLD-007-L",
+                title = "OLD-007-L Cached Miss",
+                category = "",
+                coverUrl = "https://ltx.example/old-007.webp",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            // applyCachedCovers 必须零网络
+            resolver.applyCachedCovers(listOf(ltx))
+            assertTrue(httpRequested.isEmpty())
+            assertTrue(hjRequested.isEmpty())
+
+            // resolveCoverBatchProgressive 跳过已负缓存的 123 探测，直接触发 hornyjav 并回调进度
+            val result = resolver.resolveCoverBatchProgressive(
+                videos = listOf(ltx),
+                allowSearchFallback = false,
+                onProgress = { emitted += it }
+            )
+            assertTrue(httpRequested.isEmpty())
+            assertEquals(hjUrl, result.single().coverUrl)
+            assertTrue(result.single().isManualCover)
+            assertEquals(HornyjavCoverFetcher.SOURCE_HORNYJAV_AUTO, manualDao.store["OLD-007"]?.source)
+            assertTrue(emitted.any { list -> list.single().coverUrl == hjUrl && list.single().isManualCover })
+        } finally {
+            scope.cancel()
+        }
+    }
 }

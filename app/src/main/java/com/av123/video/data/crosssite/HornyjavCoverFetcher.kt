@@ -61,11 +61,12 @@ class HornyjavCoverFetcher(
 
     companion object {
         const val SOURCE_HORNYJAV = "hornyjav"
+        const val SOURCE_HORNYJAV_AUTO = "hornyjav_auto"
         const val SOURCE_LTX_FALLBACK = "ltx_fallback"
 
         private const val IMAGE_BASE_URL = "https://image.hornyjav.com/image"
         private const val MAX_IMAGE_BYTES = 5L * 1024L * 1024L
-        private const val FETCH_TIMEOUT_SECONDS = 10L
+        internal const val FETCH_TIMEOUT_SECONDS = 4L
         private const val MIN_WIDTH_PX = 300
         private const val MIN_HEIGHT_PX = 200
 
