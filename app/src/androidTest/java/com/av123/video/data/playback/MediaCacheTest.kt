@@ -10,6 +10,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -20,6 +21,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -366,6 +368,31 @@ class MediaCacheTest {
         runCatching { offline.removeResource(ep0Key) }
         store.removeVideo(videoId)
         MediaCache.tryClear(context)
+    }
+
+    @Test
+    fun ensureOfflineCoversCached_skipsManualCoverWithoutTouchingOfflineStore() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val code = "MANUAL-SKIP-001"
+        val manualUrl = "https://image.example/manual-skip-001-rm.jpg"
+        OfflineCoverStore.deleteCover(context, manualUrl, code)
+        val dir = File(context.applicationContext.filesDir, OfflineCoverStore.DIR_NAME)
+        val filesBefore = dir.listFiles()?.map { it.name }?.sorted().orEmpty()
+
+        MediaCache.ensureOfflineCoversCached(
+            context = context,
+            primaryCoverUrl = manualUrl,
+            fallbackCoverUrl = "https://ltx.example/manual-skip-001.webp",
+            normalizedCode = code,
+            siteId = DEFAULT_SITE_ID,
+            isCoverResolvedFromPeer = false,
+            isManualCover = true
+        )
+
+        assertNull(OfflineCoverStore.existingCoverFile(context, manualUrl, code))
+        assertFalse(OfflineCoverStore.hasStandard123Cover(context, code))
+        val filesAfter = dir.listFiles()?.map { it.name }?.sorted().orEmpty()
+        assertEquals(filesBefore, filesAfter)
     }
 
     private fun writeKey(cache: SimpleCache, key: String, bytes: ByteArray) {

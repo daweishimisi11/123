@@ -2,6 +2,8 @@ package com.av123.video.data.crosssite
 
 import com.av123.video.data.db.CoverMappingDao
 import com.av123.video.data.db.CoverMappingEntity
+import com.av123.video.data.db.ManualCoverDao
+import com.av123.video.data.db.ManualCoverEntity
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.HttpResponse
@@ -46,6 +48,22 @@ class CrossSiteCoverResolverTest {
             store.entries.removeIf { it.value.expiresAt in 1 until nowMs }
         }
 
+        override suspend fun clear() {
+            store.clear()
+        }
+    }
+
+    private class FakeManualCoverDao : ManualCoverDao {
+        val store = linkedMapOf<String, ManualCoverEntity>()
+        override suspend fun get(normalizedCode: String): ManualCoverEntity? = store[normalizedCode]
+        override suspend fun getBatch(codes: List<String>): List<ManualCoverEntity> =
+            codes.mapNotNull { store[it] }
+        override suspend fun upsert(entity: ManualCoverEntity) {
+            store[entity.normalizedCode] = entity
+        }
+        override suspend fun delete(normalizedCode: String) {
+            store.remove(normalizedCode)
+        }
         override suspend fun clear() {
             store.clear()
         }
@@ -733,4 +751,204 @@ class CrossSiteCoverResolverTest {
         }
     }
 
+
+    @Test
+    fun `manual cover wins in resolveCover and applyCachedCovers without any network request`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeCoverMappingDao()
+            dao.store["SDAB-047"] = CoverMappingEntity(
+                normalizedCode = "SDAB-047",
+                canonicalSlug = "sdab-047",
+                coverUrl123av = "https://img.123.example/sdab-047.jpg",
+                isNegativeHit = false,
+                expiresAt = Long.MAX_VALUE,
+                updatedAt = 1L
+            )
+            val manualDao = FakeManualCoverDao()
+            manualDao.store["SDAB-047"] = ManualCoverEntity(
+                normalizedCode = "SDAB-047",
+                coverUrl = "https://image.hornyjav.com/image/sdab-047-rm.jpg",
+                source = "hornyjav",
+                updatedAt = 10L
+            )
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url -> error("manual cover must not trigger network: $url") },
+                manualCoverDao = manualDao
+            )
+            val ltxVideo = Video(
+                id = "sdab-047",
+                code = "SDAB-047",
+                title = "SDAB-047",
+                category = "",
+                coverUrl = "https://img.123.example/sdab-047.jpg",
+                fallbackCoverUrl = "https://ltx.example/sdab-047.webp",
+                siteId = LTXJAV_SITE_ID,
+                isCoverResolvedFromPeer = true
+            )
+
+            val resolved = resolver.resolveCover(ltxVideo)
+            assertEquals("https://image.hornyjav.com/image/sdab-047-rm.jpg", resolved.coverUrl)
+            assertEquals("https://ltx.example/sdab-047.webp", resolved.fallbackCoverUrl)
+            assertTrue(resolved.isManualCover)
+            assertFalse(resolved.isCoverResolvedFromPeer)
+
+            val batch = resolver.applyCachedCovers(listOf(ltxVideo))
+            assertEquals("https://image.hornyjav.com/image/sdab-047-rm.jpg", batch.single().coverUrl)
+            assertTrue(batch.single().isManualCover)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `manual cover wins for standard 123av slug without probe`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val manualDao = FakeManualCoverDao()
+            manualDao.store["SDAB-047"] = ManualCoverEntity(
+                normalizedCode = "SDAB-047",
+                coverUrl = "https://image.hornyjav.com/image/sdab-047-rm.jpg",
+                source = "hornyjav",
+                updatedAt = 10L
+            )
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = FakeCoverMappingDao(),
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url -> error("manual cover must not trigger network: $url") },
+                manualCoverDao = manualDao
+            )
+            val video = Video(
+                id = "sdab-047",
+                code = "SDAB-047",
+                title = "SDAB-047",
+                category = "",
+                coverUrl = "https://img.123.example/img2/s800/16/sdab-047/cover.jpg",
+                siteId = DEFAULT_SITE_ID
+            )
+
+            val resolved = resolver.resolveCover(video)
+            assertEquals("https://image.hornyjav.com/image/sdab-047-rm.jpg", resolved.coverUrl)
+            assertTrue(resolved.isManualCover)
+            assertFalse(resolved.isCoverResolvedFromPeer)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `stale isManualCover is cleared when db has no manual record and default resolution continues`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeCoverMappingDao()
+            val manualDao = FakeManualCoverDao()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url -> error("no network expected for cached mapping: $url") },
+                manualCoverDao = manualDao
+            )
+            dao.store["SDAB-047"] = CoverMappingEntity(
+                normalizedCode = "SDAB-047",
+                canonicalSlug = "sdab-047",
+                coverUrl123av = "https://img.123.example/img2/s800/16/sdab-047/cover.jpg",
+                isNegativeHit = false,
+                expiresAt = Long.MAX_VALUE,
+                updatedAt = 1L
+            )
+            val stale = Video(
+                id = "sdab-047",
+                code = "SDAB-047",
+                title = "SDAB-047",
+                category = "",
+                coverUrl = "https://image.hornyjav.com/image/sdab-047-rm.jpg",
+                fallbackCoverUrl = "https://ltx.example/sdab-047.webp",
+                siteId = LTXJAV_SITE_ID,
+                isManualCover = true
+            )
+
+            val resolved = resolver.resolveCover(stale)
+            assertFalse(resolved.isManualCover)
+            assertTrue(resolved.isCoverResolvedFromPeer)
+            assertEquals("https://img.123.example/img2/s800/16/sdab-047/cover.jpg", resolved.coverUrl)
+
+            val batch = resolver.applyCachedCovers(listOf(stale))
+            assertFalse(batch.single().isManualCover)
+            assertEquals("https://img.123.example/img2/s800/16/sdab-047/cover.jpg", batch.single().coverUrl)
+
+            // 无映射时也复位 stale 标记并恢复旧 fallback 为默认封面
+            val staleNoMapping = Video(
+                id = "zzz-999",
+                code = "ZZZ-999",
+                title = "ZZZ-999",
+                category = "",
+                coverUrl = "https://image.hornyjav.com/image/zzz-999-rm.jpg",
+                fallbackCoverUrl = "https://ltx.example/zzz-999.webp",
+                siteId = LTXJAV_SITE_ID,
+                isManualCover = true
+            )
+            val cleared = resolver.applyCachedCovers(listOf(staleNoMapping)).single()
+            assertFalse(cleared.isManualCover)
+            assertEquals("https://ltx.example/zzz-999.webp", cleared.coverUrl)
+            assertEquals("", cleared.fallbackCoverUrl)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `cacheKnown123AvCovers skips codes that have manual covers`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val dao = FakeCoverMappingDao()
+            val manualDao = FakeManualCoverDao()
+            manualDao.store["SDAB-047"] = ManualCoverEntity(
+                normalizedCode = "SDAB-047",
+                coverUrl = "https://image.hornyjav.com/image/sdab-047-rm.jpg",
+                source = "hornyjav",
+                updatedAt = 10L
+            )
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = dao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url -> error("no network expected: $url") },
+                manualCoverDao = manualDao
+            )
+
+            resolver.cacheKnown123AvCovers(
+                listOf(
+                    Video(
+                        id = "sdab-047",
+                        code = "SDAB-047",
+                        title = "SDAB-047",
+                        category = "",
+                        coverUrl = "https://img.123.example/img2/s800/16/sdab-047/cover.jpg",
+                        siteId = DEFAULT_SITE_ID
+                    )
+                )
+            )
+
+            assertNull(dao.store["SDAB-047"])
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `notifyManualCoverChanged increments mapping revision`() = runBlocking {
+        val resolver = CrossSiteCoverResolver(
+            siteRegistry = testRegistry(),
+            coverMappingDao = FakeCoverMappingDao()
+        )
+        val before = resolver.mappingRevision.value
+        resolver.notifyManualCoverChanged()
+        resolver.notifyManualCoverChanged()
+        assertEquals(before + 2L, resolver.mappingRevision.value)
+    }
 }

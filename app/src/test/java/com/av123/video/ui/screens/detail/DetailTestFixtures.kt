@@ -18,6 +18,7 @@ import com.av123.video.data.model.Video
 import com.av123.video.data.net.ErrorReporter
 import com.av123.video.data.repository.FavoriteRepository
 import com.av123.video.data.repository.HistoryRepository
+import com.av123.video.data.repository.ManualCoverRepository
 import com.av123.video.data.repository.PageCacheStore
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.source.VideoDataSource
@@ -263,7 +264,8 @@ internal fun createDetailViewModel(
     siteId: String = video.siteId,
     videoRepository: VideoRepository? = null,
     playbackValidator: suspend (url: String, headers: Map<String, String>) -> Boolean = { _, _ -> true },
-    ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    manualCoverRepository: ManualCoverRepository? = null
 ): DetailViewModel {
     val scope = CoroutineScope(Dispatchers.Default)
     val pageCacheDao = FakePageCacheDao()
@@ -282,6 +284,7 @@ internal fun createDetailViewModel(
         siteId = siteId,
         progressSink = sink,
         playbackValidator = playbackValidator,
-        ioDispatcher = ioDispatcher
+        ioDispatcher = ioDispatcher,
+        manualCoverRepository = manualCoverRepository
     )
 }

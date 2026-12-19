@@ -110,6 +110,65 @@ class CoverUrlPolicyTest {
     }
 
     @Test
+    fun `manual cover has highest tier and survives merge with fallback preserved`() {
+        val ltxRaw = Video(
+            id = "sdab-047",
+            title = "SDAB-047",
+            category = "",
+            coverUrl = "https://ltx.example/sdab-047.webp",
+            siteId = LTXJAV_SITE_ID
+        )
+        val ltxPeer = ltxRaw.copy(
+            coverUrl = "https://icdn.123av.me/img2/s800/16/sdab-047/cover.jpg",
+            fallbackCoverUrl = "https://ltx.example/sdab-047.webp",
+            isCoverResolvedFromPeer = true
+        )
+        val std123 = Video(
+            id = "sdab-047",
+            title = "SDAB-047",
+            category = "",
+            coverUrl = "https://icdn.123av.me/img2/s800/16/sdab-047/cover.jpg",
+            siteId = DEFAULT_SITE_ID
+        )
+        val manual = ltxRaw.copy(
+            coverUrl = "https://image.example/sdab-047-rm.jpg",
+            fallbackCoverUrl = "https://ltx.example/sdab-047.webp",
+            isManualCover = true
+        )
+
+        assertEquals(4, CoverUrlPolicy.coverTier(manual))
+        assertEquals(3, CoverUrlPolicy.coverTier(ltxPeer))
+        assertEquals(2, CoverUrlPolicy.coverTier(std123))
+        assertEquals(1, CoverUrlPolicy.coverTier(ltxRaw))
+        assertEquals(0, CoverUrlPolicy.coverTier(manual.copy(coverUrl = "")))
+
+        // LTX 候选升级为固定封面：保留 LTX 原封面为 fallback
+        val ltxToManual = CoverUrlPolicy.mergePreferBetterCover(target = ltxRaw, candidate = manual)
+        assertEquals(manual.coverUrl, ltxToManual.coverUrl)
+        assertEquals("https://ltx.example/sdab-047.webp", ltxToManual.fallbackCoverUrl)
+        assertTrue(ltxToManual.isManualCover)
+        assertFalse(ltxToManual.isCoverResolvedFromPeer)
+
+        // 123 跨站封面候选不得覆盖固定封面
+        val manualKept = CoverUrlPolicy.mergePreferBetterCover(target = manual, candidate = ltxPeer)
+        assertEquals(manual.coverUrl, manualKept.coverUrl)
+        assertEquals("https://ltx.example/sdab-047.webp", manualKept.fallbackCoverUrl)
+        assertTrue(manualKept.isManualCover)
+
+        // 固定封面候选压过 123 标准/跨站封面
+        val manualWinsOver123 = CoverUrlPolicy.mergePreferBetterCover(target = std123, candidate = manual)
+        assertEquals(manual.coverUrl, manualWinsOver123.coverUrl)
+        assertTrue(manualWinsOver123.isManualCover)
+        assertFalse(manualWinsOver123.isCoverResolvedFromPeer)
+
+        // 同 tier 4 保留 target 封面，且 isManualCover 不丢失
+        val otherManual = manual.copy(coverUrl = "https://image.example/other.jpg")
+        val sameTier = CoverUrlPolicy.mergePreferBetterCover(target = manual, candidate = otherManual)
+        assertEquals(manual.coverUrl, sameTier.coverUrl)
+        assertTrue(sameTier.isManualCover)
+    }
+
+    @Test
     fun `mergePreferBetterCover keeps 123av over LTX and larger width over smaller`() {
         val ltxRaw = Video(
             id = "snos-461",
