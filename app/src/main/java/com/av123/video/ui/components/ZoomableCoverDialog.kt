@@ -54,6 +54,7 @@ fun ZoomableCoverDialog(
     fallbackCoverUrl: String = "",
     codeOrId: String = "",
     isStandard123: Boolean = true,
+    isManualCover: Boolean = false,
     caption: String = "",
     onDismiss: () -> Unit
 ) {
@@ -64,7 +65,7 @@ fun ZoomableCoverDialog(
         coverUrl.isNotBlank() -> coverUrl
         else -> fallbackCoverUrl
     }
-    val imageModel = remember(activeUrl, fallbackCoverUrl, codeOrId, isStandard123, useFallback) {
+    val imageModel = remember(activeUrl, fallbackCoverUrl, codeOrId, isStandard123, isManualCover, useFallback) {
         if (activeUrl.isBlank()) {
             null
         } else {
@@ -74,7 +75,8 @@ fun ZoomableCoverDialog(
                 fallbackCoverUrl = if (useFallback) "" else fallbackCoverUrl,
                 codeOrId = codeOrId,
                 isStandard123 = isStandard123 && !useFallback,
-                placeholderCardUrl = CoverUrlPolicy.toCardResolutionUrl(activeUrl)
+                placeholderCardUrl = CoverUrlPolicy.toCardResolutionUrl(activeUrl),
+                isManualCover = isManualCover
             )
         }
     }

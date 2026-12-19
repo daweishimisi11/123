@@ -38,6 +38,10 @@ class CrossSiteCoverResolverTest {
             store[entity.normalizedCode] = entity
         }
 
+        override suspend fun delete(normalizedCode: String) {
+            store.remove(normalizedCode)
+        }
+
         override suspend fun deleteExpired(nowMs: Long) {
             store.entries.removeIf { it.value.expiresAt in 1 until nowMs }
         }

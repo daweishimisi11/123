@@ -1397,6 +1397,7 @@ class DetailRepository(
             coverUrl = coverMerged.coverUrl,
             fallbackCoverUrl = coverMerged.fallbackCoverUrl,
             isCoverResolvedFromPeer = coverMerged.isCoverResolvedFromPeer,
+            isManualCover = coverMerged.isManualCover,
             embedUrl = detail.embedUrl.ifBlank { base.embedUrl },
             synopsis = detail.synopsis.ifBlank { base.synopsis },
             infoRows = detail.infoRows.ifEmpty { base.infoRows },

@@ -242,6 +242,19 @@ data class CoverMappingEntity(
 )
 
 /**
+ * 用户手动固定的封面记录（v15 新增）：
+ * - 独立于可丢弃的 `cover_mappings` 缓存，永久有效，不会被 123 缓存覆盖或随缓存清理丢失；
+ * - [source] 为 "hornyjav" | "ltx_fallback"。
+ */
+@Entity(tableName = "manual_covers")
+data class ManualCoverEntity(
+    @PrimaryKey val normalizedCode: String,
+    val coverUrl: String,
+    val source: String = "hornyjav",
+    val updatedAt: Long = 0L
+)
+
+/**
  * 跨站女优映射缓存（v6 起以通用 [matchKey] 为主键，拆出 [normalizedJapaneseName] 与 [normalizedEnglishKey]）：
  * - [matchKey] 如 `"ja:三上悠亜"` 或 `"en:aika"`
  * - [normalizedJapaneseName] 仅存有效日文归一化键（无日文名时为空串）

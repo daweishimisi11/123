@@ -27,9 +27,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WatchDailyEntity::class,
         CoverMappingEntity::class,
         ActressMappingEntity::class,
-        ActressOverrideEntity::class
+        ActressOverrideEntity::class,
+        ManualCoverEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = true
 )
 abstract class VideoHubDatabase : RoomDatabase() {
@@ -46,6 +47,7 @@ abstract class VideoHubDatabase : RoomDatabase() {
     abstract fun coverMappingDao(): CoverMappingDao
     abstract fun actressMappingDao(): ActressMappingDao
     abstract fun actressOverrideDao(): ActressOverrideDao
+    abstract fun manualCoverDao(): ManualCoverDao
 
     companion object {
         @Volatile
@@ -622,6 +624,25 @@ abstract class VideoHubDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v14 -> v15：新建 `manual_covers` 表（用户手动固定封面），不改动 `cover_mappings` 结构与数据。
+         */
+        private val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `manual_covers` (
+                        `normalizedCode` TEXT NOT NULL,
+                        `coverUrl` TEXT NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`normalizedCode`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         private const val DATABASE_NAME = "videohub.db"
 
         /**
@@ -647,7 +668,8 @@ abstract class VideoHubDatabase : RoomDatabase() {
                     MIGRATION_10_11,
                     MIGRATION_11_12,
                     MIGRATION_12_13,
-                    MIGRATION_13_14
+                    MIGRATION_13_14,
+                    MIGRATION_14_15
                 )
                 .build()
 

@@ -57,6 +57,8 @@ data class Video(
     val fallbackCoverUrl: String = "",
     /** 主封面是否已由对端站点高清封面替换 */
     val isCoverResolvedFromPeer: Boolean = false,
+    /** 当前封面是否为用户手动固定的封面（优先级最高，不被 123/LTX 合并覆盖） */
+    val isManualCover: Boolean = false,
     /** 英文原标题（LTX 默认页或 123av `/en/` 页） */
     val englishTitle: String = "",
     /** 日文原标题（`/ja/` 详情页） */

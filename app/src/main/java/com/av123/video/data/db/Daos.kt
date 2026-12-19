@@ -448,7 +448,29 @@ interface CoverMappingDao {
     @Query("DELETE FROM cover_mappings WHERE expiresAt > 0 AND expiresAt < :nowMs")
     suspend fun deleteExpired(nowMs: Long)
 
+    @Query("DELETE FROM cover_mappings WHERE normalizedCode = :normalizedCode")
+    suspend fun delete(normalizedCode: String)
+
     @Query("DELETE FROM cover_mappings")
+    suspend fun clear()
+}
+
+@Dao
+interface ManualCoverDao {
+
+    @Query("SELECT * FROM manual_covers WHERE normalizedCode = :normalizedCode LIMIT 1")
+    suspend fun get(normalizedCode: String): ManualCoverEntity?
+
+    @Query("SELECT * FROM manual_covers WHERE normalizedCode IN (:codes)")
+    suspend fun getBatch(codes: List<String>): List<ManualCoverEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: ManualCoverEntity)
+
+    @Query("DELETE FROM manual_covers WHERE normalizedCode = :normalizedCode")
+    suspend fun delete(normalizedCode: String)
+
+    @Query("DELETE FROM manual_covers")
     suspend fun clear()
 }
 

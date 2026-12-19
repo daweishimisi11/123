@@ -654,6 +654,7 @@ private fun HistoryItem(
                         record.video.id,
                         record.video.siteId,
                         record.video.isCoverResolvedFromPeer,
+                        record.video.isManualCover,
                         useFallbackCover
                     ) {
                         CoverCacheManager.buildCardImageRequest(
@@ -661,7 +662,8 @@ private fun HistoryItem(
                             rawCoverUrl = activeCoverUrl,
                             fallbackCoverUrl = if (useFallbackCover) "" else record.video.fallbackCoverUrl,
                             codeOrId = record.video.code.ifBlank { record.video.id },
-                            isStandard123 = CoverCacheManager.isStandard123Cover(record.video) && !useFallbackCover
+                            isStandard123 = CoverCacheManager.isStandard123Cover(record.video) && !useFallbackCover,
+                            isManualCover = record.video.isManualCover
                         )
                     }
                     AsyncImage(

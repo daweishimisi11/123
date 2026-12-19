@@ -286,7 +286,8 @@ class AppContainer(context: Context) {
         rateLimiter = crossSiteRateLimiter,
         local123CoverLookup = { normCode ->
             OfflineCoverStore.existingStandard123CoverUrl(appContext, normCode)
-        }
+        },
+        manualCoverDao = database.manualCoverDao()
     )
     val crossSiteVersionResolver: CrossSiteVersionResolver = CrossSiteVersionResolver(
         siteRegistry = siteRegistry,

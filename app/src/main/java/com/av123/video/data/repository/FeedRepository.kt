@@ -162,7 +162,7 @@ class FeedRepository(
         feedsBySite[current]?.let { currentFeed ->
             _feed.value = currentFeed
             if (currentFeed.siteId == LTXJAV_SITE_ID) {
-                if (currentFeed.extraSections.any { sec -> sec.videos.any { !it.isCoverResolvedFromPeer } }) {
+                if (currentFeed.extraSections.any { sec -> sec.videos.any { !it.isCoverResolvedFromPeer && !it.isManualCover } }) {
                     scheduleCoverEnrichmentIfNeeded(currentFeed)
                 }
                 scheduleTopIdolAvatarEnrichmentIfNeeded(currentFeed)
@@ -189,7 +189,7 @@ class FeedRepository(
         _isRefreshing.value = refreshingSites[targetSite] == true
         publishSiteState(targetSite)
         if (cached.siteId == LTXJAV_SITE_ID) {
-            if (cached.extraSections.any { sec -> sec.videos.any { !it.isCoverResolvedFromPeer } } &&
+            if (cached.extraSections.any { sec -> sec.videos.any { !it.isCoverResolvedFromPeer && !it.isManualCover } } &&
                 coverJobs[targetSite]?.isActive != true
             ) {
                 scheduleCoverEnrichmentIfNeeded(cached)

@@ -425,14 +425,16 @@ private fun FavoriteCoverThumb(record: FavoriteRecord?, modifier: Modifier = Mod
                 record.video.code,
                 record.video.id,
                 record.video.siteId,
-                record.video.isCoverResolvedFromPeer
+                record.video.isCoverResolvedFromPeer,
+                record.video.isManualCover
             ) {
                 CoverCacheManager.buildCardImageRequest(
                     context = context,
                     rawCoverUrl = record.video.coverUrl,
                     fallbackCoverUrl = record.video.fallbackCoverUrl,
                     codeOrId = record.video.code.ifBlank { record.video.id },
-                    isStandard123 = CoverCacheManager.isStandard123Cover(record.video)
+                    isStandard123 = CoverCacheManager.isStandard123Cover(record.video),
+                    isManualCover = record.video.isManualCover
                 )
             }
             AsyncImage(

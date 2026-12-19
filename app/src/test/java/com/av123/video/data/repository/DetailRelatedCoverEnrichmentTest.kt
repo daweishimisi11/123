@@ -59,6 +59,10 @@ class DetailRelatedCoverEnrichmentTest {
         override suspend fun upsert(entity: CoverMappingEntity) {
             store[entity.normalizedCode] = entity
         }
+        override suspend fun delete(normalizedCode: String) {
+            store.remove(normalizedCode)
+        }
+
         override suspend fun deleteExpired(nowMs: Long) {}
         override suspend fun clear() {
             store.clear()

@@ -41,7 +41,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(14, sqlite.version)
+        assertEquals(15, sqlite.version)
 
         // v1 的历史/收藏/搜索词/列表缓存必须原样保留，并默认补齐 siteId = '123av'
         sqlite.query(
@@ -110,7 +110,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(14, sqlite.version)
+        assertEquals(15, sqlite.version)
         assertTrue(sqlite.hasTable("cover_mappings"))
         assertTrue(sqlite.hasTable("actress_mappings"))
         assertTrue(sqlite.hasTable("actress_overrides"))
@@ -152,7 +152,7 @@ class VideoHubDatabaseMigrationTest {
         val firstOpen = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = firstOpen.openHelper.writableDatabase
 
-        assertEquals(14, sqlite.version)
+        assertEquals(15, sqlite.version)
         sqlite.execSQL("INSERT INTO followed_actress_groups(groupId, name, createdAt) VALUES(1, '常看', 100)")
         sqlite.execSQL("INSERT INTO followed_actress_group_items(groupId, actressPath, addedAt) VALUES(1, '/cn/actresses/a1', 101)")
         sqlite.execSQL("INSERT INTO followed_actress_feeds(actressPath, siteId, videosJson, updatedAt) VALUES('/cn/actresses/a1', '123av', '[]', 102)")
@@ -185,7 +185,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(14, sqlite.version)
+        assertEquals(15, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT matchKey, normalizedJapaneseName, normalizedEnglishKey, site123avPath FROM actress_mappings").use { c ->
@@ -222,7 +222,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(14, sqlite.version)
+        assertEquals(15, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT isManualBinding FROM actress_mappings WHERE matchKey = 'en:aika'").use { c ->
@@ -287,7 +287,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(14, sqlite.version)
+        assertEquals(15, sqlite.version)
 
         sqlite.query("SELECT COUNT(*) FROM actress_mappings WHERE matchKey = 'en:alice miyuki'").use { c ->
             assertTrue(c.moveToFirst())
@@ -325,7 +325,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(14, sqlite.version)
+        assertEquals(15, sqlite.version)
 
         sqlite.query("SELECT hasUnreadUpdate FROM followed_actresses WHERE path = '/cn/actresses/a1'").use { c ->
             assertTrue(c.moveToFirst())
@@ -394,7 +394,7 @@ class VideoHubDatabaseMigrationTest {
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(14, after.version)
+        assertEquals(15, after.version)
         after.query("SELECT `name`, `sortOrder` FROM `followed_actress_groups` ORDER BY `sortOrder` ASC")
             .use { cursor ->
                 val names = mutableListOf<String>()
@@ -448,7 +448,7 @@ class VideoHubDatabaseMigrationTest {
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(14, after.version)
+        assertEquals(15, after.version)
         after.query("SELECT `name`, `sortOrder` FROM `favorite_groups` ORDER BY `sortOrder` ASC")
             .use { cursor ->
                 val names = mutableListOf<String>()
@@ -514,7 +514,7 @@ class VideoHubDatabaseMigrationTest {
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(14, after.version)
+        assertEquals(15, after.version)
 
         after.query(
             "SELECT name, followedAt, primarySiteId, sitePathsJson, hasUnreadUpdate, " +
@@ -618,7 +618,7 @@ class VideoHubDatabaseMigrationTest {
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(14, after.version)
+        assertEquals(15, after.version)
 
         after.query(
             "SELECT `lastUpdatedAt`, `hasUnreadUpdate` FROM `followed_actresses` WHERE `path` = ?",
@@ -635,6 +635,46 @@ class VideoHubDatabaseMigrationTest {
             assertTrue(cursor.moveToFirst())
             assertEquals(0L, cursor.getLong(0))
             assertEquals(0, cursor.getInt(1))
+        }
+    }
+
+    @Test
+    fun migrateFromV14_createsManualCoversAndPreservesCoverMappings() {
+        createV3Database()
+        val initial = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val sqlite = initial.openHelper.writableDatabase
+        sqlite.execSQL(
+            "INSERT INTO cover_mappings(normalizedCode, canonicalSlug, coverUrl123av, isNegativeHit, expiresAt, updatedAt) " +
+                "VALUES('SDAB-047', 'sdab-047', 'https://icdn.123av.me/img2/s800/16/sdab-047/cover.jpg', 0, 9999999999, 100)"
+        )
+        // 还原成 v14 结构（无 manual_covers），令正式迁移链只跑 v14 -> v15
+        sqlite.execSQL("DROP TABLE `manual_covers`")
+        sqlite.version = 14
+        initial.close()
+        database = null
+
+        val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val after = migrated.openHelper.writableDatabase
+        assertEquals(15, after.version)
+        assertTrue(after.hasTable("manual_covers"))
+
+        after.execSQL(
+            "INSERT INTO manual_covers(normalizedCode, coverUrl, source, updatedAt) " +
+                "VALUES('SDAB-047', 'https://image.hornyjav.com/image/sdab-047-rm.jpg', 'hornyjav', 200)"
+        )
+        after.query(
+            "SELECT coverUrl, source, updatedAt FROM manual_covers WHERE normalizedCode = 'SDAB-047'"
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("https://image.hornyjav.com/image/sdab-047-rm.jpg", cursor.getString(0))
+            assertEquals("hornyjav", cursor.getString(1))
+            assertEquals(200L, cursor.getLong(2))
+        }
+        after.query(
+            "SELECT coverUrl123av FROM cover_mappings WHERE normalizedCode = 'SDAB-047'"
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("https://icdn.123av.me/img2/s800/16/sdab-047/cover.jpg", cursor.getString(0))
         }
     }
 

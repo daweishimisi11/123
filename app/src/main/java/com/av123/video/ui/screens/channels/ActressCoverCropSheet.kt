@@ -127,14 +127,15 @@ internal fun ActressCoverPickerSheet(
                 ) {
                     items(coverVideos, key = { "${it.siteId}|${it.id}|${it.coverUrl}" }) { video ->
                         val rawUrl = video.coverUrl.ifBlank { video.fallbackCoverUrl }
-                        val imageReq = remember(rawUrl, video.fallbackCoverUrl, video.id) {
+                        val imageReq = remember(rawUrl, video.fallbackCoverUrl, video.id, video.isManualCover) {
                             CoverCacheManager.buildHighResImageRequest(
                                 context = context,
                                 rawCoverUrl = rawUrl,
                                 fallbackCoverUrl = video.fallbackCoverUrl,
                                 codeOrId = video.code.ifBlank { video.id },
                                 isStandard123 = CoverCacheManager.isStandard123Cover(video),
-                                placeholderCardUrl = CoverCacheManager.resolveCardDisplayUrl(context, rawUrl)
+                                placeholderCardUrl = CoverCacheManager.resolveCardDisplayUrl(context, rawUrl),
+                                isManualCover = video.isManualCover
                             )
                         }
                         Surface(
@@ -195,7 +196,8 @@ internal fun ActressAvatarCropDialog(
                 fallbackCoverUrl = video.fallbackCoverUrl,
                 codeOrId = video.code.ifBlank { video.id },
                 isStandard123 = CoverCacheManager.isStandard123Cover(video),
-                crossfadeMs = 0
+                crossfadeMs = 0,
+                isManualCover = video.isManualCover
             ).newBuilder()
                 .allowHardware(false)
                 .build()
@@ -209,7 +211,8 @@ internal fun ActressAvatarCropDialog(
                     rawCoverUrl = video.fallbackCoverUrl,
                     codeOrId = video.code.ifBlank { video.id },
                     isStandard123 = false,
-                    crossfadeMs = 0
+                    crossfadeMs = 0,
+                    isManualCover = video.isManualCover
                 ).newBuilder()
                     .allowHardware(false)
                     .build()

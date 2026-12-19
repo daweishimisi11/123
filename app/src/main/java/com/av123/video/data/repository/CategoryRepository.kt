@@ -331,7 +331,7 @@ class CategoryRepository(
                 System.currentTimeMillis() - state.diskCachedAt > LIST_STALE_MS ->
                 loadCategoryPage(category, page = 1, siteId = targetSite)
 
-            state.videos.any { !it.isCoverResolvedFromPeer } &&
+            state.videos.any { !it.isCoverResolvedFromPeer && !it.isManualCover } &&
                 coverEnrichJobs["cat:$targetSite:$category"]?.isActive != true ->
                 scheduleCategoryCoverEnrichment(
                     siteId = targetSite,
@@ -434,7 +434,7 @@ class CategoryRepository(
                 System.currentTimeMillis() - state.diskCachedAt > LIST_STALE_MS ->
                 loadChannelPage(path, label, page = 1, siteId = targetSite)
 
-            state.videos.any { !it.isCoverResolvedFromPeer } &&
+            state.videos.any { !it.isCoverResolvedFromPeer && !it.isManualCover } &&
                 coverEnrichJobs["ch:$targetSite:$path"]?.isActive != true ->
                 scheduleChannelCoverEnrichment(
                     siteId = targetSite,

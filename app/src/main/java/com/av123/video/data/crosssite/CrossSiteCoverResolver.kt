@@ -2,6 +2,8 @@ package com.av123.video.data.crosssite
 
 import com.av123.video.data.db.CoverMappingDao
 import com.av123.video.data.db.CoverMappingEntity
+import com.av123.video.data.db.ManualCoverDao
+import com.av123.video.data.db.ManualCoverEntity
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.HttpClient
@@ -40,34 +42,43 @@ class CrossSiteCoverResolver(
     private val rateLimiter: CrossSiteRateLimiter = CrossSiteRateLimiter(),
     private val httpFetcher: suspend (String) -> HttpResponse = { url -> HttpClient.execute(url) },
     private val clockMs: () -> Long = { System.currentTimeMillis() },
-    private val local123CoverLookup: ((normalizedCode: String) -> String?)? = null
+    private val local123CoverLookup: ((normalizedCode: String) -> String?)? = null,
+    private val manualCoverDao: ManualCoverDao? = null
 ) {
 
     private val _mappingRevision = MutableStateFlow(0L)
     /** 正向 123av 封面映射变更递增版本号，供历史/收藏/下载/存储页即时同步 */
     val mappingRevision: StateFlow<Long> = _mappingRevision.asStateFlow()
 
+    /** 手动固定封面写入/恢复后通知已监听页面刷新 */
+    fun notifyManualCoverChanged() {
+        _mappingRevision.update { it + 1L }
+    }
+
     suspend fun resolveCover(video: Video, allowSearchFallback: Boolean = false): Video {
         val siteId = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
         if (siteId != LTXJAV_SITE_ID && siteId != DEFAULT_SITE_ID) return video
-        if (!siteRegistry.hasSite(DEFAULT_SITE_ID)) return video
 
         val normalizedSlug = VideoCodeNormalizer.normalizeSlug(video.id.ifBlank { video.code })
         val normalizedCode = VideoCodeNormalizer.normalizeCode(video.id.ifBlank { video.code })
         if (normalizedSlug.isBlank() || normalizedCode.isBlank()) return video
 
+        val effectiveVideo = applyManualCoverOrClearStale(video, normalizedCode)
+        if (manualCoverDao != null && effectiveVideo.isManualCover) return effectiveVideo
+        if (!siteRegistry.hasSite(DEFAULT_SITE_ID)) return effectiveVideo
+
         val now = clockMs()
         if (siteId == DEFAULT_SITE_ID) {
-            return resolve123AvCover(video, normalizedCode, normalizedSlug, now)
+            return resolve123AvCover(effectiveVideo, normalizedCode, normalizedSlug, now)
         }
 
         val shouldAllowSearch = allowSearchFallback ||
-            !video.id.trim().equals(normalizedSlug, ignoreCase = true)
+            !effectiveVideo.id.trim().equals(normalizedSlug, ignoreCase = true)
 
         val cached = coverMappingDao.get(normalizedCode)
         if (cached != null && !cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) {
-            var preferred = if (video.isCoverResolvedFromPeer && video.coverUrl.isNotBlank()) {
-                CoverUrlPolicy.selectHigherResolutionUrl(cached.coverUrl123av, video.coverUrl)
+            var preferred = if (effectiveVideo.isCoverResolvedFromPeer && effectiveVideo.coverUrl.isNotBlank()) {
+                CoverUrlPolicy.selectHigherResolutionUrl(cached.coverUrl123av, effectiveVideo.coverUrl)
             } else {
                 cached.coverUrl123av
             }
@@ -80,19 +91,19 @@ class CrossSiteCoverResolver(
             if (preferred != cached.coverUrl123av) {
                 upsertPositiveMapping(normalizedCode, cached.canonicalSlug.ifBlank { normalizedSlug }, preferred, now)
             }
-            return applyPeerCover(video, preferred)
+            return applyPeerCover(effectiveVideo, preferred)
         }
 
         // 已在本地持有 123av 标准封面（如来自离线/历史/收藏快照）时直接复用并补写映射，不再探测云端
-        if (video.isCoverResolvedFromPeer && video.coverUrl.isNotBlank()) {
-            upsertPositiveMapping(normalizedCode, normalizedSlug, video.coverUrl, now)
-            return video
+        if (effectiveVideo.isCoverResolvedFromPeer && effectiveVideo.coverUrl.isNotBlank()) {
+            upsertPositiveMapping(normalizedCode, normalizedSlug, effectiveVideo.coverUrl, now)
+            return effectiveVideo
         }
 
         val offlineLocalUrl = local123CoverLookup?.invoke(normalizedCode)?.trim().orEmpty()
         if (offlineLocalUrl.isNotBlank()) {
             upsertPositiveMapping(normalizedCode, normalizedSlug, offlineLocalUrl, now)
-            return applyPeerCover(video, offlineLocalUrl)
+            return applyPeerCover(effectiveVideo, offlineLocalUrl)
         }
 
         if (cached != null &&
@@ -100,19 +111,64 @@ class CrossSiteCoverResolver(
             cached.expiresAt > now &&
             (!shouldAllowSearch || cached.canonicalSlug.endsWith(SEARCHED_NEGATIVE_SUFFIX))
         ) {
-            return video
+            return effectiveVideo
         }
 
         val resolvedUrl = runCatchingCancellable {
             rateLimiter.dedup("cover:$normalizedCode:$shouldAllowSearch") {
-                probeAndCache(video, normalizedCode, normalizedSlug, shouldAllowSearch)
+                probeAndCache(effectiveVideo, normalizedCode, normalizedSlug, shouldAllowSearch)
             }
         }.getOrNull()
 
         return if (!resolvedUrl.isNullOrBlank()) {
-            applyPeerCover(video, resolvedUrl)
+            applyPeerCover(effectiveVideo, resolvedUrl)
         } else {
-            video
+            effectiveVideo
+        }
+    }
+
+    /**
+     * 手动固定封面优先：命中 `manual_covers` 直接返回固定封面态；
+     * 未命中且入参仍带 `isManualCover = true` 时复位陈旧标记，继续走默认解析。
+     */
+    private suspend fun applyManualCoverOrClearStale(video: Video, normalizedCode: String): Video {
+        val dao = manualCoverDao ?: return video
+        val manual = dao.get(normalizedCode)
+        if (manual != null) return applyManualCover(video, manual)
+        return if (video.isManualCover) clearStaleManualCover(video) else video
+    }
+
+    private fun applyManualCover(video: Video, manual: ManualCoverEntity): Video {
+        val manualUrl = manual.coverUrl.trim()
+        if (manualUrl.isBlank()) return video
+        val siteId = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
+        val oldCover = video.coverUrl.trim()
+        val fallback = video.fallbackCoverUrl.trim()
+            .takeIf { it.isNotBlank() && it != manualUrl }
+            ?: oldCover.takeIf {
+                siteId == LTXJAV_SITE_ID && it.isNotBlank() && it != manualUrl
+            }
+            ?: ""
+        return video.copy(
+            coverUrl = manualUrl,
+            fallbackCoverUrl = fallback,
+            isCoverResolvedFromPeer = false,
+            isManualCover = true
+        )
+    }
+
+    private fun clearStaleManualCover(video: Video): Video {
+        if (!video.isManualCover) return video
+        val fallback = video.fallbackCoverUrl.trim()
+        return if (fallback.isNotBlank()) {
+            video.copy(
+                coverUrl = fallback,
+                fallbackCoverUrl = "",
+                isCoverResolvedFromPeer = false,
+                isManualCover = false
+            )
+        } else {
+            video.copy(isManualCover = false)
         }
     }
 
@@ -133,9 +189,13 @@ class CrossSiteCoverResolver(
         }.distinctBy { it.first }
         if (candidates.isEmpty()) return
 
-        val existing = fetchCoverMappingsBatch(candidates.map { it.first })
+        val manualCodes = fetchManualCoversBatch(candidates.map { it.first }).keys
+        val filtered = if (manualCodes.isEmpty()) candidates else candidates.filter { it.first !in manualCodes }
+        if (filtered.isEmpty()) return
+
+        val existing = fetchCoverMappingsBatch(filtered.map { it.first })
         val now = clockMs()
-        for ((normCode, normSlug, coverUrl) in candidates) {
+        for ((normCode, normSlug, coverUrl) in filtered) {
             val cached = existing[normCode]
             val preferred = if (cached != null && !cached.isNegativeHit && cached.coverUrl123av.isNotBlank()) {
                 CoverUrlPolicy.selectHigherResolutionUrl(cached.coverUrl123av, coverUrl)
@@ -258,18 +318,40 @@ class CrossSiteCoverResolver(
         val codeByIndex = videos.map { video ->
             VideoCodeNormalizer.normalizeCode(video.id.ifBlank { video.code })
         }
-        val existingMap = fetchCoverMappingsBatch(codeByIndex.filter { it.isNotBlank() }.distinct())
+        val distinctCodes = codeByIndex.filter { it.isNotBlank() }.distinct()
+        val existingMap = fetchCoverMappingsBatch(distinctCodes)
+        val manualMap = fetchManualCoversBatch(distinctCodes)
         val now = clockMs()
 
         var changedInDbPass = false
         val probeIndices = mutableListOf<Int>()
         for (i in videos.indices) {
-            val video = videos[i]
-            val siteId = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
-            val normSlug = VideoCodeNormalizer.normalizeSlug(video.id.ifBlank { video.code })
+            val rawVideo = videos[i]
+            val normSlug = VideoCodeNormalizer.normalizeSlug(rawVideo.id.ifBlank { rawVideo.code })
             val normCode = codeByIndex[i]
             if (normSlug.isBlank() || normCode.isBlank()) continue
 
+            val manual = manualMap[normCode]
+            if (manual != null) {
+                val updated = applyManualCover(rawVideo, manual)
+                if (updated != rawVideo) {
+                    mutable[i] = updated
+                    changedInDbPass = true
+                }
+                continue
+            }
+            val video = if (manualCoverDao != null && rawVideo.isManualCover) {
+                clearStaleManualCover(rawVideo).also { cleared ->
+                    if (cleared != rawVideo) {
+                        mutable[i] = cleared
+                        changedInDbPass = true
+                    }
+                }
+            } else {
+                rawVideo
+            }
+
+            val siteId = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
             val isStandard123 = siteId == DEFAULT_SITE_ID &&
                 video.id.trim().equals(normSlug, ignoreCase = true)
             if (siteId != LTXJAV_SITE_ID && (siteId != DEFAULT_SITE_ID || isStandard123)) continue
@@ -329,12 +411,26 @@ class CrossSiteCoverResolver(
         return result
     }
 
+    private suspend fun fetchManualCoversBatch(codes: List<String>): Map<String, ManualCoverEntity> {
+        val dao = manualCoverDao ?: return emptyMap()
+        if (codes.isEmpty()) return emptyMap()
+        val result = HashMap<String, ManualCoverEntity>(codes.size)
+        for (chunk in codes.chunked(SQLITE_BATCH_CHUNK)) {
+            dao.getBatch(chunk).forEach { entity ->
+                result[entity.normalizedCode] = entity
+            }
+        }
+        return result
+    }
+
     private suspend fun resolve123AvCover(
-        video: Video,
+        inputVideo: Video,
         normalizedCode: String,
         normalizedSlug: String,
         now: Long
     ): Video {
+        val video = applyManualCoverOrClearStale(inputVideo, normalizedCode)
+        if (manualCoverDao != null && video.isManualCover) return video
         val isStandardSlug = video.id.trim().equals(normalizedSlug, ignoreCase = true)
         val cached = coverMappingDao.get(normalizedCode)
         if (isStandardSlug) {

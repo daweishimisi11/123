@@ -92,13 +92,15 @@ data class CachedVideoMedia(
     val rawVideoId: String = videoId,
     val fallbackCoverUrl: String = "",
     val isCoverResolvedFromPeer: Boolean = false,
+    val isManualCover: Boolean = false,
     val kind: String = KIND_CACHE
 ) {
     val isKnownVideo: Boolean get() = videoId.isNotBlank()
     val isManualDownload: Boolean get() = kind == KIND_DOWNLOAD
     val cacheItemKey: String get() = if (videoId.isBlank()) "" else "$videoId#$episodeIndex"
     val isStandard123Cover: Boolean
-        get() = siteId.trim().ifBlank { DEFAULT_SITE_ID } != LTXJAV_SITE_ID || isCoverResolvedFromPeer
+        get() = !isManualCover &&
+            (siteId.trim().ifBlank { DEFAULT_SITE_ID } != LTXJAV_SITE_ID || isCoverResolvedFromPeer)
     val coveragePercent: Int
         get() = if (totalSegments <= 0) 0 else (coverageFraction * 100f).toInt().coerceIn(0, 100)
 }
@@ -440,7 +442,8 @@ internal class MediaCacheIndexStore(
         val storageId: String,
         val siteId: String,
         val normalizedCode: String,
-        val isCoverResolvedFromPeer: Boolean
+        val isCoverResolvedFromPeer: Boolean,
+        val isManualCover: Boolean = false
     )
 
     @Synchronized
@@ -469,7 +472,8 @@ internal class MediaCacheIndexStore(
                     storageId = storageId,
                     siteId = siteId,
                     normalizedCode = normCode,
-                    isCoverResolvedFromPeer = decoded?.isCoverResolvedFromPeer == true
+                    isCoverResolvedFromPeer = decoded?.isCoverResolvedFromPeer == true,
+                    isManualCover = decoded?.isManualCover == true
                 )
             }
         }
@@ -907,6 +911,8 @@ internal class MediaCacheIndexStore(
             )
 
             val resolvedCover = when {
+                decodedVideo != null && decodedVideo.isManualCover && decodedVideo.coverUrl.isNotBlank() ->
+                    decodedVideo.coverUrl
                 decodedVideo != null && decodedVideo.coverUrl.isNotBlank() &&
                     (decodedVideo.isCoverResolvedFromPeer || resolvedSiteId != LTXJAV_SITE_ID || entry.coverUrl.isBlank()) ->
                     CoverUrlPolicy.selectHigherResolutionUrl(entry.coverUrl, decodedVideo.coverUrl)
@@ -937,6 +943,7 @@ internal class MediaCacheIndexStore(
                 rawVideoId = parsedRawId,
                 fallbackCoverUrl = decodedVideo?.fallbackCoverUrl.orEmpty(),
                 isCoverResolvedFromPeer = decodedVideo?.isCoverResolvedFromPeer == true,
+                isManualCover = decodedVideo?.isManualCover == true,
                 kind = entry.kind
             )
         }.sortedWith(
@@ -1129,6 +1136,7 @@ internal class MediaCacheIndexStore(
         val existingDecoded = existingEntry?.videoJson?.takeIf { it.isNotBlank() }?.let { raw ->
             runCatching { AppJson.decodeFromString(Video.serializer(), raw) }.getOrNull()
         }
+        if (existingDecoded?.isManualCover == true) return existingUrl
         if (existingDecoded?.isCoverResolvedFromPeer == true && siteId == LTXJAV_SITE_ID &&
             !CoverUrlPolicy.isResizableCoverUrl(incoming)
         ) {

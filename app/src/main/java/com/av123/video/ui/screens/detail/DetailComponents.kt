@@ -807,14 +807,15 @@ internal fun PlayerArea(
             // 非全屏时直接以 Fit 居中显示原封面：先渲染本地已缓存的卡片分辨率图作无缝占位，s800 就绪后无缝替换
             if (!isFullscreen && activeCoverUrl.isNotBlank()) {
                 if (needsUpgrade && !highResReady) {
-                    val cardModel = remember(cardUrl, codeOrId, isStd123, useFallbackCover) {
+                    val cardModel = remember(cardUrl, codeOrId, isStd123, video.isManualCover, useFallbackCover) {
                         CoverCacheManager.buildCardImageRequest(
                             context = context,
                             rawCoverUrl = cardUrl,
                             fallbackCoverUrl = if (useFallbackCover) "" else video.fallbackCoverUrl,
                             codeOrId = codeOrId,
                             isStandard123 = isStd123,
-                            localCacheOnly = true
+                            localCacheOnly = true,
+                            isManualCover = video.isManualCover
                         )
                     }
                     AsyncImage(
@@ -825,7 +826,7 @@ internal fun PlayerArea(
                         modifier = Modifier.matchParentSize()
                     )
                 }
-                val highResModel = remember(activeCoverUrl, highResUrl, cardUrl, codeOrId, isStd123, useFallbackCover) {
+                val highResModel = remember(activeCoverUrl, highResUrl, cardUrl, codeOrId, isStd123, video.isManualCover, useFallbackCover) {
                     CoverCacheManager.buildHighResImageRequest(
                         context = context,
                         rawCoverUrl = activeCoverUrl,
@@ -833,7 +834,8 @@ internal fun PlayerArea(
                         codeOrId = codeOrId,
                         isStandard123 = isStd123,
                         placeholderCardUrl = if (needsUpgrade) cardUrl else "",
-                        crossfadeMs = 0
+                        crossfadeMs = 0,
+                        isManualCover = video.isManualCover
                     )
                 }
                 AsyncImage(
@@ -859,6 +861,7 @@ internal fun PlayerArea(
                     fallbackCoverUrl = video.fallbackCoverUrl,
                     codeOrId = codeOrId,
                     isStandard123 = isStd123,
+                    isManualCover = video.isManualCover,
                     caption = playerTitle,
                     onDismiss = { showZoomableCover = false }
                 )

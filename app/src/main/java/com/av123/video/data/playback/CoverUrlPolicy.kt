@@ -144,9 +144,10 @@ object CoverUrlPolicy {
         return incoming
     }
 
-    /** 封面优先级（123av 标准/同源封面 > LTX 封面），同级且同图时保留更大分辨率 */
+    /** 封面优先级（手动固定 4 > 123av 跨站 3 > 123av 同源 2 > LTX 1），同级且同图时保留更大分辨率 */
     fun coverTier(video: Video): Int {
         if (video.coverUrl.isBlank()) return 0
+        if (video.isManualCover) return 4
         val site = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
         return when {
             video.isCoverResolvedFromPeer -> 3
@@ -167,26 +168,36 @@ object CoverUrlPolicy {
         val candidateTier = coverTier(candidate)
         val chosenCover: String
         val chosenPeerFlag: Boolean
+        val chosenManual: Boolean
         val secondaryCover: String
 
         when {
             candidateTier > targetTier -> {
                 chosenCover = candidate.coverUrl
-                chosenPeerFlag = candidate.isCoverResolvedFromPeer
+                chosenManual = candidateTier == 4
+                chosenPeerFlag = if (chosenManual) false else candidate.isCoverResolvedFromPeer
                 secondaryCover = if (targetTier == 1) target.coverUrl else ""
             }
             targetTier > candidateTier -> {
                 chosenCover = target.coverUrl
-                chosenPeerFlag = target.isCoverResolvedFromPeer
+                chosenManual = targetTier == 4
+                chosenPeerFlag = if (chosenManual) false else target.isCoverResolvedFromPeer
                 secondaryCover = if (candidateTier == 1) candidate.coverUrl else ""
             }
             targetTier == 0 -> return target
+            targetTier == 4 -> {
+                chosenCover = target.coverUrl
+                chosenManual = true
+                chosenPeerFlag = false
+                secondaryCover = ""
+            }
             else -> {
                 chosenCover = if (sameResizableCoverOrEqual(target.coverUrl, candidate.coverUrl)) {
                     selectHigherResolutionUrl(target.coverUrl, candidate.coverUrl)
                 } else {
                     target.coverUrl
                 }
+                chosenManual = false
                 chosenPeerFlag = target.isCoverResolvedFromPeer || candidate.isCoverResolvedFromPeer
                 secondaryCover = ""
             }
@@ -200,14 +211,16 @@ object CoverUrlPolicy {
 
         if (chosenCover == target.coverUrl &&
             mergedFallback == target.fallbackCoverUrl &&
-            chosenPeerFlag == target.isCoverResolvedFromPeer
+            chosenPeerFlag == target.isCoverResolvedFromPeer &&
+            chosenManual == target.isManualCover
         ) {
             return target
         }
         return target.copy(
             coverUrl = chosenCover,
             fallbackCoverUrl = mergedFallback,
-            isCoverResolvedFromPeer = chosenPeerFlag
+            isCoverResolvedFromPeer = chosenPeerFlag,
+            isManualCover = chosenManual
         )
     }
 

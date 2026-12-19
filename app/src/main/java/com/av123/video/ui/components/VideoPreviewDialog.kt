@@ -352,14 +352,16 @@ fun VideoPreviewDialog(
                                     video.code,
                                     video.id,
                                     video.siteId,
-                                    video.isCoverResolvedFromPeer
+                                    video.isCoverResolvedFromPeer,
+                                    video.isManualCover
                                 ) {
                                     CoverCacheManager.buildCardImageRequest(
                                         context = context,
                                         rawCoverUrl = video.coverUrl,
                                         fallbackCoverUrl = video.fallbackCoverUrl,
                                         codeOrId = video.code.ifBlank { video.id },
-                                        isStandard123 = CoverCacheManager.isStandard123Cover(video)
+                                        isStandard123 = CoverCacheManager.isStandard123Cover(video),
+                                        isManualCover = video.isManualCover
                                     )
                                 }
                                 AsyncImage(

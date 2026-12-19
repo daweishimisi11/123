@@ -123,6 +123,7 @@ private fun VideoCoverImage(
             video.id,
             video.siteId,
             video.isCoverResolvedFromPeer,
+            video.isManualCover,
             useFallbackCover
         ) {
             CoverCacheManager.buildCardImageRequest(
@@ -130,7 +131,8 @@ private fun VideoCoverImage(
                 rawCoverUrl = activeCoverUrl,
                 fallbackCoverUrl = if (useFallbackCover) "" else video.fallbackCoverUrl,
                 codeOrId = video.code.ifBlank { video.id },
-                isStandard123 = CoverCacheManager.isStandard123Cover(video) && !useFallbackCover
+                isStandard123 = CoverCacheManager.isStandard123Cover(video) && !useFallbackCover,
+                isManualCover = video.isManualCover
             )
         }
         AsyncImage(

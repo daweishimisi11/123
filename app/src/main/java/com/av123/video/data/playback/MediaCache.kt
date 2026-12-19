@@ -967,7 +967,8 @@ object MediaCache {
             fallbackCoverUrl = fallbackCoverUrl,
             normalizedCode = normCode,
             siteId = resolvedSiteId,
-            isCoverResolvedFromPeer = video?.isCoverResolvedFromPeer == true
+            isCoverResolvedFromPeer = video?.isCoverResolvedFromPeer == true,
+            isManualCover = video?.isManualCover == true
         )
         true
     }
@@ -982,8 +983,11 @@ object MediaCache {
         fallbackCoverUrl: String = "",
         normalizedCode: String = "",
         siteId: String = "",
-        isCoverResolvedFromPeer: Boolean? = null
+        isCoverResolvedFromPeer: Boolean? = null,
+        isManualCover: Boolean = false
     ) {
+        // 手动固定封面不写入离线封面仓库，避免覆盖既有 123 封面记录或被误删 Coil 缓存
+        if (isManualCover) return
         val appContext = context.applicationContext
         val store = getIndexStore(appContext)
         val lookup = if (normalizedCode.isBlank() || siteId.isBlank() || isCoverResolvedFromPeer == null) {

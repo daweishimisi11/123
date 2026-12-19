@@ -33,6 +33,7 @@ object CoverCacheManager {
     private const val PARAM_FALLBACK_URL = "av123_cover_fallback_url"
     private const val PARAM_SUPERSEDED_URL = "av123_cover_superseded_url"
     private const val PARAM_IS_STANDARD_123 = "av123_cover_is_std_123"
+    private const val PARAM_IS_MANUAL_COVER = "av123_cover_is_manual"
 
     private const val MAX_EVICTED_LTX_AVATAR_TRACK = 512
 
@@ -45,6 +46,7 @@ object CoverCacheManager {
     )
 
     fun isStandard123Cover(video: Video): Boolean {
+        if (video.isManualCover) return false
         val site = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
         return site != LTXJAV_SITE_ID || video.isCoverResolvedFromPeer
     }
@@ -71,7 +73,8 @@ object CoverCacheManager {
         fallbackCoverUrl: String = "",
         codeOrId: String = "",
         isStandard123: Boolean = true,
-        localCacheOnly: Boolean = false
+        localCacheOnly: Boolean = false,
+        isManualCover: Boolean = false
     ): ImageRequest {
         val appContext = context.applicationContext
         val displayUrl = resolveCardDisplayUrl(appContext, rawCoverUrl)
@@ -96,6 +99,7 @@ object CoverCacheManager {
             .setParameter(PARAM_FALLBACK_URL, fallbackCoverUrl.trim(), memoryCacheKey = null)
             .setParameter(PARAM_SUPERSEDED_URL, superseded, memoryCacheKey = null)
             .setParameter(PARAM_IS_STANDARD_123, isStandard123, memoryCacheKey = null)
+            .setParameter(PARAM_IS_MANUAL_COVER, isManualCover, memoryCacheKey = null)
             .build()
     }
 
@@ -107,7 +111,8 @@ object CoverCacheManager {
         codeOrId: String = "",
         isStandard123: Boolean = true,
         placeholderCardUrl: String = "",
-        crossfadeMs: Int = 200
+        crossfadeMs: Int = 200,
+        isManualCover: Boolean = false
     ): ImageRequest {
         val appContext = context.applicationContext
         val highResUrl = CoverUrlPolicy.toHighResolutionUrl(rawCoverUrl)
@@ -130,6 +135,7 @@ object CoverCacheManager {
             .setParameter(PARAM_FALLBACK_URL, fallbackCoverUrl.trim(), memoryCacheKey = null)
             .setParameter(PARAM_SUPERSEDED_URL, superseded, memoryCacheKey = null)
             .setParameter(PARAM_IS_STANDARD_123, isStandard123, memoryCacheKey = null)
+            .setParameter(PARAM_IS_MANUAL_COVER, isManualCover, memoryCacheKey = null)
             .build()
     }
 
@@ -270,6 +276,11 @@ object CoverCacheManager {
                 (!rawUrl.startsWith("http://", ignoreCase = true) &&
                     !rawUrl.startsWith("https://", ignoreCase = true))
             ) {
+                return chain.proceed(request)
+            }
+
+            // 手动固定封面请求已是最终 URL：跳过全部 123 替换/离线重定向/升级逻辑
+            if (request.parameters.value<Boolean>(PARAM_IS_MANUAL_COVER) == true) {
                 return chain.proceed(request)
             }
 
@@ -436,6 +447,10 @@ object CoverCacheManager {
             val request = chain.request
             val result = chain.proceed(request)
             if (result is ErrorResult) {
+                // 手动固定封面失败直接交由 UI onError 切回 fallbackCoverUrl，不做离线 123 兜底
+                if (request.parameters.value<Boolean>(PARAM_IS_MANUAL_COVER) == true) {
+                    return result
+                }
                 val url = request.data as? String
                 if (!url.isNullOrBlank() &&
                     (url.startsWith("http://", ignoreCase = true) ||

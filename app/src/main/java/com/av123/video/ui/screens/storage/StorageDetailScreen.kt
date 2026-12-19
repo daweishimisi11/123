@@ -748,6 +748,7 @@ fun StorageDetailScreen(
             fallbackCoverUrl = coverTarget.fallbackCoverUrl,
             codeOrId = coverTarget.code.ifBlank { coverTarget.rawVideoId },
             isStandard123 = coverTarget.isStandard123Cover,
+            isManualCover = coverTarget.isManualCover,
             caption = caption,
             onDismiss = { previewCoverVideo = null }
         )
@@ -1200,14 +1201,16 @@ internal fun CachedVideoMediaRow(
                         item.fallbackCoverUrl,
                         item.code,
                         item.rawVideoId,
-                        item.isStandard123Cover
+                        item.isStandard123Cover,
+                        item.isManualCover
                     ) {
                         CoverCacheManager.buildCardImageRequest(
                             context = context,
                             rawCoverUrl = item.coverUrl,
                             fallbackCoverUrl = item.fallbackCoverUrl,
                             codeOrId = item.code.ifBlank { item.rawVideoId },
-                            isStandard123 = item.isStandard123Cover
+                            isStandard123 = item.isStandard123Cover,
+                            isManualCover = item.isManualCover
                         )
                     }
                     AsyncImage(
@@ -1390,7 +1393,8 @@ internal suspend fun List<CachedVideoMedia>.withLocal123Covers(
             coverUrl = item.coverUrl,
             fallbackCoverUrl = item.fallbackCoverUrl,
             siteId = item.siteId,
-            isCoverResolvedFromPeer = item.isCoverResolvedFromPeer
+            isCoverResolvedFromPeer = item.isCoverResolvedFromPeer,
+            isManualCover = item.isManualCover
         )
     }
     if (probes.isEmpty()) return this
@@ -1403,12 +1407,14 @@ internal suspend fun List<CachedVideoMedia>.withLocal123Covers(
             if (match != null &&
                 (match.coverUrl != item.coverUrl ||
                     match.fallbackCoverUrl != item.fallbackCoverUrl ||
-                    match.isCoverResolvedFromPeer != item.isCoverResolvedFromPeer)
+                    match.isCoverResolvedFromPeer != item.isCoverResolvedFromPeer ||
+                    match.isManualCover != item.isManualCover)
             ) {
                 item.copy(
                     coverUrl = match.coverUrl,
                     fallbackCoverUrl = match.fallbackCoverUrl,
-                    isCoverResolvedFromPeer = match.isCoverResolvedFromPeer
+                    isCoverResolvedFromPeer = match.isCoverResolvedFromPeer,
+                    isManualCover = match.isManualCover
                 )
             } else {
                 item

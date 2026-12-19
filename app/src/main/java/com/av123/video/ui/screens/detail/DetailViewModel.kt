@@ -767,7 +767,8 @@ internal class DetailViewModel(
                 codeOrId = video.code.ifBlank { video.id },
                 isStandard123 = CoverCacheManager.isStandard123Cover(video),
                 placeholderCardUrl = CoverUrlPolicy.toCardResolutionUrl(coverUrl),
-                crossfadeMs = 0
+                crossfadeMs = 0,
+                isManualCover = video.isManualCover
             )
             coil.Coil.imageLoader(appCtx).enqueue(request)
         }
@@ -821,7 +822,8 @@ internal class DetailViewModel(
                         fallbackCoverUrl = updated.fallbackCoverUrl,
                         normalizedCode = updated.code.ifBlank { updated.id },
                         siteId = updated.siteId,
-                        isCoverResolvedFromPeer = updated.isCoverResolvedFromPeer
+                        isCoverResolvedFromPeer = updated.isCoverResolvedFromPeer,
+                        isManualCover = updated.isManualCover
                     )
                 }
             }

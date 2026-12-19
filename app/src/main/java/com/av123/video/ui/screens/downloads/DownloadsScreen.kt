@@ -143,7 +143,8 @@ fun DownloadsScreen(
                     coverUrl = task.coverUrl,
                     fallbackCoverUrl = task.fallbackCoverUrl,
                     siteId = task.siteId,
-                    isCoverResolvedFromPeer = task.isCoverResolvedFromPeer
+                    isCoverResolvedFromPeer = task.isCoverResolvedFromPeer,
+                    isManualCover = task.isManualCover
                 )
             }
             val upgraded = runCatching {
@@ -156,12 +157,14 @@ fun DownloadsScreen(
                     val next = upgraded.getOrElse(idx) { probes[idx] }
                     if (next.coverUrl != task.coverUrl ||
                         next.fallbackCoverUrl != task.fallbackCoverUrl ||
-                        next.isCoverResolvedFromPeer != task.isCoverResolvedFromPeer
+                        next.isCoverResolvedFromPeer != task.isCoverResolvedFromPeer ||
+                        next.isManualCover != task.isManualCover
                     ) {
                         task.copy(
                             coverUrl = next.coverUrl,
                             fallbackCoverUrl = next.fallbackCoverUrl,
-                            isCoverResolvedFromPeer = next.isCoverResolvedFromPeer
+                            isCoverResolvedFromPeer = next.isCoverResolvedFromPeer,
+                            isManualCover = next.isManualCover
                         )
                     } else {
                         task
@@ -887,14 +890,16 @@ private fun ActiveDownloadTaskCard(
                             task.fallbackCoverUrl,
                             task.code,
                             task.videoId,
-                            task.isStandard123Cover
+                            task.isStandard123Cover,
+                            task.isManualCover
                         ) {
                             CoverCacheManager.buildCardImageRequest(
                                 context = context,
                                 rawCoverUrl = task.coverUrl,
                                 fallbackCoverUrl = task.fallbackCoverUrl,
                                 codeOrId = task.code.ifBlank { task.rawVideoId },
-                                isStandard123 = task.isStandard123Cover
+                                isStandard123 = task.isStandard123Cover,
+                                isManualCover = task.isManualCover
                             )
                         }
                         AsyncImage(

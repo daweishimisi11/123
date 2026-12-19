@@ -67,7 +67,8 @@ data class OfflineDownloadTask(
     val episodeCount: Int = 1,
     val updatedAtMs: Long = System.currentTimeMillis(),
     val fallbackCoverUrl: String = "",
-    val isCoverResolvedFromPeer: Boolean = false
+    val isCoverResolvedFromPeer: Boolean = false,
+    val isManualCover: Boolean = false
 ) {
     val progress: Float
         get() = if (totalSegments <= 0) 0f else (completedSegments.toFloat() / totalSegments).coerceIn(0f, 1f)
@@ -76,7 +77,8 @@ data class OfflineDownloadTask(
         get() = status == OfflineDownloadStatus.DOWNLOADING
 
     val isStandard123Cover: Boolean
-        get() = siteId.trim().ifBlank { DEFAULT_SITE_ID } != LTXJAV_SITE_ID || isCoverResolvedFromPeer
+        get() = !isManualCover &&
+            (siteId.trim().ifBlank { DEFAULT_SITE_ID } != LTXJAV_SITE_ID || isCoverResolvedFromPeer)
 }
 
 /**
@@ -163,7 +165,8 @@ class OfflineDownloadManager(
             episodeLabel = episodeLabel,
             episodeCount = video.episodeCount.coerceAtLeast(1),
             fallbackCoverUrl = video.fallbackCoverUrl,
-            isCoverResolvedFromPeer = video.isCoverResolvedFromPeer
+            isCoverResolvedFromPeer = video.isCoverResolvedFromPeer,
+            isManualCover = video.isManualCover
         )
         synchronized(jobLock) {
             jobParams[key] = DownloadJobParams(
@@ -213,7 +216,8 @@ class OfflineDownloadManager(
                         fallbackCoverUrl = video.fallbackCoverUrl,
                         normalizedCode = video.code.ifBlank { video.id },
                         siteId = video.siteId,
-                        isCoverResolvedFromPeer = video.isCoverResolvedFromPeer
+                        isCoverResolvedFromPeer = video.isCoverResolvedFromPeer,
+                        isManualCover = video.isManualCover
                     )
                     val resolved = MediaCache.resolveAndSnapshotManifest(
                         context = appContext,
