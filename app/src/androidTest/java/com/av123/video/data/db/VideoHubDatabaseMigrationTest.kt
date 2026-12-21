@@ -41,7 +41,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(15, sqlite.version)
+        assertEquals(16, sqlite.version)
 
         // v1 的历史/收藏/搜索词/列表缓存必须原样保留，并默认补齐 siteId = '123av'
         sqlite.query(
@@ -87,7 +87,8 @@ class VideoHubDatabaseMigrationTest {
             "followed_actress_feeds",
             "watch_daily",
             "cover_mappings",
-            "actress_mappings"
+            "actress_mappings",
+            "peer_video_hints"
         ).forEach { table ->
             assertTrue("缺少迁移表 $table", sqlite.hasTable(table))
         }
@@ -110,13 +111,14 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(15, sqlite.version)
+        assertEquals(16, sqlite.version)
         assertTrue(sqlite.hasTable("cover_mappings"))
         assertTrue(sqlite.hasTable("actress_mappings"))
         assertTrue(sqlite.hasTable("actress_overrides"))
         assertTrue(sqlite.hasTable("followed_actress_groups"))
         assertTrue(sqlite.hasTable("followed_actress_group_items"))
         assertTrue(sqlite.hasTable("followed_actress_feeds"))
+        assertTrue(sqlite.hasTable("peer_video_hints"))
 
         sqlite.query(
             "SELECT siteId, addedAt FROM favorite_group_items WHERE videoId = ?",
@@ -152,7 +154,7 @@ class VideoHubDatabaseMigrationTest {
         val firstOpen = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = firstOpen.openHelper.writableDatabase
 
-        assertEquals(15, sqlite.version)
+        assertEquals(16, sqlite.version)
         sqlite.execSQL("INSERT INTO followed_actress_groups(groupId, name, createdAt) VALUES(1, '常看', 100)")
         sqlite.execSQL("INSERT INTO followed_actress_group_items(groupId, actressPath, addedAt) VALUES(1, '/cn/actresses/a1', 101)")
         sqlite.execSQL("INSERT INTO followed_actress_feeds(actressPath, siteId, videosJson, updatedAt) VALUES('/cn/actresses/a1', '123av', '[]', 102)")
@@ -185,7 +187,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(15, sqlite.version)
+        assertEquals(16, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT matchKey, normalizedJapaneseName, normalizedEnglishKey, site123avPath FROM actress_mappings").use { c ->
@@ -222,7 +224,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(15, sqlite.version)
+        assertEquals(16, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT isManualBinding FROM actress_mappings WHERE matchKey = 'en:aika'").use { c ->
@@ -287,7 +289,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(15, sqlite.version)
+        assertEquals(16, sqlite.version)
 
         sqlite.query("SELECT COUNT(*) FROM actress_mappings WHERE matchKey = 'en:alice miyuki'").use { c ->
             assertTrue(c.moveToFirst())
@@ -325,7 +327,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(15, sqlite.version)
+        assertEquals(16, sqlite.version)
 
         sqlite.query("SELECT hasUnreadUpdate FROM followed_actresses WHERE path = '/cn/actresses/a1'").use { c ->
             assertTrue(c.moveToFirst())
@@ -394,7 +396,7 @@ class VideoHubDatabaseMigrationTest {
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(15, after.version)
+        assertEquals(16, after.version)
         after.query("SELECT `name`, `sortOrder` FROM `followed_actress_groups` ORDER BY `sortOrder` ASC")
             .use { cursor ->
                 val names = mutableListOf<String>()
@@ -448,7 +450,7 @@ class VideoHubDatabaseMigrationTest {
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(15, after.version)
+        assertEquals(16, after.version)
         after.query("SELECT `name`, `sortOrder` FROM `favorite_groups` ORDER BY `sortOrder` ASC")
             .use { cursor ->
                 val names = mutableListOf<String>()
@@ -514,7 +516,7 @@ class VideoHubDatabaseMigrationTest {
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(15, after.version)
+        assertEquals(16, after.version)
 
         after.query(
             "SELECT name, followedAt, primarySiteId, sitePathsJson, hasUnreadUpdate, " +
@@ -618,7 +620,7 @@ class VideoHubDatabaseMigrationTest {
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(15, after.version)
+        assertEquals(16, after.version)
 
         after.query(
             "SELECT `lastUpdatedAt`, `hasUnreadUpdate` FROM `followed_actresses` WHERE `path` = ?",
@@ -655,7 +657,7 @@ class VideoHubDatabaseMigrationTest {
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(15, after.version)
+        assertEquals(16, after.version)
         assertTrue(after.hasTable("manual_covers"))
 
         after.execSQL(
@@ -675,6 +677,80 @@ class VideoHubDatabaseMigrationTest {
         ).use { cursor ->
             assertTrue(cursor.moveToFirst())
             assertEquals("https://icdn.123av.me/img2/s800/16/sdab-047/cover.jpg", cursor.getString(0))
+        }
+    }
+
+    @Test
+    fun migrateFromV15_createsPeerVideoHintsTableAndIndexIdempotently() {
+        createV3Database()
+        val initial = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val sqlite = initial.openHelper.writableDatabase
+        sqlite.execSQL(
+            "INSERT INTO cover_mappings(normalizedCode, canonicalSlug, coverUrl123av, isNegativeHit, expiresAt, updatedAt) " +
+                "VALUES('SNOS-461', 'snos-461', 'https://icdn.123av.me/img2/s800/16/snos-461/cover.jpg', 0, 9999999999, 100)"
+        )
+        // 还原成 v15 结构（无 peer_video_hints 表与索引），令正式迁移链只跑 v15 -> v16
+        sqlite.execSQL("DROP INDEX IF EXISTS `index_peer_video_hints_peerSiteId_peerVideoId`")
+        sqlite.execSQL("DROP TABLE IF EXISTS `peer_video_hints`")
+        sqlite.version = 15
+        initial.close()
+        database = null
+
+        val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val after = migrated.openHelper.writableDatabase
+        assertEquals(16, after.version)
+        assertTrue(after.hasTable("peer_video_hints"))
+        assertTrue(after.hasIndex("index_peer_video_hints_peerSiteId_peerVideoId"))
+
+        // 旧表数据保留
+        after.query(
+            "SELECT coverUrl123av FROM cover_mappings WHERE normalizedCode = 'SNOS-461'"
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("https://icdn.123av.me/img2/s800/16/snos-461/cover.jpg", cursor.getString(0))
+        }
+
+        // 新表可插入/查询，列顺序与类型与实体一致
+        after.execSQL(
+            """
+            INSERT INTO `peer_video_hints` (
+                `normalizedCode`, `peerSiteId`, `status`, `hasDetailFields`, `peerVideoId`,
+                `peerDetailPath`, `peerCode`, `synopsis`, `releaseDateLabel`, `releaseDateValue`,
+                `alternateVersionsJson`, `sourceSiteId`, `sourceVideoId`, `sourceDetailPath`,
+                `expiresAt`, `updatedAt`
+            ) VALUES (
+                'SNOS-461', '123av', 'hit', 1, 'snos-461',
+                '/cn/v/snos-461', 'SNOS-461', '简介', '发布日期', '2024-05-01',
+                '[]', 'ltxjav', 'snos-461', '/video/snos-461',
+                9999999999, 200
+            )
+            """.trimIndent()
+        )
+        after.query(
+            "SELECT status, hasDetailFields, peerVideoId, synopsis, releaseDateValue, sourceSiteId, expiresAt " +
+                "FROM peer_video_hints WHERE normalizedCode = 'SNOS-461' AND peerSiteId = '123av'"
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("hit", cursor.getString(0))
+            assertEquals(1, cursor.getInt(1))
+            assertEquals("snos-461", cursor.getString(2))
+            assertEquals("简介", cursor.getString(3))
+            assertEquals("2024-05-01", cursor.getString(4))
+            assertEquals("ltxjav", cursor.getString(5))
+            assertEquals(9999999999L, cursor.getLong(6))
+        }
+
+        // 再次打开幂等：迁移不重复执行、数据保留
+        migrated.close()
+        database = null
+        val reopened = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val reopenedDb = reopened.openHelper.writableDatabase
+        assertEquals(16, reopenedDb.version)
+        assertTrue(reopenedDb.hasTable("peer_video_hints"))
+        assertTrue(reopenedDb.hasIndex("index_peer_video_hints_peerSiteId_peerVideoId"))
+        reopenedDb.query("SELECT COUNT(*) FROM peer_video_hints WHERE normalizedCode = 'SNOS-461'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(1, cursor.getInt(0))
         }
     }
 
@@ -717,6 +793,12 @@ class VideoHubDatabaseMigrationTest {
         query(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
             arrayOf<Any?>(table)
+        ).use { it.moveToFirst() }
+
+    private fun SupportSQLiteDatabase.hasIndex(indexName: String): Boolean =
+        query(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?",
+            arrayOf<Any?>(indexName)
         ).use { it.moveToFirst() }
 
     /**

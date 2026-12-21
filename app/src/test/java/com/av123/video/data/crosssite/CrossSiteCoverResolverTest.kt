@@ -4,6 +4,8 @@ import com.av123.video.data.db.CoverMappingDao
 import com.av123.video.data.db.CoverMappingEntity
 import com.av123.video.data.db.ManualCoverDao
 import com.av123.video.data.db.ManualCoverEntity
+import com.av123.video.data.db.PeerVideoHintDao
+import com.av123.video.data.db.PeerVideoHintEntity
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.HttpResponse
@@ -67,6 +69,55 @@ class CrossSiteCoverResolverTest {
         override suspend fun clear() {
             store.clear()
         }
+    }
+
+    private class FakePeerVideoHintDao : PeerVideoHintDao {
+        val store = linkedMapOf<Pair<String, String>, PeerVideoHintEntity>()
+        var upsertCount = 0
+            private set
+
+        override suspend fun get(normalizedCode: String, peerSiteId: String): PeerVideoHintEntity? =
+            store[normalizedCode to peerSiteId]
+
+        override suspend fun getByPeerVideoId(peerSiteId: String, peerVideoId: String): PeerVideoHintEntity? =
+            store.values.firstOrNull { it.peerSiteId == peerSiteId && it.peerVideoId == peerVideoId }
+
+        override suspend fun getBatch(codes: List<String>, peerSiteId: String): List<PeerVideoHintEntity> =
+            codes.mapNotNull { store[it to peerSiteId] }
+
+        override suspend fun upsert(entity: PeerVideoHintEntity) {
+            upsertCount += 1
+            store[entity.normalizedCode to entity.peerSiteId] = entity
+        }
+
+        override suspend fun deleteExpired(nowMs: Long) {
+            store.entries.removeIf { it.value.expiresAt > 0 && it.value.expiresAt < nowMs }
+        }
+
+        override suspend fun clear() {
+            store.clear()
+        }
+    }
+
+    private fun fullDetailHtml(
+        includeCover: Boolean = true,
+        synopsis: String = "这是简介",
+        releaseDate: String = "2024-05-01"
+    ): String = buildString {
+        append("<html><head>")
+        if (includeCover) {
+            append("""<meta property="og:image" content="https://img.123.example/snos-461.jpg" />""")
+        }
+        append("</head><body>")
+        append("<h1>SNOS-461 Title</h1>")
+        if (synopsis.isNotBlank()) {
+            append("""<div class="watch__desc-text">$synopsis</div>""")
+        }
+        append("""<div class="watch__info-row"><dt>代码</dt><dd>SNOS-461</dd></div>""")
+        if (releaseDate.isNotBlank()) {
+            append("""<div class="watch__info-row"><dt>发布日期</dt><dd>$releaseDate</dd></div>""")
+        }
+        append("</body></html>")
     }
 
     private fun testRegistry(baseUrl123av: String = "https://123av.example"): SiteRegistry {
@@ -1232,6 +1283,803 @@ class CrossSiteCoverResolverTest {
             assertTrue(result.single().isManualCover)
             assertEquals(HornyjavCoverFetcher.SOURCE_HORNYJAV_AUTO, manualDao.store["OLD-007"]?.source)
             assertTrue(emitted.any { list -> list.single().coverUrl == hjUrl && list.single().isManualCover })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `direct 200 hit writes full peer hint with source fields and 30d ttl alongside cover mapping`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val coverDao = FakeCoverMappingDao()
+            val hintDao = FakePeerVideoHintDao()
+            val nowMs = 1_000_000L
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = coverDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { HttpResponse(code = 200, body = fullDetailHtml(), headers = emptyMap()) },
+                clockMs = { nowMs },
+                peerVideoHintDao = hintDao
+            )
+            val ltxVideo = Video(
+                id = "snos-461",
+                code = "SNOS-461",
+                title = "SNOS-461 Test",
+                category = "Restored",
+                coverUrl = "https://ltx.example/thumb.jpg",
+                detailPath = "/video/snos-461",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            val resolved = resolver.resolveCover(ltxVideo)
+            assertEquals("https://img.123.example/snos-461.jpg", resolved.coverUrl)
+            val coverMapping = coverDao.get("SNOS-461")
+            assertNotNull(coverMapping)
+            assertFalse(coverMapping!!.isNegativeHit)
+
+            val hint = hintDao.get("SNOS-461", DEFAULT_SITE_ID)
+            assertNotNull(hint)
+            assertEquals(PEER_HINT_STATUS_HIT, hint!!.status)
+            assertTrue(hint.hasDetailFields)
+            assertEquals("snos-461", hint.peerVideoId)
+            assertEquals("/cn/v/snos-461", hint.peerDetailPath)
+            assertEquals("SNOS-461", hint.peerCode)
+            assertEquals("这是简介", hint.synopsis)
+            assertEquals("发布日期", hint.releaseDateLabel)
+            assertEquals("2024-05-01", hint.releaseDateValue)
+            assertNotNull(hint.alternateVersionsJson)
+            assertEquals(LTXJAV_SITE_ID, hint.sourceSiteId)
+            assertEquals("snos-461", hint.sourceVideoId)
+            assertEquals("/video/snos-461", hint.sourceDetailPath)
+            assertEquals(nowMs + PEER_HINT_POSITIVE_TTL_MS, hint.expiresAt)
+            assertEquals(nowMs, hint.updatedAt)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `200 without cover still writes full peer hint and uses cover negative fallback`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val coverDao = FakeCoverMappingDao()
+            val hintDao = FakePeerVideoHintDao()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = coverDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { HttpResponse(code = 200, body = fullDetailHtml(includeCover = false), headers = emptyMap()) },
+                clockMs = { 2_000L },
+                peerVideoHintDao = hintDao
+            )
+            val ltxVideo = Video(
+                id = "snos-461",
+                code = "SNOS-461",
+                title = "SNOS-461",
+                category = "",
+                coverUrl = "https://ltx.example/thumb.jpg",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            val resolved = resolver.resolveCover(ltxVideo)
+            assertEquals("https://ltx.example/thumb.jpg", resolved.coverUrl)
+            assertFalse(resolved.isCoverResolvedFromPeer)
+            val coverMapping = coverDao.get("SNOS-461")
+            assertNotNull(coverMapping)
+            assertTrue(coverMapping!!.isNegativeHit)
+
+            val hint = hintDao.get("SNOS-461", DEFAULT_SITE_ID)
+            assertNotNull(hint)
+            assertEquals(PEER_HINT_STATUS_HIT, hint!!.status)
+            assertTrue(hint.hasDetailFields)
+            assertEquals("这是简介", hint.synopsis)
+            assertEquals("2024-05-01", hint.releaseDateValue)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `200 with unparseable document writes neither hit nor miss hint`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val coverDao = FakeCoverMappingDao()
+            val hintDao = FakePeerVideoHintDao()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = coverDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { HttpResponse(code = 200, body = "<html><body></body></html>", headers = emptyMap()) },
+                clockMs = { 3_000L },
+                peerVideoHintDao = hintDao
+            )
+            val ltxVideo = Video(
+                id = "snos-461",
+                code = "SNOS-461",
+                title = "SNOS-461",
+                category = "",
+                coverUrl = "https://ltx.example/thumb.jpg",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            resolver.resolveCover(ltxVideo)
+            assertTrue(hintDao.store.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `search fallback hit writes partial hint and does not fetch detail page during list stage`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val coverDao = FakeCoverMappingDao()
+            val hintDao = FakePeerVideoHintDao()
+            val requestedUrls = mutableListOf<String>()
+            val nowMs = 4_000L
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = coverDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    requestedUrls += url
+                    when {
+                        url.contains("/cn/v/") -> HttpResponse(code = 404, body = "", headers = emptyMap())
+                        url.contains("/cn/search") -> HttpResponse(
+                            code = 200,
+                            body = """
+                                <html><body>
+                                  <div class="card">
+                                    <a class="card__cover" href="/cn/v/snos-461-uncensored-leak">
+                                      <img class="card__img" src="https://img.123.example/snos-leak.jpg" />
+                                    </a>
+                                    <div class="card__title"><a href="/cn/v/snos-461-uncensored-leak">SNOS-461</a></div>
+                                  </div>
+                                </body></html>
+                            """.trimIndent(),
+                            headers = emptyMap()
+                        )
+                        else -> HttpResponse(code = 404, body = "", headers = emptyMap())
+                    }
+                },
+                clockMs = { nowMs },
+                peerVideoHintDao = hintDao
+            )
+            val ltxVideo = Video(
+                id = "snos-461",
+                code = "SNOS-461",
+                title = "SNOS-461",
+                category = "",
+                coverUrl = "https://ltx.example/thumb.jpg",
+                detailPath = "/video/snos-461",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            val result = resolver.resolveCover(ltxVideo, allowSearchFallback = true)
+            assertEquals("https://img.123.example/snos-leak.jpg", result.coverUrl)
+            // 列表阶段仅直接候选 404 + 搜索，不得额外抓搜索命中的详情页
+            assertEquals(2, requestedUrls.size)
+            assertTrue(requestedUrls.none { it.contains("/cn/v/snos-461-uncensored-leak") })
+
+            val hint = hintDao.get("SNOS-461", DEFAULT_SITE_ID)
+            assertNotNull(hint)
+            assertEquals(PEER_HINT_STATUS_HIT, hint!!.status)
+            assertFalse(hint.hasDetailFields)
+            assertEquals("snos-461-uncensored-leak", hint.peerVideoId)
+            assertEquals("/cn/v/snos-461-uncensored-leak", hint.peerDetailPath)
+            assertEquals(LTXJAV_SITE_ID, hint.sourceSiteId)
+            assertEquals("snos-461", hint.sourceVideoId)
+            assertEquals(nowMs + PEER_HINT_POSITIVE_TTL_MS, hint.expiresAt)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `search fallback hit after full hit does not downgrade hasDetailFields or full fields`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val coverDao = FakeCoverMappingDao()
+            val hintDao = FakePeerVideoHintDao()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = coverDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    when {
+                        url.contains("/cn/search") -> HttpResponse(
+                            code = 200,
+                            body = """
+                                <html><body>
+                                  <div class="card">
+                                    <a class="card__cover" href="/cn/v/snos-461-uncensored-leak">
+                                      <img class="card__img" src="https://img.123.example/snos-leak.jpg" />
+                                    </a>
+                                    <div class="card__title"><a href="/cn/v/snos-461-uncensored-leak">SNOS-461</a></div>
+                                  </div>
+                                </body></html>
+                            """.trimIndent(),
+                            headers = emptyMap()
+                        )
+                        else -> HttpResponse(
+                            code = 200,
+                            body = fullDetailHtml(includeCover = false),
+                            headers = emptyMap()
+                        )
+                    }
+                },
+                clockMs = { 5_000L },
+                peerVideoHintDao = hintDao
+            )
+            val ltxVideo = Video(
+                id = "snos-461",
+                code = "SNOS-461",
+                title = "SNOS-461",
+                category = "",
+                coverUrl = "https://ltx.example/thumb.jpg",
+                detailPath = "/video/snos-461",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            resolver.resolveCover(ltxVideo, allowSearchFallback = true)
+            val hint = hintDao.get("SNOS-461", DEFAULT_SITE_ID)
+            assertNotNull(hint)
+            assertEquals(PEER_HINT_STATUS_HIT, hint!!.status)
+            assertTrue(hint.hasDetailFields)
+            assertEquals("这是简介", hint.synopsis)
+            assertEquals("发布日期", hint.releaseDateLabel)
+            assertEquals("2024-05-01", hint.releaseDateValue)
+            assertEquals("snos-461", hint.peerVideoId)
+            assertEquals("/cn/v/snos-461", hint.peerDetailPath)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `definitive 404 plus search miss writes 12h miss hint`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val coverDao = FakeCoverMappingDao()
+            val hintDao = FakePeerVideoHintDao()
+            val nowMs = 5_000_000L
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = coverDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    if (url.contains("/cn/search")) {
+                        HttpResponse(
+                            code = 200,
+                            body = """<html><body><div class="pagehead__count">0个视频</div></body></html>""",
+                            headers = emptyMap()
+                        )
+                    } else {
+                        HttpResponse(code = 404, body = "", headers = emptyMap())
+                    }
+                },
+                clockMs = { nowMs },
+                peerVideoHintDao = hintDao
+            )
+            val ltxVideo = Video(
+                id = "snos-461",
+                code = "SNOS-461",
+                title = "SNOS-461",
+                category = "",
+                coverUrl = "https://ltx.example/thumb.jpg",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            resolver.resolveCover(ltxVideo, allowSearchFallback = true)
+            val hint = hintDao.get("SNOS-461", DEFAULT_SITE_ID)
+            assertNotNull(hint)
+            assertEquals(PEER_HINT_STATUS_MISS, hint!!.status)
+            assertFalse(hint.hasDetailFields)
+            assertEquals(nowMs + PEER_HINT_NEGATIVE_TTL_MS, hint.expiresAt)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `unrecognizable blank search page writes no miss hint and no cover negative cache`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val coverDao = FakeCoverMappingDao()
+            val hintDao = FakePeerVideoHintDao()
+            val nowMs = 5_100_000L
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = coverDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    if (url.contains("/cn/search")) {
+                        // 空白/改版解析失败页：无法识别为正常搜索页
+                        HttpResponse(code = 200, body = "<html><body></body></html>", headers = emptyMap())
+                    } else {
+                        HttpResponse(code = 404, body = "", headers = emptyMap())
+                    }
+                },
+                clockMs = { nowMs },
+                peerVideoHintDao = hintDao
+            )
+            val ltxVideo = Video(
+                id = "snos-461",
+                code = "SNOS-461",
+                title = "SNOS-461",
+                category = "",
+                coverUrl = "https://ltx.example/thumb.jpg",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            val resolved = resolver.resolveCover(ltxVideo, allowSearchFallback = true)
+            assertEquals("https://ltx.example/thumb.jpg", resolved.coverUrl)
+            assertFalse(resolved.isCoverResolvedFromPeer)
+            assertTrue("不可识别搜索页不得写 miss 提示", hintDao.store.isEmpty())
+            assertNull("不可识别搜索页不得写封面负缓存", coverDao.get("SNOS-461"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `existing miss hint skips 123 cover probe but still allows hornyjav fallback`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val coverDao = FakeCoverMappingDao()
+            val manualDao = FakeManualCoverDao()
+            val hintDao = FakePeerVideoHintDao()
+            val nowMs = 5_200_000L
+            hintDao.upsert(
+                PeerVideoHintEntity(
+                    normalizedCode = "ABC-123",
+                    peerSiteId = DEFAULT_SITE_ID,
+                    status = PEER_HINT_STATUS_MISS,
+                    hasDetailFields = false,
+                    expiresAt = nowMs + PEER_HINT_NEGATIVE_TTL_MS,
+                    updatedAt = nowMs
+                )
+            )
+            val httpRequested = mutableListOf<String>()
+            val hjUrl = "https://image.hornyjav.com/image/abc-123-rm.jpg"
+            val hjRequested = mutableListOf<String>()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = coverDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    httpRequested += url
+                    error("已有 miss 提示不应再对 123 发请求: $url")
+                },
+                clockMs = { nowMs },
+                manualCoverDao = manualDao,
+                hornyjavCoverFetcher = fakeHornyjavFetcher(setOf(hjUrl), hjRequested),
+                peerVideoHintDao = hintDao
+            )
+            val ltx = Video(
+                id = "abc-123",
+                code = "ABC-123-L",
+                title = "ABC-123-L Sample Restored Video",
+                category = "",
+                coverUrl = "https://ltx.example/abc-123.webp",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            val resolved = resolver.resolveCover(ltx, allowSearchFallback = true)
+            assertTrue(httpRequested.isEmpty())
+            assertTrue(resolved.isManualCover)
+            assertEquals(hjUrl, resolved.coverUrl)
+            assertEquals(listOf(hjUrl), hjRequested)
+            assertEquals(HornyjavCoverFetcher.SOURCE_HORNYJAV_AUTO, manualDao.store["ABC-123"]?.source)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `existing miss hint without hornyjav writes searched negative cover cache without 123 requests`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val coverDao = FakeCoverMappingDao()
+            val hintDao = FakePeerVideoHintDao()
+            val nowMs = 5_300_000L
+            hintDao.upsert(
+                PeerVideoHintEntity(
+                    normalizedCode = "SNOS-461",
+                    peerSiteId = DEFAULT_SITE_ID,
+                    status = PEER_HINT_STATUS_MISS,
+                    hasDetailFields = false,
+                    expiresAt = nowMs + PEER_HINT_NEGATIVE_TTL_MS,
+                    updatedAt = nowMs
+                )
+            )
+            val httpRequested = mutableListOf<String>()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = coverDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    httpRequested += url
+                    error("已有 miss 提示不应再对 123 发请求: $url")
+                },
+                clockMs = { nowMs },
+                peerVideoHintDao = hintDao
+            )
+            val ltx = Video(
+                id = "snos-461",
+                code = "SNOS-461-L",
+                title = "SNOS-461-L Sample",
+                category = "",
+                coverUrl = "https://ltx.example/snos-461.webp",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            val resolved = resolver.resolveCover(ltx, allowSearchFallback = true)
+            assertEquals("https://ltx.example/snos-461.webp", resolved.coverUrl)
+            assertFalse(resolved.isCoverResolvedFromPeer)
+            assertTrue(httpRequested.isEmpty())
+            val neg = coverDao.get("SNOS-461")
+            assertNotNull(neg)
+            assertTrue(neg!!.isNegativeHit)
+            assertTrue(neg.canonicalSlug.contains("#searched"))
+            assertEquals(nowMs + CrossSiteCoverResolver.NEGATIVE_CACHE_TTL_MS, neg.expiresAt)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `existing full hit hint skips 123 cover probe but still allows hornyjav fallback`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val coverDao = FakeCoverMappingDao()
+            val manualDao = FakeManualCoverDao()
+            val hintDao = FakePeerVideoHintDao()
+            val nowMs = 5_350_000L
+            hintDao.upsert(
+                PeerVideoHintEntity(
+                    normalizedCode = "ABC-123",
+                    peerSiteId = DEFAULT_SITE_ID,
+                    status = PEER_HINT_STATUS_HIT,
+                    hasDetailFields = true,
+                    peerVideoId = "abc-123",
+                    peerDetailPath = "/cn/v/abc-123",
+                    synopsis = "已有简介",
+                    expiresAt = nowMs + PEER_HINT_POSITIVE_TTL_MS,
+                    updatedAt = nowMs
+                )
+            )
+            val httpRequested = mutableListOf<String>()
+            val hjUrl = "https://image.hornyjav.com/image/abc-123-rm.jpg"
+            val hjRequested = mutableListOf<String>()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = coverDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    httpRequested += url
+                    error("已有完整 hit 提示不应再对 123 发请求: $url")
+                },
+                clockMs = { nowMs },
+                manualCoverDao = manualDao,
+                hornyjavCoverFetcher = fakeHornyjavFetcher(setOf(hjUrl), hjRequested),
+                peerVideoHintDao = hintDao
+            )
+            val ltx = Video(
+                id = "abc-123",
+                code = "ABC-123-L",
+                title = "ABC-123-L Sample Restored Video",
+                category = "",
+                coverUrl = "https://ltx.example/abc-123.webp",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            val resolved = resolver.resolveCover(ltx, allowSearchFallback = true)
+            assertTrue(httpRequested.isEmpty())
+            assertTrue(resolved.isManualCover)
+            assertEquals(hjUrl, resolved.coverUrl)
+            assertEquals(listOf(hjUrl), hjRequested)
+            assertEquals(HornyjavCoverFetcher.SOURCE_HORNYJAV_AUTO, manualDao.store["ABC-123"]?.source)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `existing full hit hint without hornyjav writes searched negative cover cache without 123 requests`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val coverDao = FakeCoverMappingDao()
+            val hintDao = FakePeerVideoHintDao()
+            val nowMs = 5_400_000L
+            hintDao.upsert(
+                PeerVideoHintEntity(
+                    normalizedCode = "SNOS-461",
+                    peerSiteId = DEFAULT_SITE_ID,
+                    status = PEER_HINT_STATUS_HIT,
+                    hasDetailFields = true,
+                    peerVideoId = "snos-461",
+                    peerDetailPath = "/cn/v/snos-461",
+                    synopsis = "已有简介",
+                    expiresAt = nowMs + PEER_HINT_POSITIVE_TTL_MS,
+                    updatedAt = nowMs
+                )
+            )
+            val httpRequested = mutableListOf<String>()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = coverDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    httpRequested += url
+                    error("已有完整 hit 提示不应再对 123 发请求: $url")
+                },
+                clockMs = { nowMs },
+                peerVideoHintDao = hintDao
+            )
+            val ltx = Video(
+                id = "snos-461",
+                code = "SNOS-461-L",
+                title = "SNOS-461-L Sample",
+                category = "",
+                coverUrl = "https://ltx.example/snos-461.webp",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            val resolved = resolver.resolveCover(ltx, allowSearchFallback = true)
+            assertEquals("https://ltx.example/snos-461.webp", resolved.coverUrl)
+            assertFalse(resolved.isCoverResolvedFromPeer)
+            assertTrue(httpRequested.isEmpty())
+            val neg = coverDao.get("SNOS-461")
+            assertNotNull(neg)
+            assertTrue(neg!!.isNegativeHit)
+            assertTrue(neg.canonicalSlug.contains("#searched"))
+            assertEquals(nowMs + CrossSiteCoverResolver.NEGATIVE_CACHE_TTL_MS, neg.expiresAt)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `transient 503 writes no peer hint`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val hintDao = FakePeerVideoHintDao()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = FakeCoverMappingDao(),
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { HttpResponse(code = 503, body = "", headers = emptyMap()) },
+                clockMs = { 6_000L },
+                peerVideoHintDao = hintDao
+            )
+            val ltxVideo = Video(
+                id = "snos-461",
+                code = "SNOS-461",
+                title = "SNOS-461",
+                category = "",
+                coverUrl = "https://ltx.example/thumb.jpg",
+                siteId = LTXJAV_SITE_ID
+            )
+            resolver.resolveCover(ltxVideo, allowSearchFallback = true)
+            assertTrue(hintDao.store.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `manual cover wins and writes no peer hint`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val manualDao = FakeManualCoverDao()
+            manualDao.store["SDAB-047"] = ManualCoverEntity(
+                normalizedCode = "SDAB-047",
+                coverUrl = "https://image.hornyjav.com/image/sdab-047-rm.jpg",
+                source = "hornyjav",
+                updatedAt = 10L
+            )
+            val hintDao = FakePeerVideoHintDao()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = FakeCoverMappingDao(),
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url -> error("manual cover must not trigger network: $url") },
+                manualCoverDao = manualDao,
+                peerVideoHintDao = hintDao
+            )
+            val ltxVideo = Video(
+                id = "sdab-047",
+                code = "SDAB-047",
+                title = "SDAB-047",
+                category = "",
+                coverUrl = "https://ltx.example/sdab-047.webp",
+                siteId = LTXJAV_SITE_ID
+            )
+            val resolved = resolver.resolveCover(ltxVideo)
+            assertTrue(resolved.isManualCover)
+            assertTrue(hintDao.store.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `probeCanonical123AvCover writes hint with empty source fields and never LTX source`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val coverDao = FakeCoverMappingDao()
+            val hintDao = FakePeerVideoHintDao()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = coverDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { HttpResponse(code = 200, body = fullDetailHtml(), headers = emptyMap()) },
+                clockMs = { 7_000L },
+                peerVideoHintDao = hintDao
+            )
+            val leaked123 = Video(
+                id = "ipx-589-uncensored-leaked",
+                code = "IPX-589-U",
+                title = "IPX-589-U",
+                category = "",
+                coverUrl = "https://img.123.example/ipx-589-leak.jpg",
+                detailPath = "/cn/v/ipx-589-uncensored-leaked",
+                siteId = DEFAULT_SITE_ID
+            )
+
+            val resolved = resolver.resolveCover(leaked123)
+            assertTrue(resolved.isCoverResolvedFromPeer)
+            val hint = hintDao.get("IPX-589", DEFAULT_SITE_ID)
+            assertNotNull(hint)
+            assertEquals(PEER_HINT_STATUS_HIT, hint!!.status)
+            assertTrue(hint.hasDetailFields)
+            assertEquals("ipx-589", hint.peerVideoId)
+            assertEquals("/cn/v/ipx-589", hint.peerDetailPath)
+            // 123 同站衍生版来源：绝不能写入 LTX 来源字段
+            assertEquals("", hint.sourceSiteId)
+            assertEquals("", hint.sourceVideoId)
+            assertEquals("", hint.sourceDetailPath)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `allowSearchFallback false with 404 does not write miss hint`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val coverDao = FakeCoverMappingDao()
+            val hintDao = FakePeerVideoHintDao()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = coverDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { HttpResponse(code = 404, body = "", headers = emptyMap()) },
+                clockMs = { 8_000L },
+                peerVideoHintDao = hintDao
+            )
+            val ltxVideo = Video(
+                id = "snos-461",
+                code = "SNOS-461",
+                title = "SNOS-461",
+                category = "",
+                coverUrl = "https://ltx.example/thumb.jpg",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            resolver.resolveCover(ltxVideo, allowSearchFallback = false)
+
+            assertTrue("未执行搜索兜底时不得写 miss 提示", hintDao.store.isEmpty())
+            assertEquals(0, hintDao.upsertCount)
+            val neg = coverDao.get("SNOS-461")
+            assertNotNull(neg)
+            assertTrue(neg!!.isNegativeHit)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `200 parsed without cover plus search no match keeps full hit and never writes miss hint`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val coverDao = FakeCoverMappingDao()
+            val hintDao = FakePeerVideoHintDao()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = coverDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    if (url.contains("/cn/search")) {
+                        HttpResponse(
+                            code = 200,
+                            body = """<html><body><div class="pagehead__count">0个视频</div></body></html>""",
+                            headers = emptyMap()
+                        )
+                    } else {
+                        HttpResponse(code = 200, body = fullDetailHtml(includeCover = false), headers = emptyMap())
+                    }
+                },
+                clockMs = { 9_000L },
+                peerVideoHintDao = hintDao
+            )
+            val ltxVideo = Video(
+                id = "snos-461",
+                code = "SNOS-461",
+                title = "SNOS-461",
+                category = "",
+                coverUrl = "https://ltx.example/thumb.jpg",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            resolver.resolveCover(ltxVideo, allowSearchFallback = true)
+
+            val hint = hintDao.get("SNOS-461", DEFAULT_SITE_ID)
+            assertNotNull(hint)
+            assertEquals(PEER_HINT_STATUS_HIT, hint!!.status)
+            assertTrue(hint.hasDetailFields)
+            assertEquals("这是简介", hint.synopsis)
+            assertEquals(1, hintDao.upsertCount)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `search card matched without cover writes partial hint and never writes miss`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val coverDao = FakeCoverMappingDao()
+            val hintDao = FakePeerVideoHintDao()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = testRegistry(),
+                coverMappingDao = coverDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = { url ->
+                    when {
+                        url.contains("/cn/search") -> HttpResponse(
+                            code = 200,
+                            body = """
+                                <html><body>
+                                  <div class="card">
+                                    <a class="card__cover" href="/cn/v/snos-461-uncensored-leak"></a>
+                                    <div class="card__title"><a href="/cn/v/snos-461-uncensored-leak">SNOS-461</a></div>
+                                  </div>
+                                </body></html>
+                            """.trimIndent(),
+                            headers = emptyMap()
+                        )
+                        else -> HttpResponse(code = 404, body = "", headers = emptyMap())
+                    }
+                },
+                clockMs = { 10_000L },
+                peerVideoHintDao = hintDao
+            )
+            val ltxVideo = Video(
+                id = "snos-461",
+                code = "SNOS-461",
+                title = "SNOS-461",
+                category = "",
+                coverUrl = "https://ltx.example/thumb.jpg",
+                siteId = LTXJAV_SITE_ID
+            )
+
+            val resolved = resolver.resolveCover(ltxVideo, allowSearchFallback = true)
+            assertEquals("https://ltx.example/thumb.jpg", resolved.coverUrl)
+            assertFalse(resolved.isCoverResolvedFromPeer)
+
+            val hint = hintDao.get("SNOS-461", DEFAULT_SITE_ID)
+            assertNotNull(hint)
+            assertEquals(PEER_HINT_STATUS_HIT, hint!!.status)
+            assertFalse(hint.hasDetailFields)
+            assertEquals("snos-461-uncensored-leak", hint.peerVideoId)
+            assertEquals("/cn/v/snos-461-uncensored-leak", hint.peerDetailPath)
+            val neg = coverDao.get("SNOS-461")
+            assertNotNull(neg)
+            assertTrue(neg!!.isNegativeHit)
         } finally {
             scope.cancel()
         }

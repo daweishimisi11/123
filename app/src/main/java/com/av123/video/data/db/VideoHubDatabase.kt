@@ -28,9 +28,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CoverMappingEntity::class,
         ActressMappingEntity::class,
         ActressOverrideEntity::class,
-        ManualCoverEntity::class
+        ManualCoverEntity::class,
+        PeerVideoHintEntity::class
     ],
-    version = 15,
+    version = 16,
     exportSchema = true
 )
 abstract class VideoHubDatabase : RoomDatabase() {
@@ -48,6 +49,7 @@ abstract class VideoHubDatabase : RoomDatabase() {
     abstract fun actressMappingDao(): ActressMappingDao
     abstract fun actressOverrideDao(): ActressOverrideDao
     abstract fun manualCoverDao(): ManualCoverDao
+    abstract fun peerVideoHintDao(): PeerVideoHintDao
 
     companion object {
         @Volatile
@@ -643,6 +645,42 @@ abstract class VideoHubDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v15 -> v16：新建 `peer_video_hints` 表（跨站对端详情轻量提示缓存）及其 (peerSiteId, peerVideoId) 索引，
+         * 不改动既有表结构与数据。SQL 必须与 Room 根据实体生成的结构逐字一致。
+         */
+        private val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `peer_video_hints` (
+                        `normalizedCode` TEXT NOT NULL,
+                        `peerSiteId` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `hasDetailFields` INTEGER NOT NULL,
+                        `peerVideoId` TEXT NOT NULL,
+                        `peerDetailPath` TEXT NOT NULL,
+                        `peerCode` TEXT NOT NULL,
+                        `synopsis` TEXT NOT NULL,
+                        `releaseDateLabel` TEXT NOT NULL,
+                        `releaseDateValue` TEXT NOT NULL,
+                        `alternateVersionsJson` TEXT NOT NULL,
+                        `sourceSiteId` TEXT NOT NULL,
+                        `sourceVideoId` TEXT NOT NULL,
+                        `sourceDetailPath` TEXT NOT NULL,
+                        `expiresAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`normalizedCode`, `peerSiteId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_peer_video_hints_peerSiteId_peerVideoId` " +
+                        "ON `peer_video_hints` (`peerSiteId`, `peerVideoId`)"
+                )
+            }
+        }
+
         private const val DATABASE_NAME = "videohub.db"
 
         /**
@@ -669,7 +707,8 @@ abstract class VideoHubDatabase : RoomDatabase() {
                     MIGRATION_11_12,
                     MIGRATION_12_13,
                     MIGRATION_13_14,
-                    MIGRATION_14_15
+                    MIGRATION_14_15,
+                    MIGRATION_15_16
                 )
                 .build()
 

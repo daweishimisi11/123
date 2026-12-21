@@ -4,8 +4,10 @@ import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.crosssite.CrossSiteRateLimiter
 import com.av123.video.data.crosssite.CrossSiteVersionResolver
+import com.av123.video.data.crosssite.PeerDetailFetchCoordinator
 import com.av123.video.data.db.ActressMappingDao
 import com.av123.video.data.db.FollowedActressDao
+import com.av123.video.data.db.PeerVideoHintDao
 import com.av123.video.data.diagnostics.DiagnosticsMetrics
 import com.av123.video.data.model.CategoryPage
 import com.av123.video.data.model.DEFAULT_SITE_ID
@@ -69,7 +71,10 @@ class DetailRepository(
     private val actressResolver: CrossSiteActressResolver? = null,
     private val actressOverrideRepository: ActressOverrideRepository? = null,
     private val crossSiteRateLimiter: CrossSiteRateLimiter? = null,
-    private val onEvictLtxAvatar: (String) -> Unit = {}
+    private val onEvictLtxAvatar: (String) -> Unit = {},
+    private val peerVideoHintDao: PeerVideoHintDao? = null,
+    private val peerDetailCoordinator: PeerDetailFetchCoordinator? = null,
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     constructor(
         dataSource: VideoSite,
@@ -99,8 +104,20 @@ class DetailRepository(
         applyLocalCachedActressAvatars = { video -> applyLocalCachedActressAvatars(video) },
         applyLocalCachedActressJapaneseNames = { video -> applyLocalCachedActressJapaneseNames(video) },
         mergeChipAvatars = { target, source -> mergeChipAvatars(target, source) },
-        mergeVideo = { base, detail, siteId -> mergeVideo(base, detail, siteId) }
+        mergeVideo = { base, detail, siteId -> mergeVideo(base, detail, siteId) },
+        peerVideoHintDao = peerVideoHintDao,
+        peerDetailCoordinator = peerDetailCoordinator,
+        actressMappingDao = actressMappingDao,
+        clockMs = clockMs
     )
+
+    init {
+        if (peerDetailCoordinator != null) {
+            peerDetailCoordinator.onPersistProbedPeerDetail = { source, detail ->
+                crossSiteEnricher.persistProbedPeerDetail(source, detail)
+            }
+        }
+    }
 
     fun rememberDetailPath(
         videoId: String,

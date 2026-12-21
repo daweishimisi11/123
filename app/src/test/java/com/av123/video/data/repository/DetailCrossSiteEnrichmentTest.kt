@@ -3,15 +3,27 @@ package com.av123.video.data.repository
 import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.crosssite.CrossSiteRateLimiter
+import com.av123.video.data.crosssite.CrossSiteVersionResolver
+import com.av123.video.data.crosssite.HornyjavCoverFetcher
+import com.av123.video.data.crosssite.PEER_HINT_NEGATIVE_TTL_MS
+import com.av123.video.data.crosssite.PEER_HINT_POSITIVE_TTL_MS
+import com.av123.video.data.crosssite.PEER_HINT_STATUS_MISS
+import com.av123.video.data.crosssite.PeerDetailFetchCoordinator
+import com.av123.video.data.crosssite.decodeAlternateVersions
+import com.av123.video.data.crosssite.toModel
 import com.av123.video.data.db.ActressMappingDao
 import com.av123.video.data.db.ActressMappingEntity
 import com.av123.video.data.db.CoverMappingDao
 import com.av123.video.data.db.CoverMappingEntity
 import com.av123.video.data.db.FollowedActressDao
 import com.av123.video.data.db.FollowedActressEntity
+import com.av123.video.data.db.ManualCoverDao
+import com.av123.video.data.db.ManualCoverEntity
 import com.av123.video.data.db.PageCacheDao
 import com.av123.video.data.db.PageCacheEntity
 import com.av123.video.data.db.PageCacheStatRow
+import com.av123.video.data.db.PeerVideoHintDao
+import com.av123.video.data.db.PeerVideoHintEntity
 import com.av123.video.data.model.ActressProfile
 import com.av123.video.data.model.CategoryPage
 import com.av123.video.data.model.DEFAULT_SITE_ID
@@ -21,7 +33,9 @@ import com.av123.video.data.model.InfoChip
 import com.av123.video.data.model.Pagination
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoInfoRow
+import com.av123.video.data.model.VideoVersionLink
 import com.av123.video.data.net.ErrorReporter
+import com.av123.video.data.net.HttpStatusException
 import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.SiteConfigBundle
@@ -32,12 +46,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
 
 class DetailCrossSiteEnrichmentTest {
 
@@ -78,6 +96,22 @@ class DetailCrossSiteEnrichmentTest {
 
         override suspend fun deleteExpired(nowMs: Long) {
             store.entries.removeIf { it.value.expiresAt in 1 until nowMs }
+        }
+        override suspend fun clear() {
+            store.clear()
+        }
+    }
+
+    private class InMemoryManualCoverDao : ManualCoverDao {
+        val store = linkedMapOf<String, ManualCoverEntity>()
+        override suspend fun get(normalizedCode: String): ManualCoverEntity? = store[normalizedCode]
+        override suspend fun getBatch(codes: List<String>): List<ManualCoverEntity> =
+            codes.mapNotNull { store[it] }
+        override suspend fun upsert(entity: ManualCoverEntity) {
+            store[entity.normalizedCode] = entity
+        }
+        override suspend fun delete(normalizedCode: String) {
+            store.remove(normalizedCode)
         }
         override suspend fun clear() {
             store.clear()
@@ -157,6 +191,34 @@ class DetailCrossSiteEnrichmentTest {
         }
     }
 
+    private class InMemoryPeerVideoHintDao : PeerVideoHintDao {
+        val store = linkedMapOf<Pair<String, String>, PeerVideoHintEntity>()
+        var upsertCount = 0
+            private set
+
+        override suspend fun get(normalizedCode: String, peerSiteId: String): PeerVideoHintEntity? =
+            store[normalizedCode to peerSiteId]
+
+        override suspend fun getByPeerVideoId(peerSiteId: String, peerVideoId: String): PeerVideoHintEntity? =
+            store.values.firstOrNull { it.peerSiteId == peerSiteId && it.peerVideoId == peerVideoId }
+
+        override suspend fun getBatch(codes: List<String>, peerSiteId: String): List<PeerVideoHintEntity> =
+            codes.mapNotNull { store[it to peerSiteId] }
+
+        override suspend fun upsert(entity: PeerVideoHintEntity) {
+            upsertCount += 1
+            store[entity.normalizedCode to entity.peerSiteId] = entity
+        }
+
+        override suspend fun deleteExpired(nowMs: Long) {
+            store.entries.removeIf { it.value.expiresAt > 0 && it.value.expiresAt < nowMs }
+        }
+
+        override suspend fun clear() {
+            store.clear()
+        }
+    }
+
     private class FakeVideoSite(
         override val siteId: String,
         private val detailHandler: suspend (Video) -> VideoDetail = { VideoDetail(null, emptyList()) },
@@ -165,9 +227,13 @@ class DetailCrossSiteEnrichmentTest {
         },
         private val searchHandler: suspend (String, Int) -> CategoryPage = { _, page ->
             CategoryPage(videos = emptyList(), pagination = Pagination(page, 1), siteId = siteId)
-        }
+        },
+        private val mainOnlyHandler: (suspend (Video) -> VideoDetail)? = null
     ) : VideoSite {
         override val configVersion: String = "$siteId@1"
+        var fetchVideoDetailCalls = 0
+        var fetchVideoDetailMainOnlyCalls = 0
+        var searchCalls = 0
         override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
         override suspend fun fetchByCategory(category: String, page: Int): CategoryPage =
             throw NotImplementedError()
@@ -177,10 +243,18 @@ class DetailCrossSiteEnrichmentTest {
             page: Int,
             params: Map<String, String>
         ): CategoryPage = pathHandler(path, label, page)
-        override suspend fun search(keyword: String, page: Int): CategoryPage =
-            searchHandler(keyword, page)
-        override suspend fun fetchVideoDetail(reference: Video): VideoDetail =
-            detailHandler(reference)
+        override suspend fun search(keyword: String, page: Int): CategoryPage {
+            searchCalls += 1
+            return searchHandler(keyword, page)
+        }
+        override suspend fun fetchVideoDetail(reference: Video): VideoDetail {
+            fetchVideoDetailCalls += 1
+            return detailHandler(reference)
+        }
+        override suspend fun fetchVideoDetailMainOnly(reference: Video): VideoDetail {
+            fetchVideoDetailMainOnlyCalls += 1
+            return mainOnlyHandler?.invoke(reference) ?: detailHandler(reference)
+        }
         override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> =
             emptyList()
     }
@@ -938,6 +1012,1461 @@ class DetailCrossSiteEnrichmentTest {
             val result = repo.refreshDetail("ltx-display-01", siteId = LTXJAV_SITE_ID) as DetailResult.Success
             val chip = result.video.infoRows.single().chips.single()
             assertEquals("天使もえ（あまつかもえ）", chip.japaneseName)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private fun fullHint(
+        normalizedCode: String = "SNOS-461",
+        hasDetailFields: Boolean = true,
+        peerVideoId: String = "snos-461",
+        peerDetailPath: String = "/cn/v/snos-461",
+        peerCode: String = "SNOS-461",
+        synopsis: String = "提示简介",
+        releaseDateLabel: String = "发布日期",
+        releaseDateValue: String = "2024-05-01",
+        alternateVersionsJson: String = "",
+        sourceSiteId: String = LTXJAV_SITE_ID,
+        sourceVideoId: String = "snos-461",
+        sourceDetailPath: String = "/video/snos-461",
+        expiresAt: Long = Long.MAX_VALUE
+    ) = PeerVideoHintEntity(
+        normalizedCode = normalizedCode,
+        peerSiteId = DEFAULT_SITE_ID,
+        status = "hit",
+        hasDetailFields = hasDetailFields,
+        peerVideoId = peerVideoId,
+        peerDetailPath = peerDetailPath,
+        peerCode = peerCode,
+        synopsis = synopsis,
+        releaseDateLabel = releaseDateLabel,
+        releaseDateValue = releaseDateValue,
+        alternateVersionsJson = alternateVersionsJson,
+        sourceSiteId = sourceSiteId,
+        sourceVideoId = sourceVideoId,
+        sourceDetailPath = sourceDetailPath,
+        expiresAt = expiresAt,
+        updatedAt = 1L
+    )
+
+    private fun ltxBlankSynopsisVideo(
+        id: String = "snos-461",
+        code: String = "SNOS-461-L",
+        detailPath: String = "/video/snos-461"
+    ): Video = Video(
+        id = id,
+        code = code,
+        title = "$code Title",
+        category = "LTX Restored",
+        detailPath = detailPath,
+        infoRows = listOf(VideoInfoRow(label = "番号", value = code)),
+        siteId = LTXJAV_SITE_ID
+    )
+
+    @Test
+    fun `full hit hint fills synopsis release date and versions with zero 123 requests`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val hintDao = InMemoryPeerVideoHintDao()
+            val nowMs = 100_000L
+            val extraJson =
+                """[{"videoId":"snos-461-uncensored-leak","label":"无码流出","path":"/cn/v/snos-461-uncensored-leak","siteId":"123av"}]"""
+            hintDao.upsert(
+                fullHint(
+                    alternateVersionsJson = extraJson,
+                    expiresAt = nowMs + PEER_HINT_POSITIVE_TTL_MS
+                )
+            )
+            val avSite = FakeVideoSite(siteId = DEFAULT_SITE_ID)
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val resolver = CrossSiteVersionResolver(
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                clockMs = { nowMs },
+                lookupHintByCode = { code, peerSiteId ->
+                    hintDao.get(code, peerSiteId)?.toModel()
+                },
+                lookupHintByPeerVideoId = { peerSiteId, peerVideoId ->
+                    hintDao.getByPeerVideoId(peerSiteId, peerVideoId)?.toModel()
+                }
+            )
+            resolver.clearVersionProbeCacheForTest()
+            val pageCacheStore = PageCacheStore(InMemoryPageCacheDao())
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                versionResolver = resolver,
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+
+            val result = repo.enrichCrossSite(ltxBlankSynopsisVideo())
+
+            assertEquals("提示简介", result.synopsis)
+            assertEquals(listOf("番号", "发布日期"), result.infoRows.map { it.label })
+            assertEquals("2024-05-01", result.infoRows.last().value)
+            assertEquals(2, result.alternateVersions.size)
+            assertEquals("snos-461", result.alternateVersions.first().videoId)
+            assertTrue(result.alternateVersions.any { it.videoId == "snos-461-uncensored-leak" })
+            assertEquals(0, avSite.fetchVideoDetailCalls)
+            assertEquals(0, avSite.fetchVideoDetailMainOnlyCalls)
+            assertEquals(0, avSite.searchCalls)
+            // 完整命中只读不重写提示，也不得向 123 详情缓存写入 page_cache
+            assertEquals(1, hintDao.upsertCount)
+            assertNull(pageCacheStore.getDetail("snos-461", DEFAULT_SITE_ID))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `full hit hint with empty fields is authoritative and never falls back to network`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val hintDao = InMemoryPeerVideoHintDao()
+            val nowMs = 110_000L
+            hintDao.upsert(
+                fullHint(
+                    synopsis = "",
+                    releaseDateLabel = "",
+                    releaseDateValue = "",
+                    expiresAt = nowMs + PEER_HINT_POSITIVE_TTL_MS
+                )
+            )
+            val avSite = FakeVideoSite(siteId = DEFAULT_SITE_ID)
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = PageCacheStore(InMemoryPageCacheDao()),
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+
+            val result = repo.enrichCrossSite(ltxBlankSynopsisVideo())
+
+            assertEquals("", result.synopsis)
+            assertTrue(result.infoRows.none { it.label == "发布日期" })
+            assertEquals(0, avSite.fetchVideoDetailCalls)
+            assertEquals(0, avSite.fetchVideoDetailMainOnlyCalls)
+            assertEquals(0, avSite.searchCalls)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `miss hint skips version and detail probes with zero requests`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val hintDao = InMemoryPeerVideoHintDao()
+            val nowMs = 120_000L
+            hintDao.upsert(
+                PeerVideoHintEntity(
+                    normalizedCode = "SNOS-461",
+                    peerSiteId = DEFAULT_SITE_ID,
+                    status = PEER_HINT_STATUS_MISS,
+                    hasDetailFields = false,
+                    expiresAt = nowMs + PEER_HINT_NEGATIVE_TTL_MS,
+                    updatedAt = nowMs
+                )
+            )
+            val avSite = FakeVideoSite(siteId = DEFAULT_SITE_ID)
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val resolver = CrossSiteVersionResolver(
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                clockMs = { nowMs },
+                lookupHintByCode = { code, peerSiteId ->
+                    hintDao.get(code, peerSiteId)?.toModel()
+                },
+                lookupHintByPeerVideoId = { peerSiteId, peerVideoId ->
+                    hintDao.getByPeerVideoId(peerSiteId, peerVideoId)?.toModel()
+                }
+            )
+            resolver.clearVersionProbeCacheForTest()
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = PageCacheStore(InMemoryPageCacheDao()),
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                versionResolver = resolver,
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+
+            val result = repo.enrichCrossSite(ltxBlankSynopsisVideo())
+
+            assertEquals("", result.synopsis)
+            assertTrue(result.alternateVersions.isEmpty())
+            assertEquals(0, avSite.fetchVideoDetailCalls)
+            assertEquals(0, avSite.fetchVideoDetailMainOnlyCalls)
+            assertEquals(0, avSite.searchCalls)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `partial hint fetches preferred detail path once and upgrades to full hit`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val hintDao = InMemoryPeerVideoHintDao()
+            val nowMs = 130_000L
+            hintDao.upsert(
+                fullHint(
+                    hasDetailFields = false,
+                    peerVideoId = "snos-461-uncensored-leak",
+                    peerDetailPath = "/cn/v/snos-461-uncensored-leak",
+                    synopsis = "",
+                    releaseDateLabel = "",
+                    releaseDateValue = "",
+                    expiresAt = nowMs + PEER_HINT_POSITIVE_TTL_MS
+                )
+            )
+            val requestedPaths = mutableListOf<String>()
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                mainOnlyHandler = { ref ->
+                    requestedPaths += ref.detailPath
+                    VideoDetail(
+                        video = Video(
+                            id = "snos-461-uncensored-leak",
+                            code = "SNOS-461",
+                            title = "SNOS-461",
+                            category = "",
+                            synopsis = "补全简介",
+                            infoRows = listOf(VideoInfoRow(label = "发布日期", value = "2024-06-01")),
+                            detailPath = ref.detailPath,
+                            siteId = DEFAULT_SITE_ID
+                        ),
+                        relatedStatic = emptyList()
+                    )
+                }
+            )
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val coordinator = PeerDetailFetchCoordinator(
+                siteProvider = { registry.siteFor(it) },
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+            val pageCacheStore = PageCacheStore(InMemoryPageCacheDao())
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                peerDetailCoordinator = coordinator,
+                clockMs = { nowMs }
+            )
+
+            val result = repo.enrichCrossSite(ltxBlankSynopsisVideo())
+
+            assertEquals("补全简介", result.synopsis)
+            assertEquals("2024-06-01", result.infoRows.last().value)
+            assertEquals(listOf("/cn/v/snos-461-uncensored-leak"), requestedPaths)
+            assertEquals(1, avSite.fetchVideoDetailMainOnlyCalls)
+            assertEquals(0, avSite.fetchVideoDetailCalls)
+            assertEquals(0, avSite.searchCalls)
+
+            val upgraded = hintDao.get("SNOS-461", DEFAULT_SITE_ID)
+            assertNotNull(upgraded)
+            assertTrue(upgraded!!.hasDetailFields)
+            assertEquals("snos-461-uncensored-leak", upgraded.peerVideoId)
+            assertEquals("/cn/v/snos-461-uncensored-leak", upgraded.peerDetailPath)
+            assertEquals("补全简介", upgraded.synopsis)
+            assertEquals("2024-06-01", upgraded.releaseDateValue)
+            assertNotNull(pageCacheStore.getDetail("snos-461-uncensored-leak", DEFAULT_SITE_ID))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `local ja locale cache extracts synopsis and release date with zero network`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val pageCacheStore = PageCacheStore(InMemoryPageCacheDao())
+            val hintDao = InMemoryPeerVideoHintDao()
+            val nowMs = 140_000L
+            pageCacheStore.putDetail(
+                videoId = "snos-461",
+                video = Video(
+                    id = "snos-461",
+                    code = "SNOS-461",
+                    title = "SNOS-461",
+                    category = "",
+                    synopsis = "日文缓存简介",
+                    infoRows = listOf(VideoInfoRow(label = "发布日期", value = "2024-07-01")),
+                    detailPath = "/ja/v/snos-461",
+                    siteId = DEFAULT_SITE_ID
+                ),
+                related = emptyList(),
+                siteId = DEFAULT_SITE_ID
+            )
+            val avSite = FakeVideoSite(siteId = DEFAULT_SITE_ID)
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+
+            val result = repo.enrichCrossSite(ltxBlankSynopsisVideo())
+
+            assertEquals("日文缓存简介", result.synopsis)
+            assertEquals("2024-07-01", result.infoRows.last().value)
+            assertEquals(0, avSite.fetchVideoDetailCalls)
+            assertEquals(0, avSite.fetchVideoDetailMainOnlyCalls)
+            assertEquals(0, avSite.searchCalls)
+
+            val hint = hintDao.get("SNOS-461", DEFAULT_SITE_ID)
+            assertNotNull(hint)
+            assertTrue(hint!!.hasDetailFields)
+            assertEquals("/ja/v/snos-461", hint.peerDetailPath)
+            assertEquals("日文缓存简介", hint.synopsis)
+            assertEquals("2024-07-01", hint.releaseDateValue)
+            assertEquals(nowMs + PEER_HINT_POSITIVE_TTL_MS, hint.expiresAt)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `local cache with empty fields writes full hit and stops trying later candidates`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val pageCacheStore = PageCacheStore(InMemoryPageCacheDao())
+            val hintDao = InMemoryPeerVideoHintDao()
+            val nowMs = 150_000L
+            val extra = VideoVersionLink(
+                videoId = "abc-123-uncensored-leaked",
+                label = "123无码",
+                path = "/cn/v/abc-123-uncensored-leaked",
+                siteId = DEFAULT_SITE_ID
+            )
+            pageCacheStore.putDetail(
+                videoId = "abc-123",
+                video = Video(
+                    id = "abc-123",
+                    code = "ABC-123",
+                    title = "ABC-123",
+                    category = "",
+                    synopsis = "",
+                    detailPath = "/cn/v/abc-123",
+                    alternateVersions = listOf(extra),
+                    siteId = DEFAULT_SITE_ID
+                ),
+                related = emptyList(),
+                siteId = DEFAULT_SITE_ID
+            )
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                mainOnlyHandler = { error("local cache hit must stop before network") }
+            )
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+
+            val result = repo.enrichCrossSite(
+                ltxBlankSynopsisVideo(
+                    id = "abc-123-uncensored-leaked",
+                    code = "ABC-123",
+                    detailPath = "/video/abc-123-uncensored-leaked"
+                )
+            )
+
+            assertEquals("", result.synopsis)
+            assertTrue(result.infoRows.none { it.label == "发布日期" })
+            assertEquals(0, avSite.fetchVideoDetailCalls)
+            assertEquals(0, avSite.fetchVideoDetailMainOnlyCalls)
+            assertEquals(0, avSite.searchCalls)
+
+            val hint = hintDao.get("ABC-123", DEFAULT_SITE_ID)
+            assertNotNull(hint)
+            assertTrue(hint!!.hasDetailFields)
+            assertEquals("abc-123", hint.peerVideoId)
+            assertEquals("/cn/v/abc-123", hint.peerDetailPath)
+            assertEquals("ABC-123", hint.peerCode)
+            assertEquals("", hint.synopsis)
+            assertEquals("", hint.releaseDateValue)
+            assertEquals(listOf(extra), decodeAlternateVersions(hint.alternateVersionsJson))
+            assertEquals(LTXJAV_SITE_ID, hint.sourceSiteId)
+            assertEquals("abc-123-uncensored-leaked", hint.sourceVideoId)
+            assertEquals("/video/abc-123-uncensored-leaked", hint.sourceDetailPath)
+            assertEquals(nowMs + PEER_HINT_POSITIVE_TTL_MS, hint.expiresAt)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `deep link LTX detail fetches 123 main page once and reuses cache on second enrich`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val pageCacheStore = PageCacheStore(InMemoryPageCacheDao())
+            val hintDao = InMemoryPeerVideoHintDao()
+            val coverDao = InMemoryCoverMappingDao()
+            val nowMs = 160_000L
+            val coverHttpCalls = AtomicInteger(0)
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                mainOnlyHandler = { ref ->
+                    VideoDetail(
+                        video = Video(
+                            id = "snos-461",
+                            code = "SNOS-461",
+                            title = "SNOS-461",
+                            category = "",
+                            coverUrl = "https://img.123.example/snos-461.jpg",
+                            synopsis = "深链补全简介",
+                            infoRows = listOf(VideoInfoRow(label = "发布日期", value = "2024-08-01")),
+                            detailPath = ref.detailPath,
+                            siteId = DEFAULT_SITE_ID
+                        ),
+                        relatedStatic = emptyList()
+                    )
+                }
+            )
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val coverResolver = CrossSiteCoverResolver(
+                siteRegistry = registry,
+                coverMappingDao = coverDao,
+                rateLimiter = limiter,
+                httpFetcher = { url ->
+                    coverHttpCalls.incrementAndGet()
+                    error("协调器已写入封面映射，不应再发独立封面探测: $url")
+                },
+                clockMs = { nowMs }
+            )
+            val coordinator = PeerDetailFetchCoordinator(
+                siteProvider = { registry.siteFor(it) },
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+            val versionResolver = CrossSiteVersionResolver(
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                clockMs = { nowMs },
+                lookupHintByCode = { code, peerSiteId ->
+                    hintDao.get(code, peerSiteId)?.toModel()
+                },
+                lookupHintByPeerVideoId = { peerSiteId, peerVideoId ->
+                    hintDao.getByPeerVideoId(peerSiteId, peerVideoId)?.toModel()
+                },
+                peerDetailCoordinator = coordinator
+            )
+            versionResolver.clearVersionProbeCacheForTest()
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                coverResolver = coverResolver,
+                versionResolver = versionResolver,
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                peerDetailCoordinator = coordinator,
+                clockMs = { nowMs }
+            )
+            val ltx = ltxBlankSynopsisVideo().copy(
+                coverUrl = "https://ltx.example/snos-461.webp"
+            )
+
+            val first = repo.enrichCrossSite(ltx)
+            assertEquals("深链补全简介", first.synopsis)
+            assertEquals("2024-08-01", first.infoRows.last().value)
+            assertEquals("https://img.123.example/snos-461.jpg", first.coverUrl)
+            assertEquals("https://ltx.example/snos-461.webp", first.fallbackCoverUrl)
+            assertTrue(first.isCoverResolvedFromPeer)
+            val firstTotal = avSite.fetchVideoDetailMainOnlyCalls +
+                avSite.fetchVideoDetailCalls +
+                avSite.searchCalls +
+                coverHttpCalls.get()
+            assertEquals("深链首次进入详情对 123 请求总数应严格为 1（仅主页面）", 1, firstTotal)
+            assertEquals(1, avSite.fetchVideoDetailMainOnlyCalls)
+            assertEquals(0, coverHttpCalls.get())
+            val mapping = coverDao.get("SNOS-461")
+            assertNotNull(mapping)
+            assertTrue(!mapping!!.isNegativeHit)
+            assertEquals("https://img.123.example/snos-461.jpg", mapping.coverUrl123av)
+
+            val second = repo.enrichCrossSite(ltx)
+            assertEquals("深链补全简介", second.synopsis)
+            assertEquals("https://img.123.example/snos-461.jpg", second.coverUrl)
+            val secondTotal = avSite.fetchVideoDetailMainOnlyCalls +
+                avSite.fetchVideoDetailCalls +
+                avSite.searchCalls +
+                coverHttpCalls.get()
+            assertEquals("第二次进入应命中提示与封面映射零请求", 1, secondTotal)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `deep link LTX detail with 200 detail missing cover makes exactly one 123 request`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val pageCacheStore = PageCacheStore(InMemoryPageCacheDao())
+            val hintDao = InMemoryPeerVideoHintDao()
+            val coverDao = InMemoryCoverMappingDao()
+            val nowMs = 165_000L
+            val coverHttpCalls = AtomicInteger(0)
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                mainOnlyHandler = { ref ->
+                    VideoDetail(
+                        video = Video(
+                            id = "snos-461",
+                            code = "SNOS-461",
+                            title = "SNOS-461",
+                            category = "",
+                            coverUrl = "",
+                            synopsis = "无封面简介",
+                            infoRows = listOf(VideoInfoRow(label = "发布日期", value = "2024-08-02")),
+                            detailPath = ref.detailPath,
+                            siteId = DEFAULT_SITE_ID
+                        ),
+                        relatedStatic = emptyList()
+                    )
+                }
+            )
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val coverResolver = CrossSiteCoverResolver(
+                siteRegistry = registry,
+                coverMappingDao = coverDao,
+                rateLimiter = limiter,
+                httpFetcher = { url ->
+                    coverHttpCalls.incrementAndGet()
+                    error("200 详情已无封面，不应重复探测 123: $url")
+                },
+                clockMs = { nowMs },
+                peerVideoHintDao = hintDao
+            )
+            val coordinator = PeerDetailFetchCoordinator(
+                siteProvider = { registry.siteFor(it) },
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+            val versionResolver = CrossSiteVersionResolver(
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                clockMs = { nowMs },
+                lookupHintByCode = { code, peerSiteId ->
+                    hintDao.get(code, peerSiteId)?.toModel()
+                },
+                lookupHintByPeerVideoId = { peerSiteId, peerVideoId ->
+                    hintDao.getByPeerVideoId(peerSiteId, peerVideoId)?.toModel()
+                },
+                peerDetailCoordinator = coordinator
+            )
+            versionResolver.clearVersionProbeCacheForTest()
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                coverResolver = coverResolver,
+                versionResolver = versionResolver,
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                peerDetailCoordinator = coordinator,
+                clockMs = { nowMs }
+            )
+            val ltx = ltxBlankSynopsisVideo().copy(coverUrl = "https://ltx.example/snos-461.webp")
+
+            val result = repo.enrichCrossSite(ltx)
+            assertEquals("无封面简介", result.synopsis)
+            assertEquals("https://ltx.example/snos-461.webp", result.coverUrl)
+            assertTrue(!result.isCoverResolvedFromPeer)
+            val total = avSite.fetchVideoDetailMainOnlyCalls +
+                avSite.fetchVideoDetailCalls +
+                avSite.searchCalls +
+                coverHttpCalls.get()
+            assertEquals("200 详情无封面时对 123 总请求应严格为 1", 1, total)
+            assertEquals(1, avSite.fetchVideoDetailMainOnlyCalls)
+            assertEquals(0, avSite.searchCalls)
+            assertEquals(0, coverHttpCalls.get())
+            val hint = hintDao.get("SNOS-461", DEFAULT_SITE_ID)
+            assertNotNull(hint)
+            assertTrue(hint!!.hasDetailFields)
+            assertEquals("无封面简介", hint.synopsis)
+            // 首次进入即触发 resolveCover：完整 hit 提示短路 123 候选/搜索，仅写带 #searched 的负缓存
+            val firstNegative = coverDao.get("SNOS-461")
+            assertNotNull(firstNegative)
+            assertTrue(firstNegative!!.isNegativeHit)
+            assertTrue(firstNegative.canonicalSlug.contains("#searched"))
+
+            // 第二次进入：完整 hit 提示 + 版本探测缓存命中，不得再次对 123 发起候选/搜索/封面探测
+            val second = repo.enrichCrossSite(ltx)
+            assertEquals("无封面简介", second.synopsis)
+            assertEquals("https://ltx.example/snos-461.webp", second.coverUrl)
+            assertTrue(!second.isCoverResolvedFromPeer)
+            val secondTotal = avSite.fetchVideoDetailMainOnlyCalls +
+                avSite.fetchVideoDetailCalls +
+                avSite.searchCalls +
+                coverHttpCalls.get()
+            assertEquals("第二次进入不应新增 123 请求", total, secondTotal)
+            assertEquals(1, avSite.fetchVideoDetailMainOnlyCalls)
+            assertEquals(0, avSite.searchCalls)
+            assertEquals(0, coverHttpCalls.get())
+            val negative = coverDao.get("SNOS-461")
+            assertNotNull(negative)
+            assertTrue(negative!!.isNegativeHit)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `deep link LTX detail with 200 detail missing cover still triggers hornyjav fallback once`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val hintDao = InMemoryPeerVideoHintDao()
+            val coverDao = InMemoryCoverMappingDao()
+            val manualDao = InMemoryManualCoverDao()
+            val nowMs = 168_000L
+            val coverHttpCalls = AtomicInteger(0)
+            val hjRequested = mutableListOf<String>()
+            val hjUrl = "https://image.hornyjav.com/image/snos-461-rm.jpg"
+            val validBytes = "VALID-HORNYJAV".toByteArray()
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                mainOnlyHandler = { ref ->
+                    VideoDetail(
+                        video = Video(
+                            id = "snos-461",
+                            code = "SNOS-461",
+                            title = "SNOS-461",
+                            category = "",
+                            coverUrl = "",
+                            synopsis = "无封面简介",
+                            infoRows = listOf(VideoInfoRow(label = "发布日期", value = "2024-08-03")),
+                            detailPath = ref.detailPath,
+                            siteId = DEFAULT_SITE_ID
+                        ),
+                        relatedStatic = emptyList()
+                    )
+                }
+            )
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val coverResolver = CrossSiteCoverResolver(
+                siteRegistry = registry,
+                coverMappingDao = coverDao,
+                rateLimiter = limiter,
+                httpFetcher = { url ->
+                    coverHttpCalls.incrementAndGet()
+                    error("200 详情已无封面，不应重复探测 123: $url")
+                },
+                clockMs = { nowMs },
+                manualCoverDao = manualDao,
+                hornyjavCoverFetcher = HornyjavCoverFetcher(
+                    fetchBytes = { url ->
+                        hjRequested += url
+                        if (url == hjUrl) validBytes else null
+                    },
+                    decodeBounds = { bytes ->
+                        if (bytes.contentEquals(validBytes)) 800 to 538 else null
+                    }
+                ),
+                peerVideoHintDao = hintDao
+            )
+            val coordinator = PeerDetailFetchCoordinator(
+                siteProvider = { registry.siteFor(it) },
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+            val versionResolver = CrossSiteVersionResolver(
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                clockMs = { nowMs },
+                lookupHintByCode = { code, peerSiteId ->
+                    hintDao.get(code, peerSiteId)?.toModel()
+                },
+                lookupHintByPeerVideoId = { peerSiteId, peerVideoId ->
+                    hintDao.getByPeerVideoId(peerSiteId, peerVideoId)?.toModel()
+                },
+                peerDetailCoordinator = coordinator
+            )
+            versionResolver.clearVersionProbeCacheForTest()
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = PageCacheStore(InMemoryPageCacheDao()),
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                coverResolver = coverResolver,
+                versionResolver = versionResolver,
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                peerDetailCoordinator = coordinator,
+                clockMs = { nowMs }
+            )
+            val ltx = ltxBlankSynopsisVideo().copy(coverUrl = "https://ltx.example/snos-461.webp")
+
+            val first = repo.enrichCrossSite(ltx)
+            assertEquals("无封面简介", first.synopsis)
+            assertEquals(hjUrl, first.coverUrl)
+            assertEquals(listOf(hjUrl), hjRequested)
+            assertEquals(HornyjavCoverFetcher.SOURCE_HORNYJAV_AUTO, manualDao.store["SNOS-461"]?.source)
+            val firstTotal = avSite.fetchVideoDetailMainOnlyCalls +
+                avSite.fetchVideoDetailCalls +
+                avSite.searchCalls +
+                coverHttpCalls.get()
+            assertEquals("深链首次进入 123 请求总数应严格为 1", 1, firstTotal)
+            assertEquals(1, avSite.fetchVideoDetailMainOnlyCalls)
+            assertEquals(0, avSite.searchCalls)
+            assertEquals(0, coverHttpCalls.get())
+
+            val second = repo.enrichCrossSite(ltx)
+            assertEquals(hjUrl, second.coverUrl)
+            val secondTotal = avSite.fetchVideoDetailMainOnlyCalls +
+                avSite.fetchVideoDetailCalls +
+                avSite.searchCalls +
+                coverHttpCalls.get()
+            assertEquals("第二次进入不应新增 123 请求", firstTotal, secondTotal)
+            assertEquals(listOf(hjUrl), hjRequested)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `deep link LTX detail transient 500 failure runs only one 123 probe round shared by versions and detail`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val hintDao = InMemoryPeerVideoHintDao()
+            val nowMs = 166_000L
+            val coverHttpCalls = AtomicInteger(0)
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                mainOnlyHandler = { throw HttpStatusException(500) }
+            )
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val coverResolver = CrossSiteCoverResolver(
+                siteRegistry = registry,
+                coverMappingDao = InMemoryCoverMappingDao(),
+                rateLimiter = limiter,
+                httpFetcher = { url ->
+                    coverHttpCalls.incrementAndGet()
+                    error("瞬时失败不应二次探测封面: $url")
+                },
+                clockMs = { nowMs },
+                peerVideoHintDao = hintDao
+            )
+            val coordinator = PeerDetailFetchCoordinator(
+                siteProvider = { registry.siteFor(it) },
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+            val versionResolver = CrossSiteVersionResolver(
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                clockMs = { nowMs },
+                lookupHintByCode = { code, peerSiteId ->
+                    hintDao.get(code, peerSiteId)?.toModel()
+                },
+                lookupHintByPeerVideoId = { peerSiteId, peerVideoId ->
+                    hintDao.getByPeerVideoId(peerSiteId, peerVideoId)?.toModel()
+                },
+                peerDetailCoordinator = coordinator
+            )
+            versionResolver.clearVersionProbeCacheForTest()
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = PageCacheStore(InMemoryPageCacheDao()),
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                coverResolver = coverResolver,
+                versionResolver = versionResolver,
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                peerDetailCoordinator = coordinator,
+                clockMs = { nowMs }
+            )
+
+            val result = repo.enrichCrossSite(
+                ltxBlankSynopsisVideo(id = "snos-461", code = "SNOS-461", detailPath = "/video/snos-461")
+            )
+
+            assertEquals("", result.synopsis)
+            assertTrue(result.alternateVersions.isEmpty())
+            // 单候选：1 次主页面 + 1 次搜索，版本与简介共享同一轮，不出现 2 倍请求
+            assertEquals(1, avSite.fetchVideoDetailMainOnlyCalls)
+            assertEquals(1, avSite.searchCalls)
+            assertEquals(0, avSite.fetchVideoDetailCalls)
+            assertEquals(0, coverHttpCalls.get())
+            assertTrue(hintDao.store.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `deep link LTX detail 200 parse failure runs only one 123 probe round shared by versions and detail`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val hintDao = InMemoryPeerVideoHintDao()
+            val nowMs = 167_000L
+            val coverHttpCalls = AtomicInteger(0)
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                mainOnlyHandler = { VideoDetail(null, emptyList()) }
+            )
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val coverResolver = CrossSiteCoverResolver(
+                siteRegistry = registry,
+                coverMappingDao = InMemoryCoverMappingDao(),
+                rateLimiter = limiter,
+                httpFetcher = { url ->
+                    coverHttpCalls.incrementAndGet()
+                    error("解析失败不应二次探测封面: $url")
+                },
+                clockMs = { nowMs },
+                peerVideoHintDao = hintDao
+            )
+            val coordinator = PeerDetailFetchCoordinator(
+                siteProvider = { registry.siteFor(it) },
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+            val versionResolver = CrossSiteVersionResolver(
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                clockMs = { nowMs },
+                lookupHintByCode = { code, peerSiteId ->
+                    hintDao.get(code, peerSiteId)?.toModel()
+                },
+                lookupHintByPeerVideoId = { peerSiteId, peerVideoId ->
+                    hintDao.getByPeerVideoId(peerSiteId, peerVideoId)?.toModel()
+                },
+                peerDetailCoordinator = coordinator
+            )
+            versionResolver.clearVersionProbeCacheForTest()
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = PageCacheStore(InMemoryPageCacheDao()),
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                coverResolver = coverResolver,
+                versionResolver = versionResolver,
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                peerDetailCoordinator = coordinator,
+                clockMs = { nowMs }
+            )
+
+            val result = repo.enrichCrossSite(
+                ltxBlankSynopsisVideo(id = "snos-461", code = "SNOS-461", detailPath = "/video/snos-461")
+            )
+
+            assertEquals("", result.synopsis)
+            assertTrue(result.alternateVersions.isEmpty())
+            assertEquals(1, avSite.fetchVideoDetailMainOnlyCalls)
+            assertEquals(1, avSite.searchCalls)
+            assertEquals(0, avSite.fetchVideoDetailCalls)
+            assertEquals(0, coverHttpCalls.get())
+            assertTrue(hintDao.store.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `definitive miss hint skips cover probe on LTX detail`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val hintDao = InMemoryPeerVideoHintDao()
+            val nowMs = 170_000L
+            hintDao.upsert(
+                PeerVideoHintEntity(
+                    normalizedCode = "SNOS-461",
+                    peerSiteId = DEFAULT_SITE_ID,
+                    status = PEER_HINT_STATUS_MISS,
+                    hasDetailFields = false,
+                    expiresAt = nowMs + PEER_HINT_NEGATIVE_TTL_MS,
+                    updatedAt = nowMs
+                )
+            )
+            val coverHttpCalls = AtomicInteger(0)
+            val avSite = FakeVideoSite(siteId = DEFAULT_SITE_ID)
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val coverResolver = CrossSiteCoverResolver(
+                siteRegistry = registry,
+                coverMappingDao = InMemoryCoverMappingDao(),
+                rateLimiter = limiter,
+                httpFetcher = { url ->
+                    coverHttpCalls.incrementAndGet()
+                    error("明确 miss 提示应跳过封面探测: $url")
+                },
+                clockMs = { nowMs },
+                peerVideoHintDao = hintDao
+            )
+            val coordinator = PeerDetailFetchCoordinator(
+                siteProvider = { registry.siteFor(it) },
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+            val versionResolver = CrossSiteVersionResolver(
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                clockMs = { nowMs },
+                lookupHintByCode = { code, peerSiteId ->
+                    hintDao.get(code, peerSiteId)?.toModel()
+                },
+                lookupHintByPeerVideoId = { peerSiteId, peerVideoId ->
+                    hintDao.getByPeerVideoId(peerSiteId, peerVideoId)?.toModel()
+                },
+                peerDetailCoordinator = coordinator
+            )
+            versionResolver.clearVersionProbeCacheForTest()
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = PageCacheStore(InMemoryPageCacheDao()),
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                coverResolver = coverResolver,
+                versionResolver = versionResolver,
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                peerDetailCoordinator = coordinator,
+                clockMs = { nowMs }
+            )
+
+            val result = repo.enrichCrossSite(ltxBlankSynopsisVideo())
+
+            assertEquals("", result.synopsis)
+            assertEquals(0, coverHttpCalls.get())
+            assertEquals(0, avSite.fetchVideoDetailMainOnlyCalls + avSite.searchCalls)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `missing hint with search partial hit upgrades via peerDetailPath once`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val hintDao = InMemoryPeerVideoHintDao()
+            val pageCacheStore = PageCacheStore(InMemoryPageCacheDao())
+            val nowMs = 180_000L
+            val requestedPaths = mutableListOf<String>()
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                mainOnlyHandler = { ref ->
+                    requestedPaths += ref.detailPath
+                    if (ref.detailPath == "/cn/v/abc-123-uncensored-leak") {
+                        VideoDetail(
+                            video = Video(
+                                id = "abc-123-uncensored-leak",
+                                code = "ABC-123",
+                                title = "ABC-123",
+                                category = "",
+                                synopsis = "升级补全简介",
+                                infoRows = listOf(VideoInfoRow(label = "发布日期", value = "2024-09-01")),
+                                detailPath = ref.detailPath,
+                                siteId = DEFAULT_SITE_ID
+                            ),
+                            relatedStatic = emptyList()
+                        )
+                    } else {
+                        throw HttpStatusException(404)
+                    }
+                },
+                searchHandler = { _, page ->
+                    CategoryPage(
+                        videos = listOf(
+                            Video(
+                                id = "abc-123-uncensored-leak",
+                                code = "ABC-123-U",
+                                title = "ABC-123",
+                                category = "",
+                                detailPath = "/cn/v/abc-123-uncensored-leak",
+                                siteId = DEFAULT_SITE_ID
+                            )
+                        ),
+                        pagination = Pagination(page, 1),
+                        siteId = DEFAULT_SITE_ID
+                    )
+                }
+            )
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val coordinator = PeerDetailFetchCoordinator(
+                siteProvider = { registry.siteFor(it) },
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                peerDetailCoordinator = coordinator,
+                clockMs = { nowMs }
+            )
+            val originalPersist = coordinator.onPersistProbedPeerDetail
+            val persistCalls = AtomicInteger(0)
+            coordinator.onPersistProbedPeerDetail = { source, detail ->
+                persistCalls.incrementAndGet()
+                originalPersist?.invoke(source, detail)
+            }
+
+            val result = repo.enrichCrossSite(
+                ltxBlankSynopsisVideo(
+                    id = "abc-123",
+                    code = "ABC-123",
+                    detailPath = "/video/abc-123"
+                )
+            )
+
+            assertEquals("升级补全简介", result.synopsis)
+            assertEquals("2024-09-01", result.infoRows.last().value)
+            assertEquals(
+                listOf("/cn/v/abc-123", "/cn/v/abc-123-uncensored-leak"),
+                requestedPaths
+            )
+            assertEquals(1, requestedPaths.count { it == "/cn/v/abc-123-uncensored-leak" })
+            assertEquals(1, avSite.searchCalls)
+            assertEquals(0, avSite.fetchVideoDetailCalls)
+            assertEquals(1, persistCalls.get())
+
+            val hint = hintDao.get("ABC-123", DEFAULT_SITE_ID)
+            assertNotNull(hint)
+            assertTrue(hint!!.hasDetailFields)
+            assertEquals("abc-123-uncensored-leak", hint.peerVideoId)
+            assertEquals("/cn/v/abc-123-uncensored-leak", hint.peerDetailPath)
+            assertEquals("升级补全简介", hint.synopsis)
+            assertEquals("2024-09-01", hint.releaseDateValue)
+            assertNotNull(pageCacheStore.getDetail("abc-123-uncensored-leak", DEFAULT_SITE_ID))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private fun ltxWithDetailVideo(coverUrl: String): Video = Video(
+        id = "abc-123",
+        code = "ABC-123",
+        title = "ABC-123 Title",
+        category = "LTX Restored",
+        coverUrl = coverUrl,
+        synopsis = "已有简介",
+        detailPath = "/video/abc-123",
+        infoRows = listOf(
+            VideoInfoRow(label = "番号", value = "ABC-123"),
+            VideoInfoRow(label = "发布日期", value = "2024-01-01")
+        ),
+        siteId = LTXJAV_SITE_ID
+    )
+
+    @Test
+    fun `LTX search partial hit with card cover warms mapping and upgrades cover in one 123 round`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val hintDao = InMemoryPeerVideoHintDao()
+            val coverDao = InMemoryCoverMappingDao()
+            val pageCacheStore = PageCacheStore(InMemoryPageCacheDao())
+            val nowMs = 190_000L
+            val coverHttpCalls = AtomicInteger(0)
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                mainOnlyHandler = { throw HttpStatusException(404) },
+                searchHandler = { _, page ->
+                    CategoryPage(
+                        videos = listOf(
+                            Video(
+                                id = "abc-123-uncensored-leak",
+                                code = "ABC-123-U",
+                                title = "ABC-123",
+                                category = "",
+                                coverUrl = "/upload/abc-123.jpg",
+                                detailPath = "/cn/v/abc-123-uncensored-leak",
+                                siteId = DEFAULT_SITE_ID
+                            )
+                        ),
+                        pagination = Pagination(page, 1),
+                        siteId = DEFAULT_SITE_ID
+                    )
+                }
+            )
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val coverResolver = CrossSiteCoverResolver(
+                siteRegistry = registry,
+                coverMappingDao = coverDao,
+                rateLimiter = limiter,
+                httpFetcher = { url ->
+                    coverHttpCalls.incrementAndGet()
+                    error("partial 卡片封面已预热映射，不应再发独立封面探测: $url")
+                },
+                clockMs = { nowMs }
+            )
+            val coordinator = PeerDetailFetchCoordinator(
+                siteProvider = { registry.siteFor(it) },
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+            val versionResolver = CrossSiteVersionResolver(
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                clockMs = { nowMs },
+                lookupHintByCode = { code, peerSiteId ->
+                    hintDao.get(code, peerSiteId)?.toModel()
+                },
+                lookupHintByPeerVideoId = { peerSiteId, peerVideoId ->
+                    hintDao.getByPeerVideoId(peerSiteId, peerVideoId)?.toModel()
+                },
+                peerDetailCoordinator = coordinator
+            )
+            versionResolver.clearVersionProbeCacheForTest()
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                coverResolver = coverResolver,
+                versionResolver = versionResolver,
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                peerDetailCoordinator = coordinator,
+                clockMs = { nowMs }
+            )
+
+            val result = repo.enrichCrossSite(
+                ltxWithDetailVideo("https://ltx.example/abc-123.webp")
+            )
+
+            assertEquals("https://123av.example/upload/abc-123.jpg", result.coverUrl)
+            assertEquals("https://ltx.example/abc-123.webp", result.fallbackCoverUrl)
+            assertTrue(result.isCoverResolvedFromPeer)
+            assertEquals("已有简介", result.synopsis)
+            // 对 123 仅一轮：候选主页面 404 一次 + 搜索一次，封面不再额外探测
+            assertEquals(1, avSite.fetchVideoDetailMainOnlyCalls)
+            assertEquals(0, avSite.fetchVideoDetailCalls)
+            assertEquals(1, avSite.searchCalls)
+            assertEquals(0, coverHttpCalls.get())
+
+            val mapping = coverDao.get("ABC-123")
+            assertNotNull(mapping)
+            assertTrue(!mapping!!.isNegativeHit)
+            assertEquals("https://123av.example/upload/abc-123.jpg", mapping.coverUrl123av)
+            assertEquals("abc-123-uncensored-leak", mapping.canonicalSlug)
+            val hint = hintDao.get("ABC-123", DEFAULT_SITE_ID)
+            assertNotNull(hint)
+            assertTrue(!hint!!.hasDetailFields)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `LTX search partial hit card cover survives upgrade to detail without cover`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val hintDao = InMemoryPeerVideoHintDao()
+            val coverDao = InMemoryCoverMappingDao()
+            val pageCacheStore = PageCacheStore(InMemoryPageCacheDao())
+            val nowMs = 192_000L
+            val coverHttpCalls = AtomicInteger(0)
+            val requestedPaths = mutableListOf<String>()
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                mainOnlyHandler = { ref ->
+                    requestedPaths += ref.detailPath
+                    if (ref.detailPath == "/cn/v/abc-123-uncensored-leak") {
+                        VideoDetail(
+                            video = Video(
+                                id = "abc-123-uncensored-leak",
+                                code = "ABC-123",
+                                title = "ABC-123",
+                                category = "",
+                                coverUrl = "",
+                                synopsis = "升级无封面简介",
+                                infoRows = listOf(VideoInfoRow(label = "发布日期", value = "2024-09-02")),
+                                detailPath = ref.detailPath,
+                                siteId = DEFAULT_SITE_ID
+                            ),
+                            relatedStatic = emptyList()
+                        )
+                    } else {
+                        throw HttpStatusException(404)
+                    }
+                },
+                searchHandler = { _, page ->
+                    CategoryPage(
+                        videos = listOf(
+                            Video(
+                                id = "abc-123-uncensored-leak",
+                                code = "ABC-123-U",
+                                title = "ABC-123",
+                                category = "",
+                                coverUrl = "/upload/abc-123.jpg",
+                                detailPath = "/cn/v/abc-123-uncensored-leak",
+                                siteId = DEFAULT_SITE_ID
+                            )
+                        ),
+                        pagination = Pagination(page, 1),
+                        siteId = DEFAULT_SITE_ID
+                    )
+                }
+            )
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val coverResolver = CrossSiteCoverResolver(
+                siteRegistry = registry,
+                coverMappingDao = coverDao,
+                rateLimiter = limiter,
+                httpFetcher = { url ->
+                    coverHttpCalls.incrementAndGet()
+                    error("升级后保留卡片封面应预热映射，不应再发独立封面探测: $url")
+                },
+                clockMs = { nowMs }
+            )
+            val coordinator = PeerDetailFetchCoordinator(
+                siteProvider = { registry.siteFor(it) },
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+            val versionResolver = CrossSiteVersionResolver(
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                clockMs = { nowMs },
+                lookupHintByCode = { code, peerSiteId ->
+                    hintDao.get(code, peerSiteId)?.toModel()
+                },
+                lookupHintByPeerVideoId = { peerSiteId, peerVideoId ->
+                    hintDao.getByPeerVideoId(peerSiteId, peerVideoId)?.toModel()
+                },
+                peerDetailCoordinator = coordinator
+            )
+            versionResolver.clearVersionProbeCacheForTest()
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                coverResolver = coverResolver,
+                versionResolver = versionResolver,
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                peerDetailCoordinator = coordinator,
+                clockMs = { nowMs }
+            )
+
+            val result = repo.enrichCrossSite(
+                ltxBlankSynopsisVideo(
+                    id = "abc-123",
+                    code = "ABC-123",
+                    detailPath = "/video/abc-123"
+                ).copy(coverUrl = "https://ltx.example/abc-123.webp")
+            )
+
+            assertEquals("升级无封面简介", result.synopsis)
+            assertEquals("2024-09-02", result.infoRows.last().value)
+            assertEquals("https://123av.example/upload/abc-123.jpg", result.coverUrl)
+            assertEquals("https://ltx.example/abc-123.webp", result.fallbackCoverUrl)
+            assertTrue(result.isCoverResolvedFromPeer)
+            assertEquals(
+                listOf("/cn/v/abc-123", "/cn/v/abc-123-uncensored-leak"),
+                requestedPaths
+            )
+            assertEquals(2, avSite.fetchVideoDetailMainOnlyCalls)
+            assertEquals(1, avSite.searchCalls)
+            assertEquals(0, avSite.fetchVideoDetailCalls)
+            assertEquals(0, coverHttpCalls.get())
+
+            val mapping = coverDao.get("ABC-123")
+            assertNotNull(mapping)
+            assertTrue(!mapping!!.isNegativeHit)
+            assertEquals("https://123av.example/upload/abc-123.jpg", mapping.coverUrl123av)
+            assertEquals("abc-123-uncensored-leak", mapping.canonicalSlug)
+            val hint = hintDao.get("ABC-123", DEFAULT_SITE_ID)
+            assertNotNull(hint)
+            assertTrue(hint!!.hasDetailFields)
+            assertEquals("升级无封面简介", hint.synopsis)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `LTX search partial hit without card cover skips cover probe and keeps original cover`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val hintDao = InMemoryPeerVideoHintDao()
+            val coverDao = InMemoryCoverMappingDao()
+            val pageCacheStore = PageCacheStore(InMemoryPageCacheDao())
+            val nowMs = 191_000L
+            val coverHttpCalls = AtomicInteger(0)
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                mainOnlyHandler = { throw HttpStatusException(404) },
+                searchHandler = { _, page ->
+                    CategoryPage(
+                        videos = listOf(
+                            Video(
+                                id = "abc-123-uncensored-leak",
+                                code = "ABC-123-U",
+                                title = "ABC-123",
+                                category = "",
+                                coverUrl = "",
+                                detailPath = "/cn/v/abc-123-uncensored-leak",
+                                siteId = DEFAULT_SITE_ID
+                            )
+                        ),
+                        pagination = Pagination(page, 1),
+                        siteId = DEFAULT_SITE_ID
+                    )
+                }
+            )
+            val ltxSite = FakeVideoSite(siteId = LTXJAV_SITE_ID)
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val coverResolver = CrossSiteCoverResolver(
+                siteRegistry = registry,
+                coverMappingDao = coverDao,
+                rateLimiter = limiter,
+                httpFetcher = { url ->
+                    coverHttpCalls.incrementAndGet()
+                    error("partial 卡片无封面应跳过封面探测: $url")
+                },
+                clockMs = { nowMs }
+            )
+            val coordinator = PeerDetailFetchCoordinator(
+                siteProvider = { registry.siteFor(it) },
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                clockMs = { nowMs }
+            )
+            val versionResolver = CrossSiteVersionResolver(
+                siteRegistry = registry,
+                rateLimiter = limiter,
+                clockMs = { nowMs },
+                lookupHintByCode = { code, peerSiteId ->
+                    hintDao.get(code, peerSiteId)?.toModel()
+                },
+                lookupHintByPeerVideoId = { peerSiteId, peerVideoId ->
+                    hintDao.getByPeerVideoId(peerSiteId, peerVideoId)?.toModel()
+                },
+                peerDetailCoordinator = coordinator
+            )
+            versionResolver.clearVersionProbeCacheForTest()
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = pageCacheStore,
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                coverResolver = coverResolver,
+                versionResolver = versionResolver,
+                siteRegistry = registry,
+                crossSiteRateLimiter = limiter,
+                peerVideoHintDao = hintDao,
+                peerDetailCoordinator = coordinator,
+                clockMs = { nowMs }
+            )
+
+            val result = repo.enrichCrossSite(
+                ltxWithDetailVideo("https://ltx.example/abc-123.webp")
+            )
+
+            assertEquals("https://ltx.example/abc-123.webp", result.coverUrl)
+            assertTrue(!result.isCoverResolvedFromPeer)
+            assertEquals("已有简介", result.synopsis)
+            assertEquals(1, avSite.fetchVideoDetailMainOnlyCalls)
+            assertEquals(0, avSite.fetchVideoDetailCalls)
+            assertEquals(1, avSite.searchCalls)
+            assertEquals(0, coverHttpCalls.get())
+            assertNull(coverDao.get("ABC-123"))
+            assertTrue(
+                result.alternateVersions.any {
+                    it.siteId == DEFAULT_SITE_ID && it.videoId == "abc-123-uncensored-leak"
+                }
+            )
         } finally {
             scope.cancel()
         }

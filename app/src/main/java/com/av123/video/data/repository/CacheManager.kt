@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.media3.common.util.UnstableApi
 import coil.imageLoader
 import com.av123.video.VideoHubApp
+import com.av123.video.data.db.PeerVideoHintDao
 import com.av123.video.data.model.Video
+import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.model.WatchRecord
 import com.av123.video.data.playback.CachedVideoMedia
 import com.av123.video.data.playback.MediaCache
@@ -132,7 +134,8 @@ data class CacheBreakdown(
 class CacheManager(
     private val context: Context,
     private val pageCacheStore: PageCacheStore,
-    private val imageLimitSyncer: ((Long) -> Unit)? = null
+    private val imageLimitSyncer: ((Long) -> Unit)? = null,
+    private val peerVideoHintDao: PeerVideoHintDao? = null
 ) {
     @androidx.annotation.OptIn(UnstableApi::class)
     suspend fun breakdown(): CacheBreakdown = withContext(Dispatchers.IO) {
@@ -225,18 +228,26 @@ class CacheManager(
     @androidx.annotation.OptIn(UnstableApi::class)
     @OptIn(coil.annotation.ExperimentalCoilApi::class)
     suspend fun clear(kinds: Set<CacheKind>): CacheClearResult = withContext(Dispatchers.IO) {
-        if (CacheKind.IMAGE in kinds) {
+        val route = resolveCacheClearRoute(kinds)
+        if (route.clearImage) {
             runCatching { context.imageLoader.diskCache?.clear() }
         }
-        if (CacheKind.PAGE in kinds) {
-            pageCacheStore.clearAll()
+        if (route.clearPage) {
+            clearPagePartition(
+                pageCacheStore = pageCacheStore,
+                onClearPageHints = if (route.clearPeerVideoHints) {
+                    { peerVideoHintDao?.clear() }
+                } else {
+                    null
+                }
+            )
         }
-        val mediaCleared = if (CacheKind.MEDIA in kinds) {
+        val mediaCleared = if (route.clearMedia) {
             MediaCache.tryClear(context)
         } else {
             true
         }
-        if (CacheKind.OTHER in kinds) {
+        if (route.clearOther) {
             clearOtherFiles()
         }
         CacheClearResult(mediaCacheCleared = mediaCleared)
@@ -452,8 +463,36 @@ class CacheManager(
                 evictedCount = evicted
             )
         }
+
+        /** 清理页面缓存分区：同时清空派生的对端详情提示表（失败静默） */
+        internal suspend fun clearPagePartition(
+            pageCacheStore: PageCacheStore,
+            onClearPageHints: (suspend () -> Unit)? = null
+        ) {
+            pageCacheStore.clearAll()
+            if (onClearPageHints != null) {
+                runCatchingCancellable { onClearPageHints() }
+            }
+        }
     }
 }
+
+/** 按清理分区解析出的实际清理动作（纯函数，便于单测验证提示表随 PAGE 清理） */
+internal data class CacheClearRoute(
+    val clearImage: Boolean,
+    val clearPage: Boolean,
+    val clearPeerVideoHints: Boolean,
+    val clearMedia: Boolean,
+    val clearOther: Boolean
+)
+
+internal fun resolveCacheClearRoute(kinds: Set<CacheKind>): CacheClearRoute = CacheClearRoute(
+    clearImage = CacheKind.IMAGE in kinds,
+    clearPage = CacheKind.PAGE in kinds,
+    clearPeerVideoHints = CacheKind.PAGE in kinds,
+    clearMedia = CacheKind.MEDIA in kinds,
+    clearOther = CacheKind.OTHER in kinds
+)
 
 /** 单影片/单集清理动作：手动下载、钉住离线保护与普通自动缓存必须走不同删除路径 */
 internal enum class MediaClearAction {

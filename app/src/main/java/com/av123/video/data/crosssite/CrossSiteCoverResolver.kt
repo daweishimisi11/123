@@ -1,9 +1,11 @@
 package com.av123.video.data.crosssite
 
+import com.av123.video.data.db.ActressMappingDao
 import com.av123.video.data.db.CoverMappingDao
 import com.av123.video.data.db.CoverMappingEntity
 import com.av123.video.data.db.ManualCoverDao
 import com.av123.video.data.db.ManualCoverEntity
+import com.av123.video.data.db.PeerVideoHintDao
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.HttpClient
@@ -44,7 +46,9 @@ class CrossSiteCoverResolver(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val local123CoverLookup: ((normalizedCode: String) -> String?)? = null,
     private val manualCoverDao: ManualCoverDao? = null,
-    private val hornyjavCoverFetcher: HornyjavCoverFetcher? = null
+    private val hornyjavCoverFetcher: HornyjavCoverFetcher? = null,
+    private val peerVideoHintDao: PeerVideoHintDao? = null,
+    private val actressMappingDao: ActressMappingDao? = null
 ) {
 
     private val _mappingRevision = MutableStateFlow(0L)
@@ -116,7 +120,7 @@ class CrossSiteCoverResolver(
         }
 
         val outcome = runCatchingCancellable {
-            rateLimiter.dedup("cover:$normalizedCode:$shouldAllowSearch") {
+            rateLimiter.singleFlight("cover:$normalizedCode:$shouldAllowSearch") {
                 probeAndCache(effectiveVideo, normalizedCode, normalizedSlug, shouldAllowSearch)
             }
         }.getOrNull()
@@ -205,6 +209,53 @@ class CrossSiteCoverResolver(
             }
             if (cached == null || cached.isNegativeHit || cached.coverUrl123av != preferred) {
                 upsertPositiveMapping(normCode, normSlug, preferred, now)
+            }
+        }
+    }
+
+    /**
+     * 将协调器/详情持久化阶段已解析出的对端标准封面直接写入 `cover_mappings`：
+     * - 相对 URL 按 `123` 站点 baseUrl 解析，解析失败/空值直接跳过；
+     * - 命中 `manual_covers` 时绝不写入，避免覆盖手动固定封面；
+     * - 仅做直接 DB upsert，不触发任何探测或 singleFlight，可在单飞块内部安全调用。
+     */
+    suspend fun cacheResolvedPeerCover(
+        normalizedCode: String,
+        canonicalSlug: String,
+        coverUrl: String
+    ) {
+        val code = normalizedCode.trim()
+        val rawCover = coverUrl.trim()
+        if (code.isBlank() || rawCover.isBlank()) return
+        val manual = runCatchingCancellable { manualCoverDao?.get(code) }.getOrNull()
+        if (manual != null) return
+        val baseUrl = runCatching { siteRegistry.siteConfig(DEFAULT_SITE_ID).baseUrl.trimEnd('/') }
+            .getOrNull()
+            .orEmpty()
+        val resolved = runCatching { SiteUrls.resolve(baseUrl, rawCover) }
+            .getOrNull()
+            ?.trim()
+            .orEmpty()
+        if (!resolved.startsWith("http://", ignoreCase = true) &&
+            !resolved.startsWith("https://", ignoreCase = true)
+        ) {
+            return
+        }
+        val existing = runCatchingCancellable { coverMappingDao.get(code) }.getOrNull()
+        val slug = canonicalSlug.trim().ifBlank { VideoCodeNormalizer.normalizeSlug(code) }
+        val preferred = if (existing != null && !existing.isNegativeHit && existing.coverUrl123av.isNotBlank()) {
+            CoverUrlPolicy.selectHigherResolutionUrl(existing.coverUrl123av, resolved)
+        } else {
+            resolved
+        }
+        if (existing == null || existing.isNegativeHit || existing.coverUrl123av != preferred) {
+            runCatchingCancellable {
+                upsertPositiveMapping(
+                    normalizedCode = code,
+                    canonicalSlug = existing?.canonicalSlug?.takeIf { it.isNotBlank() } ?: slug,
+                    coverUrl123av = preferred,
+                    now = clockMs()
+                )
             }
         }
     }
@@ -485,7 +536,7 @@ class CrossSiteCoverResolver(
         }
 
         val resolvedUrl = runCatchingCancellable {
-            rateLimiter.dedup("cover:std:$normalizedCode") {
+            rateLimiter.singleFlight("cover:std:$normalizedCode") {
                 probeCanonical123AvCover(video, normalizedCode, normalizedSlug)
             }
         }.getOrNull()
@@ -523,7 +574,7 @@ class CrossSiteCoverResolver(
             val detailPath = "$localePrefix/$videoSeg/$candidateSlug"
             val detailUrl = "$baseUrl$detailPath"
             val response = try {
-                httpFetcher(detailUrl)
+                rateLimiter.pace { httpFetcher(detailUrl) }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -546,6 +597,26 @@ class CrossSiteCoverResolver(
                         resolvedUrl = detailUrl,
                         jaDoc = null
                     )
+                    if (parsed != null) {
+                        // 123 同站衍生版探测：sourceVideo 为 123 来源，来源守卫保证 sourceSiteId 为空，绝不写 LTX
+                        writeFullPeerVideoHint(
+                            dao = peerVideoHintDao,
+                            normalizedCode = normalizedCode,
+                            peerSiteId = DEFAULT_SITE_ID,
+                            peerVideo = parsed,
+                            detailPath = detailPath,
+                            sourceVideo = video,
+                            nowMs = now,
+                            fallbackPeerVideoId = candidateSlug
+                        )
+                        backfillActressMappingsFromPeerChips(
+                            actressMappingDao = actressMappingDao,
+                            sourceVideo = video,
+                            peerVideo = parsed,
+                            peerSiteId = DEFAULT_SITE_ID,
+                            nowMs = now
+                        )
+                    }
                     val rawCover = parsed?.coverUrl?.trim().orEmpty()
                     val cover = if (rawCover.isNotBlank()) SiteUrls.resolve(baseUrl, rawCover) else ""
                     if (cover.isNotBlank()) {
@@ -598,6 +669,23 @@ class CrossSiteCoverResolver(
             }
         }
 
+        // 对端提示已确认无同编号（未过期 miss）或已解析完整详情（未过期完整 hit，含无封面）：
+        // 跳过 123 候选/搜索 HTTP 探测，避免与协调器重复；保留外部 hornyjav 自动封面兜底与原有负缓存逻辑。
+        val peerHint = runCatchingCancellable {
+            peerVideoHintDao?.get(normalizedCode, DEFAULT_SITE_ID)?.toModel()
+        }.getOrNull()
+        if (peerHint != null && !peerHint.isExpired(now)) {
+            if (peerHint.isMiss || (peerHint.isHit && peerHint.hasDetailFields)) {
+                return tryAutoHornyjavOrCacheNegative(
+                    video = video,
+                    normalizedCode = normalizedCode,
+                    normalizedSlug = normalizedSlug,
+                    searched = true,
+                    alreadyHornyjavTried = alreadyHornyjavTried
+                )
+            }
+        }
+
         val need123Probe = !alreadyNegativeUnexpired || (allowSearchFallback && !alreadySearched)
         if (!need123Probe) {
             return tryAutoHornyjavOrCacheNegative(
@@ -619,13 +707,16 @@ class CrossSiteCoverResolver(
 
         var sawDefinitiveMiss = false
         var sawTransientError = false
+        var sawParseFailure = false
+        var sawMatchedWithoutCover = false
+        var searchConfirmedNoMatch = false
 
         val candidates = VideoCodeNormalizer.candidatePeerSlugs(video.id, video.code)
         for (candidateSlug in candidates) {
             val detailPath = "$localePrefix/$videoSeg/$candidateSlug"
             val detailUrl = "$baseUrl$detailPath"
             val response = try {
-                httpFetcher(detailUrl)
+                rateLimiter.pace { httpFetcher(detailUrl) }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -648,13 +739,37 @@ class CrossSiteCoverResolver(
                         resolvedUrl = detailUrl,
                         jaDoc = null
                     )
+                    if (parsed != null) {
+                        // 200 且解析出详情主体（含封面为空）：写入完整 hit 提示，供详情页零网络复用
+                        writeFullPeerVideoHint(
+                            dao = peerVideoHintDao,
+                            normalizedCode = normalizedCode,
+                            peerSiteId = DEFAULT_SITE_ID,
+                            peerVideo = parsed,
+                            detailPath = detailPath,
+                            sourceVideo = video,
+                            nowMs = now,
+                            fallbackPeerVideoId = candidateSlug
+                        )
+                        backfillActressMappingsFromPeerChips(
+                            actressMappingDao = actressMappingDao,
+                            sourceVideo = video,
+                            peerVideo = parsed,
+                            peerSiteId = DEFAULT_SITE_ID,
+                            nowMs = now
+                        )
+                    }
                     val rawCover = parsed?.coverUrl?.trim().orEmpty()
                     val cover = if (rawCover.isNotBlank()) SiteUrls.resolve(baseUrl, rawCover) else ""
                     if (cover.isNotBlank()) {
                         upsertPositiveMapping(normalizedCode, candidateSlug, cover)
                         return ProbeOutcome.PeerCover(cover)
+                    } else if (parsed != null) {
+                        // 200 解析成功但无封面：不是明确 miss，不得写 peer hint miss
+                        sawMatchedWithoutCover = true
                     } else {
-                        sawDefinitiveMiss = true
+                        // 200 但解析失败/空页面：不是明确 miss，不得写 peer hint miss
+                        sawParseFailure = true
                     }
                 }
                 404, 410 -> {
@@ -667,28 +782,78 @@ class CrossSiteCoverResolver(
         }
 
         if (allowSearchFallback && !sawTransientError) {
-            val searchCover = probeSearchFallback(
+            val searchResult = probeSearchFallback(
                 baseUrl = baseUrl,
                 localePrefix = localePrefix,
                 peerConfig = peerConfig,
                 parserSource = parserSource,
                 normalizedSlug = normalizedSlug
             )
-            when (searchCover) {
+            when (searchResult) {
                 is SearchProbeResult.Hit -> {
-                    upsertPositiveMapping(normalizedCode, searchCover.videoId, searchCover.coverUrl)
-                    return ProbeOutcome.PeerCover(searchCover.coverUrl)
+                    // 列表阶段不额外抓详情页：只写精简部分提示，进入详情页后再按 peerDetailPath 补齐升级
+                    val peerDetailPath = "$localePrefix/$videoSeg/${searchResult.videoId}"
+                    writePartialPeerVideoHint(
+                        dao = peerVideoHintDao,
+                        normalizedCode = normalizedCode,
+                        peerSiteId = DEFAULT_SITE_ID,
+                        peerVideoId = searchResult.videoId,
+                        peerDetailPath = peerDetailPath,
+                        peerCode = searchResult.code,
+                        sourceVideo = video,
+                        nowMs = now
+                    )
+                    upsertPositiveMapping(normalizedCode, searchResult.videoId, searchResult.coverUrl)
+                    return ProbeOutcome.PeerCover(searchResult.coverUrl)
+                }
+                is SearchProbeResult.MatchedWithoutCover -> {
+                    // 搜索卡片命中但无封面：仍写 partial hint 供详情页补齐，绝不写 miss
+                    sawMatchedWithoutCover = true
+                    val peerVideoId = searchResult.videoId.trim()
+                    val peerDetailPath = if (peerVideoId.isNotBlank()) {
+                        "$localePrefix/$videoSeg/$peerVideoId"
+                    } else {
+                        ""
+                    }
+                    if (peerDetailPath.isNotBlank()) {
+                        writePartialPeerVideoHint(
+                            dao = peerVideoHintDao,
+                            normalizedCode = normalizedCode,
+                            peerSiteId = DEFAULT_SITE_ID,
+                            peerVideoId = peerVideoId,
+                            peerDetailPath = peerDetailPath,
+                            peerCode = searchResult.code,
+                            sourceVideo = video,
+                            nowMs = now
+                        )
+                    }
                 }
                 SearchProbeResult.Miss -> {
                     sawDefinitiveMiss = true
+                    searchConfirmedNoMatch = true
                 }
-                SearchProbeResult.TransientError -> {
+                SearchProbeResult.TransientError, SearchProbeResult.Ambiguous -> {
                     sawTransientError = true
                 }
             }
         }
 
-        if (!sawTransientError && sawDefinitiveMiss) {
+        val sawCoverMiss = sawDefinitiveMiss || sawParseFailure || sawMatchedWithoutCover || searchConfirmedNoMatch
+        if (!sawTransientError && sawCoverMiss) {
+            if (allowSearchFallback &&
+                searchConfirmedNoMatch &&
+                sawDefinitiveMiss &&
+                !sawParseFailure &&
+                !sawMatchedWithoutCover
+            ) {
+                // 仅「本次实际执行搜索兜底且确认无匹配 + 全部候选明确 404/410」才写负向提示
+                writeMissPeerVideoHint(
+                    dao = peerVideoHintDao,
+                    normalizedCode = normalizedCode,
+                    peerSiteId = DEFAULT_SITE_ID,
+                    nowMs = now
+                )
+            }
             return tryAutoHornyjavOrCacheNegative(
                 video = video,
                 normalizedCode = normalizedCode,
@@ -781,7 +946,7 @@ class CrossSiteCoverResolver(
         val prefix = if (localePrefix.isBlank()) "" else localePrefix
         val searchUrl = "$baseUrl$prefix/$searchPath?$queryParam=$encoded"
         val response = try {
-            httpFetcher(searchUrl)
+            rateLimiter.pace { httpFetcher(searchUrl) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -796,15 +961,36 @@ class CrossSiteCoverResolver(
             label = "",
             page = 1
         )
+        if (page.videos.isEmpty()) {
+            // 空白页/验证页/改版解析失败不是“确认无匹配”：仅可识别的正常搜索页才返回 Miss
+            val recognizable = response.body.isNotBlank() && (
+                page.totalCount != null ||
+                    page.totalCountText != null ||
+                    page.pagination != null ||
+                    page.filters.isNotEmpty() ||
+                    page.isIndex ||
+                    page.entries.isNotEmpty()
+                )
+            return if (recognizable) SearchProbeResult.Miss else SearchProbeResult.Ambiguous
+        }
         val matched = page.videos.firstOrNull { candidate ->
             VideoCodeNormalizer.normalizeSlug(candidate.id) == normalizedSlug ||
                 VideoCodeNormalizer.normalizeSlug(candidate.code) == normalizedSlug
         } ?: return SearchProbeResult.Miss
 
         val rawCover = matched.coverUrl.trim()
-        if (rawCover.isBlank()) return SearchProbeResult.Miss
+        if (rawCover.isBlank()) {
+            return SearchProbeResult.MatchedWithoutCover(
+                videoId = matched.id.trim().ifBlank { matched.code.trim() },
+                code = matched.code.trim()
+            )
+        }
         val resolvedCover = SiteUrls.resolve(baseUrl, rawCover)
-        return SearchProbeResult.Hit(videoId = matched.id, coverUrl = resolvedCover)
+        return SearchProbeResult.Hit(
+            videoId = matched.id,
+            coverUrl = resolvedCover,
+            code = matched.code
+        )
     }
 
     private suspend fun upsertPositiveMapping(
@@ -854,9 +1040,21 @@ class CrossSiteCoverResolver(
     }
 
     private sealed interface SearchProbeResult {
-        data class Hit(val videoId: String, val coverUrl: String) : SearchProbeResult
+        data class Hit(
+            val videoId: String,
+            val coverUrl: String,
+            val code: String = ""
+        ) : SearchProbeResult
+        /** 搜索卡片已匹配同编号但无封面：不是无匹配，仅代表有部分线索 */
+        data class MatchedWithoutCover(
+            val videoId: String,
+            val code: String = ""
+        ) : SearchProbeResult
+        /** 仅代表搜索请求成功且确认无匹配（不含瞬时错误/匹配无封面） */
         data object Miss : SearchProbeResult
         data object TransientError : SearchProbeResult
+        /** 搜索页无法识别（空白页/验证页/改版解析失败）：按瞬时/不确定处理，不写 miss/负缓存 */
+        data object Ambiguous : SearchProbeResult
     }
 
     companion object {

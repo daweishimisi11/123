@@ -4,8 +4,10 @@ import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.crosssite.CrossSiteRateLimiter
 import com.av123.video.data.crosssite.CrossSiteVersionResolver
+import com.av123.video.data.crosssite.PeerDetailFetchCoordinator
 import com.av123.video.data.db.ActressMappingDao
 import com.av123.video.data.db.FollowedActressDao
+import com.av123.video.data.db.PeerVideoHintDao
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.Video
@@ -37,7 +39,9 @@ class VideoRepository(
     actressOverrideRepository: ActressOverrideRepository? = null,
     crossSiteRateLimiter: CrossSiteRateLimiter? = null,
     onEvictLtxAvatar: (String) -> Unit = {},
-    playbackCacheFile: java.io.File? = null
+    playbackCacheFile: java.io.File? = null,
+    peerVideoHintDao: PeerVideoHintDao? = null,
+    peerDetailCoordinator: PeerDetailFetchCoordinator? = null
 ) {
     /** 单站点构造兼容重载（既有单元测试与早期调用方使用） */
     constructor(
@@ -105,7 +109,9 @@ class VideoRepository(
         actressResolver = actressResolver,
         actressOverrideRepository = actressOverrideRepository,
         crossSiteRateLimiter = crossSiteRateLimiter,
-        onEvictLtxAvatar = onEvictLtxAvatar
+        onEvictLtxAvatar = onEvictLtxAvatar,
+        peerVideoHintDao = peerVideoHintDao,
+        peerDetailCoordinator = peerDetailCoordinator
     )
 
     private val playbackCache = PlaybackCache(persistFile = playbackCacheFile)

@@ -456,6 +456,29 @@ interface CoverMappingDao {
 }
 
 @Dao
+interface PeerVideoHintDao {
+
+    @Query("SELECT * FROM peer_video_hints WHERE normalizedCode = :normalizedCode AND peerSiteId = :peerSiteId LIMIT 1")
+    suspend fun get(normalizedCode: String, peerSiteId: String): PeerVideoHintEntity?
+
+    @Query("SELECT * FROM peer_video_hints WHERE peerSiteId = :peerSiteId AND peerVideoId = :peerVideoId LIMIT 1")
+    suspend fun getByPeerVideoId(peerSiteId: String, peerVideoId: String): PeerVideoHintEntity?
+
+    @Query("SELECT * FROM peer_video_hints WHERE normalizedCode IN (:codes) AND peerSiteId = :peerSiteId")
+    suspend fun getBatch(codes: List<String>, peerSiteId: String): List<PeerVideoHintEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: PeerVideoHintEntity)
+
+    // 与 PeerVideoHint.isExpired(expiresAt <= nowMs) 统一：到达 expiresAt 边界即视为过期
+    @Query("DELETE FROM peer_video_hints WHERE expiresAt <= :nowMs")
+    suspend fun deleteExpired(nowMs: Long)
+
+    @Query("DELETE FROM peer_video_hints")
+    suspend fun clear()
+}
+
+@Dao
 interface ManualCoverDao {
 
     @Query("SELECT * FROM manual_covers WHERE normalizedCode = :normalizedCode LIMIT 1")

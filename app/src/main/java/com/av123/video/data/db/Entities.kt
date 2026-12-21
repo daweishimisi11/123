@@ -242,6 +242,38 @@ data class CoverMappingEntity(
 )
 
 /**
+ * 跨站对端详情轻量提示缓存（v16 新增）：
+ * - 主键 (normalizedCode, peerSiteId)，同一编号同一对端站点仅保留一条；
+ * - [status] 为 `"hit"` / `"miss"`；`hit` 且 [hasDetailFields] = true 表示已解析对端主页面，
+ *   synopsis / 发布日期 / alternateVersionsJson 为权威结果；`hasDetailFields` = false 表示仅搜索卡片命中；
+ * - [sourceSiteId] 仅在跨站探测且来源站点 != peerSiteId 时写入（如 LTX），供反向生成版本链接；
+ * - 纯可重建缓存，不纳入备份，随 `CacheKind.PAGE` 清理。
+ */
+@Entity(
+    tableName = "peer_video_hints",
+    primaryKeys = ["normalizedCode", "peerSiteId"],
+    indices = [Index(value = ["peerSiteId", "peerVideoId"])]
+)
+data class PeerVideoHintEntity(
+    val normalizedCode: String,
+    val peerSiteId: String,
+    val status: String,
+    val hasDetailFields: Boolean = true,
+    val peerVideoId: String = "",
+    val peerDetailPath: String = "",
+    val peerCode: String = "",
+    val synopsis: String = "",
+    val releaseDateLabel: String = "",
+    val releaseDateValue: String = "",
+    val alternateVersionsJson: String = "",
+    val sourceSiteId: String = "",
+    val sourceVideoId: String = "",
+    val sourceDetailPath: String = "",
+    val expiresAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+/**
  * 用户手动固定的封面记录（v15 新增）：
  * - 独立于可丢弃的 `cover_mappings` 缓存，永久有效，不会被 123 缓存覆盖或随缓存清理丢失；
  * - [source] 为 "hornyjav" | "hornyjav_auto" | "ltx_fallback"。

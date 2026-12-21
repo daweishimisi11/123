@@ -17,6 +17,9 @@ import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.crosssite.CrossSiteRateLimiter
 import com.av123.video.data.crosssite.CrossSiteVersionResolver
 import com.av123.video.data.crosssite.HornyjavCoverFetcher
+import com.av123.video.data.crosssite.PeerDetailFetchCoordinator
+import com.av123.video.data.crosssite.PeerVideoHintPruner
+import com.av123.video.data.crosssite.toModel
 import com.av123.video.data.db.DbTransactionRunner
 import com.av123.video.data.db.LegacyDataMigrator
 import com.av123.video.data.db.runLegacyMigrationSafely
@@ -283,6 +286,12 @@ class AppContainer(context: Context) {
 
     private val crossSiteRateLimiter = CrossSiteRateLimiter(scope = appScope)
     private val hornyjavCoverFetcher: HornyjavCoverFetcher = HornyjavCoverFetcher()
+    private val peerDetailFetchCoordinator: PeerDetailFetchCoordinator = PeerDetailFetchCoordinator(
+        siteProvider = { siteRegistry.siteFor(it) },
+        siteRegistry = siteRegistry,
+        rateLimiter = crossSiteRateLimiter,
+        peerVideoHintDao = database.peerVideoHintDao()
+    )
     val crossSiteCoverResolver: CrossSiteCoverResolver = CrossSiteCoverResolver(
         siteRegistry = siteRegistry,
         coverMappingDao = database.coverMappingDao(),
@@ -291,7 +300,9 @@ class AppContainer(context: Context) {
             OfflineCoverStore.existingStandard123CoverUrl(appContext, normCode)
         },
         manualCoverDao = database.manualCoverDao(),
-        hornyjavCoverFetcher = hornyjavCoverFetcher
+        hornyjavCoverFetcher = hornyjavCoverFetcher,
+        peerVideoHintDao = database.peerVideoHintDao(),
+        actressMappingDao = database.actressMappingDao()
     )
     val manualCoverRepository: ManualCoverRepository = ManualCoverRepository(
         manualCoverDao = database.manualCoverDao(),
@@ -302,7 +313,17 @@ class AppContainer(context: Context) {
     )
     val crossSiteVersionResolver: CrossSiteVersionResolver = CrossSiteVersionResolver(
         siteRegistry = siteRegistry,
-        rateLimiter = crossSiteRateLimiter
+        rateLimiter = crossSiteRateLimiter,
+        lookupHintByCode = { code, peerSiteId ->
+            database.peerVideoHintDao().get(code, peerSiteId)?.toModel()
+        },
+        lookupHintByPeerVideoId = { peerSiteId, peerVideoId ->
+            database.peerVideoHintDao().getByPeerVideoId(peerSiteId, peerVideoId)?.toModel()
+        },
+        cachedPeerDetailLookup = { siteId, videoId ->
+            pageCacheStore.getDetail(videoId, siteId)?.first?.video
+        },
+        peerDetailCoordinator = peerDetailFetchCoordinator
     )
     val crossSiteActressResolver: CrossSiteActressResolver = CrossSiteActressResolver(
         siteRegistry = siteRegistry,
@@ -342,10 +363,16 @@ class AppContainer(context: Context) {
         actressOverrideRepository = actressOverrideRepository,
         crossSiteRateLimiter = crossSiteRateLimiter,
         onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) },
-        playbackCacheFile = java.io.File(appContext.filesDir, "playback-source-cache.json")
+        playbackCacheFile = java.io.File(appContext.filesDir, "playback-source-cache.json"),
+        peerVideoHintDao = database.peerVideoHintDao(),
+        peerDetailCoordinator = peerDetailFetchCoordinator
     )
     val backupRepository: BackupRepository by lazy { BackupRepository(database, appContext) }
-    val cacheManager: CacheManager = CacheManager(appContext, pageCacheStore)
+    val cacheManager: CacheManager = CacheManager(
+        appContext,
+        pageCacheStore,
+        peerVideoHintDao = database.peerVideoHintDao()
+    )
     val historyRepository: HistoryRepository =
         HistoryRepository(database.historyDao(), database.watchDailyDao(), appScope, dbTransactionRunner)
     val favoriteRepository: FavoriteRepository =
@@ -452,6 +479,11 @@ class AppContainer(context: Context) {
             // 错开首页首帧与抓取；远程配置只落缓存，下次冷启动生效
             delay(2_000)
             siteConfigStore.refreshFromNetwork(BuildConfig.SITE_CONFIG_URL)
+        }
+        appScope.launchStartupTask("peerVideoHintPrune") {
+            // 冷启动清理过期对端详情提示（按时间节流，不在每次 upsert 路径做全表 DELETE）
+            delay(1_500)
+            PeerVideoHintPruner(database.peerVideoHintDao()).pruneIfNeeded()
         }
     }
 }
