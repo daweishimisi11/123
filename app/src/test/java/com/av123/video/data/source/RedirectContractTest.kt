@@ -18,7 +18,8 @@ class RedirectContractTest {
     @Test
     fun `ltx fetchByPath uses injected httpGet and falls back to requested final path`() = runBlocking {
         val idolHtml = ltxIdolFixture()
-        val requested = mutableListOf<String>()
+        // 主请求与 /ja/ 辅请求并发执行，记录列表需线程安全，避免并发写入丢失
+        val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
         val ds = LtxJavVideoDataSource(
             configProvider = { JsoupSiteConfig(id = LTXJAV_SITE_ID, baseUrl = "https://ltxjav.com/") },
             httpGet = { url, _ ->
