@@ -1,5 +1,7 @@
 package com.av123.video.ui.components.player
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -237,6 +239,7 @@ class PlayerControlsTest {
     fun playerControls_portraitHidesAbShowsResolutionAndPip() {
         var pipClicks = 0
         composeRule.setContent {
+            // 与真实播放器一致铺满容器：控制栏贴底渲染，避免 wrap-content 时竖屏底栏被顶到状态栏区域
             PlayerControls(
                 title = "TEST-001",
                 isFullscreen = false,
@@ -260,7 +263,8 @@ class PlayerControlsTest {
                 ),
                 controlsCallbacks = PlayerControlsCallbacks(
                     onEnterPip = { pipClicks++ }
-                )
+                ),
+                modifier = Modifier.fillMaxSize()
             )
         }
 
