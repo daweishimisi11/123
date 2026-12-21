@@ -192,12 +192,12 @@ class CrossSiteActressResolver(
         val suppressedUntil = missing123AvatarPaths[cleanPath]
         if (suppressedUntil != null && suppressedUntil > now) return ""
         return runCatchingCancellable {
-            rateLimiter.dedup("actress-avatar:$DEFAULT_SITE_ID:$cleanPath") {
+            rateLimiter.singleFlight("actress-avatar:$DEFAULT_SITE_ID:$cleanPath") {
                 val slug = extractActressSlugFromPath(cleanPath)
                 val targetPath = if (!slug.isNullOrBlank()) "/ja/actresses/$slug" else cleanPath
                 val avSite = siteRegistry.siteFor(DEFAULT_SITE_ID)
                 val page = try {
-                    avSite.fetchByPath(path = targetPath, label = fallbackName, page = 1)
+                    rateLimiter.pace { avSite.fetchByPath(path = targetPath, label = fallbackName, page = 1) }
                 } catch (e: HttpStatusException) {
                     if (e.code == 404 || e.code == 410) null else throw e
                 }
@@ -341,7 +341,7 @@ class CrossSiteActressResolver(
         }
 
         return runCatchingCancellable {
-            rateLimiter.dedup("actress:$cleanSourceSite:$peerSiteId:$dedupIdentity") {
+            rateLimiter.singleFlight("actress:$cleanSourceSite:$peerSiteId:$dedupIdentity") {
                 probeAndSave(
                     sourceSiteId = cleanSourceSite,
                     sourcePath = cleanSourcePath,
@@ -572,7 +572,7 @@ class CrossSiteActressResolver(
             if (requestBudget <= 0) return null
             requestBudget--
             val detail = try {
-                ltxSite.fetchByPath(path = candidatePath, label = fallbackName, page = 1)
+                rateLimiter.pace { ltxSite.fetchByPath(path = candidatePath, label = fallbackName, page = 1) }
             } catch (e: HttpStatusException) {
                 if (e.code == 404 || e.code == 410) null else {
                     lastTransientError = e
@@ -609,9 +609,9 @@ class CrossSiteActressResolver(
             requestBudget--
             val candidates = try {
                 if (ltxSite is LtxJavVideoDataSource) {
-                    ltxSite.searchIdols(query)
+                    rateLimiter.pace { ltxSite.searchIdols(query) }
                 } else {
-                    ltxSite.search(query, 1).entries
+                    rateLimiter.pace { ltxSite.search(query, 1).entries }
                 }
             } catch (e: HttpStatusException) {
                 if (e.code == 404 || e.code == 410) emptyList() else throw e
@@ -703,7 +703,7 @@ class CrossSiteActressResolver(
             if (requestBudget <= 0) return null
             requestBudget--
             val jaDetail = try {
-                avSite.fetchByPath(path = "/ja/actresses/$slug", label = fallbackName, page = 1)
+                rateLimiter.pace { avSite.fetchByPath(path = "/ja/actresses/$slug", label = fallbackName, page = 1) }
             } catch (e: HttpStatusException) {
                 if (e.code == 404 || e.code == 410) null else {
                     lastTransientError = e
@@ -743,12 +743,14 @@ class CrossSiteActressResolver(
             if (requestBudget <= 0) return emptyList()
             requestBudget--
             val page = try {
-                avSite.fetchByPath(
-                    path = searchPath,
-                    label = "",
-                    page = 1,
-                    params = mapOf("q" to query)
-                )
+                rateLimiter.pace {
+                    avSite.fetchByPath(
+                        path = searchPath,
+                        label = "",
+                        page = 1,
+                        params = mapOf("q" to query)
+                    )
+                }
             } catch (e: HttpStatusException) {
                 if (e.code == 404 || e.code == 410) null else {
                     lastTransientError = e
@@ -1063,7 +1065,7 @@ class CrossSiteActressResolver(
         for (target in candidatePaths) {
             val page = runCatchingCancellable {
                 try {
-                    site.fetchByPath(path = target, label = fallbackName, page = 1)
+                    rateLimiter.pace { site.fetchByPath(path = target, label = fallbackName, page = 1) }
                 } catch (e: HttpStatusException) {
                     if (e.code == 404 || e.code == 410) null else throw e
                 }
@@ -1245,9 +1247,9 @@ class CrossSiteActressResolver(
 
         return if (cleanPeerSite == LTXJAV_SITE_ID) {
             val entries = if (peerSite is LtxJavVideoDataSource) {
-                peerSite.searchIdols(cleanQuery)
+                rateLimiter.pace { peerSite.searchIdols(cleanQuery) }
             } else {
-                peerSite.search(cleanQuery, 1).entries
+                rateLimiter.pace { peerSite.search(cleanQuery, 1).entries }
             }
             entries.map { entry ->
                 CrossSiteActressMatch(
@@ -1263,11 +1265,15 @@ class CrossSiteActressResolver(
             val localePrefix = cfg.localePath.trim('/').let { if (it.isBlank()) "" else "/$it" }
             val primarySearchPath = if (localePrefix.isBlank()) "/actresses" else "$localePrefix/actresses"
             var entries = runCatchingCancellable {
-                peerSite.fetchByPath(primarySearchPath, "", page = 1, params = mapOf("q" to cleanQuery)).entries
+                rateLimiter.pace {
+                    peerSite.fetchByPath(primarySearchPath, "", page = 1, params = mapOf("q" to cleanQuery)).entries
+                }
             }.getOrDefault(emptyList())
             if (entries.isEmpty() && primarySearchPath != "/ja/actresses") {
                 entries = runCatchingCancellable {
-                    peerSite.fetchByPath("/ja/actresses", "", page = 1, params = mapOf("q" to cleanQuery)).entries
+                    rateLimiter.pace {
+                        peerSite.fetchByPath("/ja/actresses", "", page = 1, params = mapOf("q" to cleanQuery)).entries
+                    }
                 }.getOrDefault(emptyList())
             }
             entries.map { entry ->
@@ -1315,7 +1321,7 @@ class CrossSiteActressResolver(
                 siteId = cleanPeerSite
             )
             val fetched = try {
-                peerSite.fetchVideoDetail(ref).video
+                rateLimiter.pace { peerSite.fetchVideoDetail(ref).video }
             } catch (e: HttpStatusException) {
                 if (e.code == 404 || e.code == 410) null else throw e
             }
@@ -1327,14 +1333,14 @@ class CrossSiteActressResolver(
 
         if (detailVideo == null) {
             val searchPage = runCatchingCancellable {
-                peerSite.search(normalizedCode, 1)
+                rateLimiter.pace { peerSite.search(normalizedCode, 1) }
             }.getOrNull()
             val matchedHit = searchPage?.videos?.firstOrNull { cand ->
                 VideoCodeNormalizer.normalizeCode(cand.code.ifBlank { cand.id }) == normalizedCode
             } ?: searchPage?.videos?.firstOrNull()
             if (matchedHit != null) {
                 detailVideo = runCatchingCancellable {
-                    peerSite.fetchVideoDetail(matchedHit).video
+                    rateLimiter.pace { peerSite.fetchVideoDetail(matchedHit).video }
                 }.getOrNull() ?: matchedHit
             }
         }

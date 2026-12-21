@@ -545,7 +545,7 @@ class RepositoryTransactionRollbackTest {
         return CrossSiteActressResolver(
             siteRegistry = registry,
             actressMappingDao = mappingDao,
-            rateLimiter = CrossSiteRateLimiter(scope = scope)
+            rateLimiter = CrossSiteRateLimiter(minIntervalMs = 0L, scope = scope)
         )
     }
 

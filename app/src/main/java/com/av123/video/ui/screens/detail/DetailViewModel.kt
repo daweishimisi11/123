@@ -638,6 +638,11 @@ internal class DetailViewModel(
         persistScope.cancel()
     }
 
+    /** 单元测试辅助：等待相关推荐封面补全协程完整收尾（含缓存回写），避免与后续 loadMore 并发竞争 */
+    internal suspend fun awaitRelatedCoverEnrichmentForTest() {
+        relatedEnrichJob?.join()
+    }
+
     /** 标记已点击播放：若当前命中缓存地址且未走本地分片缓存，启动起播兜底看门狗 */
     fun markPlaybackStarted() {
         hasStartedPlayback = true
@@ -808,7 +813,10 @@ internal class DetailViewModel(
             }
         }
         scheduleActressAvatarEnrichment(video, related)
-        scheduleRelatedCoverEnrichment(related)
+        scheduleRelatedCoverEnrichment(
+            related = related,
+            maxCount = visibleRelatedCount.coerceAtLeast(DetailRepository.RELATED_PAGE_SIZE)
+        )
     }
 
     private fun scheduleActressAvatarEnrichment(video: Video, related: List<Video>) {
@@ -1091,14 +1099,19 @@ internal class DetailViewModel(
         return if (changed) current.copy(infoRows = updatedRows) else current
     }
 
-    private fun scheduleRelatedCoverEnrichment(related: List<Video>) {
+    private fun scheduleRelatedCoverEnrichment(related: List<Video>, maxCount: Int) {
         if (related.isEmpty()) return
+        val target = related.take(maxCount.coerceAtMost(related.size))
+        if (target.isEmpty()) return
         relatedEnrichJob?.cancel()
         relatedEnrichJob = viewModelScope.launch {
-            val resolved = videoRepository.enrichRelatedCovers(related) { partial ->
+            val resolved = videoRepository.enrichRelatedCovers(
+                related = target,
+                maxCount = maxCount
+            ) { partial ->
                 mergeResolvedRelatedCovers(partial)
             }
-            if (resolved != related) {
+            if (resolved != target) {
                 mergeResolvedRelatedCovers(resolved)
                 val latestVideo = _video.value
                 if (latestVideo != null) {
@@ -1155,12 +1168,19 @@ internal class DetailViewModel(
      */
     fun loadMoreRelated() {
         if (!_canLoadMoreRelated.value) return
+        val previousVisible = visibleRelatedCount
         visibleRelatedCount = relatedNextVisible(
             currentVisible = visibleRelatedCount,
             total = allRelated.size,
             pageSize = DetailRepository.RELATED_PAGE_SIZE
         )
         publishRelated()
+        if (visibleRelatedCount > previousVisible) {
+            scheduleRelatedCoverEnrichment(
+                related = allRelated.take(visibleRelatedCount),
+                maxCount = visibleRelatedCount.coerceAtLeast(DetailRepository.RELATED_PAGE_SIZE)
+            )
+        }
     }
 
     /** 用新的完整池替换数据：首次只展示第一页；刷新时保留已展开条数（夹在一页与总量之间） */
@@ -1531,7 +1551,10 @@ internal class DetailViewModel(
                     merged,
                     preserveExpanded = allRelated.isNotEmpty()
                 )
-                scheduleRelatedCoverEnrichment(merged)
+                scheduleRelatedCoverEnrichment(
+                    related = merged,
+                    maxCount = visibleRelatedCount.coerceAtLeast(DetailRepository.RELATED_PAGE_SIZE)
+                )
             }
         }
     }

@@ -607,9 +607,14 @@ class DetailRepository(
                     )
                 }
                 val fetchedIdol = runCatchingCancellable {
-                    crossSiteRateLimiter?.dedup("actress-page:$LTXJAV_SITE_ID:${chip.path}") {
+                    val limiter = crossSiteRateLimiter
+                    if (limiter != null) {
+                        limiter.singleFlight("actress-page:$LTXJAV_SITE_ID:${chip.path}") {
+                            limiter.pace { fetchIdolAction() }
+                        }
+                    } else {
                         fetchIdolAction()
-                    } ?: fetchIdolAction()
+                    }
                 }.getOrNull()
                 val idolProfile = fetchedIdol?.actressProfile
                 if (idolProfile != null) {
@@ -645,8 +650,14 @@ class DetailRepository(
                         params = emptyMap()
                     )
                 }
-                crossSiteRateLimiter?.dedup("actress-page:$DEFAULT_SITE_ID:${chip.path}", fetchAction)
-                    ?: fetchAction()
+                val limiter = crossSiteRateLimiter
+                if (limiter != null) {
+                    limiter.singleFlight("actress-page:$DEFAULT_SITE_ID:${chip.path}") {
+                        limiter.pace { fetchAction() }
+                    }
+                } else {
+                    fetchAction()
+                }
             }.getOrNull()
 
             if (fetchedPage != null && (fetchedPage.videos.isNotEmpty() || fetchedPage.actressProfile != null)) {
@@ -828,6 +839,7 @@ class DetailRepository(
     /** 批量解析相关推荐条目的跨站 123av 高清封面（零网络命中缓存先行回调，再并发补全） */
     suspend fun enrichRelatedCovers(
         related: List<Video>,
+        maxCount: Int = Int.MAX_VALUE,
         onProgress: suspend (List<Video>) -> Unit = {}
     ): List<Video> {
         if (related.isEmpty()) return related
@@ -835,6 +847,7 @@ class DetailRepository(
         return runCatchingCancellable {
             resolver.resolveCoverBatchProgressive(
                 videos = related,
+                maxCount = maxCount,
                 allowSearchFallback = true,
                 onProgress = onProgress
             )

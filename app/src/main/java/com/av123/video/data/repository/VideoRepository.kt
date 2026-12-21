@@ -298,8 +298,9 @@ class VideoRepository(
 
     suspend fun enrichRelatedCovers(
         related: List<Video>,
+        maxCount: Int = Int.MAX_VALUE,
         onProgress: suspend (List<Video>) -> Unit = {}
-    ): List<Video> = detailRepository.enrichRelatedCovers(related, onProgress)
+    ): List<Video> = detailRepository.enrichRelatedCovers(related, maxCount, onProgress)
 
     suspend fun saveDetailRelatedCache(video: Video, related: List<Video>) =
         detailRepository.saveDetailRelatedCache(video, related)

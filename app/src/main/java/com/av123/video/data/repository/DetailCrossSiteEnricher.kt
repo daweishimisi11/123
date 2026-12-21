@@ -496,7 +496,11 @@ internal class DetailCrossSiteEnricher(
                         )
                     )
                 }
-                crossSiteRateLimiter?.pace { fetchAction() } ?: fetchAction()
+                if (crossSiteRateLimiter != null) {
+                    crossSiteRateLimiter.pace { fetchAction() }
+                } else {
+                    fetchAction()
+                }
             }.getOrNull()
             val fetched = fetchedDetail?.video
             if (fetched != null) {
@@ -660,7 +664,11 @@ internal class DetailCrossSiteEnricher(
                     )
                 )
             }
-            crossSiteRateLimiter?.pace { fetchAction() } ?: fetchAction()
+            if (crossSiteRateLimiter != null) {
+                crossSiteRateLimiter.pace { fetchAction() }
+            } else {
+                fetchAction()
+            }
         }.getOrNull()
         val fetched = fetchedDetail?.video ?: return null
         val normalizedHit = fetched.copy(

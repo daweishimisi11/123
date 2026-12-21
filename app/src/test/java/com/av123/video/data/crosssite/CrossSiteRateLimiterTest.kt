@@ -24,24 +24,6 @@ import java.util.concurrent.atomic.AtomicInteger
 class CrossSiteRateLimiterTest {
 
     @Test
-    fun `dedup does not hang when limiter scope is already cancelled`() = runTest {
-        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
-        scope.cancel()
-        val limiter = CrossSiteRateLimiter(minIntervalMs = 0L, scope = scope)
-
-        val outcome = runCatching {
-            withTimeout(1_000L) {
-                limiter.dedup("cover:k") { "value" }
-            }
-        }
-
-        val error = outcome.exceptionOrNull()
-        assertTrue("应快速失败而不是等待超时: $error", error != null)
-        assertTrue(error is CancellationException)
-        assertFalse(error is kotlinx.coroutines.TimeoutCancellationException)
-    }
-
-    @Test
     fun `singleFlight does not hang when limiter scope is already cancelled`() = runTest {
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         scope.cancel()
@@ -164,7 +146,7 @@ class CrossSiteRateLimiterTest {
     }
 
     @Test
-    fun `dedup still enforces single flight and pace for legacy callers`() = runBlocking {
+    fun `singleFlight with inner pace enforces single flight and paces block once`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
@@ -172,19 +154,25 @@ class CrossSiteRateLimiterTest {
             val started = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
             val first = async(Dispatchers.Default) {
-                limiter.dedup("legacy-key") {
-                    executions.incrementAndGet()
-                    started.complete(Unit)
-                    release.await()
-                    "legacy"
+                limiter.singleFlight("paced-key") {
+                    limiter.pace {
+                        executions.incrementAndGet()
+                        started.complete(Unit)
+                        release.await()
+                        "paced"
+                    }
                 }
             }
             withTimeout(3_000L) { started.await() }
-            val second = async(Dispatchers.Default) { limiter.dedup("legacy-key") { "other" } }
+            val second = async(Dispatchers.Default) {
+                limiter.singleFlight("paced-key") {
+                    limiter.pace { "other" }
+                }
+            }
             delay(100)
             release.complete(Unit)
-            assertEquals("legacy", first.await())
-            assertEquals("legacy", second.await())
+            assertEquals("paced", first.await())
+            assertEquals("paced", second.await())
             assertEquals(1, executions.get())
         } finally {
             scope.cancel()

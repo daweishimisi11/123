@@ -43,7 +43,7 @@ class VersionDedupKeyTest {
 
             val jobs = listOf("A→B", "B→A").map { direction ->
                 async {
-                    limiter.dedup(
+                    limiter.singleFlight(
                         CrossSiteVersionResolver.versionProbeDedupKey(DEFAULT_SITE_ID, "snos-461")
                     ) {
                         executions.incrementAndGet()
@@ -53,7 +53,7 @@ class VersionDedupKeyTest {
                     }
                 }
             }
-            // 先调度两个并发协程进入 dedup（第 2 个挂起在 inFlight.await）及首个后台块启动，再放行
+            // 先调度两个并发协程进入 singleFlight（第 2 个挂起在 inFlight.await）及首个后台块启动，再放行
             runCurrent()
             withTimeout(5_000L) { blockStarted.await() }
             release.complete(Unit)
@@ -68,20 +68,20 @@ class VersionDedupKeyTest {
     }
 
     @Test
-    fun `sequential dedup after completion or failure does not reuse completed slot`() = runBlocking {
+    fun `sequential singleFlight after completion or failure does not reuse completed slot`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
             val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
             val key = CrossSiteVersionResolver.versionProbeDedupKey(DEFAULT_SITE_ID, "snos-461")
             repeat(100) { round ->
                 val failResult = runCatching {
-                    limiter.dedup(key) {
+                    limiter.singleFlight(key) {
                         throw IOException("transient-$round")
                     }
                 }
                 assertTrue("第 $round 轮失败应透传最新异常", failResult.isFailure)
 
-                val ok = limiter.dedup(key) { "ok-$round" }
+                val ok = limiter.singleFlight(key) { "ok-$round" }
                 assertEquals("第 $round 轮异常后的重试不得命中已失效 inFlight 槽位", "ok-$round", ok)
             }
         } finally {

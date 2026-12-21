@@ -20,19 +20,27 @@ import com.av123.video.data.source.SiteConfigBundle
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoDetail
 import com.av123.video.data.source.VideoSite
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class CrossSiteVersionAndActressResolverTest {
 
     private class FakeActressMappingDao : ActressMappingDao {
@@ -1432,6 +1440,161 @@ class CrossSiteVersionAndActressResolverTest {
             assertEquals(DEFAULT_SITE_ID, match?.siteId)
             assertEquals("/cn/actresses/yua-mikami", match?.path)
             assertTrue(match?.isManualBinding == false)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `concurrent actress avatar lookups for same key fetch peer page only once`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val dao = FakeActressMappingDao()
+            dao.upsert(
+                ActressMappingEntity(
+                    matchKey = "ja:フー",
+                    normalizedJapaneseName = "フー",
+                    japaneseDisplayName = "フー",
+                    normalizedEnglishKey = "foo",
+                    site123avPath = "/cn/actresses/foo",
+                    siteLtxPath = "/idol/foo",
+                    displayName = "Foo",
+                    avatarUrl = "",
+                    isNegativeHit = false,
+                    expiresAt = Long.MAX_VALUE,
+                    updatedAt = 1L
+                )
+            )
+            val fetchCalls = java.util.concurrent.atomic.AtomicInteger(0)
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val registry = SiteRegistry(
+                bundleProvider = { testBundle() },
+                customSiteFactory = { cfg ->
+                    if (cfg.id == DEFAULT_SITE_ID) {
+                        FakeVideoSite(
+                            config = cfg,
+                            pathHandler = { path, _, page ->
+                                if (path == "/ja/actresses/foo") {
+                                    fetchCalls.incrementAndGet()
+                                    started.complete(Unit)
+                                    release.await()
+                                    CategoryPage(
+                                        videos = emptyList(),
+                                        pagination = Pagination(page, 1),
+                                        actressProfile = ActressProfile(
+                                            name = "Foo",
+                                            japaneseName = "フー",
+                                            avatarUrl = "https://img.123av.example/foo.jpg",
+                                            siteId = DEFAULT_SITE_ID
+                                        ),
+                                        siteId = DEFAULT_SITE_ID
+                                    )
+                                } else {
+                                    CategoryPage(videos = emptyList(), pagination = Pagination(page, 1), siteId = cfg.id)
+                                }
+                            }
+                        )
+                    } else {
+                        FakeVideoSite(config = cfg)
+                    }
+                }
+            )
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = dao,
+                rateLimiter = limiter
+            )
+
+            val first = async(Dispatchers.Default) {
+                resolver.resolvePeerActress(
+                    sourceSiteId = LTXJAV_SITE_ID,
+                    sourcePath = "/idol/foo",
+                    actressName = "Foo",
+                    japaneseName = "フー"
+                )
+            }
+            withTimeout(3_000L) { started.await() }
+            val second = async(Dispatchers.Default) {
+                resolver.resolvePeerActress(
+                    sourceSiteId = LTXJAV_SITE_ID,
+                    sourcePath = "/idol/foo",
+                    actressName = "Foo",
+                    japaneseName = "フー"
+                )
+            }
+            delay(100)
+            release.complete(Unit)
+            val results = listOf(first.await(), second.await())
+
+            assertEquals(1, fetchCalls.get())
+            assertTrue(results.all { it?.avatarUrl == "https://img.123av.example/foo.jpg" })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `single flight probe paces every actual HTTP request`() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val timestamps = mutableListOf<Long>()
+            val registry = SiteRegistry(
+                bundleProvider = { testBundle() },
+                customSiteFactory = { cfg ->
+                    if (cfg.id == DEFAULT_SITE_ID) {
+                        FakeVideoSite(
+                            config = cfg,
+                            pathHandler = { path, _, page ->
+                                timestamps += testScheduler.currentTime
+                                if (path == "/ja/actresses/foo-bar") {
+                                    CategoryPage(
+                                        videos = emptyList(),
+                                        pagination = Pagination(page, 1),
+                                        actressProfile = ActressProfile(
+                                            name = "Foo Bar",
+                                            japaneseName = "フー バー",
+                                            avatarUrl = "https://img.123av.example/foo-bar.jpg",
+                                            siteId = DEFAULT_SITE_ID
+                                        ),
+                                        siteId = DEFAULT_SITE_ID
+                                    )
+                                } else {
+                                    CategoryPage(videos = emptyList(), pagination = Pagination(page, 1), siteId = cfg.id)
+                                }
+                            }
+                        )
+                    } else {
+                        FakeVideoSite(config = cfg)
+                    }
+                }
+            )
+            val limiter = CrossSiteRateLimiter(
+                maxConcurrency = 2,
+                minIntervalMs = 350L,
+                clockMs = { testScheduler.currentTime },
+                scope = scope
+            )
+            val resolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = FakeActressMappingDao(),
+                rateLimiter = limiter
+            )
+
+            val match = resolver.resolvePeerActress(
+                sourceSiteId = LTXJAV_SITE_ID,
+                sourcePath = "/idol/foo-bar",
+                actressName = "Foo Bar",
+                japaneseName = "フー バー"
+            )
+
+            assertNotNull(match)
+            assertEquals("https://img.123av.example/foo-bar.jpg", match?.avatarUrl)
+            assertTrue("单飞块内应发起多次实际 HTTP 请求: $timestamps", timestamps.size >= 2)
+            timestamps.zipWithNext().forEach { (previous, next) ->
+                assertTrue("相邻实际请求间隔应 >= 350ms: $timestamps", next - previous >= 350L)
+            }
         } finally {
             scope.cancel()
         }

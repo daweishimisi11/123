@@ -27,6 +27,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
 
 class DetailRelatedCoverEnrichmentTest {
 
@@ -66,6 +67,78 @@ class DetailRelatedCoverEnrichmentTest {
         override suspend fun deleteExpired(nowMs: Long) {}
         override suspend fun clear() {
             store.clear()
+        }
+    }
+
+    private fun relatedTestRegistry(): SiteRegistry = SiteRegistry(
+        bundleProvider = {
+            SiteConfigBundle(
+                schemaVersion = 2,
+                version = 1,
+                sites = listOf(
+                    JsoupSiteConfig(
+                        id = DEFAULT_SITE_ID,
+                        displayName = "123av",
+                        baseUrl = "https://123av.example",
+                        localePath = "cn",
+                        videoPathSegment = "v",
+                        parserKind = "123av"
+                    ),
+                    JsoupSiteConfig(
+                        id = LTXJAV_SITE_ID,
+                        displayName = "LTX",
+                        baseUrl = "https://ltx.example",
+                        localePath = "",
+                        videoPathSegment = "videos",
+                        parserKind = "ltxjav"
+                    )
+                )
+            )
+        }
+    )
+
+    private fun dummyVideoSource(): VideoDataSource = object : VideoDataSource {
+        override suspend fun fetchHomeFeed(): HomeFeed = throw NotImplementedError()
+        override suspend fun fetchByCategory(category: String, page: Int): CategoryPage =
+            throw NotImplementedError()
+        override suspend fun fetchByPath(
+            path: String,
+            label: String,
+            page: Int,
+            params: Map<String, String>
+        ): CategoryPage = throw NotImplementedError()
+        override suspend fun search(keyword: String, page: Int): CategoryPage =
+            throw NotImplementedError()
+        override suspend fun fetchVideoDetail(reference: Video): VideoDetail =
+            throw NotImplementedError()
+        override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> =
+            emptyList()
+    }
+
+    private fun ltxRelatedVideos(count: Int, start: Int = 497): List<Video> =
+        (start until start + count).map { number ->
+            Video(
+                id = "ipzz-$number",
+                code = "IPZZ-$number",
+                title = "IPZZ-$number",
+                category = "",
+                coverUrl = "https://ltx.example/ipzz-$number.webp",
+                siteId = LTXJAV_SITE_ID
+            )
+        }
+
+    private fun coverFetcher(requestedUrls: MutableList<String>): suspend (String) -> HttpResponse = { url ->
+        requestedUrls += url
+        val match = Regex("""ipzz-(\d+)""").find(url)
+        if (match != null) {
+            val number = match.groupValues[1]
+            HttpResponse(
+                code = 200,
+                body = """<html><head><meta property="og:image" content="https://icdn.123av.me/img/ipzz-$number.jpg" /></head><body><h1>IPZZ-$number</h1></body></html>""",
+                headers = emptyMap()
+            )
+        } else {
+            HttpResponse(code = 404, body = "", headers = emptyMap())
         }
     }
 
@@ -154,6 +227,83 @@ class DetailRelatedCoverEnrichmentTest {
             assertEquals("https://icdn.123av.me/img2/s800/16/ipzz-497/cover.jpg", enriched[0].coverUrl)
             assertEquals("https://ltx.example/ipzz-497.webp", enriched[0].fallbackCoverUrl)
             assertTrue(enriched[0].isCoverResolvedFromPeer)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `enrichRelatedCovers maxCount limits network probes while applying cached mappings`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val requestedUrls = CopyOnWriteArrayList<String>()
+            val mappingDao = InMemoryCoverMappingDao().apply {
+                store["IPZZ-499"] = CoverMappingEntity(
+                    normalizedCode = "IPZZ-499",
+                    canonicalSlug = "ipzz-499",
+                    coverUrl123av = "https://icdn.123av.me/cached/ipzz-499.jpg",
+                    isNegativeHit = false,
+                    expiresAt = Long.MAX_VALUE,
+                    updatedAt = 1L
+                )
+            }
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = relatedTestRegistry(),
+                coverMappingDao = mappingDao,
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = coverFetcher(requestedUrls)
+            )
+            val detailRepo = DetailRepository(
+                siteProvider = { dummyVideoSource() },
+                pageCacheStore = PageCacheStore(InMemoryPageCacheDao()),
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                coverResolver = resolver
+            )
+
+            val related = ltxRelatedVideos(count = 5)
+            val enriched = detailRepo.enrichRelatedCovers(related, maxCount = 2)
+
+            assertEquals(2, requestedUrls.size)
+            assertTrue(requestedUrls.none { it.contains("ipzz-499") })
+            assertTrue(requestedUrls.none { it.contains("ipzz-500") })
+            assertTrue(requestedUrls.none { it.contains("ipzz-501") })
+            assertEquals("https://icdn.123av.me/img/ipzz-497.jpg", enriched[0].coverUrl)
+            assertEquals("https://icdn.123av.me/img/ipzz-498.jpg", enriched[1].coverUrl)
+            assertEquals("https://icdn.123av.me/cached/ipzz-499.jpg", enriched[2].coverUrl)
+            assertTrue(enriched[2].isCoverResolvedFromPeer)
+            assertEquals("https://ltx.example/ipzz-500.webp", enriched[3].coverUrl)
+            assertEquals("https://ltx.example/ipzz-501.webp", enriched[4].coverUrl)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `enrichRelatedCovers default maxCount still probes all related items`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val requestedUrls = CopyOnWriteArrayList<String>()
+            val resolver = CrossSiteCoverResolver(
+                siteRegistry = relatedTestRegistry(),
+                coverMappingDao = InMemoryCoverMappingDao(),
+                rateLimiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope),
+                httpFetcher = coverFetcher(requestedUrls)
+            )
+            val detailRepo = DetailRepository(
+                siteProvider = { dummyVideoSource() },
+                pageCacheStore = PageCacheStore(InMemoryPageCacheDao()),
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                coverResolver = resolver
+            )
+
+            val related = ltxRelatedVideos(count = 4)
+            val enriched = detailRepo.enrichRelatedCovers(related)
+
+            assertEquals(4, requestedUrls.size)
+            assertEquals(4, enriched.count { it.isCoverResolvedFromPeer })
+            assertEquals("https://icdn.123av.me/img/ipzz-500.jpg", enriched.last().coverUrl)
         } finally {
             scope.cancel()
         }

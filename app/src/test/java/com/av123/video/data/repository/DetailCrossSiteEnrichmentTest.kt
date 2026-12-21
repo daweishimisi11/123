@@ -42,14 +42,20 @@ import com.av123.video.data.source.SiteConfigBundle
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoDetail
 import com.av123.video.data.source.VideoSite
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -57,6 +63,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class DetailCrossSiteEnrichmentTest {
 
     private class InMemoryPageCacheDao : PageCacheDao {
@@ -2467,6 +2474,230 @@ class DetailCrossSiteEnrichmentTest {
                     it.siteId == DEFAULT_SITE_ID && it.videoId == "abc-123-uncensored-leak"
                 }
             )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `creator page fetch single-flights concurrent requests for same chip`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val ltxFetchCalls = AtomicInteger(0)
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                pathHandler = { path, _, page ->
+                    if (path == "/ja/actresses" || path == "/cn/actresses") {
+                        CategoryPage(
+                            videos = emptyList(),
+                            entries = listOf(
+                                IndexEntry(
+                                    name = "Foo",
+                                    path = "/ja/actresses/foo",
+                                    avatarUrl = "https://img.123av.example/foo.jpg",
+                                    siteId = DEFAULT_SITE_ID,
+                                    japaneseName = "フー"
+                                )
+                            ),
+                            pagination = Pagination(page, 1),
+                            isIndex = true,
+                            siteId = DEFAULT_SITE_ID
+                        )
+                    } else {
+                        CategoryPage(videos = emptyList(), pagination = Pagination(page, 1), siteId = DEFAULT_SITE_ID)
+                    }
+                }
+            )
+            val ltxSite = FakeVideoSite(
+                siteId = LTXJAV_SITE_ID,
+                pathHandler = { path, _, page ->
+                    if (path == "/idol/foo") {
+                        ltxFetchCalls.incrementAndGet()
+                        started.complete(Unit)
+                        release.await()
+                        CategoryPage(
+                            videos = emptyList(),
+                            pagination = Pagination(page, 1),
+                            actressProfile = ActressProfile(
+                                name = "Foo",
+                                japaneseName = "フー",
+                                avatarUrl = "https://ltx.example/foo.jpg",
+                                siteId = LTXJAV_SITE_ID
+                            ),
+                            siteId = LTXJAV_SITE_ID
+                        )
+                    } else {
+                        CategoryPage(videos = emptyList(), pagination = Pagination(page, 1), siteId = LTXJAV_SITE_ID)
+                    }
+                }
+            )
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val mappingDao = InMemoryActressMappingDao()
+            val limiter = CrossSiteRateLimiter(maxConcurrency = 2, minIntervalMs = 0L, scope = scope)
+            val actressResolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = mappingDao,
+                rateLimiter = limiter
+            )
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = PageCacheStore(InMemoryPageCacheDao()),
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                siteRegistry = registry,
+                actressMappingDao = mappingDao,
+                actressResolver = actressResolver,
+                crossSiteRateLimiter = limiter
+            )
+            fun videoWithChip(id: String): Video = Video(
+                id = id,
+                code = id.uppercase(),
+                title = id,
+                category = "",
+                infoRows = listOf(
+                    VideoInfoRow(
+                        label = "演员",
+                        value = "Foo",
+                        chips = listOf(InfoChip("Foo", "/idol/foo"))
+                    )
+                ),
+                siteId = LTXJAV_SITE_ID
+            )
+
+            val first = async(Dispatchers.Default) { repo.enrichActressAvatars(videoWithChip("aaa-001")) }
+            withTimeout(3_000L) { started.await() }
+            val second = async(Dispatchers.Default) { repo.enrichActressAvatars(videoWithChip("bbb-002")) }
+            delay(100)
+            release.complete(Unit)
+            val results = listOf(first.await(), second.await())
+
+            assertEquals(1, ltxFetchCalls.get())
+            assertTrue(
+                results.all { it.infoRows.single().chips.single().avatarUrl == "https://img.123av.example/foo.jpg" }
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `creator page fetch paces every actual HTTP request`() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val timestamps = mutableListOf<Long>()
+            val avSite = FakeVideoSite(
+                siteId = DEFAULT_SITE_ID,
+                pathHandler = { path, _, page ->
+                    timestamps += testScheduler.currentTime
+                    if (path == "/ja/actresses" || path == "/cn/actresses") {
+                        CategoryPage(
+                            videos = emptyList(),
+                            entries = listOf(
+                                IndexEntry(
+                                    name = "Foo",
+                                    path = "/ja/actresses/foo",
+                                    avatarUrl = "https://img.123av.example/foo.jpg",
+                                    siteId = DEFAULT_SITE_ID,
+                                    japaneseName = "フー"
+                                ),
+                                IndexEntry(
+                                    name = "Bar",
+                                    path = "/ja/actresses/bar",
+                                    avatarUrl = "https://img.123av.example/bar.jpg",
+                                    siteId = DEFAULT_SITE_ID,
+                                    japaneseName = "バー"
+                                )
+                            ),
+                            pagination = Pagination(page, 1),
+                            isIndex = true,
+                            siteId = DEFAULT_SITE_ID
+                        )
+                    } else {
+                        CategoryPage(videos = emptyList(), pagination = Pagination(page, 1), siteId = DEFAULT_SITE_ID)
+                    }
+                }
+            )
+            val ltxSite = FakeVideoSite(
+                siteId = LTXJAV_SITE_ID,
+                pathHandler = { path, _, page ->
+                    timestamps += testScheduler.currentTime
+                    val profile = when (path) {
+                        "/idol/foo" -> ActressProfile(
+                            name = "Foo",
+                            japaneseName = "フー",
+                            avatarUrl = "https://ltx.example/foo.jpg",
+                            siteId = LTXJAV_SITE_ID
+                        )
+                        "/idol/bar" -> ActressProfile(
+                            name = "Bar",
+                            japaneseName = "バー",
+                            avatarUrl = "https://ltx.example/bar.jpg",
+                            siteId = LTXJAV_SITE_ID
+                        )
+                        else -> null
+                    }
+                    CategoryPage(
+                        videos = emptyList(),
+                        pagination = Pagination(page, 1),
+                        actressProfile = profile,
+                        siteId = LTXJAV_SITE_ID
+                    )
+                }
+            )
+            val registry = testRegistry(localePath123 = "/cn", avSite = avSite, ltxSite = ltxSite)
+            val mappingDao = InMemoryActressMappingDao()
+            val limiter = CrossSiteRateLimiter(
+                maxConcurrency = 2,
+                minIntervalMs = 350L,
+                clockMs = { testScheduler.currentTime },
+                scope = scope
+            )
+            val actressResolver = CrossSiteActressResolver(
+                siteRegistry = registry,
+                actressMappingDao = mappingDao,
+                rateLimiter = limiter
+            )
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = PageCacheStore(InMemoryPageCacheDao()),
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                siteRegistry = registry,
+                actressMappingDao = mappingDao,
+                actressResolver = actressResolver,
+                crossSiteRateLimiter = limiter
+            )
+            val video = Video(
+                id = "pace-001",
+                code = "PACE-001",
+                title = "pace-001",
+                category = "",
+                infoRows = listOf(
+                    VideoInfoRow(
+                        label = "演员",
+                        value = "Foo, Bar",
+                        chips = listOf(
+                            InfoChip("Foo", "/idol/foo"),
+                            InfoChip("Bar", "/idol/bar")
+                        )
+                    )
+                ),
+                siteId = LTXJAV_SITE_ID
+            )
+
+            val result = repo.enrichActressAvatars(video)
+
+            val avatars = result.infoRows.single().chips.map { it.avatarUrl }
+            assertEquals(
+                listOf("https://img.123av.example/foo.jpg", "https://img.123av.example/bar.jpg"),
+                avatars
+            )
+            assertTrue("应发起多次实际 HTTP 请求: $timestamps", timestamps.size >= 2)
+            timestamps.zipWithNext().forEach { (previous, next) ->
+                assertTrue("相邻实际请求间隔应 >= 350ms: $timestamps", next - previous >= 350L)
+            }
         } finally {
             scope.cancel()
         }

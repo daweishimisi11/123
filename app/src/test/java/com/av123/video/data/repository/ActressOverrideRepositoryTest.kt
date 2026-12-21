@@ -203,7 +203,7 @@ class ActressOverrideRepositoryTest {
             val resolver = CrossSiteActressResolver(
                 siteRegistry = registry,
                 actressMappingDao = mappingDao,
-                rateLimiter = CrossSiteRateLimiter(scope = scope)
+                rateLimiter = CrossSiteRateLimiter(minIntervalMs = 0L, scope = scope)
             )
             val repo = ActressOverrideRepository(
                 overrideDao = overrideDao,
@@ -314,7 +314,7 @@ class ActressOverrideRepositoryTest {
             val resolver = CrossSiteActressResolver(
                 siteRegistry = registry,
                 actressMappingDao = mappingDao,
-                rateLimiter = CrossSiteRateLimiter(scope = scope)
+                rateLimiter = CrossSiteRateLimiter(minIntervalMs = 0L, scope = scope)
             )
             val evicted = mutableListOf<String>()
             val deletedLocal = mutableListOf<String>()
@@ -376,7 +376,7 @@ class ActressOverrideRepositoryTest {
             val resolver = CrossSiteActressResolver(
                 siteRegistry = registry,
                 actressMappingDao = mappingDao,
-                rateLimiter = CrossSiteRateLimiter(scope = scope)
+                rateLimiter = CrossSiteRateLimiter(minIntervalMs = 0L, scope = scope)
             )
             val repo = ActressOverrideRepository(
                 overrideDao = overrideDao,
@@ -455,7 +455,7 @@ class ActressOverrideRepositoryTest {
             val resolver = CrossSiteActressResolver(
                 siteRegistry = registry,
                 actressMappingDao = mappingDao,
-                rateLimiter = CrossSiteRateLimiter(scope = scope)
+                rateLimiter = CrossSiteRateLimiter(minIntervalMs = 0L, scope = scope)
             )
             val repo = ActressOverrideRepository(
                 overrideDao = overrideDao,

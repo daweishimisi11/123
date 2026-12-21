@@ -10,18 +10,18 @@ import com.av123.video.BuildConfig
  */
 object AppLog {
     fun d(tag: String, message: String) {
-        if (BuildConfig.DEBUG) Log.d(tag, message)
+        if (BuildConfig.DEBUG) runCatching { Log.d(tag, message) }
     }
 
     fun i(tag: String, message: String) {
-        if (BuildConfig.DEBUG) Log.i(tag, message)
+        if (BuildConfig.DEBUG) runCatching { Log.i(tag, message) }
     }
 
     fun w(tag: String, message: String) {
-        if (BuildConfig.DEBUG) Log.w(tag, message)
+        if (BuildConfig.DEBUG) runCatching { Log.w(tag, message) }
     }
 
     fun e(tag: String, message: String) {
-        if (BuildConfig.DEBUG) Log.e(tag, message)
+        if (BuildConfig.DEBUG) runCatching { Log.e(tag, message) }
     }
 }

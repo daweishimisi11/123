@@ -19,12 +19,11 @@ import java.util.concurrent.ConcurrentHashMap
  * - 令牌最小间隔约 350ms（~2.8 req/s，温和防限流）
  * - 相同 [key] 的并发探测复用同一后台任务，列表滚动取消单个协程不影响缓存落库
  *
- * 双轨过渡（P0 起）：
+ * 限流口径（P1 起统一）：
  * - [singleFlight]：仅做并发单飞合并（保留 scope.launch / inFlight 清理语义），不占并发许可、不取令牌；
  * - [pace]：每次实际 HTTP 请求调用（并发许可 + 最小间隔令牌）；
- * - 已迁移路径外层一律用 [singleFlight]、内部每个实际 HTTP 调用用 [pace]，
- *   严禁在 [pace] 内部再调用 [pace]/[dedup]，也严禁在带许可的旧 [dedup] 内部再调 [pace]（会嵌套许可死锁）；
- * - [dedup] 过渡保留给未迁移的存量调用点（如 CrossSiteActressResolver），等价于 `singleFlight { pace(block) }`。
+ * - 所有探测路径外层一律用 [singleFlight]、内部每个实际 HTTP 调用用 [pace]，
+ *   严禁在 [pace] 内部再调用 [pace]/[singleFlight] 嵌套占用许可（会死锁）。
  */
 class CrossSiteRateLimiter(
     maxConcurrency: Int = 2,
@@ -85,23 +84,13 @@ class CrossSiteRateLimiter(
 
     /**
      * 每次实际 HTTP 请求调用：先取并发许可，再取最小间隔令牌，最后执行抓取。
-     * 禁止在 [pace] 内部再调用 [pace]/[dedup]。
+     * 禁止在 [pace] 内部再调用 [pace]/[singleFlight]（会嵌套占用许可死锁）。
      */
     suspend fun <T> pace(block: suspend () -> T): T =
         semaphore.withPermit {
             awaitToken()
             block()
         }
-
-    /**
-     * 过渡保留（单飞 + 许可/令牌）：仅限未接入 [pace] 的存量链路使用；
-     * P1/P2 全部迁移完成后移除或转为 [singleFlight] 别名。
-     */
-    suspend fun <T> dedup(key: String, block: suspend () -> T): T =
-        singleFlight(key) { pace(block) }
-
-    /** 兼容旧调用：等价于 [pace] */
-    suspend fun <T> runWithPermit(block: suspend () -> T): T = pace(block)
 
     private suspend fun awaitToken() {
         if (minIntervalMs <= 0L) return
