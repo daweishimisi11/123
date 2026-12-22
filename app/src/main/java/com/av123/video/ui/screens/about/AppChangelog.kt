@@ -9,6 +9,16 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.9.1",
+        date = "2026-12-22 18:30",
+        highlights = listOf(
+            "详情页离线弹层拆分：将 DetailComponents 中的离线缓存弹层独立迁出至 DetailOfflineSheet（减重约 33%），界面与交互保持不变",
+            "协程取消传播与去嵌套阻塞：详情进度落盘、封面恢复与存储封面本地升级统一改为 runCatchingCancellable 并补充取消传播单测；offline 封面持久化函数 ensureOfflineCoversCached 改为挂起函数，消除嵌套 runBlocking(Dispatchers.IO)；persistProgressNow 保留 onCleared 排空语义并补充护栏注释",
+            "个人页与小项性能加固：个人页历史与收藏计数改为 COUNT(*) 流（关注复用已有热 StateFlow），消除全表反序列化；缓存体积刷新增加 300ms 防抖；存储可用空间读取移出组合阶段至 IO 协程；详情页 6 处 video!! 改为局部非空引用",
+            "Lint 清理与国际化响应修正：清理 28 条未使用资源、15 条 KTX 扩展建议、多余 super.onCleared() 及 mipmap-anydpi-v26 过时目录，相对日期格式化改为 LocalLocale 可观察响应，亮度上限读取补充 @SuppressLint 说明；Lint Warning 由 97 降至 53（0 Error，增量均为上游依赖新版本提示）"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.9.0",
         date = "2026-12-22 09:40",
         highlights = listOf(
