@@ -168,7 +168,6 @@
     <string name="followed_section_failed">这个演员的新片加载失败</string>
     <string name="followed_unfollow">取消关注</string>
     <string name="followed_unfollowed">已取消关注 %1$s</string>
-    <string name="followed_unfollow_confirm">确定取消关注“%1$s”吗？</string>
     <string name="followed_undo">撤销</string>
     <string name="actress_followed">已关注</string>
     <string name="followed_all_actresses">全部关注</string>
@@ -195,11 +194,9 @@
     <string name="followed_picker_pick_group">或选择加入分组</string>
     <string name="followed_picker_no_groups_short">还没有分组</string>
     <string name="followed_picker_done">完成</string>
-    <string name="followed_group_actions">分组操作</string>
     <string name="followed_empty_group_title">这个分组还是空的</string>
     <string name="followed_empty_group_subtitle">在创作者页面点击关注按钮可将其加入分组</string>
     <string name="followed_empty_ungrouped_subtitle">当前所有已关注的创作者都已分配到分组中</string>
-    <string name="followed_manage_group_action">调整分组 / 取关</string>
     <string name="followed_site_pref_cd">切换优先显示站源</string>
     <string name="followed_site_pref_follow_short">跟随</string>
     <string name="followed_site_pref_123_short">123</string>
@@ -306,7 +303,6 @@
     <string name="about_changelog">更新日志</string>
     <string name="about_changelog_subtitle">查看各版本功能新增与修复记录</string>
     <string name="about_changelog_releases">全部版本</string>
-    <string name="profile_about_dialog_title">应用说明</string>
     <string name="about_disclaimer_scope_title">使用范围</string>
     <string name="about_disclaimer_scope_body">本应用为个人学习与研究项目，代码由 AI 生成，仅用于 Android 技术学习与交流。禁止商业用途与违法活动，使用时应遵守所在地法律；禁止未成年人使用。</string>
     <string name="about_disclaimer_content_title">内容与版权</string>
@@ -389,7 +385,6 @@
     <string name="player_pip">画中画</string>
     <string name="player_seek_back">后退 10 秒</string>
     <string name="player_seek_forward">前进 10 秒</string>
-    <string name="player_seek_preview">拖动以快进 / 快退</string>
     <string name="player_mute">静音</string>
     <string name="player_unmute">取消静音</string>
     <string name="player_track_auto">自动</string>
@@ -403,7 +398,6 @@
     <string name="player_lock">锁定</string>
     <string name="player_unlock">解锁</string>
     <string name="player_menu_stats">播放详情</string>
-    <string name="player_menu_url">播放链接</string>
     <string name="detail_related_title">相关推荐</string>
     <string name="related_load_more">加载更多</string>
     <string name="detail_pane_close">关闭详情</string>
@@ -594,8 +588,6 @@
     <string name="diagnostics_refresh">刷新</string>
     <string name="diagnostics_checking">正在检测站点与当前网络环境…</string>
     <string name="diagnostics_section_site_config">站点配置</string>
-    <string name="diagnostics_config_source">来源</string>
-    <string name="diagnostics_config_version">版本</string>
     <string name="diagnostics_config_updated">更新时间</string>
     <string name="diagnostics_config_checked">上次检查</string>
     <string name="diagnostics_section_site_host">站点状态 · %1$s</string>
@@ -637,7 +629,6 @@
     <string name="diagnostics_seg_tls">TLS</string>
     <string name="diagnostics_seg_ttfb">首字节</string>
     <string name="diagnostics_dash">—</string>
-    <string name="diagnostics_fail_reason">失败原因</string>
     <string name="diagnostics_network_type">网络类型</string>
     <string name="diagnostics_webview">WebView 内核</string>
     <string name="diagnostics_app_version">应用版本</string>
@@ -692,11 +683,7 @@
     <string name="player_button_track_desc">在全屏底栏显示清晰度/分辨率按钮</string>
     <string name="profile_speed_options">倍速选项</string>
     <string name="profile_speed_options_desc">自定义倍速菜单中显示的播放速度（至少保留 1 项）</string>
-    <string name="player_settings_buttons">底栏按钮</string>
-    <string name="player_settings_speed_options_count">%1$d 项</string>
-    <string name="player_settings_speed_min_hint">至少保留 1 个倍速选项</string>
     <string name="player_settings_reset_default">恢复默认</string>
-    <string name="player_url_copy">复制链接</string>
     <string name="player_url_copied">已复制</string>
     <string name="player_error_title">播放失败</string>
     <string name="player_retry">重新播放</string>
@@ -711,7 +698,6 @@
     <string name="player_stat_audio_channels">音频声道</string>
     <string name="player_stat_buffer_health">缓冲健康</string>
     <string name="player_settings_buffer_health">左上角缓冲秒数</string>
-    <string name="player_settings_pin_cache">锁定已看缓存</string>
     <string name="profile_show_buffer_health">左上角显示缓冲健康</string>
     <string name="profile_show_buffer_health_desc">全屏播放时在左上角常驻显示当前可播缓冲秒数</string>
     <string name="profile_buffer_size">视频缓冲大小</string>
@@ -750,9 +736,6 @@
     <string name="profile_buffer_size_standard_desc">向前缓冲 20–30 秒，兼顾播放流畅与流量消耗</string>
     <string name="profile_buffer_size_large_desc">向前缓冲 40–60 秒（推荐），适合稳定网络减少卡顿</string>
     <string name="profile_buffer_size_ultra_desc">向前缓冲 60–120 秒，适合弱网或高码率视频提前囤流</string>
-    <string name="player_settings_buffer_size">视频缓冲</string>
-    <string name="player_settings_buffer_compact_summary">Wi-Fi %1$d秒 · 数据 %2$d秒 · 回退 %3$s</string>
-    <string name="player_settings_buffer_auto_note">向前预缓冲按网络自动切换并立即生效；回退缓冲在重播或切换视频后生效</string>
     <string name="player_stat_speed">播放倍速</string>
     <string name="player_stat_state">状态</string>
     <string name="player_audio_channels_fmt">%1$d 声道</string>
@@ -827,7 +810,6 @@
     <string name="detail_offline_wifi_warn_body">你开启了“仅 Wi-Fi 离线缓存”。是否仍要使用当前数据流量继续下载离线分片？</string>
     <string name="detail_offline_wifi_warn_confirm">继续缓存</string>
     <string name="detail_offline_pin_empty">当前视频还没有可锁定的已看分片</string>
-    <string name="detail_offline_offline_badge">本地离线</string>
 
     <!-- 离线与下载管理页 -->
     <string name="downloads_title">离线与下载</string>
@@ -836,7 +818,6 @@
     <string name="downloads_tab_active_count">正在下载 (%1$d)</string>
     <string name="downloads_tab_completed">已离线</string>
     <string name="downloads_tab_completed_count">已离线 (%1$d)</string>
-    <string name="downloads_open_storage">存储空间</string>
     <string name="downloads_active_empty_title">暂无进行中的下载</string>
     <string name="downloads_active_empty_hint">在视频详情页点击「离线缓存」即可加入下载队列</string>
     <string name="downloads_completed_empty_title">暂无已离线视频</string>
@@ -918,7 +899,6 @@
     <string name="detail_copy_title_dialog_title">复制标题</string>
     <string name="detail_copy_title_tab_english">英语</string>
     <string name="detail_copy_title_tab_japanese">日语</string>
-    <string name="detail_copy_title_tab_current">当前</string>
     <string name="detail_copy_title_loading">正在获取该语种标题…</string>
     <string name="detail_copy_title_unavailable">未能获取到该语种标题</string>
     <string name="detail_copy_title_select_hint">可长按下方文字自由划词选择，或点击「复制全部」</string>
@@ -930,8 +910,6 @@
     <string name="actress_custom_avatar_crop_action">载入并截取头像</string>
     <string name="actress_custom_avatar_save_direct">保存链接</string>
     <string name="actress_custom_avatar_reedit_url">修改链接</string>
-    <string name="actress_custom_avatar_saved">已更新自定义头像</string>
-    <string name="actress_custom_avatar_restored">已恢复默认头像</string>
 
     <string name="actress_manual_ja_dialog_title">手动输入日文名</string>
     <string name="actress_manual_ja_dialog_desc">当两站均缺少日文原名时，可手动补充并同步到本地关注与跨站缓存。</string>
@@ -949,15 +927,11 @@
     <string name="actress_tpdb_force_avatar_desc">默认仅原站无可用头像或为 LTX 头像时替换；开启后强行覆盖原站头像</string>
     <string name="actress_tpdb_apply_confirm">确认应用</string>
     <string name="actress_tpdb_empty">未找到匹配的 TPDB 创作者，可尝试修改关键词或用下方编号反查</string>
-    <string name="actress_tpdb_applied">已应用 TPDB 资料</string>
-    <string name="actress_tpdb_cleared">已清除 TPDB 资料</string>
 
     <string name="actress_bind_sheet_title">关联 %1$s 主页</string>
     <string name="actress_bind_search_hint">输入编号或创作者名称搜索</string>
     <string name="actress_bind_code_lookup_title">按当前页编号匹配</string>
     <string name="actress_bind_empty">暂未找到对应创作者，可切换上方编号或手动输入编号/名称搜索</string>
-    <string name="actress_bind_saved">已手动关联 %1$s 主页</string>
-    <string name="actress_bind_removed">已解除手动跨站关联</string>
 
     <!-- 播放进度条女优头像设置 -->
     <string name="profile_progress_avatar_title">进度条女优头像</string>

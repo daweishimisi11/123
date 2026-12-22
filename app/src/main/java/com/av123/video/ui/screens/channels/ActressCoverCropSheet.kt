@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
+import androidx.core.graphics.createBitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -437,7 +438,7 @@ internal fun cropSquareAvatarBitmap(
         srcRect.width(),
         srcRect.height()
     )).coerceIn(1, ActressAvatarStore.MAX_AVATAR_SIZE_PX)
-    val out = Bitmap.createBitmap(resolvedSize, resolvedSize, Bitmap.Config.ARGB_8888)
+    val out = createBitmap(resolvedSize, resolvedSize)
     val canvas = AndroidCanvas(out)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     canvas.drawBitmap(source, srcRect, RectF(0f, 0f, resolvedSize.toFloat(), resolvedSize.toFloat()), paint)

@@ -2,6 +2,7 @@ package com.av123.video.data.playback
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
@@ -136,7 +137,7 @@ internal class DynamicAutoOrStagingDataSource(
         val key = pureKeyFactory.buildCacheKey(dataSpec)
         val staged = MediaCache.readMemoryStagedSlice(key, dataSpec.position, dataSpec.length)
         if (staged != null) {
-            memoryUri = Uri.parse(staged.first)
+            memoryUri = staged.first.toUri()
             memoryBytes = staged.second
             memoryOffset = 0
             return staged.second.size.toLong()

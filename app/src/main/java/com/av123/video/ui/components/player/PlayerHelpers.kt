@@ -1,10 +1,11 @@
 package com.av123.video.ui.components.player
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Resources
-import android.graphics.drawable.ColorDrawable
+import androidx.core.graphics.drawable.toDrawable
 import android.media.AudioManager
 import android.os.Build
 import android.provider.Settings
@@ -127,6 +128,7 @@ internal fun computeDraggedBrightness(
     return (startBrightness + delta).coerceIn(0.01f, 1.0f)
 }
 
+@SuppressLint("DiscouragedApi") // PowerManager.getMaximumScreenBrightnessSetting() 为 @hide 隐藏 API，保留 getIdentifier 兜底
 internal fun readSystemBrightnessFraction(context: Context): Float {
     val current = runCatching {
         Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
@@ -332,7 +334,7 @@ private class ActivityFullscreenWindowHost(
 ) : FullscreenWindowHost {
     override fun setWindowBackground(black: Boolean) {
         if (black) {
-            activity.window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
+            activity.window.setBackgroundDrawable(android.graphics.Color.BLACK.toDrawable())
         } else {
             activity.window.setBackgroundDrawableResource(R.color.window_background)
         }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.core.graphics.scale
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URI
@@ -71,7 +72,7 @@ object ActressAvatarStore {
         } else {
             val targetSide = maxOf(bitmap.width, bitmap.height)
                 .coerceIn(1, MAX_AVATAR_SIZE_PX)
-            Bitmap.createScaledBitmap(bitmap, targetSide, targetSide, true)
+            bitmap.scale(targetSide, targetSide)
         }
         val outFile = File(dir, buildAvatarFileName(keyHint, nowMs))
         val tmpFile = File(dir, "${outFile.name}.tmp")

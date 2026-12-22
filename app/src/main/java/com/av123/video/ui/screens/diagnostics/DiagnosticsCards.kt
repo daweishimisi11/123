@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Process
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -78,7 +79,7 @@ internal fun SiteDiagnosticsCard(result: DataSourceProbeResult) {
                         haptics.tick()
                         runCatching {
                             context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(result.siteUrl))
+                                Intent(Intent.ACTION_VIEW, result.siteUrl.toUri())
                             )
                         }
                     }

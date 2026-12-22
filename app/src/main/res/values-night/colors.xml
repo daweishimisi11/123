@@ -5,5 +5,4 @@
     <!-- 窗口背景（深色）：Compose 首帧绘制前的底色，避免浅色闪烁 -->
     <color name="window_background">#181113</color>
     <!-- 启动页 Logo 色调（深色）：品牌亮粉 -->
-    <color name="splash_logo_tint">#FF5B79</color>
 </resources>

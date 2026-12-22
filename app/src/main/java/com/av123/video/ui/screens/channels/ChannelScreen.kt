@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import com.av123.video.ui.icons.AppIcons
 
 import androidx.activity.compose.BackHandler
@@ -156,7 +157,7 @@ fun ChannelScreen(
         if (actressHomepageUrl.isBlank()) null
         else {
             {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(actressHomepageUrl))
+                val intent = Intent(Intent.ACTION_VIEW, actressHomepageUrl.toUri())
                 runCatching { context.startActivity(intent) }.onFailure {
                     viewModel.showMessage(
                         resources.getString(R.string.actress_open_homepage_failed),

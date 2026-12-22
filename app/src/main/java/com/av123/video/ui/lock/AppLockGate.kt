@@ -13,7 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
-import android.graphics.drawable.ColorDrawable
+import androidx.core.graphics.drawable.toDrawable
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
@@ -256,7 +256,7 @@ private fun applyAppLockWindowState(
     val window = activity.window
     val controller = WindowCompat.getInsetsController(window, window.decorView)
     if (preserveLandscapeFullscreen) {
-        window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
+        window.setBackgroundDrawable(android.graphics.Color.BLACK.toDrawable())
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -309,7 +309,7 @@ private fun applyAppLockDialogWindowState(
     dialogWindow.setWindowAnimations(0)
     dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
     dialogWindow.setDimAmount(0f)
-    dialogWindow.setBackgroundDrawable(ColorDrawable(backgroundColorArgb))
+    dialogWindow.setBackgroundDrawable(backgroundColorArgb.toDrawable())
 
     val hostSecure = hostWindow != null &&
         (hostWindow.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
