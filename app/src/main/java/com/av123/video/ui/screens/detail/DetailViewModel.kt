@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
 import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.diagnostics.DiagnosticLogStore
+import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.isUsableAvatarUrl
@@ -554,6 +555,10 @@ internal class DetailViewModel(
      * - 历史行：门槛只拦"新建"，已有历史行或已跨过 5s 门槛一律无条件更新；
      * - [blocking] 为 true 时向同一条串行队列提交任务并同步等待完成，避免 pop 时
      *   [viewModelScope] 取消导致丢写，也不绕过队列与旧写入并发乱序。
+     *
+     * 注意：唯一允许在主线程传 `blocking = true` 的调用点是 [onCleared]（须在
+     * `MediaCache.clearMemoryStagingIfLocked` 之前完成）；禁止新增主线程阻塞调用点，
+     * 也不要加超时提前返回（否则会与暂存清理产生竞态）。
      */
     fun persistProgressNow(blocking: Boolean = false) {
         // 切后台 / 低内存 / 离开前先把内存中未满 30s 阈值的观看时长一并刷盘
@@ -592,7 +597,7 @@ internal class DetailViewModel(
     /** 所有进度/历史落盘统一入队到单线程 [persistScope]，保证提交顺序串行执行 */
     private fun enqueuePersist(task: suspend () -> Unit): Job =
         persistScope.launch {
-            runCatching { task() }
+            runCatchingCancellable { task() }
         }
 
     private suspend fun persistProgressSuspend(progress: PendingProgress) {
@@ -623,7 +628,6 @@ internal class DetailViewModel(
     }
 
     override fun onCleared() {
-        super.onCleared()
         // 必须在 clearMemoryStagingIfLocked 之前同步完成，否则分片进度写不进已清理的暂存（内部会顺带刷盘 watchTime）
         persistProgressNow(blocking = true)
         context?.let { MediaCache.clearMemoryStagingIfLocked(it, storageVideoKey) }
@@ -938,7 +942,7 @@ internal class DetailViewModel(
         val oldManualUrl = current.coverUrl
         val oldFallbackUrl = current.fallbackCoverUrl
         repository.restoreDefault(current)
-        val result = runCatching {
+        val result = runCatchingCancellable {
             videoRepository.refreshDetail(
                 videoId = videoId,
                 reportFailureSnackbar = false,

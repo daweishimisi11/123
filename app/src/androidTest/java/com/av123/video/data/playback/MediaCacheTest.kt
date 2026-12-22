@@ -379,15 +379,17 @@ class MediaCacheTest {
         val dir = File(context.applicationContext.filesDir, OfflineCoverStore.DIR_NAME)
         val filesBefore = dir.listFiles()?.map { it.name }?.sorted().orEmpty()
 
-        MediaCache.ensureOfflineCoversCached(
-            context = context,
-            primaryCoverUrl = manualUrl,
-            fallbackCoverUrl = "https://ltx.example/manual-skip-001.webp",
-            normalizedCode = code,
-            siteId = DEFAULT_SITE_ID,
-            isCoverResolvedFromPeer = false,
-            isManualCover = true
-        )
+        runBlocking {
+            MediaCache.ensureOfflineCoversCached(
+                context = context,
+                primaryCoverUrl = manualUrl,
+                fallbackCoverUrl = "https://ltx.example/manual-skip-001.webp",
+                normalizedCode = code,
+                siteId = DEFAULT_SITE_ID,
+                isCoverResolvedFromPeer = false,
+                isManualCover = true
+            )
+        }
 
         assertNull(OfflineCoverStore.existingCoverFile(context, manualUrl, code))
         assertFalse(OfflineCoverStore.hasStandard123Cover(context, code))

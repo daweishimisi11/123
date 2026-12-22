@@ -68,6 +68,9 @@ import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
+import com.av123.video.data.runCatchingCancellable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.av123.video.data.model.Video
 import com.av123.video.data.playback.CachedVideoMedia
 import com.av123.video.data.playback.CoverCacheManager
@@ -128,8 +131,13 @@ fun StorageDetailScreen(
     var showCleanFinishedConfirm by remember { mutableStateOf(false) }
     var previewTitleVideo by remember { mutableStateOf<CachedVideoMedia?>(null) }
     var previewCoverVideo by remember { mutableStateOf<CachedVideoMedia?>(null) }
-    val freeSpaceInfo = remember(context, resumeTick, revision) {
-        if (kind == CacheKind.DOWNLOADS) readAvailableStorageSpace(context.filesDir) else null
+    var freeSpaceInfo by remember(context, kind) { mutableStateOf<DeviceStorageSpaceInfo?>(null) }
+    LaunchedEffect(context, kind, resumeTick, revision) {
+        freeSpaceInfo = if (kind == CacheKind.DOWNLOADS) {
+            withContext(Dispatchers.IO) { readAvailableStorageSpace(context.filesDir) }
+        } else {
+            null
+        }
     }
 
     suspend fun refreshMediaDetails() {
@@ -1398,7 +1406,7 @@ internal suspend fun List<CachedVideoMedia>.withLocal123Covers(
         )
     }
     if (probes.isEmpty()) return this
-    val upgraded = runCatching { resolver.applyCachedCovers(probes) }.getOrNull() ?: return this
+    val upgraded = runCatchingCancellable { resolver.applyCachedCovers(probes) }.getOrNull() ?: return this
     val byKey = upgraded.associateBy { "${it.siteId}:${it.id}" }
     return map { item ->
         if (!item.isKnownVideo) item

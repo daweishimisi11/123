@@ -2,6 +2,7 @@ package com.av123.video.data.playback
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.UriUtil
@@ -34,7 +35,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -977,7 +977,7 @@ object MediaCache {
      * 持久化离线封面：按主番号统一复用 123av 标准封面，命中本地规范封面或 `cover_mappings` 时直接复用，
      * 避免同主番号多份存盘或重复下载 LTX 封面；123av 主封面失败时才回退缓存原站封面。
      */
-    fun ensureOfflineCoversCached(
+    suspend fun ensureOfflineCoversCached(
         context: Context,
         primaryCoverUrl: String,
         fallbackCoverUrl: String = "",
@@ -985,9 +985,9 @@ object MediaCache {
         siteId: String = "",
         isCoverResolvedFromPeer: Boolean? = null,
         isManualCover: Boolean = false
-    ) {
+    ) = withContext(Dispatchers.IO) {
         // 手动固定封面不写入离线封面仓库，避免覆盖既有 123 封面记录或被误删 Coil 缓存
-        if (isManualCover) return
+        if (isManualCover) return@withContext
         val appContext = context.applicationContext
         val store = getIndexStore(appContext)
         val lookup = if (normalizedCode.isBlank() || siteId.isBlank() || isCoverResolvedFromPeer == null) {
@@ -1016,15 +1016,13 @@ object MediaCache {
                 if (primaryCoverUrl.isNotBlank()) {
                     CoverCacheManager.evictCoilEntries(appContext, primaryCoverUrl)
                 }
-                return
+                return@withContext
             }
         }
 
         if (!isPrimary123 && effectiveCode.isNotBlank()) {
             val mapped123Url = runCatching {
-                runBlocking(Dispatchers.IO) {
-                    VideoHubDatabase.get(appContext).coverMappingDao().get(effectiveCode)
-                }
+                VideoHubDatabase.get(appContext).coverMappingDao().get(effectiveCode)
             }.getOrNull()
                 ?.takeIf { !it.isNegativeHit && it.coverUrl123av.isNotBlank() }
                 ?.coverUrl123av
@@ -1047,7 +1045,7 @@ object MediaCache {
                     if (primaryCoverUrl.isNotBlank() && primaryCoverUrl != target123Url) {
                         CoverCacheManager.evictCoilEntries(appContext, primaryCoverUrl)
                     }
-                    return
+                    return@withContext
                 }
             }
         }
@@ -1301,7 +1299,7 @@ object MediaCache {
             for (span in spans) {
                 if (!span.isCached || span.length <= 0L) continue
                 val spec = DataSpec.Builder()
-                    .setUri(Uri.parse("cache://segment"))
+                    .setUri("cache://segment".toUri())
                     .setKey(key)
                     .setPosition(span.position)
                     .setLength(span.length)
@@ -1628,7 +1626,7 @@ object MediaCache {
         val store = getIndexStore(appContext)
         val meta = chunk.videoMeta ?: store.getMeta(chunk.videoId)?.copy(episodeIndex = chunk.episodeIndex)
         val keyFactory = buildVideoKeyFactory(meta, store)
-        val uri = Uri.parse(chunk.uriString)
+        val uri = chunk.uriString.toUri()
         val writeSource = CacheDataSource.Factory()
             .setCache(targetCache)
             .setCacheKeyFactory(keyFactory)
@@ -1703,7 +1701,7 @@ object MediaCache {
             .setUserAgent(headers["User-Agent"] ?: HttpClient.DEFAULT_USER_AGENT)
             .setDefaultRequestProperties(headers)
         val parser = HlsPlaylistParser()
-        val rootUri = Uri.parse(url)
+        val rootUri = url.toUri()
 
         val (rootPlaylist, rootRaw) = fetchAndParsePlaylist(httpFactory, parser, rootUri)
             ?: return null
@@ -1935,7 +1933,7 @@ object MediaCache {
 
     private fun parseSnapshotToResolved(snapshot: MediaManifestSnapshot): ResolvedHlsManifest? {
         if (snapshot.mediaPlaylistRaw.isBlank() || snapshot.mediaPlaylistUri.isBlank()) return null
-        val uri = Uri.parse(snapshot.mediaPlaylistUri)
+        val uri = snapshot.mediaPlaylistUri.toUri()
         val parsed = runCatching {
             ByteArrayInputStream(snapshot.mediaPlaylistRaw.toByteArray(Charsets.UTF_8)).use { stream ->
                 HlsPlaylistParser().parse(uri, stream)
@@ -2004,7 +2002,7 @@ object MediaCache {
                 val bytes = readCachedPlaylistBytes(sourceCache, playlistKey) ?: continue
                 val text = bytes.toString(Charsets.UTF_8)
                 if (!text.trimStart().startsWith("#EXTM3U") || !text.contains("#EXTINF")) continue
-                val playlistUri = Uri.parse(playlistKey)
+                val playlistUri = playlistKey.toUri()
                 val parsed = runCatching {
                     ByteArrayInputStream(bytes).use { stream ->
                         parser.parse(playlistUri, stream)
@@ -2122,7 +2120,7 @@ object MediaCache {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             .createDataSource()
         val spec = DataSpec.Builder()
-            .setUri(Uri.parse(key))
+            .setUri(key.toUri())
             .setKey(key)
             .build()
         DataSourceInputStream(ds, spec).use { it.readBytes() }

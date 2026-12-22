@@ -1,6 +1,7 @@
 package com.av123.video.ui.screens.detail
 
 import com.av123.video.data.model.Video
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -44,6 +45,9 @@ class DetailProgressWriteOrderingTest {
         @Volatile
         var slowDelayMs: Long = 300L
 
+        @Volatile
+        var throwCancellationOnPositionMs: Long? = null
+
         val slowStarted = CountDownLatch(1)
         val slowFinished = CountDownLatch(1)
 
@@ -73,6 +77,9 @@ class DetailProgressWriteOrderingTest {
             durationMs: Long,
             episodeIndex: Int
         ) {
+            if (positionMs == throwCancellationOnPositionMs) {
+                throw CancellationException("simulated cancel")
+            }
             synchronized(this) {
                 historyWrites += positionMs to durationMs
             }
@@ -176,5 +183,18 @@ class DetailProgressWriteOrderingTest {
         )
         assertEquals(newPosition, sink.episodeWrites.last().positionMs)
         assertEquals(newPosition to duration, sink.historyWrites.last())
+    }
+
+    @Test
+    fun `cancellation in queued persist does not break subsequent writes`() {
+        sink.throwCancellationOnPositionMs = oldPosition
+        viewModel.savePlaybackProgress(0, oldPosition, duration)
+        viewModel.persistProgressNow(blocking = true)
+
+        viewModel.savePlaybackProgress(0, newPosition, duration)
+        viewModel.persistProgressNow(blocking = true)
+        awaitExecutorIdle()
+
+        assertEquals(listOf(newPosition to duration), sink.historyWrites)
     }
 }

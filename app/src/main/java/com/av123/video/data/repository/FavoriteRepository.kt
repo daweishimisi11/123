@@ -12,6 +12,7 @@ import com.av123.video.data.model.FavoriteRecord
 import com.av123.video.data.model.Video
 import com.av123.video.data.source.VideoCodeNormalizer
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -52,6 +53,9 @@ class FavoriteRepository(
 
     val favorites: Flow<List<FavoriteRecord>> =
         favoriteDao.observeAll().map { entities -> entities.map { it.toRecord() } }
+
+    val favoriteCount: Flow<Int> =
+        favoriteDao.observeCount().distinctUntilChanged()
 
     /** 已收藏的 `(siteId, videoId)` 复合键集合 */
     val favoriteKeys: Flow<Set<Pair<String, String>>> =

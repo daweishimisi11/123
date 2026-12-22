@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -536,7 +537,7 @@ fun DetailScreen(
         }
         val openInBrowser: (String) -> Unit = { url ->
             runCatching {
-                browserContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                browserContext.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
             }.onFailure {
                 scope.launch {
                     snackbarHostState.showAppSnackbar(
@@ -836,16 +837,17 @@ fun DetailScreen(
             },
             contentWindowInsets = WindowInsets(0, 0, 0, 0)
         ) { padding ->
+            val currentVideo = video
             when {
                 // 有数据（含首页缓存条目）就立即渲染内容：封面/标题先出来，
                 // 详情字段在网络请求返回后同位置补全，避免整屏骨架/黑屏等待
-                video != null -> Box(
+                currentVideo != null -> Box(
                     modifier = Modifier
                         .padding(padding)
                         .fillMaxSize()
                 ) {
-                    val actressAvatarUrls = remember(video?.infoRows) {
-                        video?.let(::extractVideoActressAvatarUrls).orEmpty()
+                    val actressAvatarUrls = remember(currentVideo.infoRows) {
+                        extractVideoActressAvatarUrls(currentVideo)
                     }
                     val playerUiConfig = remember(
                         appSettings,
@@ -970,7 +972,7 @@ fun DetailScreen(
                         onAbLoopChanged = { abLoopState = it }
                     )
                     DetailContent(
-                        video = video!!,
+                        video = currentVideo,
                         playbackUrl = playback?.url.orEmpty(),
                         playbackHeaders = playback?.headers.orEmpty(),
                         playbackStarted = playbackStarted,
@@ -1016,7 +1018,7 @@ fun DetailScreen(
                         onRetry = { detailViewModel.retryResolve() },
                         onChipClick = { chip ->
                             onChannelClick(
-                                video!!.siteId.ifBlank { resolvedSiteId },
+                                currentVideo.siteId.ifBlank { resolvedSiteId },
                                 chip.displayText(),
                                 chip.path
                             )
@@ -1076,12 +1078,12 @@ fun DetailScreen(
                             // captureEpoch 变化（重试/缓存失效后重抓）时 DisposableEffect 重建 WebView
                             // 选中非首集时直连该集 iframe 播放页（首集传 null，
                             // 沿用 embedUrl + 超时回退详情页整页的默认路径）
-                            val episodeTargetUrl = video!!.episodes
+                            val episodeTargetUrl = currentVideo.episodes
                                 .getOrNull(selectedEpisodeIndex)
                                 ?.url
                                 ?.takeIf { selectedEpisodeIndex > 0 }
                             M3U8CaptureWebView(
-                                video = video!!,
+                                video = currentVideo,
                                 epoch = captureEpoch,
                                 onCaptured = detailViewModel::onPlaybackCaptured,
                                 onFailed = { entry, epoch ->
@@ -1098,11 +1100,11 @@ fun DetailScreen(
                     // 相关推荐：详情就绪后另起一个无头 WebView 真渲染详情页，
                     // 提取前端动态渲染的 .card 推荐区；拿到结果后相关区显示、本组件卸载
                     if (relatedLoading &&
-                        video!!.sourcePageUrl.isNotBlank() &&
+                        currentVideo.sourcePageUrl.isNotBlank() &&
                         (playback != null || resolveFailed)
                     ) {
                         RelatedExtractWebView(
-                            pageUrl = video!!.sourcePageUrl,
+                            pageUrl = currentVideo.sourcePageUrl,
                             onExtracted = detailViewModel::onRelatedHtml,
                             onFinished = detailViewModel::onRelatedFinished
                         )

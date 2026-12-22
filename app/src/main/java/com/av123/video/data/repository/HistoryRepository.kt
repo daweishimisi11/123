@@ -13,6 +13,7 @@ import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.source.VideoCodeNormalizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -30,6 +31,9 @@ class HistoryRepository(
 
     val records: Flow<List<WatchRecord>> =
         historyDao.observeAll().map { entities -> entities.map { it.toRecord() } }
+
+    val recordCount: Flow<Int> =
+        historyDao.observeCount().distinctUntilChanged()
 
     fun observeDayPlayMs(day: String = watchDayKey()): Flow<Long> =
         dailyDao.observeDayPlayMs(day)

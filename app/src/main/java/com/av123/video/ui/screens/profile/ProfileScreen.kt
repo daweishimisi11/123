@@ -97,12 +97,12 @@ fun ProfileScreen(
     val resources = LocalResources.current
     val settingsState by container.appSettingsState.collectAsStateWithLifecycle()
     val settings = settingsState.settings
-    val historyRecords by container.historyRepository.records
-        .collectAsStateWithLifecycle(initialValue = emptyList())
-    val favoriteRecords by container.favoriteRepository.favorites
-        .collectAsStateWithLifecycle(initialValue = emptyList())
-    val followedActresses by container.followedActressRepository.actresses
-        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val historyCount by container.historyRepository.recordCount
+        .collectAsStateWithLifecycle(initialValue = 0)
+    val favoriteCount by container.favoriteRepository.favoriteCount
+        .collectAsStateWithLifecycle(initialValue = 0)
+    val followedCount by container.followedActressRepository.actressCount
+        .collectAsStateWithLifecycle(initialValue = 0)
     // 今日观看墙钟时长：统计入口副标题实时刷新（Room Flow）
     val todayWatchMs by container.historyRepository.observeDayPlayMs()
         .collectAsStateWithLifecycle(initialValue = 0L)
@@ -140,6 +140,10 @@ fun ProfileScreen(
 
     LaunchedEffect(resumeTick, offlineRevision) {
         launcherIconStyle = LauncherIconManager.current(context)
+        // 首次加载立即执行；下载进度/批量清理触发的连续刷新合并防抖 300ms
+        if (cacheSizeBytes != null) {
+            kotlinx.coroutines.delay(300L)
+        }
         cacheSizeBytes = runCatching { container.cacheManager.sizeBytes() }.getOrNull()
         offlineStats = runCatching {
             val items = container.cacheManager.mediaVideos()
@@ -247,9 +251,9 @@ fun ProfileScreen(
             // —— 用户信息头部卡片 ——
             item {
                 ProfileHeader(
-                    historyCount = historyRecords.size,
-                    favoriteCount = favoriteRecords.size,
-                    followedCount = followedActresses.size,
+                    historyCount = historyCount,
+                    favoriteCount = favoriteCount,
+                    followedCount = followedCount,
                     onOpenHistory = onOpenHistory,
                     onOpenFavorites = onOpenFavorites,
                     onOpenFollowed = onOpenFollowed,
@@ -269,7 +273,7 @@ fun ProfileScreen(
                         iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
                         title = stringResource(R.string.profile_my_favorites),
                         subtitle = stringResource(
-                            R.string.profile_my_favorites_subtitle, favoriteRecords.size
+                            R.string.profile_my_favorites_subtitle, favoriteCount
                         ),
                         trailing = {
                             Icon(
@@ -287,7 +291,7 @@ fun ProfileScreen(
                         iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
                         title = stringResource(R.string.profile_my_followed),
                         subtitle = stringResource(
-                            R.string.profile_my_followed_subtitle, followedActresses.size
+                            R.string.profile_my_followed_subtitle, followedCount
                         ),
                         trailing = {
                             Icon(

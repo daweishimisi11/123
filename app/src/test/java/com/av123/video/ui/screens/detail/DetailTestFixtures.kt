@@ -42,6 +42,7 @@ internal class FakeHistoryDao : HistoryDao {
     }
 
     override fun observeAll(): Flow<List<HistoryEntity>> = _all
+    override fun observeCount(): Flow<Int> = _all.map { it.size }
     override suspend fun getAll(): List<HistoryEntity> = _all.value
     override suspend fun get(siteId: String, videoId: String): HistoryEntity? = rows[siteId to videoId]
     override suspend fun upsert(entity: HistoryEntity) {

@@ -54,6 +54,9 @@ interface HistoryDao {
     @Query("SELECT COUNT(*) FROM watch_history")
     suspend fun count(): Int
 
+    @Query("SELECT COUNT(*) FROM watch_history")
+    fun observeCount(): Flow<Int>
+
     /** 取最旧的若干条，用于超出上限时淘汰 */
     @Query("SELECT * FROM watch_history ORDER BY watchedAt ASC LIMIT :limit")
     suspend fun oldest(limit: Int): List<HistoryEntity>

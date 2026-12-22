@@ -25,6 +25,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -54,6 +55,10 @@ class FollowedActressRepository(
                 started = SharingStarted.Eagerly,
                 initialValue = emptyList()
             )
+
+    /** 复用已共享的热 StateFlow 派生关注计数，避免新增 Room 失效监听 */
+    val actressCount: Flow<Int> =
+        actresses.map { it.size }.distinctUntilChanged()
 
     val groups: Flow<List<FollowedActressGroup>> =
         groupDao?.observeGroups()?.map { entities ->

@@ -36,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,8 +71,10 @@ import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.rememberAppHaptics
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.atan2
@@ -220,8 +223,11 @@ internal fun ManualDownloadEntryCard(
 ) {
     val haptics = rememberAppHaptics()
     val context = LocalContext.current
-    val freeSpaceInfo = remember(context, breakdown) {
-        readAvailableStorageSpace(context.filesDir)
+    var freeSpaceInfo by remember(context) { mutableStateOf<DeviceStorageSpaceInfo?>(null) }
+    LaunchedEffect(context, breakdown) {
+        freeSpaceInfo = withContext(Dispatchers.IO) {
+            readAvailableStorageSpace(context.filesDir)
+        }
     }
     StorageCard {
         Row(
@@ -252,12 +258,13 @@ internal fun ManualDownloadEntryCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (freeSpaceInfo != null) {
+                val currentFreeSpace = freeSpaceInfo
+                if (currentFreeSpace != null) {
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = formatAvailableSpaceNotice(freeSpaceInfo),
+                        text = formatAvailableSpaceNotice(currentFreeSpace),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (freeSpaceInfo.isLowSpace) {
+                        color = if (currentFreeSpace.isLowSpace) {
                             MaterialTheme.colorScheme.error
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant

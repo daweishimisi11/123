@@ -317,6 +317,7 @@ class RepositoryTransactionRollbackTest {
         }
 
         override fun observeAll(): Flow<List<HistoryEntity>> = allFlow
+        override fun observeCount(): Flow<Int> = allFlow.map { it.size }
         override suspend fun getAll(): List<HistoryEntity> = rows.values.toList()
         override suspend fun get(siteId: String, videoId: String): HistoryEntity? = rows[siteId to videoId]
         override suspend fun upsert(entity: HistoryEntity) {
