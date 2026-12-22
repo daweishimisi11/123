@@ -39,21 +39,23 @@ class CacheManagerClearRouteTest {
     }
 
     @Test
-    fun `PAGE clear route also clears peer video hints without touching other partitions`() {
+    fun `PAGE clear route also clears peer video hints and actress avatar negatives without touching other partitions`() {
         val route = resolveCacheClearRoute(setOf(CacheKind.PAGE))
         assertTrue(route.clearPage)
         assertTrue(route.clearPeerVideoHints)
+        assertTrue(route.clearActressAvatarNegatives)
         assertFalse(route.clearImage)
         assertFalse(route.clearMedia)
         assertFalse(route.clearOther)
     }
 
     @Test
-    fun `MEDIA IMAGE OTHER clear routes never clear peer video hints`() {
+    fun `MEDIA IMAGE OTHER clear routes never clear peer video hints or actress avatar negatives`() {
         val media = resolveCacheClearRoute(setOf(CacheKind.MEDIA))
         assertTrue(media.clearMedia)
         assertFalse(media.clearPage)
         assertFalse(media.clearPeerVideoHints)
+        assertFalse(media.clearActressAvatarNegatives)
         assertFalse(media.clearImage)
         assertFalse(media.clearOther)
 
@@ -61,6 +63,7 @@ class CacheManagerClearRouteTest {
         assertTrue(image.clearImage)
         assertFalse(image.clearPage)
         assertFalse(image.clearPeerVideoHints)
+        assertFalse(image.clearActressAvatarNegatives)
         assertFalse(image.clearMedia)
         assertFalse(image.clearOther)
 
@@ -68,6 +71,7 @@ class CacheManagerClearRouteTest {
         assertTrue(other.clearOther)
         assertFalse(other.clearPage)
         assertFalse(other.clearPeerVideoHints)
+        assertFalse(other.clearActressAvatarNegatives)
         assertFalse(other.clearImage)
         assertFalse(other.clearMedia)
     }
@@ -87,10 +91,16 @@ class CacheManagerClearRouteTest {
             related = emptyList()
         )
         var hintsCleared = 0
-        CacheManager.clearPagePartition(store, onClearPageHints = { hintsCleared += 1 })
+        var negativesCleared = 0
+        CacheManager.clearPagePartition(
+            store,
+            onClearPageHints = { hintsCleared += 1 },
+            onClearActressAvatarNegatives = { negativesCleared += 1 }
+        )
 
         assertTrue(dao.entries.isEmpty())
         assertEquals(1, hintsCleared)
+        assertEquals(1, negativesCleared)
 
         // 提示清理失败必须静默，不影响页面缓存主清理流程
         store.putDetail(
@@ -98,7 +108,11 @@ class CacheManagerClearRouteTest {
             video = Video(id = "ipx-589", title = "IPX-589", category = ""),
             related = emptyList()
         )
-        CacheManager.clearPagePartition(store, onClearPageHints = { error("hint clear failure") })
+        CacheManager.clearPagePartition(
+            store,
+            onClearPageHints = { error("hint clear failure") },
+            onClearActressAvatarNegatives = { error("negative clear failure") }
+        )
         assertTrue(dao.entries.isEmpty())
     }
 }

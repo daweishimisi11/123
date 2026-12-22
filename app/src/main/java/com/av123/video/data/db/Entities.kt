@@ -274,6 +274,18 @@ data class PeerVideoHintEntity(
 )
 
 /**
+ * 创作者头像负缓存（v16 新增）：
+ * - 主键为 123 创作者页路径；[expiresAt] 之前视为已知无可用头像，重启后仍生效；
+ * - 纯可重建缓存，不纳入备份，随页面缓存（`CacheKind.PAGE`）清理同步清空。
+ */
+@Entity(tableName = "actress_avatar_negatives")
+data class ActressAvatarNegativeEntity(
+    @PrimaryKey val path: String,
+    val expiresAt: Long,
+    val updatedAt: Long
+)
+
+/**
  * 用户手动固定的封面记录（v15 新增）：
  * - 独立于可丢弃的 `cover_mappings` 缓存，永久有效，不会被 123 缓存覆盖或随缓存清理丢失；
  * - [source] 为 "hornyjav" | "hornyjav_auto" | "ltx_fallback"。

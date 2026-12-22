@@ -29,7 +29,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActressMappingEntity::class,
         ActressOverrideEntity::class,
         ManualCoverEntity::class,
-        PeerVideoHintEntity::class
+        PeerVideoHintEntity::class,
+        ActressAvatarNegativeEntity::class
     ],
     version = 16,
     exportSchema = true
@@ -50,6 +51,7 @@ abstract class VideoHubDatabase : RoomDatabase() {
     abstract fun actressOverrideDao(): ActressOverrideDao
     abstract fun manualCoverDao(): ManualCoverDao
     abstract fun peerVideoHintDao(): PeerVideoHintDao
+    abstract fun actressAvatarNegativeDao(): ActressAvatarNegativeDao
 
     companion object {
         @Volatile
@@ -647,7 +649,8 @@ abstract class VideoHubDatabase : RoomDatabase() {
 
         /**
          * v15 -> v16：新建 `peer_video_hints` 表（跨站对端详情轻量提示缓存）及其 (peerSiteId, peerVideoId) 索引，
-         * 不改动既有表结构与数据。SQL 必须与 Room 根据实体生成的结构逐字一致。
+         * 并新建 `actress_avatar_negatives` 表（创作者头像负缓存），不改动既有表结构与数据。
+         * SQL 必须与 Room 根据实体生成的结构逐字一致。
          */
         private val MIGRATION_15_16 = object : Migration(15, 16) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -677,6 +680,16 @@ abstract class VideoHubDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_peer_video_hints_peerSiteId_peerVideoId` " +
                         "ON `peer_video_hints` (`peerSiteId`, `peerVideoId`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `actress_avatar_negatives` (
+                        `path` TEXT NOT NULL,
+                        `expiresAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`path`)
+                    )
+                    """.trimIndent()
                 )
             }
         }

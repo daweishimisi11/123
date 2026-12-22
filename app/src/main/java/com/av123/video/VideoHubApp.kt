@@ -12,6 +12,8 @@ import coil.disk.DiskCache
 import coil.imageLoader
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
+import com.av123.video.data.crosssite.ActressAvatarNegativePruner
+import com.av123.video.data.crosssite.ActressPageLoader
 import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.crosssite.CrossSiteRateLimiter
@@ -285,6 +287,11 @@ class AppContainer(context: Context) {
     val activePlayerCoordinator: ActivePlayerCoordinator = ActivePlayerCoordinator()
 
     private val crossSiteRateLimiter = CrossSiteRateLimiter(scope = appScope)
+    val actressPageLoader: ActressPageLoader = ActressPageLoader(
+        siteProvider = { siteRegistry.siteFor(it) },
+        pageCacheStore = pageCacheStore,
+        rateLimiter = crossSiteRateLimiter
+    )
     private val hornyjavCoverFetcher: HornyjavCoverFetcher = HornyjavCoverFetcher()
     private val peerDetailFetchCoordinator: PeerDetailFetchCoordinator = PeerDetailFetchCoordinator(
         siteProvider = { siteRegistry.siteFor(it) },
@@ -329,7 +336,12 @@ class AppContainer(context: Context) {
         siteRegistry = siteRegistry,
         actressMappingDao = database.actressMappingDao(),
         rateLimiter = crossSiteRateLimiter,
-        onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) }
+        onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) },
+        actressPageLoader = actressPageLoader,
+        avatarNegativeDao = database.actressAvatarNegativeDao(),
+        pageCacheStore = pageCacheStore,
+        peerVideoHintDao = database.peerVideoHintDao(),
+        peerDetailCoordinator = peerDetailFetchCoordinator
     )
     val tpdbClient: TpdbClient by lazy { TpdbClient() }
     val actressOverrideRepository: ActressOverrideRepository = ActressOverrideRepository(
@@ -365,13 +377,15 @@ class AppContainer(context: Context) {
         onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) },
         playbackCacheFile = java.io.File(appContext.filesDir, "playback-source-cache.json"),
         peerVideoHintDao = database.peerVideoHintDao(),
-        peerDetailCoordinator = peerDetailFetchCoordinator
+        peerDetailCoordinator = peerDetailFetchCoordinator,
+        actressPageLoader = actressPageLoader
     )
     val backupRepository: BackupRepository by lazy { BackupRepository(database, appContext) }
     val cacheManager: CacheManager = CacheManager(
         appContext,
         pageCacheStore,
-        peerVideoHintDao = database.peerVideoHintDao()
+        peerVideoHintDao = database.peerVideoHintDao(),
+        actressAvatarNegativeDao = database.actressAvatarNegativeDao()
     )
     val historyRepository: HistoryRepository =
         HistoryRepository(database.historyDao(), database.watchDailyDao(), appScope, dbTransactionRunner)
@@ -484,6 +498,11 @@ class AppContainer(context: Context) {
             // 冷启动清理过期对端详情提示（按时间节流，不在每次 upsert 路径做全表 DELETE）
             delay(1_500)
             PeerVideoHintPruner(database.peerVideoHintDao()).pruneIfNeeded()
+        }
+        appScope.launchStartupTask("actressAvatarNegativePrune") {
+            // 冷启动清理过期创作者头像负缓存（按时间节流，不在负缓存写入路径做全表 DELETE）
+            delay(1_500)
+            ActressAvatarNegativePruner(database.actressAvatarNegativeDao()).pruneIfNeeded()
         }
     }
 }

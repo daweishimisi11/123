@@ -95,4 +95,49 @@ class RedirectContractTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun `ltx fetchByPathMainOnly requests only main idol page without ja request`() = runBlocking {
+        val idolHtml = ltxIdolFixture()
+        val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val ds = LtxJavVideoDataSource(
+            configProvider = { JsoupSiteConfig(id = LTXJAV_SITE_ID, baseUrl = "https://ltxjav.com/") },
+            httpGet = { url, _ ->
+                requested += url
+                idolHtml
+            }
+        )
+
+        ds.fetchByPathMainOnly("/idol/yua-mikami", "Yua Mikami", page = 1)
+
+        assertEquals(1, requested.size)
+        assertTrue(requested.single().endsWith("/idol/yua-mikami"))
+        assertTrue(requested.none { it.contains("/ja/") })
+    }
+
+    @Test
+    fun `jsoup fetchByPathMainOnly requests only main actress page without ja request`() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val base = server.url("/").toString().trimEnd('/')
+            val source = JsoupVideoDataSource(
+                JsoupSiteConfig(
+                    id = "123av",
+                    baseUrl = base,
+                    localePath = "/cn"
+                )
+            )
+            server.enqueue(MockResponse().setResponseCode(200).setBody("<html><body></body></html>"))
+
+            source.fetchByPathMainOnly("/cn/actresses/aika", "Aika", page = 1, params = emptyMap())
+
+            assertEquals(1, server.requestCount)
+            val requestPath = server.takeRequest().path.orEmpty()
+            assertEquals("/cn/actresses/aika", requestPath)
+            assertTrue(!requestPath.contains("/ja/"))
+        } finally {
+            server.shutdown()
+        }
+    }
 }

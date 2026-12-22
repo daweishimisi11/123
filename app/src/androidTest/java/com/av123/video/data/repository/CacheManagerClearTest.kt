@@ -3,6 +3,7 @@ package com.av123.video.data.repository
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.av123.video.data.db.ActressAvatarNegativeEntity
 import com.av123.video.data.db.PageCacheEntity
 import com.av123.video.data.db.PeerVideoHintEntity
 import com.av123.video.data.db.VideoHubDatabase
@@ -16,7 +17,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 端到端验证 `CacheKind.PAGE` 清理同时清空 page_cache 与派生的 peer_video_hints */
+/** 端到端验证 `CacheKind.PAGE` 清理同时清空 page_cache 与派生的 peer_video_hints / actress_avatar_negatives */
 @RunWith(AndroidJUnit4::class)
 class CacheManagerClearTest {
 
@@ -63,16 +64,26 @@ class CacheManagerClearTest {
         )
         assertEquals(1, db.pageCacheDao().getAll().size)
         assertTrue(db.peerVideoHintDao().get("SNOS-461", DEFAULT_SITE_ID) != null)
+        db.actressAvatarNegativeDao().upsert(
+            ActressAvatarNegativeEntity(
+                path = "/cn/actresses/yua-mikami",
+                expiresAt = Long.MAX_VALUE,
+                updatedAt = 100L
+            )
+        )
+        assertTrue(db.actressAvatarNegativeDao().get("/cn/actresses/yua-mikami") != null)
 
         val manager = CacheManager(
             context = context,
             pageCacheStore = PageCacheStore(db.pageCacheDao()),
-            peerVideoHintDao = db.peerVideoHintDao()
+            peerVideoHintDao = db.peerVideoHintDao(),
+            actressAvatarNegativeDao = db.actressAvatarNegativeDao()
         )
         manager.clear(setOf(CacheKind.PAGE))
 
         assertTrue(db.pageCacheDao().getAll().isEmpty())
         assertNull(db.peerVideoHintDao().get("SNOS-461", DEFAULT_SITE_ID))
+        assertNull(db.actressAvatarNegativeDao().get("/cn/actresses/yua-mikami"))
     }
 
     private companion object {

@@ -1,5 +1,6 @@
 package com.av123.video.data.repository
 
+import com.av123.video.data.crosssite.ActressPageLoader
 import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.crosssite.CrossSiteRateLimiter
@@ -74,7 +75,8 @@ class DetailRepository(
     private val onEvictLtxAvatar: (String) -> Unit = {},
     private val peerVideoHintDao: PeerVideoHintDao? = null,
     private val peerDetailCoordinator: PeerDetailFetchCoordinator? = null,
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val actressPageLoader: ActressPageLoader? = null
 ) {
     constructor(
         dataSource: VideoSite,
@@ -598,22 +600,32 @@ class DetailRepository(
                 }.getOrNull()?.first?.page?.actressProfile?.japaneseName.orEmpty()
             }
             if ((jaName.isBlank() || !hasJapaneseScript(jaName)) && existingMapping?.site123avPath.isNullOrBlank()) {
-                val fetchIdolAction: suspend () -> CategoryPage? = {
-                    siteProvider(LTXJAV_SITE_ID).fetchByPath(
-                        path = chip.path,
-                        label = chip.text,
-                        page = 1,
-                        params = emptyMap()
-                    )
-                }
                 val fetchedIdol = runCatchingCancellable {
-                    val limiter = crossSiteRateLimiter
-                    if (limiter != null) {
-                        limiter.singleFlight("actress-page:$LTXJAV_SITE_ID:${chip.path}") {
-                            limiter.pace { fetchIdolAction() }
-                        }
+                    val loader = actressPageLoader
+                    if (loader != null) {
+                        loader.load(
+                            siteId = LTXJAV_SITE_ID,
+                            path = chip.path,
+                            label = chip.text,
+                            name = chip.text
+                        )
                     } else {
-                        fetchIdolAction()
+                        val fetchIdolAction: suspend () -> CategoryPage? = {
+                            siteProvider(LTXJAV_SITE_ID).fetchByPath(
+                                path = chip.path,
+                                label = chip.text,
+                                page = 1,
+                                params = emptyMap()
+                            )
+                        }
+                        val limiter = crossSiteRateLimiter
+                        if (limiter != null) {
+                            limiter.singleFlight("actress-page:$LTXJAV_SITE_ID:${chip.path}") {
+                                limiter.pace { fetchIdolAction() }
+                            }
+                        } else {
+                            fetchIdolAction()
+                        }
                     }
                 }.getOrNull()
                 val idolProfile = fetchedIdol?.actressProfile
@@ -642,25 +654,38 @@ class DetailRepository(
         var fetchedPage: CategoryPage? = null
         if (!skip123PageFetch) {
             fetchedPage = runCatchingCancellable {
-                val fetchAction: suspend () -> CategoryPage = {
-                    siteProvider(DEFAULT_SITE_ID).fetchByPath(
+                val loader = actressPageLoader
+                if (loader != null) {
+                    loader.load(
+                        siteId = DEFAULT_SITE_ID,
                         path = chip.path,
                         label = chip.text,
-                        page = 1,
-                        params = emptyMap()
+                        name = chip.text
                     )
-                }
-                val limiter = crossSiteRateLimiter
-                if (limiter != null) {
-                    limiter.singleFlight("actress-page:$DEFAULT_SITE_ID:${chip.path}") {
-                        limiter.pace { fetchAction() }
-                    }
                 } else {
-                    fetchAction()
+                    val fetchAction: suspend () -> CategoryPage = {
+                        siteProvider(DEFAULT_SITE_ID).fetchByPath(
+                            path = chip.path,
+                            label = chip.text,
+                            page = 1,
+                            params = emptyMap()
+                        )
+                    }
+                    val limiter = crossSiteRateLimiter
+                    if (limiter != null) {
+                        limiter.singleFlight("actress-page:$DEFAULT_SITE_ID:${chip.path}") {
+                            limiter.pace { fetchAction() }
+                        }
+                    } else {
+                        fetchAction()
+                    }
                 }
             }.getOrNull()
 
-            if (fetchedPage != null && (fetchedPage.videos.isNotEmpty() || fetchedPage.actressProfile != null)) {
+            // 加载器已负责有意义页面的缓存写回；无加载器回退时保持原有写回逻辑
+            if (actressPageLoader == null && fetchedPage != null &&
+                (fetchedPage.videos.isNotEmpty() || fetchedPage.actressProfile != null)
+            ) {
                 runCatchingCancellable {
                     pageCacheStore.putList(
                         cacheKey = PageCacheStore.channelKey(chip.path, DEFAULT_SITE_ID),

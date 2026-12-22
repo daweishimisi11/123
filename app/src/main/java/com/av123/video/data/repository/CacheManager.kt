@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.media3.common.util.UnstableApi
 import coil.imageLoader
 import com.av123.video.VideoHubApp
+import com.av123.video.data.db.ActressAvatarNegativeDao
 import com.av123.video.data.db.PeerVideoHintDao
 import com.av123.video.data.model.Video
 import com.av123.video.data.runCatchingCancellable
@@ -135,7 +136,8 @@ class CacheManager(
     private val context: Context,
     private val pageCacheStore: PageCacheStore,
     private val imageLimitSyncer: ((Long) -> Unit)? = null,
-    private val peerVideoHintDao: PeerVideoHintDao? = null
+    private val peerVideoHintDao: PeerVideoHintDao? = null,
+    private val actressAvatarNegativeDao: ActressAvatarNegativeDao? = null
 ) {
     @androidx.annotation.OptIn(UnstableApi::class)
     suspend fun breakdown(): CacheBreakdown = withContext(Dispatchers.IO) {
@@ -237,6 +239,11 @@ class CacheManager(
                 pageCacheStore = pageCacheStore,
                 onClearPageHints = if (route.clearPeerVideoHints) {
                     { peerVideoHintDao?.clear() }
+                } else {
+                    null
+                },
+                onClearActressAvatarNegatives = if (route.clearActressAvatarNegatives) {
+                    { actressAvatarNegativeDao?.clear() }
                 } else {
                     null
                 }
@@ -464,14 +471,18 @@ class CacheManager(
             )
         }
 
-        /** 清理页面缓存分区：同时清空派生的对端详情提示表（失败静默） */
+        /** 清理页面缓存分区：同时清空派生的对端详情提示表与创作者头像负缓存（失败静默） */
         internal suspend fun clearPagePartition(
             pageCacheStore: PageCacheStore,
-            onClearPageHints: (suspend () -> Unit)? = null
+            onClearPageHints: (suspend () -> Unit)? = null,
+            onClearActressAvatarNegatives: (suspend () -> Unit)? = null
         ) {
             pageCacheStore.clearAll()
             if (onClearPageHints != null) {
                 runCatchingCancellable { onClearPageHints() }
+            }
+            if (onClearActressAvatarNegatives != null) {
+                runCatchingCancellable { onClearActressAvatarNegatives() }
             }
         }
     }
@@ -482,6 +493,7 @@ internal data class CacheClearRoute(
     val clearImage: Boolean,
     val clearPage: Boolean,
     val clearPeerVideoHints: Boolean,
+    val clearActressAvatarNegatives: Boolean,
     val clearMedia: Boolean,
     val clearOther: Boolean
 )
@@ -490,6 +502,7 @@ internal fun resolveCacheClearRoute(kinds: Set<CacheKind>): CacheClearRoute = Ca
     clearImage = CacheKind.IMAGE in kinds,
     clearPage = CacheKind.PAGE in kinds,
     clearPeerVideoHints = CacheKind.PAGE in kinds,
+    clearActressAvatarNegatives = CacheKind.PAGE in kinds,
     clearMedia = CacheKind.MEDIA in kinds,
     clearOther = CacheKind.OTHER in kinds
 )

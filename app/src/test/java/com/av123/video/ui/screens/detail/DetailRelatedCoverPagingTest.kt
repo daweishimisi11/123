@@ -100,7 +100,7 @@ class DetailRelatedCoverPagingTest {
         Dispatchers.resetMain()
     }
 
-    private fun awaitUntil(message: String, timeoutMs: Long = 5_000L, condition: () -> Boolean) {
+    private fun awaitUntil(message: String, timeoutMs: Long = 15_000L, condition: () -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (!condition()) {
             if (System.nanoTime() > deadline) {

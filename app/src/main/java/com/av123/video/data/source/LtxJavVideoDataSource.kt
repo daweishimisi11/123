@@ -201,6 +201,22 @@ class LtxJavVideoDataSource(
         label: String,
         page: Int,
         params: Map<String, String>
+    ): CategoryPage = fetchByPathInternal(path, label, page, params, includeJapaneseProfile = true)
+
+    /** 仅抓创作者主页面（不并发抓 `/ja/idol/<slug>` 日文资料页）；其余路径等价 [fetchByPath] */
+    override suspend fun fetchByPathMainOnly(
+        path: String,
+        label: String,
+        page: Int,
+        params: Map<String, String>
+    ): CategoryPage = fetchByPathInternal(path, label, page, params, includeJapaneseProfile = false)
+
+    private suspend fun fetchByPathInternal(
+        path: String,
+        label: String,
+        page: Int,
+        params: Map<String, String>,
+        includeJapaneseProfile: Boolean
     ): CategoryPage = withContext(Dispatchers.IO) {
         val baseUrl = config.baseUrl
         val relative = toRelativePathAndQuery(path)
@@ -219,7 +235,7 @@ class LtxJavVideoDataSource(
             }
 
             isIdolDetailPath(pathOnly) -> {
-                fetchIdolDetail(baseUrl, relative, safePage, params)
+                fetchIdolDetail(baseUrl, relative, safePage, params, includeJapaneseProfile)
             }
 
             else -> {
@@ -437,7 +453,8 @@ class LtxJavVideoDataSource(
         baseUrl: String,
         relative: String,
         page: Int,
-        params: Map<String, String>
+        params: Map<String, String>,
+        includeJapaneseProfile: Boolean = true
     ): CategoryPage = coroutineScope {
         val pathOnly = relative.substringBefore('?')
         val slug = extractActressSlugFromPath(pathOnly).orEmpty()
@@ -449,7 +466,7 @@ class LtxJavVideoDataSource(
             val profilePath = if (!needMediaApi && page > 1) "$pathOnly?page=$page" else pathOnly
             httpGetWithFinal(SiteUrls.resolve(baseUrl, profilePath), emptyMap())
         }
-        val jaProfileDeferred = if (slug.isNotBlank() && page == 1 && !pathOnly.startsWith("/ja/", ignoreCase = true)) {
+        val jaProfileDeferred = if (includeJapaneseProfile && slug.isNotBlank() && page == 1 && !pathOnly.startsWith("/ja/", ignoreCase = true)) {
             async {
                 runCatchingCancellable {
                     httpGet(SiteUrls.resolve(baseUrl, "/ja/idol/$slug"), emptyMap())

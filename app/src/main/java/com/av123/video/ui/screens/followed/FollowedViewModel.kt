@@ -3,6 +3,7 @@ package com.av123.video.ui.screens.followed
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.av123.video.data.crosssite.ActressPageLoader
 import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.db.ActressMappingDao
@@ -82,7 +83,8 @@ class FollowedViewModel(
     private val sitePreferencesFlow: StateFlow<Map<String, FollowedSitePreference>> = MutableStateFlow(emptyMap()),
     private val onSaveSitePreference: (viewKey: String, FollowedSitePreference) -> Unit = { _, _ -> },
     private val activeSiteIdFlow: StateFlow<String>? = null,
-    private val followedActressMergeService: FollowedActressMergeService? = null
+    private val followedActressMergeService: FollowedActressMergeService? = null,
+    private val actressPageLoader: ActressPageLoader? = null
 ) : ViewModel() {
 
     private val vmScope: CoroutineScope = injectedScope ?: viewModelScope
@@ -534,7 +536,17 @@ class FollowedViewModel(
                 siteRegistry.hasSite(LTXJAV_SITE_ID)
             ) {
                 val fetchedProfile = runCatchingCancellable {
-                    siteRegistry.siteFor(LTXJAV_SITE_ID).fetchByPath(ltxPath, actress.name, page = 1)
+                    val loader = actressPageLoader
+                    if (loader != null) {
+                        loader.load(
+                            siteId = LTXJAV_SITE_ID,
+                            path = ltxPath,
+                            label = actress.name,
+                            name = actress.name
+                        )
+                    } else {
+                        siteRegistry.siteFor(LTXJAV_SITE_ID).fetchByPath(ltxPath, actress.name, page = 1)
+                    }
                 }.getOrNull()?.actressProfile
                 if (fetchedProfile != null) {
                     resolvedName = fetchedProfile.name.ifBlank { resolvedName }

@@ -88,7 +88,8 @@ class VideoHubDatabaseMigrationTest {
             "watch_daily",
             "cover_mappings",
             "actress_mappings",
-            "peer_video_hints"
+            "peer_video_hints",
+            "actress_avatar_negatives"
         ).forEach { table ->
             assertTrue("缺少迁移表 $table", sqlite.hasTable(table))
         }
@@ -119,6 +120,7 @@ class VideoHubDatabaseMigrationTest {
         assertTrue(sqlite.hasTable("followed_actress_group_items"))
         assertTrue(sqlite.hasTable("followed_actress_feeds"))
         assertTrue(sqlite.hasTable("peer_video_hints"))
+        assertTrue(sqlite.hasTable("actress_avatar_negatives"))
 
         sqlite.query(
             "SELECT siteId, addedAt FROM favorite_group_items WHERE videoId = ?",
@@ -689,9 +691,10 @@ class VideoHubDatabaseMigrationTest {
             "INSERT INTO cover_mappings(normalizedCode, canonicalSlug, coverUrl123av, isNegativeHit, expiresAt, updatedAt) " +
                 "VALUES('SNOS-461', 'snos-461', 'https://icdn.123av.me/img2/s800/16/snos-461/cover.jpg', 0, 9999999999, 100)"
         )
-        // 还原成 v15 结构（无 peer_video_hints 表与索引），令正式迁移链只跑 v15 -> v16
+        // 还原成 v15 结构（无 peer_video_hints / actress_avatar_negatives 表），令正式迁移链只跑 v15 -> v16
         sqlite.execSQL("DROP INDEX IF EXISTS `index_peer_video_hints_peerSiteId_peerVideoId`")
         sqlite.execSQL("DROP TABLE IF EXISTS `peer_video_hints`")
+        sqlite.execSQL("DROP TABLE IF EXISTS `actress_avatar_negatives`")
         sqlite.version = 15
         initial.close()
         database = null
@@ -701,6 +704,7 @@ class VideoHubDatabaseMigrationTest {
         assertEquals(16, after.version)
         assertTrue(after.hasTable("peer_video_hints"))
         assertTrue(after.hasIndex("index_peer_video_hints_peerSiteId_peerVideoId"))
+        assertTrue(after.hasTable("actress_avatar_negatives"))
 
         // 旧表数据保留
         after.query(
@@ -740,6 +744,18 @@ class VideoHubDatabaseMigrationTest {
             assertEquals(9999999999L, cursor.getLong(6))
         }
 
+        after.execSQL(
+            "INSERT INTO `actress_avatar_negatives` (`path`, `expiresAt`, `updatedAt`) " +
+                "VALUES('/ja/actresses/neg', 9999999999, 300)"
+        )
+        after.query(
+            "SELECT expiresAt, updatedAt FROM actress_avatar_negatives WHERE path = '/ja/actresses/neg'"
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(9999999999L, cursor.getLong(0))
+            assertEquals(300L, cursor.getLong(1))
+        }
+
         // 再次打开幂等：迁移不重复执行、数据保留
         migrated.close()
         database = null
@@ -748,7 +764,12 @@ class VideoHubDatabaseMigrationTest {
         assertEquals(16, reopenedDb.version)
         assertTrue(reopenedDb.hasTable("peer_video_hints"))
         assertTrue(reopenedDb.hasIndex("index_peer_video_hints_peerSiteId_peerVideoId"))
+        assertTrue(reopenedDb.hasTable("actress_avatar_negatives"))
         reopenedDb.query("SELECT COUNT(*) FROM peer_video_hints WHERE normalizedCode = 'SNOS-461'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(1, cursor.getInt(0))
+        }
+        reopenedDb.query("SELECT COUNT(*) FROM actress_avatar_negatives WHERE path = '/ja/actresses/neg'").use { cursor ->
             assertTrue(cursor.moveToFirst())
             assertEquals(1, cursor.getInt(0))
         }

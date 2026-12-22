@@ -479,6 +479,26 @@ interface PeerVideoHintDao {
 }
 
 @Dao
+interface ActressAvatarNegativeDao {
+
+    @Query("SELECT * FROM actress_avatar_negatives WHERE path = :path LIMIT 1")
+    suspend fun get(path: String): ActressAvatarNegativeEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: ActressAvatarNegativeEntity)
+
+    @Query("DELETE FROM actress_avatar_negatives WHERE path = :path")
+    suspend fun delete(path: String)
+
+    // 与内存负缓存 expiresAt > now 口径统一：到达 expiresAt 边界即视为过期
+    @Query("DELETE FROM actress_avatar_negatives WHERE expiresAt <= :nowMs")
+    suspend fun deleteExpired(nowMs: Long)
+
+    @Query("DELETE FROM actress_avatar_negatives")
+    suspend fun clear()
+}
+
+@Dao
 interface ManualCoverDao {
 
     @Query("SELECT * FROM manual_covers WHERE normalizedCode = :normalizedCode LIMIT 1")

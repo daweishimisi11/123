@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 16,
-    "identityHash": "9fc933598efc197d4f733fb1f54fc19d",
+    "identityHash": "d60af02ef6f04b7bc788136709558a7b",
     "entities": [
       {
         "tableName": "watch_history",
@@ -1078,11 +1078,41 @@
             "createSql": "CREATE INDEX IF NOT EXISTS `index_peer_video_hints_peerSiteId_peerVideoId` ON `${TABLE_NAME}` (`peerSiteId`, `peerVideoId`)"
           }
         ]
+      },
+      {
+        "tableName": "actress_avatar_negatives",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`path` TEXT NOT NULL, `expiresAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`path`))",
+        "fields": [
+          {
+            "fieldPath": "path",
+            "columnName": "path",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "expiresAt",
+            "columnName": "expiresAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "path"
+          ]
+        }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9fc933598efc197d4f733fb1f54fc19d')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd60af02ef6f04b7bc788136709558a7b')"
     ]
   }
 }

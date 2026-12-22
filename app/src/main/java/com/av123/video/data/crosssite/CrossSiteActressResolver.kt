@@ -1,14 +1,18 @@
 package com.av123.video.data.crosssite
 
 import androidx.compose.runtime.Immutable
+import com.av123.video.data.db.ActressAvatarNegativeDao
+import com.av123.video.data.db.ActressAvatarNegativeEntity
 import com.av123.video.data.db.ActressMappingDao
 import com.av123.video.data.db.ActressMappingEntity
+import com.av123.video.data.db.PeerVideoHintDao
 import com.av123.video.data.model.ActressProfile
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.net.HttpStatusException
+import com.av123.video.data.repository.PageCacheStore
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.LtxJavVideoDataSource
@@ -55,7 +59,12 @@ class CrossSiteActressResolver(
     private val actressMappingDao: ActressMappingDao,
     private val rateLimiter: CrossSiteRateLimiter = CrossSiteRateLimiter(),
     private val clockMs: () -> Long = { System.currentTimeMillis() },
-    private val onEvictLtxAvatar: (String) -> Unit = {}
+    private val onEvictLtxAvatar: (String) -> Unit = {},
+    private val actressPageLoader: ActressPageLoader? = null,
+    private val avatarNegativeDao: ActressAvatarNegativeDao? = null,
+    private val pageCacheStore: PageCacheStore? = null,
+    private val peerVideoHintDao: PeerVideoHintDao? = null,
+    private val peerDetailCoordinator: PeerDetailFetchCoordinator? = null
 ) {
 
     private val missing123AvatarPaths = ConcurrentHashMap<String, Long>()
@@ -171,6 +180,10 @@ class CrossSiteActressResolver(
         val existing = findCachedMapping(sitePath = sitePath, japaneseName = japaneseName, name = name)
             ?: return
         missing123AvatarPaths.remove(existing.site123avPath)
+        val cleanExistingPath = existing.site123avPath.substringBefore('?').trim()
+        if (cleanExistingPath.isNotBlank()) {
+            clearAvatarNegativeCache(cleanExistingPath)
+        }
 
         if (existing.avatarUrl != avatarUrl123) {
             evictLtxAvatarIfReplaced(existing.avatarUrl, avatarUrl123)
@@ -178,6 +191,28 @@ class CrossSiteActressResolver(
                 actressMappingDao.upsert(
                     existing.copy(avatarUrl = avatarUrl123, updatedAt = clockMs())
                 )
+            }
+        }
+    }
+
+    /** 成功绑定/探测到 123 头像后清理对应路径（及同 slug 语种路径）的内存与持久化头像负缓存 */
+    private suspend fun clearAvatarNegativeCache(path123av: String) {
+        val cleanPath = path123av.substringBefore('?').trim()
+        if (cleanPath.isBlank()) return
+        val keys = buildSet {
+            add(cleanPath)
+            val slug = extractActressSlugFromPath(cleanPath)
+            if (!slug.isNullOrBlank()) {
+                add("/ja/actresses/$slug")
+                add("/cn/actresses/$slug")
+                add("/en/actresses/$slug")
+                add("/tw/actresses/$slug")
+            }
+        }
+        keys.forEach { missing123AvatarPaths.remove(it) }
+        avatarNegativeDao?.let { dao ->
+            keys.forEach { key ->
+                runCatchingCancellable { dao.delete(key) }
             }
         }
     }
@@ -191,19 +226,51 @@ class CrossSiteActressResolver(
         val now = clockMs()
         val suppressedUntil = missing123AvatarPaths[cleanPath]
         if (suppressedUntil != null && suppressedUntil > now) return ""
+        val negativeDao = avatarNegativeDao
+        if (negativeDao != null) {
+            val persisted = runCatchingCancellable { negativeDao.get(cleanPath) }.getOrNull()
+            if (persisted != null && persisted.expiresAt > now) {
+                missing123AvatarPaths[cleanPath] = persisted.expiresAt
+                return ""
+            }
+        }
         return runCatchingCancellable {
             rateLimiter.singleFlight("actress-avatar:$DEFAULT_SITE_ID:$cleanPath") {
+                // 二次检查：并发等待方拿到执行权时，其他任务可能已写入内存/持久化负缓存
+                val recheckNow = clockMs()
+                val recheckMem = missing123AvatarPaths[cleanPath]
+                if (recheckMem != null && recheckMem > recheckNow) return@singleFlight ""
+                if (negativeDao != null) {
+                    val persisted = runCatchingCancellable { negativeDao.get(cleanPath) }.getOrNull()
+                    if (persisted != null && persisted.expiresAt > recheckNow) {
+                        missing123AvatarPaths[cleanPath] = persisted.expiresAt
+                        return@singleFlight ""
+                    }
+                }
                 val slug = extractActressSlugFromPath(cleanPath)
                 val targetPath = if (!slug.isNullOrBlank()) "/ja/actresses/$slug" else cleanPath
                 val avSite = siteRegistry.siteFor(DEFAULT_SITE_ID)
                 val page = try {
-                    rateLimiter.pace { avSite.fetchByPath(path = targetPath, label = fallbackName, page = 1) }
+                    val loader = actressPageLoader
+                    if (loader != null) {
+                        loader.load(
+                            siteId = DEFAULT_SITE_ID,
+                            path = targetPath,
+                            label = fallbackName,
+                            name = fallbackName,
+                            mainOnly = true
+                        )
+                    } else {
+                        rateLimiter.pace {
+                            avSite.fetchByPathMainOnly(path = targetPath, label = fallbackName, page = 1)
+                        }
+                    }
                 } catch (e: HttpStatusException) {
                     if (e.code == 404 || e.code == 410) null else throw e
                 }
                 val avatar = page?.actressProfile?.avatarUrl.orEmpty()
                 if (is123Avatar(avatar)) {
-                    missing123AvatarPaths.remove(cleanPath)
+                    clearAvatarNegativeCache(cleanPath)
                     avatar
                 } else {
                     // 负缓存只增不删会在长会话里缓慢膨胀：超过上限先清掉已过期项
@@ -211,7 +278,20 @@ class CrossSiteActressResolver(
                         val nowMs = clockMs()
                         missing123AvatarPaths.entries.removeAll { it.value <= nowMs }
                     }
-                    missing123AvatarPaths[cleanPath] = clockMs() + NEGATIVE_CACHE_TTL_MS
+                    val expiresAt = clockMs() + NEGATIVE_CACHE_TTL_MS
+                    missing123AvatarPaths[cleanPath] = expiresAt
+                    if (negativeDao != null) {
+                        runCatchingCancellable {
+                            val writeNow = clockMs()
+                            negativeDao.upsert(
+                                ActressAvatarNegativeEntity(
+                                    path = cleanPath,
+                                    expiresAt = expiresAt,
+                                    updatedAt = writeNow
+                                )
+                            )
+                        }
+                    }
                     ""
                 }
             }
@@ -397,6 +477,9 @@ class CrossSiteActressResolver(
             }
             if (is123Avatar(preferredAvatar)) {
                 evictLtxAvatarIfReplaced(sourceAvatarUrl, preferredAvatar)
+                if (peerSiteId == DEFAULT_SITE_ID && cachedPeerPath.isNotBlank()) {
+                    clearAvatarNegativeCache(cachedPeerPath)
+                }
                 if (existing != null && preferredAvatar != existing.avatarUrl) {
                     evictLtxAvatarIfReplaced(existing.avatarUrl, preferredAvatar)
                     actressMappingDao.upsert(existing.copy(avatarUrl = preferredAvatar, updatedAt = clockMs()))
@@ -441,6 +524,9 @@ class CrossSiteActressResolver(
                 peerSiteId = peerSiteId,
                 matchedAvatarUrl = matched.avatarUrl
             )
+            if (path123av.isNotBlank() && is123Avatar(preferredAvatar)) {
+                clearAvatarNegativeCache(path123av)
+            }
             if (isLtxActressAvatarUrl(previousAvatar, ltxBaseUrl()) && is123Avatar(preferredAvatar)) {
                 onEvictLtxAvatar(previousAvatar)
             }
@@ -558,9 +644,16 @@ class CrossSiteActressResolver(
 
         val seenCandidatePaths = LinkedHashSet<String>()
         var lastTransientError: Throwable? = null
-        // 一次关联的总请求预算：多查询 × 多索引 × 多候选详情，最坏会放大到二十几次请求。
+        // 一次关联的总请求预算（按实际 HTTP 请求数扣减）：多查询 × 多索引 × 多候选详情，最坏会放大到二十几次请求。
         // 预算耗尽后按"未找到"返回，由上层走负缓存，避免详情页打开时流量与耗时失控。
         var requestBudget = ACTRESS_PROBE_REQUEST_BUDGET
+
+        fun tryConsumeBudget(httpCount: Int): Boolean {
+            if (httpCount <= 0) return true
+            if (requestBudget < httpCount) return false
+            requestBudget -= httpCount
+            return true
+        }
 
         suspend fun verifyLtxCandidateDetail(
             candidatePath: String,
@@ -569,10 +662,23 @@ class CrossSiteActressResolver(
             singleCandidateInSearch: Boolean
         ): CrossSiteActressMatch? {
             if (candidatePath.isBlank() || !seenCandidatePaths.add(candidatePath)) return null
-            if (requestBudget <= 0) return null
-            requestBudget--
+            val loader = actressPageLoader
+            if (loader == null) {
+                val httpCount = estimateHttpRequestCount(LTXJAV_SITE_ID, candidatePath, mainOnly = false)
+                if (!tryConsumeBudget(httpCount)) return null
+            }
             val detail = try {
-                rateLimiter.pace { ltxSite.fetchByPath(path = candidatePath, label = fallbackName, page = 1) }
+                if (loader != null) {
+                    loader.load(
+                        siteId = LTXJAV_SITE_ID,
+                        path = candidatePath,
+                        label = fallbackName,
+                        name = fallbackName,
+                        consumeBudget = { count -> tryConsumeBudget(count) }
+                    )
+                } else {
+                    rateLimiter.pace { ltxSite.fetchByPath(path = candidatePath, label = fallbackName, page = 1) }
+                }
             } catch (e: HttpStatusException) {
                 if (e.code == 404 || e.code == 410) null else {
                     lastTransientError = e
@@ -606,7 +712,8 @@ class CrossSiteActressResolver(
 
         for (query in queries) {
             if (requestBudget <= 0) break
-            requestBudget--
+            // 搜索索引请求固定按 1 次实际 HTTP 请求记账
+            if (!tryConsumeBudget(1)) break
             val candidates = try {
                 if (ltxSite is LtxJavVideoDataSource) {
                     rateLimiter.pace { ltxSite.searchIdols(query) }
@@ -690,8 +797,15 @@ class CrossSiteActressResolver(
 
         val seenCandidateSlugs = LinkedHashSet<String>()
         var lastTransientError: Throwable? = null
-        // 与 LTX 侧同源的总请求预算，防止"日文名 2 索引 + 多组英文查询 × 2 索引 + 候选详情"叠加放大
+        // 与 LTX 侧同源的总请求预算（按实际 HTTP 请求数扣减），防止"日文名 2 索引 + 多组英文查询 × 2 索引 + 候选详情"叠加放大
         var requestBudget = ACTRESS_PROBE_REQUEST_BUDGET
+
+        fun tryConsumeBudget(httpCount: Int): Boolean {
+            if (httpCount <= 0) return true
+            if (requestBudget < httpCount) return false
+            requestBudget -= httpCount
+            return true
+        }
 
         suspend fun verifyCandidateProfile(
             slug: String,
@@ -700,10 +814,26 @@ class CrossSiteActressResolver(
             singleCandidateInSearch: Boolean = false
         ): CrossSiteActressMatch? {
             if (slug.isBlank() || !seenCandidateSlugs.add(slug.lowercase())) return null
-            if (requestBudget <= 0) return null
-            requestBudget--
+            val loader = actressPageLoader
+            val targetPath = "/ja/actresses/$slug"
+            if (loader == null) {
+                val httpCount = estimateHttpRequestCount(DEFAULT_SITE_ID, targetPath, mainOnly = false)
+                if (!tryConsumeBudget(httpCount)) return null
+            }
             val jaDetail = try {
-                rateLimiter.pace { avSite.fetchByPath(path = "/ja/actresses/$slug", label = fallbackName, page = 1) }
+                if (loader != null) {
+                    loader.load(
+                        siteId = DEFAULT_SITE_ID,
+                        path = targetPath,
+                        label = fallbackName,
+                        name = fallbackName,
+                        consumeBudget = { count -> tryConsumeBudget(count) }
+                    )
+                } else {
+                    rateLimiter.pace {
+                        avSite.fetchByPathMainOnly(path = targetPath, label = fallbackName, page = 1)
+                    }
+                }
             } catch (e: HttpStatusException) {
                 if (e.code == 404 || e.code == 410) null else {
                     lastTransientError = e
@@ -741,10 +871,12 @@ class CrossSiteActressResolver(
 
         suspend fun fetchActressSearch(searchPath: String, query: String): List<IndexEntry> {
             if (requestBudget <= 0) return emptyList()
-            requestBudget--
+            // 索引搜索只抓主页面（单 HTTP），预算按 1 扣减；避免 fetchByPath 在 /ja 索引或非 /ja 路径内部并发双抓
+            val httpCount = estimateHttpRequestCount(DEFAULT_SITE_ID, searchPath, mainOnly = true)
+            if (!tryConsumeBudget(httpCount)) return emptyList()
             val page = try {
                 rateLimiter.pace {
-                    avSite.fetchByPath(
+                    avSite.fetchByPathMainOnly(
                         path = searchPath,
                         label = "",
                         page = 1,
@@ -963,6 +1095,7 @@ class CrossSiteActressResolver(
             isManualBinding = true
         )
         actressMappingDao.upsert(entity)
+        if (path123av.isNotBlank()) clearAvatarNegativeCache(path123av)
         return peerCandidate.copy(
             siteId = cleanPeerSite,
             path = cleanPeerPath,
@@ -1063,9 +1196,31 @@ class CrossSiteActressResolver(
             listOf(cleanPath)
         }
         for (target in candidatePaths) {
+            // 仅 123 的 cleanPath 回退（可能缺少日文合并资料的降级页）用 mainOnly；
+            // 123 的 /ja/actresses/<slug> 与 LTX 路径需要完整 fetchByPath 以合并日文名
+            val useMainOnly = cleanSiteId == DEFAULT_SITE_ID &&
+                target.equals(cleanPath, ignoreCase = true) &&
+                !target.startsWith("/ja/", ignoreCase = true)
             val page = runCatchingCancellable {
                 try {
-                    rateLimiter.pace { site.fetchByPath(path = target, label = fallbackName, page = 1) }
+                    val loader = actressPageLoader
+                    if (loader != null) {
+                        loader.load(
+                            siteId = cleanSiteId,
+                            path = target,
+                            label = fallbackName,
+                            name = fallbackName,
+                            mainOnly = useMainOnly
+                        )
+                    } else {
+                        rateLimiter.pace {
+                            if (useMainOnly) {
+                                site.fetchByPathMainOnly(path = target, label = fallbackName, page = 1)
+                            } else {
+                                site.fetchByPath(path = target, label = fallbackName, page = 1)
+                            }
+                        }
+                    }
                 } catch (e: HttpStatusException) {
                     if (e.code == 404 || e.code == 410) null else throw e
                 }
@@ -1264,15 +1419,26 @@ class CrossSiteActressResolver(
             val cfg = siteRegistry.siteConfig(DEFAULT_SITE_ID)
             val localePrefix = cfg.localePath.trim('/').let { if (it.isBlank()) "" else "/$it" }
             val primarySearchPath = if (localePrefix.isBlank()) "/actresses" else "$localePrefix/actresses"
+            // 索引搜索只抓主页面（单 HTTP），统一 mainOnly 避免 fetchByPath 内部并发抓 /ja 页
             var entries = runCatchingCancellable {
                 rateLimiter.pace {
-                    peerSite.fetchByPath(primarySearchPath, "", page = 1, params = mapOf("q" to cleanQuery)).entries
+                    peerSite.fetchByPathMainOnly(
+                        primarySearchPath,
+                        "",
+                        page = 1,
+                        params = mapOf("q" to cleanQuery)
+                    ).entries
                 }
             }.getOrDefault(emptyList())
             if (entries.isEmpty() && primarySearchPath != "/ja/actresses") {
                 entries = runCatchingCancellable {
                     rateLimiter.pace {
-                        peerSite.fetchByPath("/ja/actresses", "", page = 1, params = mapOf("q" to cleanQuery)).entries
+                        peerSite.fetchByPathMainOnly(
+                            "/ja/actresses",
+                            "",
+                            page = 1,
+                            params = mapOf("q" to cleanQuery)
+                        ).entries
                     }
                 }.getOrDefault(emptyList())
             }
@@ -1301,64 +1467,134 @@ class CrossSiteActressResolver(
         val normalizedCode = VideoCodeNormalizer.normalizeCode(video.code.ifBlank { video.id })
         if (normalizedCode.isBlank()) return emptyList()
 
-        val peerConfig = siteRegistry.siteConfig(cleanPeerSite)
-        val localePrefix = peerConfig.localePath.trim('/').let { if (it.isBlank()) "" else "/$it" }
         val candidateSlugs = VideoCodeNormalizer.candidatePeerSlugs(video.id, normalizedCode)
 
-        var detailVideo: Video? = null
-        for (slug in candidateSlugs.take(2)) {
-            val detailPath = if (cleanPeerSite == LTXJAV_SITE_ID) {
-                "/video/$slug"
-            } else {
-                "$localePrefix/${peerConfig.videoPathSegment}/$slug"
-            }
-            val ref = Video(
-                id = slug,
-                title = normalizedCode,
-                category = "",
-                code = normalizedCode,
-                detailPath = detailPath,
-                siteId = cleanPeerSite
-            )
-            val fetched = try {
-                rateLimiter.pace { peerSite.fetchVideoDetail(ref).video }
-            } catch (e: HttpStatusException) {
-                if (e.code == 404 || e.code == 410) null else throw e
-            }
-            if (fetched != null) {
-                detailVideo = fetched
-                break
+        fun extractChips(resolvedVideo: Video?): List<CrossSiteActressMatch> {
+            val resolved = resolvedVideo ?: return emptyList()
+            val chips = resolved.infoRows
+                .flatMap { it.chips }
+                .filter { chip -> extractActressSlugFromPath(chip.path) != null }
+                .distinctBy { it.path.substringBefore('?') }
+            return chips.map { chip ->
+                CrossSiteActressMatch(
+                    siteId = cleanPeerSite,
+                    path = chip.path,
+                    name = chip.text,
+                    japaneseName = normalizeJapaneseKana(chip.japaneseName),
+                    avatarUrl = chip.avatarUrl
+                )
             }
         }
 
-        if (detailVideo == null) {
-            val searchPage = runCatchingCancellable {
-                rateLimiter.pace { peerSite.search(normalizedCode, 1) }
+        suspend fun readCachedDetailVideo(videoId: String): Video? {
+            val id = videoId.trim()
+            if (id.isBlank()) return null
+            return runCatchingCancellable {
+                pageCacheStore?.getDetail(id, cleanPeerSite)?.first?.video
             }.getOrNull()
-            val matchedHit = searchPage?.videos?.firstOrNull { cand ->
-                VideoCodeNormalizer.normalizeCode(cand.code.ifBlank { cand.id }) == normalizedCode
-            } ?: searchPage?.videos?.firstOrNull()
-            if (matchedHit != null) {
-                detailVideo = runCatchingCancellable {
-                    rateLimiter.pace { peerSite.fetchVideoDetail(matchedHit).video }
-                }.getOrNull() ?: matchedHit
-            }
         }
 
-        val resolvedVideo = detailVideo ?: return emptyList()
-        val chips = resolvedVideo.infoRows
-            .flatMap { it.chips }
-            .filter { chip -> extractActressSlugFromPath(chip.path) != null }
-            .distinctBy { it.path.substringBefore('?') }
-        return chips.map { chip ->
-            CrossSiteActressMatch(
-                siteId = cleanPeerSite,
-                path = chip.path,
-                name = chip.text,
-                japaneseName = normalizeJapaneseKana(chip.japaneseName),
-                avatarUrl = chip.avatarUrl
-            )
+        // 1. 先查提示与本地详情缓存：命中可直接提取创作者 chips 时零网络返回
+        val hint = peerVideoHintDao?.let { dao ->
+            runCatchingCancellable { dao.get(normalizedCode, cleanPeerSite)?.toModel() }.getOrNull()
+        }?.takeIf { !it.isExpired(clockMs()) }
+        val cacheCandidateIds = buildList {
+            if (hint != null && hint.peerVideoId.isNotBlank()) add(hint.peerVideoId.trim())
+            addAll(candidateSlugs.take(2))
+        }.distinct()
+        for (id in cacheCandidateIds) {
+            val cached = readCachedDetailVideo(id) ?: continue
+            val cachedChips = extractChips(cached)
+            if (cachedChips.isNotEmpty()) return cachedChips
         }
+        if (hint?.isMiss == true) return emptyList()
+
+        // 2. 未命中：单飞（并发同编号只抓一轮），注入协调器时走统一主页面抓取 + 提示落盘
+        val resolvedVideo = runCatchingCancellable {
+            rateLimiter.singleFlight("actress-code:$cleanPeerSite:$normalizedCode") {
+                for (id in cacheCandidateIds) {
+                    val cached = readCachedDetailVideo(id) ?: continue
+                    if (extractChips(cached).isNotEmpty()) return@singleFlight cached
+                }
+                val coordinator = peerDetailCoordinator
+                if (coordinator != null) {
+                    val outcome = coordinator.fetchPeerDetail(
+                        sourceVideo = video,
+                        peerSiteId = cleanPeerSite,
+                        normalizedCode = normalizedCode,
+                        candidates = candidateSlugs,
+                        preferredDetailPath = hint?.takeIf { it.isHit }?.peerDetailPath?.takeIf { it.isNotBlank() }
+                    )
+                    outcome.detail?.video?.let { return@singleFlight it }
+                    val hitHint = outcome.hint?.takeIf { it.isHit }
+                    if (hitHint != null) {
+                        val cached = readCachedDetailVideo(hitHint.peerVideoId)
+                        if (cached != null && extractChips(cached).isNotEmpty()) {
+                            return@singleFlight cached
+                        }
+                        // 搜索兜底命中仅写部分提示：同一单飞块内顺序经协调器按已知唯一路径补抓一次
+                        // （只抓该路径、不搜索；内部写完整提示、触发单次 persist 回调并逐请求 pace）
+                        val detailPath = hitHint.peerDetailPath.trim()
+                        if (detailPath.isNotBlank()) {
+                            val upgraded = coordinator.fetchPeerDetail(
+                                sourceVideo = video,
+                                peerSiteId = cleanPeerSite,
+                                normalizedCode = normalizedCode,
+                                candidates = candidateSlugs,
+                                preferredDetailPath = detailPath
+                            )
+                            upgraded.detail?.video?.let { return@singleFlight it }
+                        }
+                    }
+                    null
+                } else {
+                    // 回退路径（未注入协调器）：逐候选主页面单抓 + 搜索兜底，每次请求均经 pace
+                    val peerConfig = siteRegistry.siteConfig(cleanPeerSite)
+                    val localePrefix = peerConfig.localePath.trim('/').let { if (it.isBlank()) "" else "/$it" }
+                    var detailVideo: Video? = null
+                    for (slug in candidateSlugs.take(2)) {
+                        val detailPath = if (cleanPeerSite == LTXJAV_SITE_ID) {
+                            "/video/$slug"
+                        } else {
+                            "$localePrefix/${peerConfig.videoPathSegment}/$slug"
+                        }
+                        val ref = Video(
+                            id = slug,
+                            title = normalizedCode,
+                            category = "",
+                            code = normalizedCode,
+                            detailPath = detailPath,
+                            siteId = cleanPeerSite
+                        )
+                        val fetched = try {
+                            rateLimiter.pace { peerSite.fetchVideoDetailMainOnly(ref).video }
+                        } catch (e: HttpStatusException) {
+                            if (e.code == 404 || e.code == 410) null else throw e
+                        }
+                        if (fetched != null) {
+                            detailVideo = fetched
+                            break
+                        }
+                    }
+                    if (detailVideo == null) {
+                        val searchPage = runCatchingCancellable {
+                            rateLimiter.pace { peerSite.search(normalizedCode, 1) }
+                        }.getOrNull()
+                        val matchedHit = searchPage?.videos?.firstOrNull { cand ->
+                            VideoCodeNormalizer.normalizeCode(cand.code.ifBlank { cand.id }) == normalizedCode
+                        } ?: searchPage?.videos?.firstOrNull()
+                        if (matchedHit != null) {
+                            detailVideo = runCatchingCancellable {
+                                rateLimiter.pace { peerSite.fetchVideoDetailMainOnly(matchedHit).video }
+                            }.getOrNull() ?: matchedHit
+                        }
+                    }
+                    detailVideo
+                }
+            }
+        }.getOrNull()
+
+        return extractChips(resolvedVideo)
     }
 
     companion object {

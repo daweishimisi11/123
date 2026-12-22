@@ -1,6 +1,7 @@
 package com.av123.video.data.repository
 
 import androidx.compose.runtime.Immutable
+import com.av123.video.data.crosssite.ActressPageLoader
 import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.crosssite.CrossSiteCoverResolver
 import com.av123.video.data.db.AppJson
@@ -55,7 +56,8 @@ class FeedRepository(
     private val actressResolver: CrossSiteActressResolver? = null,
     private val followedActressDao: FollowedActressDao? = null,
     private val actressOverrideRepository: ActressOverrideRepository? = null,
-    private val onEvictLtxAvatar: (String) -> Unit = {}
+    private val onEvictLtxAvatar: (String) -> Unit = {},
+    private val actressPageLoader: ActressPageLoader? = null
 ) {
     constructor(
         dataSource: VideoSite,
@@ -489,7 +491,17 @@ class FeedRepository(
                             }
                             if (jaName.isBlank() && existingMapping?.site123avPath.isNullOrBlank()) {
                                 val fetchedProfile = runCatchingCancellable {
-                                    ltxSite.fetchByPath(ch.path, ch.name, page = 1)
+                                    val loader = actressPageLoader
+                                    if (loader != null) {
+                                        loader.load(
+                                            siteId = LTXJAV_SITE_ID,
+                                            path = ch.path,
+                                            label = ch.name,
+                                            name = ch.name
+                                        )
+                                    } else {
+                                        ltxSite.fetchByPath(ch.path, ch.name, page = 1)
+                                    }
                                 }.getOrNull()?.actressProfile
                                 if (fetchedProfile != null) {
                                     resolvedName = fetchedProfile.name.ifBlank { resolvedName }

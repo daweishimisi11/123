@@ -558,6 +558,13 @@ class CrossSiteVersionAndActressResolverTest {
                                         else -> CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
                                     }
                                 }
+
+                                override suspend fun fetchByPathMainOnly(
+                                    path: String,
+                                    label: String,
+                                    page: Int,
+                                    params: Map<String, String>
+                                ): CategoryPage = fetchByPath(path, label, page, params)
                             }
                         }
                     } else {
@@ -799,6 +806,13 @@ class CrossSiteVersionAndActressResolverTest {
                                     else -> CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
                                 }
                             }
+
+                            override suspend fun fetchByPathMainOnly(
+                                path: String,
+                                label: String,
+                                page: Int,
+                                params: Map<String, String>
+                            ): CategoryPage = fetchByPath(path, label, page, params)
                         }
                     } else {
                         object : VideoSite by FakeVideoSite(config = cfg) {
@@ -847,6 +861,13 @@ class CrossSiteVersionAndActressResolverTest {
                                 )
                                 else -> CategoryPage(videos = emptyList(), siteId = LTXJAV_SITE_ID)
                             }
+
+                            override suspend fun fetchByPathMainOnly(
+                                path: String,
+                                label: String,
+                                page: Int,
+                                params: Map<String, String>
+                            ): CategoryPage = fetchByPath(path, label, page, params)
                         }
                     }
                 }
@@ -1078,6 +1099,13 @@ class CrossSiteVersionAndActressResolverTest {
                                     CategoryPage(videos = emptyList(), isIndex = true, siteId = DEFAULT_SITE_ID)
                                 }
                             }
+
+                            override suspend fun fetchByPathMainOnly(
+                                path: String,
+                                label: String,
+                                page: Int,
+                                params: Map<String, String>
+                            ): CategoryPage = fetchByPath(path, label, page, params)
                         }
                     } else {
                         FakeVideoSite(
@@ -1186,6 +1214,9 @@ class CrossSiteVersionAndActressResolverTest {
                                 }
                             }
 
+                            override suspend fun fetchVideoDetailMainOnly(reference: Video): VideoDetail =
+                                fetchVideoDetail(reference)
+
                             override suspend fun fetchByPath(
                                 path: String,
                                 label: String,
@@ -1221,6 +1252,13 @@ class CrossSiteVersionAndActressResolverTest {
                                     else -> CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
                                 }
                             }
+
+                            override suspend fun fetchByPathMainOnly(
+                                path: String,
+                                label: String,
+                                page: Int,
+                                params: Map<String, String>
+                            ): CategoryPage = fetchByPath(path, label, page, params)
                         }
                     } else {
                         FakeVideoSite(config = cfg)
@@ -1298,6 +1336,13 @@ class CrossSiteVersionAndActressResolverTest {
                                 }
                                 return CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
                             }
+
+                            override suspend fun fetchByPathMainOnly(
+                                path: String,
+                                label: String,
+                                page: Int,
+                                params: Map<String, String>
+                            ): CategoryPage = fetchByPath(path, label, page, params)
                         }
                     } else {
                         FakeVideoSite(config = cfg)
@@ -1374,6 +1419,13 @@ class CrossSiteVersionAndActressResolverTest {
                                     else -> CategoryPage(videos = emptyList(), siteId = DEFAULT_SITE_ID)
                                 }
                             }
+
+                            override suspend fun fetchByPathMainOnly(
+                                path: String,
+                                label: String,
+                                page: Int,
+                                params: Map<String, String>
+                            ): CategoryPage = fetchByPath(path, label, page, params)
                         }
                     } else {
                         FakeVideoSite(config = cfg)

@@ -218,6 +218,19 @@ class JsoupVideoDataSource(
             parseChannelDocument(doc, label, page, jaDoc).copy(finalRelativePath = finalPath)
         }
 
+    /** 仅抓主页面（不并发抓 `/ja/` 创作者页），用于仅需单页资料的头像/日文名补全 */
+    override suspend fun fetchByPathMainOnly(
+        path: String,
+        label: String,
+        page: Int,
+        params: Map<String, String>
+    ): CategoryPage =
+        withContext(Dispatchers.IO) {
+            val url = buildListUrl(path, page, params)
+            val (doc, finalPath) = fetchDocWithFinalUrl(url)
+            parseChannelDocument(doc, label, page, jaDoc = null).copy(finalRelativePath = finalPath)
+        }
+
     /** 分栏栏目/索引聚合页文档解析（与网络请求分离，便于单元测试） */
     internal fun parseChannelDocument(
         doc: Document,

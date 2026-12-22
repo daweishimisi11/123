@@ -50,6 +50,17 @@ interface VideoSite {
     ): CategoryPage
 
     /**
+     * 仅拉取主语种创作者/栏目页（不主动并发抓 `/ja/` 对照页），
+     * 用于仅需单页资料（如头像、日文名补全）的场景，减少一次跨站并发请求。
+     */
+    suspend fun fetchByPathMainOnly(
+        path: String,
+        label: String,
+        page: Int,
+        params: Map<String, String> = emptyMap()
+    ): CategoryPage = fetchByPath(path, label, page, params)
+
+    /**
      * 拉取视频详情（标题、详情字段、剧集数、播放地址等，通常需要进入详情页二次解析）。
      * [reference] 为列表页得到的条目，提供详情页链接（sourcePageUrl / detailPath）；
      * 列表缓存未命中时只保证 id 有效。
