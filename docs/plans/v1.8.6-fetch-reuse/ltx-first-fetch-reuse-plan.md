@@ -3,7 +3,7 @@
 > 适用版本：`v1.8.6`（拟）  
 > 关联审计：[跨站抓取重复请求深度排查报告](../../audits/v1.8.6-request-audit/request-redundancy-audit.md)  
 > 关联规范：[仓库协作与提交规范](../../../AGENTS.md)、[大文件拆分最终实施方案](../../audits/v1.8.2-大文件拆分/大文件拆分最终实施方案.md)  
-> 状态：已评审确认（同意顺带拆分 `DetailRepository.kt`；「切换 123」不要求零请求，不提前预取完整 `123` 详情、不增加写放大），待实施；**本方案不修改任何代码**，仅作为后续实施依据
+> 状态：**已实施完成（`v1.9.0`）**（同意顺带拆分 `DetailRepository.kt`；「切换 123」不要求零请求，不提前预取完整 `123` 详情、不增加写放大）；阶段 0 文档归档 `516bdac`、阶段 1 纯拆分 `abb83f2`、阶段 2 P0 `8d74beb`、阶段 3 P1 `aacda5c`、阶段 4 P2 `8feaff1`
 >
 > 评审遗留修正确认：
 > 1. **限流双轨过渡**：P0-1 不直接去掉 `CrossSiteRateLimiter.dedup` 的限速语义（存量调用点 `CrossSiteActressResolver.kt:195/344`、`DetailRepository.kt:780/818` 在 P1/P2 完成前仍依赖它），新增无许可的 `singleFlight`（或 `dedupUnpaced`）给新链路使用，迁移路径外层用 `singleFlight`、内部每次实际 HTTP 请求用 `pace`，避免与内部 `pace` 嵌套死锁；P1 存量收口后再统一切换并移除旧 `dedup`。
