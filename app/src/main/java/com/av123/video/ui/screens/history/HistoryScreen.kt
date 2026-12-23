@@ -639,12 +639,20 @@ private fun HistoryItem(
                 else -> record.video.fallbackCoverUrl
             }
             var imageLoaded by remember(activeCoverUrl) { mutableStateOf(false) }
+            var imageFailed by remember(activeCoverUrl) { mutableStateOf(activeCoverUrl.isBlank()) }
+            val placeholderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
             Box(
                 modifier = Modifier
                     .width(124.dp)
                     .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
                     .clip(AppShapes.Compact)
-                    .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
+                    .then(
+                        when {
+                            imageLoaded -> Modifier
+                            imageFailed -> Modifier.background(placeholderColor)
+                            else -> Modifier.shimmerPlaceholder()
+                        }
+                    )
             ) {
                 if (activeCoverUrl.isNotBlank()) {
                     val model = remember(
@@ -677,6 +685,8 @@ private fun HistoryItem(
                                 record.video.fallbackCoverUrl != activeCoverUrl
                             ) {
                                 useFallbackCover = true
+                            } else {
+                                imageFailed = true
                             }
                         },
                         modifier = Modifier.fillMaxSize()

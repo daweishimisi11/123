@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -106,7 +107,8 @@ fun Modifier.shimmerPlaceholder(): Modifier {
 private fun VideoCoverImage(
     video: Video,
     modifier: Modifier = Modifier,
-    onLoaded: () -> Unit
+    onLoaded: () -> Unit,
+    onFailed: () -> Unit
 ) {
     val context = LocalContext.current
     var useFallbackCover by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
@@ -146,15 +148,21 @@ private fun VideoCoverImage(
                     video.fallbackCoverUrl != activeCoverUrl
                 ) {
                     useFallbackCover = true
+                } else {
+                    onFailed()
                 }
             },
             modifier = modifier
         )
+    } else {
+        LaunchedEffect(activeCoverUrl) {
+            onFailed()
+        }
     }
 }
 
 /**
- * 视频封面：有 coverUrl 用 Coil 加载网络图片，加载中/无封面时显示波纹空白占位。
+ * 视频封面：有 coverUrl 用 Coil 加载网络图片，加载中显示波纹占位，无封面或加载失败时停在静态底色。
  */
 @Composable
 fun VideoCover(
@@ -162,7 +170,10 @@ fun VideoCover(
     modifier: Modifier = Modifier,
     ratio: Float = CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO
 ) {
+    val hasCover = video.coverUrl.isNotBlank() || video.fallbackCoverUrl.isNotBlank()
     var imageLoaded by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
+    var imageFailed by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(!hasCover) }
+    val placeholderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
     Box(
         modifier = modifier
             .aspectRatio(ratio)
@@ -172,12 +183,19 @@ fun VideoCover(
                     topEnd = AppShapes.CompactRadius
                 )
             )
-            .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
+            .then(
+                when {
+                    imageLoaded -> Modifier
+                    imageFailed -> Modifier.background(placeholderColor)
+                    else -> Modifier.shimmerPlaceholder()
+                }
+            )
     ) {
         VideoCoverImage(
             video = video,
             modifier = Modifier.fillMaxSize(),
-            onLoaded = { imageLoaded = true }
+            onLoaded = { imageLoaded = true },
+            onFailed = { imageFailed = true }
         )
         if (video.durationText.isNotBlank()) {
             DurationBadge(
@@ -304,18 +322,28 @@ fun VideoListRow(
             modifier = Modifier.padding(8.dp),
             verticalAlignment = Alignment.Top
         ) {
+            val hasCover = video.coverUrl.isNotBlank() || video.fallbackCoverUrl.isNotBlank()
             var imageLoaded by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
+            var imageFailed by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(!hasCover) }
+            val placeholderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
             Box(
                 modifier = Modifier
                     .width(128.dp)
                     .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
                     .clip(RoundedCornerShape(8.dp))
-                    .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
+                    .then(
+                        when {
+                            imageLoaded -> Modifier
+                            imageFailed -> Modifier.background(placeholderColor)
+                            else -> Modifier.shimmerPlaceholder()
+                        }
+                    )
             ) {
                 VideoCoverImage(
                     video = video,
                     modifier = Modifier.fillMaxSize(),
-                    onLoaded = { imageLoaded = true }
+                    onLoaded = { imageLoaded = true },
+                    onFailed = { imageFailed = true }
                 )
                 if (video.durationText.isNotBlank()) {
                     DurationBadge(
@@ -449,17 +477,27 @@ fun FeaturedCard(
         pressedElevation = 12.dp
     ) {
         Box {
+            val hasCover = video.coverUrl.isNotBlank() || video.fallbackCoverUrl.isNotBlank()
             var imageLoaded by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
+            var imageFailed by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(!hasCover) }
+            val placeholderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
-                    .then(if (!imageLoaded) Modifier.shimmerPlaceholder() else Modifier)
+                    .then(
+                        when {
+                            imageLoaded -> Modifier
+                            imageFailed -> Modifier.background(placeholderColor)
+                            else -> Modifier.shimmerPlaceholder()
+                        }
+                    )
             ) {
                 VideoCoverImage(
                     video = video,
                     modifier = Modifier.fillMaxSize(),
-                    onLoaded = { imageLoaded = true }
+                    onLoaded = { imageLoaded = true },
+                    onFailed = { imageFailed = true }
                 )
             }
             // 底部信息渐变遮罩

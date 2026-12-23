@@ -161,6 +161,8 @@ internal class MediaCacheIndexStore(
     private val videos = LinkedHashMap<String, StoredMediaVideoEntry>()
     private val keyToVideo = LinkedHashMap<String, String>()
     private val keyToEpisode = LinkedHashMap<String, Int>()
+    /** 记录每部影片上次已归一化的原始 `(title, code, coverUrl)`，避免每个新分片 key 重复跑正则归一化 */
+    private val lastRawMetaByVideo = HashMap<String, Triple<String, String, String>>()
     private var migratedKindsV1 = false
 
     @Synchronized
@@ -173,20 +175,36 @@ internal class MediaCacheIndexStore(
         ensureLoadedLocked()
         val epIdx = meta.episodeIndex.coerceAtLeast(0)
         val existingEntry = videos[meta.videoId]
-        val (siteId, rawId) = MediaStorageKeys.parseStorageKey(meta.videoId)
-        val rawTitle = meta.title.ifBlank { existingEntry?.title.orEmpty() }
-        val rawCode = meta.code.ifBlank { existingEntry?.code.orEmpty() }
-        val normalizedProbe = VideoCodeNormalizer.normalizeVideoPresentation(
-            Video(id = rawId, title = rawTitle, category = "", code = rawCode, siteId = siteId)
-        )
-        val resolvedTitle = normalizedProbe.title
-        val resolvedCode = normalizedProbe.code
-        val resolvedCover = selectPreferredStoredCover(
-            storageId = meta.videoId,
-            incomingCoverUrl = meta.coverUrl,
-            existingEntry = existingEntry
-        )
+        val rawMetaKey = Triple(meta.title, meta.code, meta.coverUrl)
         val sameKey = keyToVideo[cacheKey] == meta.videoId && keyToEpisode[cacheKey] == epIdx
+        val sameRawMeta = existingEntry != null && lastRawMetaByVideo[meta.videoId] == rawMetaKey
+        if (sameKey && sameRawMeta && (nowMs - existingEntry.updatedAt) < TOUCH_THROTTLE_MS) {
+            return
+        }
+
+        val resolvedTitle: String
+        val resolvedCode: String
+        val resolvedCover: String
+        if (sameRawMeta) {
+            resolvedTitle = existingEntry.title
+            resolvedCode = existingEntry.code
+            resolvedCover = existingEntry.coverUrl
+        } else {
+            val (siteId, rawId) = MediaStorageKeys.parseStorageKey(meta.videoId)
+            val rawTitle = meta.title.ifBlank { existingEntry?.title.orEmpty() }
+            val rawCode = meta.code.ifBlank { existingEntry?.code.orEmpty() }
+            val normalizedProbe = VideoCodeNormalizer.normalizeVideoPresentation(
+                Video(id = rawId, title = rawTitle, category = "", code = rawCode, siteId = siteId)
+            )
+            resolvedTitle = normalizedProbe.title
+            resolvedCode = normalizedProbe.code
+            resolvedCover = selectPreferredStoredCover(
+                storageId = meta.videoId,
+                incomingCoverUrl = meta.coverUrl,
+                existingEntry = existingEntry
+            )
+            lastRawMetaByVideo[meta.videoId] = rawMetaKey
+        }
         val sameMeta = existingEntry != null &&
             existingEntry.title == resolvedTitle &&
             existingEntry.code == resolvedCode &&
