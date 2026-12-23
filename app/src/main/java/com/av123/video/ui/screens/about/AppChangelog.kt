@@ -9,6 +9,14 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v2.1.1",
+        date = "2026-12-23 19:14",
+        highlights = listOf(
+            "修复播放器缓冲转圈与播放/暂停按钮错位干涉：将缓冲指示器改为自定义居中布局，转圈中心始终锁定在画面正中并与播放/暂停键严格同心，实时网速文字挂在转圈下方 10dp，避免显示网速或系统字体缩放时将转圈顶偏",
+            "统一缓冲转圈尺寸：初次加载与播放中缓冲（非画中画模式）的加载转圈统一为 48dp，视觉更舒展，避免 40dp 小圈与 36dp 图标贴边"
+        )
+    ),
+    ChangelogEntry(
         version = "v2.1.0",
         date = "2026-12-23 18:10",
         highlights = listOf(

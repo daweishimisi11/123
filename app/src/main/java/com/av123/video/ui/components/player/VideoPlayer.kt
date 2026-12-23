@@ -1275,16 +1275,10 @@ private fun PlaybackBufferingOverlay(
                 .background(Color.Black.copy(alpha = 0.4f)),
             contentAlignment = Alignment.Center
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    strokeWidth = if (isInPip) 2.5.dp else 3.dp,
-                    modifier = Modifier.size(if (isInPip) 24.dp else 48.dp)
-                )
-                if (!isInPip) {
-                    BufferingSpeedLabel(speedText = speedText)
-                }
-            }
+            CenteredBufferingIndicator(
+                isInPip = isInPip,
+                speedText = if (isInPip) null else speedText
+            )
         }
     }
     AnimatedVisibility(
@@ -1294,24 +1288,62 @@ private fun PlaybackBufferingOverlay(
         modifier = Modifier.fillMaxSize()
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    strokeWidth = if (isInPip) 2.5.dp else 3.dp,
-                    modifier = Modifier.size(if (isInPip) 24.dp else 40.dp)
-                )
-                if (!isInPip) {
-                    BufferingSpeedLabel(speedText = speedText)
-                }
+            CenteredBufferingIndicator(
+                isInPip = isInPip,
+                speedText = if (isInPip) null else speedText
+            )
+        }
+    }
+}
+
+/**
+ * 居中缓冲指示器：转圈始终锚定在容器正中（与播放/暂停键严格同心），
+ * 网速文字挂在转圈下沿 10dp，避免显示网速或字体缩放时将转圈顶偏。
+ */
+@Composable
+private fun CenteredBufferingIndicator(
+    isInPip: Boolean,
+    speedText: String?
+) {
+    Layout(
+        content = {
+            CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = if (isInPip) 2.5.dp else 3.dp,
+                modifier = Modifier.size(if (isInPip) 24.dp else 48.dp)
+            )
+            if (speedText != null) {
+                BufferingSpeedLabel(speedText = speedText)
+            }
+        }
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val spinner = measurables[0].measure(loose)
+        val label = measurables.getOrNull(1)?.measure(loose)
+        val width = maxOf(spinner.width, label?.width ?: 0)
+        val gapPx = 10.dp.roundToPx()
+        val height = if (label != null) {
+            spinner.height + (gapPx + label.height) * 2
+        } else {
+            spinner.height
+        }
+        val layoutW = width.coerceIn(constraints.minWidth, constraints.maxWidth)
+        val layoutH = height.coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(layoutW, layoutH) {
+            val spinnerX = (layoutW - spinner.width) / 2
+            val spinnerY = (layoutH - spinner.height) / 2
+            spinner.placeRelative(spinnerX, spinnerY)
+            if (label != null) {
+                val labelX = (layoutW - label.width) / 2
+                val labelY = spinnerY + spinner.height + gapPx
+                label.placeRelative(labelX, labelY)
             }
         }
     }
 }
 
 @Composable
-private fun BufferingSpeedLabel(speedText: String?) {
-    if (speedText == null) return
-    Spacer(modifier = Modifier.height(10.dp))
+private fun BufferingSpeedLabel(speedText: String) {
     Text(
         text = speedText,
         color = Color.White.copy(alpha = 0.92f),
