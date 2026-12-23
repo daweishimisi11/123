@@ -9,6 +9,14 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v2.0.1",
+        date = "2026-12-23 15:20",
+        highlights = listOf(
+            "修复 LTX 分片缓存跨次失效：对分片地址中每次拉取清单都会轮换的路径令牌做归一化缓存键处理，自动缓存、断点续看、覆盖率统计与离线下载复用自动池均可跨次命中已缓存分片",
+            "兼容说明：修复前已写入的旧令牌分片不会自动迁移，首次重新播放或下载后会按新缓存键重建，之后即可正常复用"
+        )
+    ),
+    ChangelogEntry(
         version = "v2.0.0",
         date = "2026-12-23 10:30",
         highlights = listOf(
