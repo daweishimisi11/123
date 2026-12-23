@@ -37,6 +37,8 @@ import com.av123.video.data.source.normalizeJapaneseKana
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 
+private val WHITESPACE_SPLIT_REGEX = Regex("""\s+""")
+
 @Immutable
 data class CrossSiteActressMatch(
     val siteId: String,
@@ -1137,7 +1139,7 @@ class CrossSiteActressResolver(
             .trim()
         if (primaryEnglish.isNotBlank()) {
             queries += primaryEnglish
-            val words = primaryEnglish.split(Regex("""\s+""")).filter { it.isNotBlank() }
+            val words = primaryEnglish.split(WHITESPACE_SPLIT_REGEX).filter { it.isNotBlank() }
             if (words.size == 2) {
                 queries += "${words[1]} ${words[0]}"
             }

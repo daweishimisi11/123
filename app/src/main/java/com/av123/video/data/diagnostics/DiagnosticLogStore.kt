@@ -271,10 +271,13 @@ object DiagnosticLogStore {
     }
 
     private fun sanitizeSnippet(raw: String): String = raw
-        .replace(Regex("""[\u0000-\u0008\u000B\u000C\u000E-\u001F]"""), " ")
+        .replace(CONTROL_CHARS_REGEX, " ")
         .trim()
         .take(MAX_SNIPPET_CHARS)
 }
+
+private val CONTROL_CHARS_REGEX = Regex("""[\u0000-\u0008\u000B\u000C\u000E-\u001F]""")
+private val URL_USERINFO_REGEX = Regex("""(?<=://)[^/@\s]+@""")
 
 private val SENSITIVE_HEADER_NAMES = setOf(
     "cookie", "set-cookie", "authorization", "proxy-authorization",
@@ -309,7 +312,7 @@ private fun redactSensitiveUrl(raw: String): String {
     if (trimmed.isEmpty()) return ""
     var url = trimmed.take(1_024)
     // 隐藏 URL 中可能携带的 user:password@ 凭据
-    url = url.replace(Regex("""(?<=://)[^/@\s]+@"""), "***@")
+    url = url.replace(URL_USERINFO_REGEX, "***@")
     val queryIndex = url.indexOf('?')
     if (queryIndex < 0) return url
     val base = url.substring(0, queryIndex)

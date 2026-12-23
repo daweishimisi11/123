@@ -12,6 +12,11 @@ private val PAREN_SEGMENT_REGEX = Regex("""[（(]([^()（）]+)[）)]""")
 private val MATCH_PUNCTUATION_REGEX = Regex("""[\s・･·‧\-－—_.,，。'"`()（）\[\]【】]""")
 private val LATIN_WORD_REGEX = Regex("""[a-zA-Z]+""")
 private val ROMAJI_OH_BEFORE_NON_VOWEL = Regex("""oh(?![aeiou])""")
+private val ROMAJI_SI_REGEX = Regex("""(?<!s)si""")
+private val ROMAJI_TI_REGEX = Regex("""(?<![cs])ti""")
+private val ROMAJI_TU_REGEX = Regex("""(?<![cs])tu""")
+private val ROMAJI_HU_REGEX = Regex("""(?<![cs])hu""")
+private val ROMAJI_ZI_REGEX = Regex("""(?<!d)zi""")
 
 private val KANJI_VARIANT_MAP = mapOf(
     '澤' to '沢',
@@ -124,7 +129,7 @@ internal fun normalizeJapaneseKana(raw: String): String {
         Normalizer.normalize(match.value, Normalizer.Form.NFKC)
     }
     return Normalizer.normalize(halfWidthFixed, Normalizer.Form.NFC)
-        .replace(Regex("""\s+"""), " ")
+        .replace(COLLAPSE_WHITESPACE, " ")
         .trim()
 }
 
@@ -375,11 +380,11 @@ internal fun normalizeEnglishRomajiToken(token: String): String {
         .replace("zya", "ja")
         .replace("zyu", "ju")
         .replace("zyo", "jo")
-        .replace(Regex("""(?<!s)si"""), "shi")
-        .replace(Regex("""(?<![cs])ti"""), "chi")
-        .replace(Regex("""(?<![cs])tu"""), "tsu")
-        .replace(Regex("""(?<![cs])hu"""), "fu")
-        .replace(Regex("""(?<!d)zi"""), "ji")
+        .replace(ROMAJI_SI_REGEX, "shi")
+        .replace(ROMAJI_TI_REGEX, "chi")
+        .replace(ROMAJI_TU_REGEX, "tsu")
+        .replace(ROMAJI_HU_REGEX, "fu")
+        .replace(ROMAJI_ZI_REGEX, "ji")
         .let { ROMAJI_OH_BEFORE_NON_VOWEL.replace(it, "o") }
         .replace("ou", "o")
         .replace("oo", "o")

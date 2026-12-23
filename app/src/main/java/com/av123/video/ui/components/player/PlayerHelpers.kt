@@ -60,6 +60,8 @@ import com.av123.video.ui.util.rememberIsExpandedScreen
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
+private val PLAYER_CONTROL_CHARS_REGEX = Regex("""[\u0000-\u0008\u000B\u000C\u000E-\u001F]""")
+
 /** 竖向滑动手势调节手势占屏幕高度的比例（滑过 75% 高度可覆盖全量程） */
 private const val VERTICAL_GESTURE_HEIGHT_FRACTION = 0.75f
 
@@ -615,7 +617,7 @@ internal fun describePlaybackError(
         ?.takeIf { it.isNotEmpty() }
         ?.let { bytes ->
             runCatching { bytes.decodeToString() }.getOrDefault("")
-                .replace(Regex("""[\u0000-\u0008\u000B\u000C\u000E-\u001F]"""), " ")
+                .replace(PLAYER_CONTROL_CHARS_REGEX, " ")
                 .trim()
                 .take(400)
         }

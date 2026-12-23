@@ -29,6 +29,8 @@ import java.util.Locale
 internal const val LTXJAV_SITE_ID = "ltxjav"
 internal const val LTX_VIDEOS_PAGE_SIZE = 32
 internal const val LTX_IDOLS_PAGE_SIZE = 32
+private val VIEWS_SUFFIX_REGEX = Regex("""\s*views?$""", RegexOption.IGNORE_CASE)
+private val LEADING_NUMBER_REGEX = Regex("""[\d,]+""")
 
 /**
  * LTX 嵌入页里的 `play = {"s": slug, "n": nonce}` 描述：
@@ -1045,7 +1047,7 @@ internal object LtxJavParsers {
         val trimmed = raw.trim()
         if (trimmed.isBlank()) return ""
         return trimmed
-            .replace(Regex("""\s*views?$""", RegexOption.IGNORE_CASE), "")
+            .replace(VIEWS_SUFFIX_REGEX, "")
             .trim()
     }
 
@@ -1060,7 +1062,7 @@ internal object LtxJavParsers {
     }
 
     private fun extractLeadingNumber(text: String): Int? {
-        val match = Regex("""[\d,]+""").find(text) ?: return null
+        val match = LEADING_NUMBER_REGEX.find(text) ?: return null
         return match.value.replace(",", "").toIntOrNull()
     }
 
