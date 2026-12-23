@@ -1331,7 +1331,9 @@ object MediaCache {
 
         val offlineManifestFallback = OfflineManifestFallbackDataSourceFactory(
             upstreamFactory = upstreamFactory,
-            manifestLookup = { uri -> store.findOfflineManifestByPlaylistUri(uri) }
+            manifestLookup = { uri ->
+                resolveOfflineManifestFallback(uri, store, videoMeta)
+            }
         )
 
         val offlineWriteLayerFactory = CacheDataSource.Factory()
@@ -2170,6 +2172,25 @@ private val EPHEMERAL_AUTH_QUERY_PREFIXES = listOf(
 private fun isEphemeralAuthQueryParam(nameLowercase: String): Boolean =
     nameLowercase in EPHEMERAL_AUTH_QUERY_PARAMS ||
         EPHEMERAL_AUTH_QUERY_PREFIXES.any { prefix -> nameLowercase.startsWith(prefix) }
+
+/** 判断 URI 是否为播放列表（`.m3u8` 或 LTX 新版 `/p/{token}`），避免分片失败误回退 m3u8 文本 */
+internal fun isPlaylistFallbackUri(uri: String): Boolean {
+    if (uri.isBlank()) return false
+    val path = uri.substringBefore('#').substringBefore('?')
+    return path.endsWith(".m3u8", ignoreCase = true) ||
+        com.av123.video.data.source.isLtxTokenPlaylistUrl(uri)
+}
+
+internal fun resolveOfflineManifestFallback(
+    uri: String,
+    store: MediaCacheIndexStore,
+    videoMeta: MediaCacheVideoMeta?
+): MediaManifestSnapshot? {
+    store.findOfflineManifestByPlaylistUri(uri)?.let { return it }
+    if (videoMeta == null || !isPlaylistFallbackUri(uri)) return null
+    return store.getManifest(videoMeta.videoId, videoMeta.episodeIndex)
+        ?.takeIf { it.mediaPlaylistRaw.isNotBlank() }
+}
 
 /** LTX 分片地址路径：`/{前缀}/{token}/segment_000.ts`（前缀与 token 每次拉清单都会轮换，如 `/s/`、`/i/`） */
 private val LTX_SEGMENT_TOKEN_PATH_REGEX = Regex("""^/[A-Za-z0-9_-]{1,8}/[A-Za-z0-9_-]{16,}/([^/]+)$""")

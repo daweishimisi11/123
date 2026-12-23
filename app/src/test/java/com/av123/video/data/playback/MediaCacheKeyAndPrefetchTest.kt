@@ -1,8 +1,13 @@
 package com.av123.video.data.playback
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class MediaCacheKeyAndPrefetchTest {
 
@@ -107,5 +112,58 @@ class MediaCacheKeyAndPrefetchTest {
         assertEquals(2, selectPrefetchStartSegmentIndex(durationsUs, 25_000L))
         assertEquals(3, selectPrefetchStartSegmentIndex(durationsUs, 99_000L))
         assertEquals(0, selectPrefetchStartSegmentIndex(emptyList(), 25_000L))
+    }
+
+    @Test
+    fun `isPlaylistFallbackUri matches m3u8 and LTX token playlists only`() {
+        assertTrue(isPlaylistFallbackUri("https://cdn.example.com/hls/playlist.m3u8?token=abc"))
+        assertTrue(isPlaylistFallbackUri("https://ltxjav.com/p/AbCdEf123456"))
+        assertTrue(isPlaylistFallbackUri("https://sub.ltxjav.com/p/xyz"))
+        assertFalse(isPlaylistFallbackUri("https://media7.ltxjav.com/s/token/segment_000.ts"))
+        assertFalse(isPlaylistFallbackUri("https://cdn.example.com/oo5/abc/seg.css"))
+        assertFalse(isPlaylistFallbackUri(""))
+    }
+
+    @Test
+    fun `resolveOfflineManifestFallback falls back by videoMeta for rotated playlist uri`() {
+        val tempDir = Files.createTempDirectory("manifest-fallback-test").toFile()
+        try {
+            val store = MediaCacheIndexStore(File(tempDir, "index.json"))
+            val meta = MediaCacheVideoMeta(
+                videoId = "snos-461",
+                episodeIndex = 0,
+                title = "Sample"
+            )
+            val savedManifest = MediaManifestSnapshot(
+                episodeIndex = 0,
+                mediaPlaylistUri = "https://ltxjav.com/p/old-token",
+                mediaPlaylistRaw = "#EXTM3U\n#EXTINF:10.0,\nsegment_000.ts\n",
+                baseUri = "https://ltxjav.com/p/",
+                segmentKeys = listOf("snos-461#0:/ltx-seg/segment_000.ts"),
+                segmentDurationsMs = listOf(10_000L)
+            )
+            store.saveManifest(meta = meta, manifest = savedManifest)
+
+            // 精确匹配旧 URI
+            assertEquals(
+                savedManifest.mediaPlaylistRaw,
+                resolveOfflineManifestFallback("https://ltxjav.com/p/old-token", store, meta)?.mediaPlaylistRaw
+            )
+            // token 轮换后的新播放列表 URI 仍可通过 videoMeta 命中本地清单
+            assertEquals(
+                savedManifest.mediaPlaylistRaw,
+                resolveOfflineManifestFallback("https://ltxjav.com/p/new-token", store, meta)?.mediaPlaylistRaw
+            )
+            // 分片请求绝不能误回退为播放列表文本
+            assertNull(
+                resolveOfflineManifestFallback(
+                    "https://media7.ltxjav.com/s/new-token/segment_000.ts",
+                    store,
+                    meta
+                )
+            )
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }
