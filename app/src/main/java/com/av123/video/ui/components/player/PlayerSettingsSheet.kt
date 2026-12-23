@@ -84,6 +84,12 @@ internal fun SettingsSheet(
         )
         SettingsSheetDivider()
         SettingsSheetSwitchRow(
+            label = stringResource(R.string.player_settings_network_speed),
+            checked = uiConfig.showNetworkSpeed,
+            onCheckedChange = uiCallbacks.onShowNetworkSpeedChange
+        )
+        SettingsSheetDivider()
+        SettingsSheetSwitchRow(
             label = stringResource(R.string.player_settings_progress_avatar),
             checked = uiConfig.progressBarActressAvatarEnabled,
             onCheckedChange = uiCallbacks.onProgressBarActressAvatarChange

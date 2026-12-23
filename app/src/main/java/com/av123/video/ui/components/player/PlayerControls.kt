@@ -18,7 +18,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -33,7 +32,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,7 +47,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -61,12 +58,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.av123.video.R
 import com.av123.video.data.model.Episode
+import com.av123.video.data.net.NetworkType
 import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.ui.icons.AppIconSize
 import com.av123.video.ui.icons.AppIcons
@@ -239,47 +238,58 @@ internal fun PlayerControls(
                         )
                     )
             ) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 4.dp, end = 8.dp, top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(start = 4.dp, end = 6.dp, top = 4.dp)
                 ) {
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            controlsCallbacks.onTitleBack()
-                        },
-                        modifier = Modifier.size(48.dp)
+                    // 居中时钟：独立放置在顶栏水平正中，让网速自然落在右侧最外缘
+                    FullscreenClockLabel(
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = AppIcons.ArrowBack,
-                            contentDescription = exitFullscreenDescription,
-                            tint = Color.White,
-                            modifier = Modifier.size(AppIconSize.Player)
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
+                                controlsCallbacks.onTitleBack()
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.ArrowBack,
+                                contentDescription = exitFullscreenDescription,
+                                tint = Color.White,
+                                modifier = Modifier.size(AppIconSize.Player)
+                            )
+                        }
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            fontSize = AppTypeScale.Title,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 52.dp)
+                        )
+                        FullscreenSystemStatusRow(
+                            canEnterPip = canEnterPip,
+                            showNetworkSpeed = uiConfig.showNetworkSpeed,
+                            onEnterPip = controlsCallbacks.onEnterPip,
+                            onOpenSettings = {
+                                haptics.tick()
+                                showEpisodeSheet = false
+                                showSpeedSheet = false
+                                showTrackSheet = false
+                                showAbRepeatSheet = false
+                                showSettingsSheet = true
+                            }
                         )
                     }
-                    Text(
-                        text = title,
-                        color = Color.White,
-                        fontSize = AppTypeScale.Title,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    FullscreenSystemStatusRow(
-                        canEnterPip = canEnterPip,
-                        onEnterPip = controlsCallbacks.onEnterPip,
-                        onOpenSettings = {
-                            haptics.tick()
-                            showEpisodeSheet = false
-                            showSpeedSheet = false
-                            showTrackSheet = false
-                            showAbRepeatSheet = false
-                            showSettingsSheet = true
-                        }
-                    )
                 }
             }
         }
@@ -641,18 +651,9 @@ internal fun PlayerControls(
     }
 }
 
-/**
- * 全屏顶栏系统状态栏（时间 / 网络 / 电量 + 设置按钮）：
- * 仅在全屏模式下组合，竖屏小窗播放时不注册系统监听与定时协程。
- */
+/** 全屏顶栏居中时钟：仅在全屏模式下组合，避免无谓后台定时刷新。 */
 @Composable
-private fun FullscreenSystemStatusRow(
-    canEnterPip: Boolean,
-    onEnterPip: () -> Unit,
-    onOpenSettings: () -> Unit
-) {
-    val context = LocalContext.current
-    val haptics = rememberAppHaptics()
+private fun FullscreenClockLabel(modifier: Modifier = Modifier) {
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     var timeText by remember { mutableStateOf(timeFormatter.format(Date())) }
     LaunchedEffect(timeFormatter) {
@@ -661,13 +662,40 @@ private fun FullscreenSystemStatusRow(
             delay(30_000)
         }
     }
+    Text(
+        text = timeText,
+        color = Color.White.copy(alpha = 0.9f),
+        style = TextStyle(
+            fontSize = AppTypeScale.Caption,
+            fontWeight = FontWeight.Medium,
+            fontFeatureSettings = "tnum"
+        ),
+        maxLines = 1,
+        modifier = modifier
+    )
+}
+
+/**
+ * 全屏顶栏右侧状态与操作栏（网速 / 网络 / 电量 + 画中画 / 设置按钮）：
+ * 仅在全屏模式下组合，竖屏小窗播放时不注册系统监听与定时协程。
+ */
+@Composable
+private fun FullscreenSystemStatusRow(
+    canEnterPip: Boolean,
+    showNetworkSpeed: Boolean,
+    onEnterPip: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val context = LocalContext.current
+    val haptics = rememberAppHaptics()
+    val speedText = rememberNetworkSpeedText(enabled = showNetworkSpeed)
 
     val connectivityManager = remember(context) {
         context.getSystemService(ConnectivityManager::class.java)
     }
-    var networkLabel by remember {
+    var networkType by remember {
         mutableStateOf(
-            networkLabelOf(
+            networkTypeOf(
                 connectivityManager?.activeNetwork?.let {
                     connectivityManager.getNetworkCapabilities(it)
                 }
@@ -681,11 +709,11 @@ private fun FullscreenSystemStatusRow(
         } else {
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                    networkLabel = networkLabelOf(caps)
+                    networkType = networkTypeOf(caps)
                 }
 
                 override fun onLost(network: Network) {
-                    networkLabel = networkLabelOf(
+                    networkType = networkTypeOf(
                         cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
                     )
                 }
@@ -728,26 +756,46 @@ private fun FullscreenSystemStatusRow(
     }
 
     Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = timeText,
-            color = Color.White.copy(alpha = 0.9f),
-            fontSize = AppTypeScale.Caption,
-            fontWeight = FontWeight.Medium
-        )
-        NetworkPill(label = networkLabel)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            BatteryGlyph(level = batteryLevel, charging = charging)
-            Spacer(modifier = Modifier.width(3.dp))
-            Text(
-                text = "$batteryLevel%",
-                color = if (!charging && batteryLevel <= 15) Color(0xFFFF6B6B)
-                else Color.White.copy(alpha = 0.82f),
-                fontSize = AppTypeScale.Caption
-            )
+        // 状态信息组：按墨水边缘光学间距排布（组内 ~5-6dp，组间 ~10-14dp）
+        if (showNetworkSpeed && speedText != null) {
+            Box(
+                modifier = Modifier.width(54.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Text(
+                    text = speedText,
+                    color = Color.White.copy(alpha = 0.9f),
+                    style = TextStyle(
+                        fontSize = AppTypeScale.Caption,
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
         }
+        NetworkGlyph(networkType = networkType)
+        // 电池矢量左右自带约 4.5dp 透明留白：左侧补 6dp → 净距 ~10.5dp；右侧不加 Spacer → 净距 ~4.5-5dp
+        Spacer(modifier = Modifier.width(6.dp))
+        BatteryGlyph(level = batteryLevel, charging = charging)
+        Text(
+            text = "$batteryLevel%",
+            color = if (!charging && batteryLevel <= 15) Color(0xFFFF6B6B)
+            else Color.White.copy(alpha = 0.9f),
+            style = TextStyle(
+                fontSize = AppTypeScale.Caption,
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = "tnum"
+            ),
+            maxLines = 1
+        )
+        // 与操作按钮组拉开 13dp 净距（6dp + 34dp 按钮单侧 7dp 留白）
+        Spacer(modifier = Modifier.width(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (canEnterPip) {
                 IconButton(
@@ -755,7 +803,7 @@ private fun FullscreenSystemStatusRow(
                         haptics.tick()
                         onEnterPip()
                     },
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         imageVector = AppIcons.PictureInPictureAlt,
@@ -767,7 +815,7 @@ private fun FullscreenSystemStatusRow(
             }
             IconButton(
                 onClick = onOpenSettings,
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(34.dp)
             ) {
                 Icon(
                     imageVector = AppIcons.Settings,
@@ -780,12 +828,13 @@ private fun FullscreenSystemStatusRow(
     }
 }
 
-private fun networkLabelOf(caps: NetworkCapabilities?): String = when {
-    caps == null -> "离线"
-    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WiFi"
-    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "数据"
-    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "有线"
-    else -> "在线"
+private fun networkTypeOf(caps: NetworkCapabilities?): NetworkType = when {
+    caps == null -> NetworkType.NONE
+    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetworkType.WIFI
+    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkType.ETHERNET
+    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> NetworkType.CELLULAR
+    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> NetworkType.VPN
+    else -> NetworkType.OTHER
 }
 
 @Composable
@@ -823,25 +872,32 @@ private fun PlayerSideSheetDrawer(
     }
 }
 
-/** 只有网络状态用胶囊，时间和电量保持裸文字/图标 */
+/** 网络状态裸图标：采用 Material Symbols 标准图标，尺寸略小于竖长电池以保持视觉比例协调 */
 @Composable
-private fun NetworkPill(label: String) {
-    Box(
-        modifier = Modifier
-            .height(22.dp)
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.38f))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-            .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            color = Color.White.copy(alpha = 0.82f),
-            fontSize = AppTypeScale.Caption,
-            maxLines = 1
-        )
+private fun NetworkGlyph(networkType: NetworkType) {
+    val icon = when (networkType) {
+        NetworkType.WIFI -> AppIcons.Wifi
+        NetworkType.CELLULAR -> AppIcons.SignalCellularAlt
+        NetworkType.ETHERNET -> AppIcons.SettingsEthernet
+        NetworkType.VPN -> AppIcons.VpnLock
+        NetworkType.OTHER -> AppIcons.DeviceHub
+        NetworkType.NONE -> AppIcons.WifiOff
     }
+    val descriptionRes = when (networkType) {
+        NetworkType.WIFI -> R.string.diagnostics_net_wifi
+        NetworkType.CELLULAR -> R.string.diagnostics_net_cellular
+        NetworkType.ETHERNET -> R.string.diagnostics_net_ethernet
+        NetworkType.VPN -> R.string.diagnostics_net_vpn
+        NetworkType.OTHER -> R.string.diagnostics_net_other
+        NetworkType.NONE -> R.string.diagnostics_net_none
+    }
+    Icon(
+        imageVector = icon,
+        contentDescription = stringResource(descriptionRes),
+        tint = if (networkType == NetworkType.NONE) Color.White.copy(alpha = 0.55f)
+        else Color.White.copy(alpha = 0.9f),
+        modifier = Modifier.size(16.dp)
+    )
 }
 
 @Composable

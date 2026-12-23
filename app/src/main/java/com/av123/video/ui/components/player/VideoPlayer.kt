@@ -34,13 +34,16 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,11 +69,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -986,7 +991,8 @@ fun VideoPlayer(
         PlaybackBufferingOverlay(
             hasError = error != null,
             playbackState = playbackState,
-            progressState = progressState
+            progressState = progressState,
+            showNetworkSpeed = uiConfig.showNetworkSpeed
         )
 
         // 播完终态（最后一集/关闭自动连播）：居中重播按钮，不随控制层隐藏
@@ -1220,42 +1226,75 @@ fun VideoPlayer(
 private fun PlaybackBufferingOverlay(
     hasError: Boolean,
     playbackState: Int,
-    progressState: PlaybackProgressState
+    progressState: PlaybackProgressState,
+    showNetworkSpeed: Boolean
 ) {
     if (hasError) return
     val hasPlaybackStarted by remember(progressState) {
         derivedStateOf { progressState.positionMs > 0L }
     }
-    if (playbackState == Player.STATE_IDLE ||
+    val isInitialBuffering = playbackState == Player.STATE_IDLE ||
         (playbackState == Player.STATE_BUFFERING && !hasPlaybackStarted)
-    ) {
+    val isRebuffering = playbackState == Player.STATE_BUFFERING && hasPlaybackStarted
+    val speedText = rememberNetworkSpeedText(
+        enabled = showNetworkSpeed && (isInitialBuffering || isRebuffering)
+    )
+    if (isInitialBuffering) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.4f)),
             contentAlignment = Alignment.Center
         ) {
-            CircularProgressIndicator(
-                color = Color.White,
-                strokeWidth = 3.dp,
-                modifier = Modifier.size(48.dp)
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(48.dp)
+                )
+                BufferingSpeedLabel(speedText = speedText)
+            }
         }
     }
     AnimatedVisibility(
-        visible = playbackState == Player.STATE_BUFFERING && hasPlaybackStarted,
+        visible = isRebuffering,
         enter = fadeIn(Motion.Overlay),
         exit = fadeOut(Motion.Overlay),
         modifier = Modifier.fillMaxSize()
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(
-                color = Color.White,
-                strokeWidth = 3.dp,
-                modifier = Modifier.size(40.dp)
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(40.dp)
+                )
+                BufferingSpeedLabel(speedText = speedText)
+            }
         }
     }
+}
+
+@Composable
+private fun BufferingSpeedLabel(speedText: String?) {
+    if (speedText == null) return
+    Spacer(modifier = Modifier.height(10.dp))
+    Text(
+        text = speedText,
+        color = Color.White.copy(alpha = 0.92f),
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontFeatureSettings = "tnum",
+            shadow = Shadow(
+                color = Color.Black.copy(alpha = 0.65f),
+                offset = Offset(0f, 1f),
+                blurRadius = 4f
+            )
+        ),
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.widthIn(min = 56.dp)
+    )
 }
 
 @Composable

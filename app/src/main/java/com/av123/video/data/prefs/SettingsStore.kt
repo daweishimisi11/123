@@ -338,6 +338,8 @@ data class AppSettings(
     val seekGestureSensitivity: SeekGestureSensitivity = SeekGestureSensitivity.STANDARD,
     /** 全屏播放时是否在左上角常驻显示缓冲健康秒数 */
     val showBufferHealth: Boolean = false,
+    /** 是否在全屏状态栏与缓冲提示下方显示实时网速 */
+    val showNetworkSpeed: Boolean = true,
     /** Wi-Fi（及有线等非计费网络）下的视频向前预缓冲大小 */
     val wifiBufferSize: VideoBufferSize = VideoBufferSize.DEFAULT_WIFI,
     /** 数据流量（蜂窝/计费网络）下的视频向前预缓冲大小 */
@@ -464,6 +466,7 @@ class SettingsStore(context: Context) {
                 )
             }.getOrDefault(SeekGestureSensitivity.STANDARD),
             showBufferHealth = prefs[KEY_SHOW_BUFFER_HEALTH] ?: false,
+            showNetworkSpeed = prefs[KEY_SHOW_NETWORK_SPEED] ?: true,
             wifiBufferSize = runCatching {
                 VideoBufferSize.valueOf(
                     prefs[KEY_WIFI_BUFFER_SIZE] ?: VideoBufferSize.DEFAULT_WIFI.name
@@ -578,6 +581,10 @@ class SettingsStore(context: Context) {
 
     suspend fun setShowBufferHealth(enabled: Boolean) {
         store.edit { it[KEY_SHOW_BUFFER_HEALTH] = enabled }
+    }
+
+    suspend fun setShowNetworkSpeed(enabled: Boolean) {
+        store.edit { it[KEY_SHOW_NETWORK_SPEED] = enabled }
     }
 
     suspend fun setWifiBufferSize(size: VideoBufferSize) {
@@ -711,6 +718,7 @@ class SettingsStore(context: Context) {
         val KEY_SECURE_SCREEN = booleanPreferencesKey("secure_screen")
         val KEY_SEEK_GESTURE_SENSITIVITY = stringPreferencesKey("seek_gesture_sensitivity")
         val KEY_SHOW_BUFFER_HEALTH = booleanPreferencesKey("show_buffer_health")
+        val KEY_SHOW_NETWORK_SPEED = booleanPreferencesKey("show_network_speed")
         val KEY_WIFI_BUFFER_SIZE = stringPreferencesKey("wifi_buffer_size")
         val KEY_CELLULAR_BUFFER_SIZE = stringPreferencesKey("cellular_buffer_size")
         val KEY_BACK_BUFFER_SIZE = stringPreferencesKey("back_buffer_size")
