@@ -28,6 +28,7 @@ import com.av123.video.data.net.HttpClient
 import com.av123.video.data.repository.PlaybackSource
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.VideoCodeNormalizer
+import com.av123.video.data.source.isLtxTokenPlaylistUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -2170,13 +2171,13 @@ private fun isEphemeralAuthQueryParam(nameLowercase: String): Boolean =
     nameLowercase in EPHEMERAL_AUTH_QUERY_PARAMS ||
         EPHEMERAL_AUTH_QUERY_PREFIXES.any { prefix -> nameLowercase.startsWith(prefix) }
 
-/** LTX 分片地址路径：`/s/{token}/segment_000.ts` 或 `/i/{token}/segment_000.ts`（前缀与 token 每次拉清单都会轮换） */
-private val LTX_SEGMENT_TOKEN_PATH_REGEX = Regex("""^/(?:s|i)/[^/]+/([^/]+)$""")
+/** LTX 分片地址路径：`/{前缀}/{token}/segment_000.ts`（前缀与 token 每次拉清单都会轮换，如 `/s/`、`/i/`） */
+private val LTX_SEGMENT_TOKEN_PATH_REGEX = Regex("""^/[A-Za-z0-9_-]{1,8}/[A-Za-z0-9_-]{16,}/([^/]+)$""")
 
 private fun normalizeLtxSegmentPath(host: String?, path: String): String? {
     if (host.isNullOrBlank()) return null
     val lowerHost = host.lowercase(Locale.ROOT)
-    if (!lowerHost.startsWith("media") || !lowerHost.endsWith(".ltxjav.com")) return null
+    if (lowerHost != "ltxjav.com" && !lowerHost.endsWith(".ltxjav.com")) return null
     val fileName = LTX_SEGMENT_TOKEN_PATH_REGEX.matchEntire(path)?.groupValues?.getOrNull(1)
         ?: return null
     return "/ltx-seg/$fileName"
@@ -2202,7 +2203,7 @@ internal fun resolveAutoOriginalsRemovalAction(
 /**
  * 构建媒体缓存键：
  * - 若调用方显式指定了 [explicitKey]，直接沿用（与 [CacheKeyFactory.DEFAULT] 一致）；
- * - `.m3u8` 播放列表保留完整 URI（含域名与签名参数），确保每次拉最新清单且不被旧清单覆盖；
+ * - `.m3u8` 及 LTX 无后缀 `/p/{token}` 播放列表保留完整 URI（含域名与签名参数），确保每次拉最新清单且不被旧清单覆盖；
  * - 媒体分片（含伪装成 `.css`/`.svg`/`.webp`/`.woff2` 等后缀的 HLS 分片）：
  *   1) 仅剥离已知的时效鉴权/签名 Query 参数，保留 `id`/`part` 等资源定位参数；
  *   2) 当提供了 [videoScope]（如 `videoId#episodeIndex`）时，用 `videoScope:pathAndQuery` 替代完整域名，
@@ -2222,7 +2223,7 @@ internal fun buildMediaCacheKey(
     val base = if (qIdx >= 0) withoutFragment.substring(0, qIdx) else withoutFragment
     val parsedUri = runCatching { URI(uriString) }.getOrNull()
     val pathPart = parsedUri?.rawPath ?: base
-    if (pathPart.endsWith(".m3u8", ignoreCase = true)) return uriString
+    if (pathPart.endsWith(".m3u8", ignoreCase = true) || isLtxTokenPlaylistUrl(uriString)) return uriString
 
     val keptQuery = if (qIdx >= 0) {
         val rawQuery = withoutFragment.substring(qIdx + 1)

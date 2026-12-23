@@ -19,6 +19,14 @@ class MediaCacheKeyAndPrefetchTest {
     }
 
     @Test
+    fun `buildMediaCacheKey keeps full url for LTX token playlists`() {
+        val playlistA = "https://ltxjav.com/p/abc123def456"
+        val playlistB = "https://www.ltxjav.com/p/xyz789?v=1"
+        assertEquals(playlistA, buildMediaCacheKey(playlistA, videoScope = "snos-461#0"))
+        assertEquals(playlistB, buildMediaCacheKey(playlistB, videoScope = "snos-461#0"))
+    }
+
+    @Test
     fun `buildMediaCacheKey strips ephemeral auth params from media segments while keeping resource params`() {
         val withOnlyAuth = "https://cdn.example.com/hls/seg_01.ts?token=abc123&expires=1700000000&sign=deadbeef"
         assertEquals(
@@ -75,6 +83,14 @@ class MediaCacheKeyAndPrefetchTest {
             "snos-461#1:/ltx-seg/segment_000.ts",
             buildMediaCacheKey(tokenA, videoScope = "snos-461#1")
         )
+
+        // 不同短前缀与子域也应归一化到同一缓存键
+        val tokenC = "https://cdn2.ltxjav.com/seg/AbCdEfGhIjKlMnOpQrStUvWxYz012345/segment_000.ts"
+        assertEquals(keyA, buildMediaCacheKey(tokenC, videoScope = "snos-461#0"))
+
+        // 普通短路径（非长 token）不做归一化，避免误伤
+        val normalPath = "https://cdn2.ltxjav.com/hls/v1/segment_000.ts"
+        assertEquals("snos-461#0:/hls/v1/segment_000.ts", buildMediaCacheKey(normalPath, videoScope = "snos-461#0"))
 
         // 无 videoScope 时保留 token 路径，避免跨影片碰撞
         assertNotEquals(buildMediaCacheKey(tokenA), buildMediaCacheKey(tokenB))
