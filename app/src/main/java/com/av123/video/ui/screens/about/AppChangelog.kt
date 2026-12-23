@@ -9,6 +9,16 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v2.1.2",
+        date = "2026-12-23 21:35",
+        highlights = listOf(
+            "修复缓存清单回填未命中记录粒度过粗：改为按剧集维度记录并在清理、解锁转存及清单保存后及时移除，避免本会话内误拦截本地清单回填",
+            "缩短首次无缓存视频的真实播放落盘门槛：由 60 秒调整为 30 秒（已有磁盘缓存或已锁定视频仍直接写入）",
+            "新增全屏「右上角常驻网速」设置（默认关闭）：仅在未呼出控制栏或锁屏时显示，呼出控制栏后自动隐藏避免与顶栏网速重复；同步提供播放器设置弹层与个人设置页开关",
+            "优化进度条已播区域缓存分段对比度：略微提亮已播进度条主色，并将已播缓存分段改为同色系更深的高不透明度颜色"
+        )
+    ),
+    ChangelogEntry(
         version = "v2.1.1",
         date = "2026-12-23 19:14",
         highlights = listOf(
