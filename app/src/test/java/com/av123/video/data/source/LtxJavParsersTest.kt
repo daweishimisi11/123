@@ -197,7 +197,7 @@ class LtxJavParsersTest {
     fun dataSource_videosFiltersDoNotLeakAcrossCalls_andIdolPage2FallsBackToSsrPage2() = runBlocking {
         val categoryHtml = readFixture("category-videos.html")
         val idolHtml = readFixture("idol-detail.html")
-        val requestedUrls = mutableListOf<String>()
+        val requestedUrls = java.util.Collections.synchronizedList(mutableListOf<String>())
         val emptyListJson = """{"html":"","has_more":false,"next_page":null,"total":0,"page":1,"count":0}"""
 
         val ds = LtxJavVideoDataSource(
