@@ -22,7 +22,7 @@
    - LTX 模式下 `HomeFeed` 扩展通用附加区块：**`All` 态依次展示 `Jasna LTX Restored` 与 `Uncensored`（隐藏 `New Videos` 板块）**，卡片懒加载优先读 `src` 再回退 `data-src`；`Top Idols` 与 `Top Studios` 收敛至 `ChannelsScreen` 分栏及快捷横条；顶部 `CategoryChips` 由 `#topChipsRow` 动态驱动，点击即走 `/videos/list`（32 条/页）分页加载。
    - `ChannelFilter`：`duration` 暂不接入；`tag` 先做最小化单选支持，同时在 `FilterGroup` 预留 `maxSelections: Int = 1` 扩展点以便后续升级多选（最多 5 项）。
 5. **视频直解优先抓流与跨站版本聚合**
-   - LTX 播放解析先对 `https://ltxjav.com/embed/{slug}` 发起轻量 `GET`（~6.8 KB），正则提取 `jwplayer('vidPlayer').setup({ file: ... })` 并反转义 `\/` 为直链 `playlist.m3u8`；仅当未命中时回退至 [M3U8CaptureWebView.kt](file:///c:/code/123_android/app/src/main/java/com/av123/video/ui/screens/detail/M3U8CaptureWebView.kt) / [PlaybackResolver.kt](file:///c:/code/123_android/app/src/main/java/com/av123/video/ui/screens/detail/PlaybackResolver.kt)。
+   - LTX 播放解析先对 `https://ltxjav.com/embed/{slug}` 发起轻量 `GET`，解析 `play = {s,n}` 后 `POST /p/t/{slug}` 换取 `/p/{token}` 并携带 `lxp` Cookie；仅当直解失败时回退至 [M3U8CaptureWebView.kt](file:///c:/code/123_android/app/src/main/java/com/av123/video/ui/screens/detail/M3U8CaptureWebView.kt) / [PlaybackResolver.kt](file:///c:/code/123_android/app/src/main/java/com/av123/video/ui/screens/detail/PlaybackResolver.kt)。
    - 详情页进入后**异步并发**检索对端站同番号版本并聚合进版本切换器：按钮文案保持纯版本语义（`123av` 保留 `有码版` / `无码版` / `无码流出`，`ltxjav` 使用 `LTX`，FC2 等无码片通过 `无码版` vs `LTX` 区分）；点击版本切换时**原地替换当前详情路由/状态**，不堆叠返回栈。
 6. **跨站 `123av` 封面复用与防限流策略**
    - 在 Room v4 新增 `cover_mappings`（与 `actress_mappings`）持久化表；LTX 卡片与详情先消费 `CoverMappingCache`，未命中时先渲染 LTX 原封面（`/thumbnail/...` 或 `media6.ltxjav.com`）兜底，并将原封面保存在 `Video.fallbackCoverUrl`。
@@ -73,7 +73,7 @@
     - `/search/list?q=` JSON 与 `/search` HTML（精确限定 `a.vid-card` 排除 `#searchIdolRow`，且强约束 `pagination = null`）；
     - `/idols/list` JSON 与 `/idol/{slug}` 详情（单次请求从 `#aliasOf` 提取日文原名并兼容 `/ja/idol/{slug}` 的 `h1` 兜底，解析 `/idol/media` 分页与头像 `/avatars/{user_name}.webp`）；
     - `/video/{slug}` 详情：解析 `.prop-row` 中的精确 `Code:` 与 `Released:`、`Type:`、`Studio:`、`a.pill-tag`、`div.deck-main`、`iframe#vidFrame`、`#vidPoster`（缺少详情结构标识的软 404 / 首页重定向页面返回 `null`，避免详情误渲染或跨站版本误判）；
-    - `/embed/{slug}` 直解：匹配 `jwplayer('vidPlayer').setup({... file: "..." ...})` 并做 `\/` 与 `\u0026` 反转义拿到 `playlist.m3u8`。
+    - `/embed/{slug}` 直解：解析 `play = {s,n}` 后 `POST /p/t/{slug}` 拿 `/p/{token}` 并附带 `lxp` Cookie。
 - **[新增]** [LtxJavVideoDataSource.kt](file:///c:/code/123_android/app/src/main/java/com/av123/video/data/source/LtxJavVideoDataSource.kt)
   - 实现 `VideoDataSource`，串联 `HttpClient` 请求与 `LtxJavParsers`，实现 `resolveDirectPlayback()` 1 步直解 `/embed/{slug}`；`DetailViewModel` / [DetailScreen.kt](file:///c:/code/123_android/app/src/main/java/com/av123/video/ui/screens/detail/DetailScreen.kt) 优先调用 `resolveDirectPlayback()`，仅返回 `null` 或校验失败时才挂载 `M3U8CaptureWebView` 兜底。
 
@@ -134,7 +134,7 @@
 
 ### 阶段 5：单元测试、Fixture 与数据库迁移验证
 - **[新增 Fixture]** 基于 [docs/designs/v1.0-ltx/ltx-fixtures/](ltx-fixtures/) 整理置入 `app/src/test/resources/fixtures/ltxjav/`：
-  - `home.html`、`category-videos.html`、`idols-list.html`、`idols-search.html`、`idol-detail.html`、`video-search.html`、`video-detail.html`、`embed-player.html`
+  - `home.html`、`category-videos.html`、`idols-list.html`、`idols-search.html`、`idol-detail.html`、`video-search.html`、`video-detail.html`、`embed-player.html`（新版令牌取流）
   - 外加真实接口脱敏 JSON 样本：`videos-list.json`、`search-list.json`、`idols-list.json`、`idol-media.json`
 - **[修改]** 既有兼容单测：
   - [SiteConfigStoreTest.kt](file:///c:/code/123_android/app/src/test/java/com/av123/video/data/source/SiteConfigStoreTest.kt)（以及兼容校验 [SiteConfigLoaderTest.kt](file:///c:/code/123_android/app/src/test/java/com/av123/video/data/source/SiteConfigLoaderTest.kt)、[HostAllowlistTest.kt](file:///c:/code/123_android/app/src/test/java/com/av123/video/data/source/HostAllowlistTest.kt)、[SiteFixtureContractTest.kt](file:///c:/code/123_android/app/src/test/java/com/av123/video/data/source/SiteFixtureContractTest.kt)、[HttpClientTest.kt](file:///c:/code/123_android/app/src/test/java/com/av123/video/data/net/HttpClientTest.kt)）

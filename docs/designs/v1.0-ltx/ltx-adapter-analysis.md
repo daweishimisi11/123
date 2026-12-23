@@ -193,30 +193,36 @@
      <iframe id="vidFrame" src="/embed/snos-461" ...></iframe>
      ```
 2. **Step 2：请求同源 Embed 页** `GET https://ltxjav.com/embed/{slug}`（见 [embed-player.html](ltx-fixtures/embed-player.html)）
-   - 无需任何前置 AJAX 请求、无需签名计算、无需执行 JS，页面底部的内联 `<script>` 直接写死了 JWPlayer 初始化对象：
+   - **2026-12 起页面已更新**：不再内联 `file: "...playlist.m3u8"`，改为下发一次性取流描述并由页面 JS 请求令牌接口：
      ```js
-     jwplayer('vidPlayer').setup({
-       file: "https:\/\/media8.ltxjav.com\/videos\/snos-461\/playlist.m3u8",
-       ...
-       image: "https:\/\/media6.ltxjav.com\/poster\/snos-461\/cover.jpg",
+     const play = {"s":"snos-461","n":"tqh591.bd91b46dc835a098.S-YRUEDtK5K5WXjLu5WhOz"}
+     async function fetchSource(){
+       const res = await fetch('/p/t/' + encodeURIComponent(play.s), {
+         method: 'POST', credentials: 'same-origin',
+         headers: { 'Content-Type': 'application/json' },
+         body: JSON.stringify({ n: play.n, h: human }),
+       });
+       return (await res.json()).u;
+     }
      ```
+   - 客户端需 `POST https://ltxjav.com/p/t/{slug}`（body `{"n": nonce}`），响应 `{"u":"/p/{token}"}`，同时通过 `Set-Cookie: lxp=...; Path=/p; Max-Age=86400` 下发取流 Cookie；`play.k` 存在时页面才会走 Cloudflare Turnstile 人机校验，目前实测未下发 `k`。
 3. **Step 3：解析 `playlist.m3u8` 并加载 `.ts`**
-   - 实测 `https://media8.ltxjav.com/videos/snos-461/playlist.m3u8` 直接返回 `EXT-X-PLAYLIST-TYPE:VOD` 切片清单（`segment_000.ts` 等；部分视频为 `seg_00000.ts`），非 Multi-variant master playlist，无多清晰度切换节点，也无加密 `#EXT-X-KEY`。
+   - 携带 `lxp` Cookie 请求 `https://ltxjav.com/p/{token}`，返回 `Content-Type: application/vnd.apple.mpegurl` 的 `EXT-X-PLAYLIST-TYPE:VOD` 媒体播放列表（`#EXTM3U` 开头），分片地址为 `https://media7.ltxjav.com/{s|i}/{token}/segment_xxx.ts`；不带 Cookie 返回 403。旧直链 `https://media8.ltxjav.com/videos/snos-461/playlist.m3u8` 已返回 401。
+   - 播放列表本身无 `.m3u8` 后缀，播放器需显式按 `MimeTypes.APPLICATION_M3U8` 解析；同时该地址依赖 24h Cookie，缓存需设置短于 Cookie 的有效期（当前按 12h）。
 
 ### 4.2 抓流方案选型对比：`JsoupPlayerParser` 直解 vs `M3U8CaptureWebView` 嗅探
 
 | 维度 | 方案 A：`JsoupPlayerParser` 风格 HTML+正则直解（**首推**） | 方案 B：`M3U8CaptureWebView` (`PlaybackResolver`) 嗅探（**备选兜底**） |
 | --- | --- | --- |
-| **原理** | `HttpClient.execute("https://ltxjav.com/embed/$slug")` 拉取仅 ~6.8 KB 的 embed HTML，用正则提取 `file:` URL 并做 `\/` -> `/` 反转义 | 无头 WebView 加载 `/embed/{slug}`，依靠 `M3U8_HOOK_JS` 的 `scanHtml()` 与 `shouldInterceptRequest` 捕获 `.m3u8` |
-| **耗时与资源开销** | **极快（1 次轻量 HTTP GET，< 7 KB）**，零 WebView 实例与 JS 引擎内存开销，也不必等详情页 500ms 延迟 | 较慢（需启动 Chromium WebView、拉取 `jwplayer.js`、等待页面加载并暂停自动播放） |
-| **兼容性与风险** | 直接绕过 `X-Frame-Options: SAMEORIGIN` 与 JWPlayer 脚本依赖；需注意 `/embed/{slug}` 有 `60 req/min` 限流（普通单次点播不会触发，切忌列表页预解析） | 当前 [M3U8CaptureWebView.kt](file:///c:/code/123_android/app/src/main/java/com/av123/video/ui/screens/detail/M3U8CaptureWebView.kt) 的 `scanHtml()` 正则 `/https?:[^\s"'<>()\\]*?\.m3u8.../gi` 与 `replace(/\\\//g, '/')` **天然可命中** `file: "https:\/\/...m3u8"`，仅需配好 `HostAllowlist` |
-| **推荐架构决策** | **直解优先 + WebView 兜底**：先由 DataSource/PlayerParser 请求 `/embed/{slug}` 直解返回单集 `Episode` 的直链 `.m3u8`；仅当正则未命中时再回退 `PlaybackResolver` | 作为降级兼容层保留，防止未来站点将 `file:` 改为加密 JSON 或混淆 JS 加载 |
+| **原理** | `GET /embed/$slug` 解析 `play = {s,n}` 后单次 `POST /p/t/{slug}` 换取 `/p/{token}`（携带 `lxp` Cookie） | 无头 WebView 加载 `/embed/{slug}`，`M3U8_HOOK_JS` 拦截 `.m3u8` 或响应体以 `#EXTM3U` 开头的播放列表（并从 CookieManager 补齐 Cookie） |
+| **耗时与资源开销** | **极快（1 次轻量 HTTP GET + 1 次 JSON POST，零 WebView 实例与 JS 引擎内存开销，也不必等详情页 500ms 延迟）** | 较慢（需启动 Chromium WebView、拉取 `jwplayer.js`、等待页面加载并暂停自动播放） |
+| **兼容性与风险** | 绕过 `X-Frame-Options: SAMEORIGIN` 与 JWPlayer 脚本依赖；需注意 `/embed/{slug}` 有 `60 req/min` 限流（普通单次点播不会触发，切忌列表页预解析），`n` 为一次性令牌不可重试 | WebView 兜底可执行页面 JS 自动完成令牌换取与 Cookie 下发，适合作为直解异常时的降级路径 |
+| **推荐架构决策** | **直解优先 + WebView 兜底**：先由 DataSource 请求 `/embed/{slug}` 并 POST 取流令牌，拿到 `/p/{token}` 播放列表；仅当直解失败时再回退 `PlaybackResolver` | 作为降级兜底层保留 |
 
 ### 4.3 推荐直解特征与正则建议
 
 - **触发来源**：`video.embedUrl` 直接构造为 `https://ltxjav.com/embed/{slug}`（或从详情页 `doc.selectFirst("iframe#vidFrame")?.absUrl("src")` 读取）。
-- **核心正则**（匹配内联 `jwplayer('vidPlayer').setup({...})`）：
-  ```kotlin
-  private val jwPlayerFileRegex = Regex("""\bfile\s*:\s*["']([^"']+\.m3u8[^"']*)["']""")
-  ```
-- **URL 反转义**：复用 `JsoupPlayerParser.kt` 中的 `replace("\\/", "/")` 与 `replace("\\u0026", "&", ignoreCase = true)`，即可稳定得到可直接交由 Media3 播放的 `https://media8.ltxjav.com/videos/{slug}/playlist.m3u8`（无需额外 `PlaybackHeaders`）。
+- **令牌描述匹配**：解析内联脚本中的 `play = {"s":slug,"n":nonce}`，随后 `POST /p/t/{slug}` 提交 `{"n":nonce}` 并读取响应 `{"u":"/p/{token}"}`。
+- **Cookie 处理**：保存令牌接口响应头 `Set-Cookie: lxp=...`，并作为 `Cookie` 请求头附加到 `PlaybackSource`；播放列表无 `.m3u8` 后缀，需显式按 HLS 处理。
+
+> **2026-12 实现更新**：直解已改为「解析 `play = {s,n}` 并 `POST /p/t/{slug}`」，把响应下发的 `lxp` Cookie 注入 `PlaybackSource.headers`；`PlaybackCache` 对 `/p/` 令牌地址按 12h 过期；`PlayerViewModel` 对无 `.m3u8` 后缀的 LTX `/p/` 地址显式设置 `MimeTypes.APPLICATION_M3U8`；WebView 兜底同步支持识别 `#EXTM3U` 响应并补齐 Cookie。

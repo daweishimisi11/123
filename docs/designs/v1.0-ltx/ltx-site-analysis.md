@@ -174,6 +174,8 @@
 
 > **重要观察**：在已测试的 3 部不同类型影片（`nhdtc-222`、`cawd-400`、`91kcm-145`）中，最终流地址均严格符合 `https://media8.ltxjav.com/videos/{slug}/playlist.m3u8` 规律；但**不建议客户端硬编码拼接**，仍应通过请求 `/embed/{slug}` 提取 `file` 字段，以兼容后续可能出现的 `media9` / 分片节点迁移或直出 `.mp4` 情况。
 
+> **2026-12 更新**：上述 `file:` 内联与 `media8.../playlist.m3u8` 直链已失效（旧直链返回 401）。新版 `/embed/{slug}` 改为 `const play = {"s":slug,"n":nonce}`，需 `POST /p/t/{slug}`（body `{"n":nonce}`）换取 `{"u":"/p/{token}"}` 并保存响应 `Set-Cookie: lxp=...`；随后携带该 Cookie 请求 `/p/{token}` 才返回 `#EXTM3U` 播放列表（无 Cookie 403），分片指向 `media7.ltxjav.com`。新版示例见 [embed-player.html](ltx-fixtures/embed-player.html)。
+
 ### 3. HTTP 请求头、防盗链与时效限制实测
 
 我们对 `/embed/{slug}`、`playlist.m3u8`、`.ts` 分片以及两种封面图做了无 `Referer` 与异域 `Referer: https://example.com/` 的对照测试：

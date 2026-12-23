@@ -1,4 +1,104 @@
-﻿<body>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Surprise Guerrilla Sex on the Ultimate Heroine! Tailing Her Busy Days of Channel Shoots, Fan Events and Gravure Shoots for a Chance to Film Porn! Shocked as a Cock Is Rammed In, She Finally Cums – Real Sex Documentary Kanna Seto — LtxJav</title>
+
+<meta name="robots" content="noindex">
+<link rel="canonical" href="https://ltxjav.com/video/snos-461">
+<meta name="rating" content="adult">
+<meta name="rating" content="RTA-5042-1996-1400-1577-RTA">
+<style>
+  
+  :root{
+    --color-neutral:#0b0907;
+    --color-surface-alt:#221f1c;
+    --color-on-surface-faint:#98928c;
+    --color-primary:#f4a90c;
+  }
+  html,body{margin:0;height:100%;background:var(--color-neutral);overflow:hidden}
+  #embedFrame{position:relative;width:100%;height:100%}
+  
+  html.st-resizing #vidPlayer .jw-controls,
+  html.st-resizing #vidPlayer .jw-top,
+  html.st-resizing #vidPlayer .jw-title,
+  html.st-resizing #vidPlayer .jw-captions,
+  html.st-resizing #vidPlayer .jw-overlays{visibility:hidden}
+#vidPlayer.jwplayer .jw-display-icon-display{
+    
+    box-sizing:border-box; padding:0;
+    width:56px; height:56px; border-radius:9999px;
+    background:rgba(0,0,0,.5);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.22), 0 8px 28px rgba(0,0,0,.5);
+    transition:background .15s ease, transform .15s ease, box-shadow .15s ease;
+  }
+  #vidPlayer.jwplayer .jw-display-icon-display:hover{
+    background:var(--color-primary);
+    transform:scale(1.06);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.35), 0 10px 32px rgb(from var(--color-primary) r g b / .45);
+  }
+  
+  #vidPlayer.jwplayer .jw-display-icon-display .jw-icon,
+  #vidPlayer.jwplayer .jw-display-icon-display:hover .jw-icon{ color:#fff; }
+
+  
+  #vidPlayer.jwplayer .jw-display-icon-display .jw-svg-icon-buffer{ fill:#fff; }
+
+  
+  #vidPlayer.jwplayer .jw-display-icon-display .jw-icon{
+    width:56px; height:56px; line-height:56px;
+  }
+  #vidPlayer.jwplayer .jw-display-icon-display .jw-svg-icon{
+    width:24px; height:24px;
+  }
+
+  
+  @media (min-width:900px){
+    #vidPlayer.jwplayer .jw-display-icon-display{ width:72px; height:72px; }
+    #vidPlayer.jwplayer .jw-display-icon-display .jw-icon{
+      width:72px; height:72px; line-height:72px;
+    }
+    #vidPlayer.jwplayer .jw-display-icon-display .jw-svg-icon{
+      width:30px; height:30px;
+    }
+  }
+
+  
+  #vidPlayer.jwplayer .jw-controlbar .jw-icon{ color:rgba(255,255,255,.82); }
+  #vidPlayer.jwplayer .jw-controlbar .jw-icon:hover{ color:#fff; }
+
+  
+  
+  #vidPlayer.jwplayer .jw-controlbar{
+    background:linear-gradient(to top, rgba(0,0,0,.88), rgba(0,0,0,.55)) !important;
+    border:0;
+  }
+  #vidPlayer.jwplayer .jw-controlbar::before{
+    content:''; position:absolute; left:0; right:0; bottom:100%; height:64px;
+    background:linear-gradient(to top, rgba(0,0,0,.55), rgba(0,0,0,0));
+    pointer-events:none;
+  }
+  
+  #vidPlayer.jwplayer .jw-controlbar .jw-background-color{ background:transparent; }
+
+  
+  #vidPlayer.jw-state-paused .jw-display{ display:flex; }
+  
+  #vidPlayer.jw-state-paused .jw-display-icon-rewind,
+  #vidPlayer.jw-state-paused .jw-display-icon-next{ display:none; }
+  
+  #vidPlayer.jwplayer .jw-display-icon-rewind,
+  #vidPlayer.jwplayer .jw-display-icon-next{ display:none; }
+
+  
+  #vidPlayer.jw-state-idle .jw-controls{ background:transparent; }
+
+  
+  #vidPlayer.jwplayer .jw-controls-backdrop{ display:none; }
+</style>
+</head>
+<body>
 <div id="embedFrame">
       <img id="vidPoster" src="https://media6.ltxjav.com/poster/snos-461/cover.jpg" alt="Surprise Guerrilla Sex on the Ultimate Heroine! Tailing Her Busy Days of Channel Shoots, Fan Events and Gravure Shoots for a Chance to Film Porn! Shocked as a Cock Is Rammed In, She Finally Cums – Real Sex Documentary Kanna Seto" fetchpriority="high" decoding="async"
          style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain">
@@ -9,10 +109,12 @@
   jwplayer.key = "<REDACTED>";
 
   const themeColor = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  
+  function startPlayer(src){
   jwplayer('vidPlayer').setup({
-    file: "https:\/\/media8.ltxjav.com\/videos\/snos-461\/playlist.m3u8",
+    file: src,
     
-    ...("https:\/\/media8.ltxjav.com\/videos\/snos-461\/playlist.m3u8".includes('.m3u8') ? { type: 'hls' } : {}),
+    ...(true || src.includes('.m3u8') ? { type: 'hls' } : {}),
     image: "https:\/\/media6.ltxjav.com\/poster\/snos-461\/cover.jpg",
     
         width: '100%',
@@ -33,6 +135,9 @@
   });
   
   jwplayer('vidPlayer').on('firstFrame', () => notifyParent('firstFrame'));
+  jwplayer('vidPlayer').on('error', recoverOnce);
+  jwplayer('vidPlayer').on('setupError', recoverOnce);
+  }
 
   
   function notifyParent(event){
@@ -41,19 +146,58 @@
 
   
   function recoverOnce(){
+    
     const key = 'mzEmbedRetry:' + "snos-461";
     try {
-      if (Date.now() - (Number(sessionStorage.getItem(key)) || 0) < 60000) return;
+      if (Date.now() - (Number(sessionStorage.getItem(key)) || 0) < 60000) return false;
       sessionStorage.setItem(key, String(Date.now()));
-    } catch (e) { return; }
+    } catch (e) { return false; }
     const url = new URL(location.href);
-    const position = Math.floor(jwplayer('vidPlayer').getPosition() || 0);
+    const player = jwplayer('vidPlayer');
+    const position = Math.floor((player.getPosition && player.getPosition()) || 0);
     if (position > 0) url.searchParams.set('t', String(position)); else url.searchParams.delete('t');
     location.replace(url.toString());
+    return true;
   }
-  jwplayer('vidPlayer').on('error', recoverOnce);
-  jwplayer('vidPlayer').on('setupError', recoverOnce);
 
+    
+  const play = {"s":"snos-461","n":"tqh57o.fd6d9616022e1476.aJSgl2-6sKxiL3PLBXVqyk"};
+  async function fetchSource(){
+    const human = play.k ? await humanToken(play.k) : undefined;
+    const res = await fetch('/p/t/' + encodeURIComponent(play.s), {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ n: play.n, h: human }),
+    });
+    if (!res.ok) throw new Error(String(res.status));
+    return (await res.json()).u;
+  }
+  
+  function humanToken(siteKey){
+    return new Promise((resolve) => {
+      const box = Object.assign(document.createElement('div'), { id: 'humanCheck' });
+      box.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:5';
+      document.getElementById('embedFrame').appendChild(box);
+      const done = (token) => { clearTimeout(timer); box.remove(); resolve(token); };
+      const timer = setTimeout(() => done(undefined), 6000);
+      const script = Object.assign(document.createElement('script'), { src: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', async: true });
+      script.onerror = () => done(undefined);
+      script.onload = () => window.turnstile.render(box, {
+        sitekey: siteKey, theme: 'dark', appearance: 'interaction-only', callback: done,
+        'error-callback': () => { done(undefined); return true; },
+        'before-interactive-callback': () => { clearTimeout(timer); box.style.pointerEvents = 'auto'; notifyParent('ready'); },
+      });
+      document.head.appendChild(script);
+    });
+  }
+  fetchSource().then(startPlayer).catch(() => {
+    if (recoverOnce()) return;
+    const retry = Object.assign(document.createElement('button'), { type: 'button', textContent: '↻' });
+    retry.setAttribute('aria-label', 'Retry');
+    retry.style.cssText = 'position:absolute;inset:0;margin:auto;width:72px;height:72px;border:0;border-radius:50%;background:var(--color-primary);color:var(--color-neutral);font-size:36px;cursor:pointer;z-index:5';
+    retry.onclick = () => location.reload();
+    document.getElementById('embedFrame').appendChild(retry);
+    notifyParent('ready');
+  });
+  
   
   let resizeCalm = 0;
   function hideChromeWhileResizing(){
@@ -70,6 +214,7 @@
   let wasPlayingBeforeHide = false;
   document.addEventListener('visibilitychange', () => {
     const player = jwplayer('vidPlayer');
+    if (!player.getState) return;   
     if (document.hidden) {
       wasPlayingBeforeHide = player.getState() === 'playing';
       if (wasPlayingBeforeHide) player.pause();
