@@ -94,7 +94,9 @@ import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.formatDuration
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.rememberResumeTick
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -212,32 +214,37 @@ fun DownloadsScreen(
             .filter { it.isPinned || it.offlineBytes > 0L }
             .distinctBy { it.cacheItemKey }
         val items = rawItems.withLocal123Covers(container.crossSiteCoverResolver)
-        offlineVideos = items
         val records = runCatching { container.historyRepository.getAllRecords() }
             .getOrDefault(emptyList())
-        val recordById = records.associateBy { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }
-        watchPercents = items.associate { item ->
-            val percent = when {
-                item.watchedDurationMs > 0L ->
-                    ((item.watchedPositionMs.toFloat() / item.watchedDurationMs) * 100f)
-                        .roundToInt().coerceIn(0, 100)
-                else -> {
-                    val rec = recordById[item.videoId]
-                    if (rec != null && rec.episodeIndex == item.episodeIndex && rec.durationMs > 0L) {
-                        (rec.progress * 100f).roundToInt().coerceIn(0, 100)
-                    } else {
-                        0
+        val (computedPercents, computedEpisodeCounts) = withContext(Dispatchers.Default) {
+            val recordById = records.associateBy { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }
+            val percents = items.associate { item ->
+                val percent = when {
+                    item.watchedDurationMs > 0L ->
+                        ((item.watchedPositionMs.toFloat() / item.watchedDurationMs) * 100f)
+                            .roundToInt().coerceIn(0, 100)
+                    else -> {
+                        val rec = recordById[item.videoId]
+                        if (rec != null && rec.episodeIndex == item.episodeIndex && rec.durationMs > 0L) {
+                            (rec.progress * 100f).roundToInt().coerceIn(0, 100)
+                        } else {
+                            0
+                        }
                     }
                 }
+                item.cacheItemKey to percent
             }
-            item.cacheItemKey to percent
+            val counts = items.groupBy { it.videoId }.mapValues { (videoId, group) ->
+                maxOf(
+                    group.maxOf { it.episodeCount },
+                    recordById[videoId]?.video?.episodeCount ?: 1
+                )
+            }
+            percents to counts
         }
-        episodeCounts = items.groupBy { it.videoId }.mapValues { (videoId, group) ->
-            maxOf(
-                group.maxOf { it.episodeCount },
-                recordById[videoId]?.video?.episodeCount ?: 1
-            )
-        }
+        offlineVideos = items
+        watchPercents = computedPercents
+        episodeCounts = computedEpisodeCounts
     }
 
     LaunchedEffect(resumeTick, revision, mappingRevision) {

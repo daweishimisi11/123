@@ -157,39 +157,45 @@ fun StorageDetailScreen(
             if (items.isEmpty()) selectionMode = false
             val records = runCatching { container.historyRepository.getAllRecords() }
                 .getOrDefault(emptyList())
-            val recordById = records.associateBy { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }
-            watchPercents = items.associate { item ->
-                val percent = when {
-                    item.watchedDurationMs > 0L ->
-                        ((item.watchedPositionMs.toFloat() / item.watchedDurationMs) * 100f)
-                            .roundToInt().coerceIn(0, 100)
-                    else -> {
-                        val rec = recordById[item.videoId]
-                        if (rec != null && rec.episodeIndex == item.episodeIndex && rec.durationMs > 0L) {
-                            (rec.progress * 100f).roundToInt().coerceIn(0, 100)
-                        } else {
-                            0
+            val (computedPercents, computedEpisodeCounts, computedClearable) = withContext(Dispatchers.Default) {
+                val recordById = records.associateBy { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }
+                val percents = items.associate { item ->
+                    val percent = when {
+                        item.watchedDurationMs > 0L ->
+                            ((item.watchedPositionMs.toFloat() / item.watchedDurationMs) * 100f)
+                                .roundToInt().coerceIn(0, 100)
+                        else -> {
+                            val rec = recordById[item.videoId]
+                            if (rec != null && rec.episodeIndex == item.episodeIndex && rec.durationMs > 0L) {
+                                (rec.progress * 100f).roundToInt().coerceIn(0, 100)
+                            } else {
+                                0
+                            }
                         }
                     }
+                    item.cacheItemKey to percent
                 }
-                item.cacheItemKey to percent
+                val counts = items.groupBy { it.videoId }.mapValues { (videoId, group) ->
+                    maxOf(
+                        group.maxOf { it.episodeCount },
+                        recordById[videoId]?.video?.episodeCount ?: 1
+                    )
+                }
+                val clearable = if (kind == CacheKind.MEDIA) {
+                    selectCompletedClearableVideos(
+                        items = items,
+                        records = records,
+                        isVideoActive = { container.cacheManager.isMediaVideoActive(it) }
+                    )
+                } else {
+                    // 手动下载页不提供「清理已看完」
+                    emptyList()
+                }
+                Triple(percents, counts, clearable)
             }
-            episodeCounts = items.groupBy { it.videoId }.mapValues { (videoId, group) ->
-                maxOf(
-                    group.maxOf { it.episodeCount },
-                    recordById[videoId]?.video?.episodeCount ?: 1
-                )
-            }
-            completedClearable = if (kind == CacheKind.MEDIA) {
-                selectCompletedClearableVideos(
-                    items = items,
-                    records = records,
-                    isVideoActive = { container.cacheManager.isMediaVideoActive(it) }
-                )
-            } else {
-                // 手动下载页不提供「清理已看完」
-                emptyList()
-            }
+            watchPercents = computedPercents
+            episodeCounts = computedEpisodeCounts
+            completedClearable = computedClearable
         }
     }
 

@@ -309,22 +309,25 @@ fun DetailScreen(
     }
     val offlineTasks by container.offlineDownloadManager.tasks.collectAsStateWithLifecycle()
     val cacheRevision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()
+    val progressRevision by container.offlineDownloadManager.progressRevision.collectAsStateWithLifecycle()
+    val currentEpisodeTask = offlineTasks[
+        OfflineDownloadManager.taskKey(storageKey, selectedEpisodeIndex)
+    ]
+    val activeEpisodeProgressRevision =
+        if (currentEpisodeTask?.status == OfflineDownloadStatus.DOWNLOADING) progressRevision else 0L
     var episodeCoverage by remember(storageKey, selectedEpisodeIndex) {
         mutableStateOf(EpisodeCoverageInfo())
     }
     var isCachePinned by remember(storageKey, selectedEpisodeIndex) {
         mutableStateOf(false)
     }
-    LaunchedEffect(storageKey, selectedEpisodeIndex, cacheRevision, playback) {
+    LaunchedEffect(storageKey, selectedEpisodeIndex, cacheRevision, activeEpisodeProgressRevision, playback) {
         val coverage = withContext(Dispatchers.IO) {
             MediaCache.getEpisodeCoverage(appContext, storageKey, selectedEpisodeIndex)
         }
         episodeCoverage = coverage
         isCachePinned = coverage.isPinned
     }
-    val currentEpisodeTask = offlineTasks[
-        OfflineDownloadManager.taskKey(storageKey, selectedEpisodeIndex)
-    ]
     var abLoopState by remember(storageKey, selectedEpisodeIndex) { mutableStateOf(AbLoopState()) }
     var lastCoverageRefreshMs by remember(storageKey, selectedEpisodeIndex) { mutableLongStateOf(0L) }
     LaunchedEffect(playback, selectedEpisodeIndex, video?.id, storageKey) {

@@ -125,14 +125,25 @@ class OfflineDownloadManager(
     val tasks: StateFlow<Map<String, OfflineDownloadTask>> = downloadCoordinator.tasks
 
     /**
-     * 递增刷新版本号：任何离线写入/锁定/解锁/清理完成后自增，
-     * 供详情页和存储页即时刷新分片覆盖率条。
+     * 递增刷新版本号：任何离线写入/锁定/解锁/清理完成或任务状态跃迁后自增，
+     * 供个人页、存储页、下载页刷新列表与体积汇总（不在分片下载循环中高频触发）。
      */
     private val _revision = MutableStateFlow(0L)
     val revision: StateFlow<Long> = _revision.asStateFlow()
 
+    /**
+     * 下载进度节流版本号：下载进行中按 [NOTIFY_THROTTLE_MS] 节流递增，
+     * 仅用于详情页当前正在下载剧集的实时分片覆盖率条刷新，避免触发列表页全盘扫描。
+     */
+    private val _progressRevision = MutableStateFlow(0L)
+    val progressRevision: StateFlow<Long> = _progressRevision.asStateFlow()
+
     fun notifyCacheChanged() {
         _revision.update { it + 1L }
+    }
+
+    private fun notifyProgressChanged() {
+        _progressRevision.update { it + 1L }
     }
 
     fun startDownload(
@@ -318,7 +329,7 @@ class OfflineDownloadManager(
                                         lastNotifyMs.compareAndSet(prev, now) &&
                                         downloadCoordinator.isCurrent(handle)
                                     ) {
-                                        notifyCacheChanged()
+                                        notifyProgressChanged()
                                     }
                                 }
                             }
