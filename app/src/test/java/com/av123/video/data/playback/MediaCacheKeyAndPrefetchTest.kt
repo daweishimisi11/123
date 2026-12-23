@@ -166,4 +166,42 @@ class MediaCacheKeyAndPrefetchTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `buildMediaCacheKey strips LTX ephemeral v signature param while keeping normal params`() {
+        val segA = "https://media8.ltxjav.com/videos/sone-870/segment_030.ts" +
+            "?v=1798007950-hxU-3z56pwN-Nw_iKg984w0xoyXm-gBl9TWQU3nbELI"
+        val segB = "https://media8.ltxjav.com/videos/sone-870/segment_030.ts" +
+            "?v=1798009999-aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789_-AA"
+
+        val keyA = buildMediaCacheKey(segA, videoScope = "ltxjav:sone-870#0")
+        val keyB = buildMediaCacheKey(segB, videoScope = "ltxjav:sone-870#0")
+        assertEquals("ltxjav:sone-870#0:/videos/sone-870/segment_030.ts", keyA)
+        assertEquals(keyA, keyB)
+
+        // 普通 v 参数与其它定位参数仍应保留
+        assertEquals(
+            "ltxjav:sone-870#0:/videos/sone-870/segment_030.ts?v=1&part=2",
+            buildMediaCacheKey(
+                "https://media8.ltxjav.com/videos/sone-870/segment_030.ts?v=1&part=2",
+                videoScope = "ltxjav:sone-870#0"
+            )
+        )
+        // 混合场景：仅剥离时效 v 参数，保留 part=2
+        assertEquals(
+            "ltxjav:sone-870#0:/videos/sone-870/segment_030.ts?part=2",
+            buildMediaCacheKey(
+                "https://media8.ltxjav.com/videos/sone-870/segment_030.ts?v=1798007950-hxU-3z56pwN-Nw_iKg984w0xoyXm-gBl9TWQU3nbELI&part=2",
+                videoScope = "ltxjav:sone-870#0"
+            )
+        )
+        // 非 LTX 域名不剥离 v 参数
+        assertEquals(
+            "vid#0:/videos/seg.ts?v=1798007950-hxU-3z56pwN-Nw_iKg984w0xoyXm-gBl9TWQU3nbELI",
+            buildMediaCacheKey(
+                "https://cdn.example.com/videos/seg.ts?v=1798007950-hxU-3z56pwN-Nw_iKg984w0xoyXm-gBl9TWQU3nbELI",
+                videoScope = "vid#0"
+            )
+        )
+    }
 }

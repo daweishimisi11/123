@@ -2216,10 +2216,20 @@ internal fun resolveOfflineManifestFallback(
 /** LTX 分片地址路径：`/{前缀}/{token}/segment_000.ts`（前缀与 token 每次拉清单都会轮换，如 `/s/`、`/i/`） */
 private val LTX_SEGMENT_TOKEN_PATH_REGEX = Regex("""^/[A-Za-z0-9_-]{1,8}/[A-Za-z0-9_-]{16,}/([^/]+)$""")
 
-private fun normalizeLtxSegmentPath(host: String?, path: String): String? {
-    if (host.isNullOrBlank()) return null
+/** LTX 分片时效签名参数值：`?v=<timestamp>-<signature>`（如 `1798007950-hxU-3z56pwN-...`） */
+private val LTX_EPHEMERAL_V_PARAM_REGEX = Regex("""^\d{9,}-[A-Za-z0-9_-]{16,}$""")
+
+private fun isLtxHost(host: String?): Boolean {
+    if (host.isNullOrBlank()) return false
     val lowerHost = host.lowercase(Locale.ROOT)
-    if (lowerHost != "ltxjav.com" && !lowerHost.endsWith(".ltxjav.com")) return null
+    return lowerHost == "ltxjav.com" || lowerHost.endsWith(".ltxjav.com")
+}
+
+private fun isLtxEphemeralVParam(host: String?, nameLowercase: String, rawValue: String): Boolean =
+    nameLowercase == "v" && isLtxHost(host) && LTX_EPHEMERAL_V_PARAM_REGEX.matches(rawValue)
+
+private fun normalizeLtxSegmentPath(host: String?, path: String): String? {
+    if (!isLtxHost(host)) return null
     val fileName = LTX_SEGMENT_TOKEN_PATH_REGEX.matchEntire(path)?.groupValues?.getOrNull(1)
         ?: return null
     return "/ltx-seg/$fileName"
@@ -2273,8 +2283,12 @@ internal fun buildMediaCacheKey(
             ""
         } else {
             val kept = rawQuery.split('&').filter { part ->
-                val name = part.substringBefore('=').lowercase(Locale.ROOT)
-                name.isNotEmpty() && !isEphemeralAuthQueryParam(name)
+                val eqIdx = part.indexOf('=')
+                val name = (if (eqIdx >= 0) part.substring(0, eqIdx) else part).lowercase(Locale.ROOT)
+                val value = if (eqIdx >= 0) part.substring(eqIdx + 1) else ""
+                name.isNotEmpty() &&
+                    !isEphemeralAuthQueryParam(name) &&
+                    !isLtxEphemeralVParam(parsedUri?.host, name, value)
             }
             if (kept.isEmpty()) "" else "?${kept.joinToString("&")}"
         }
