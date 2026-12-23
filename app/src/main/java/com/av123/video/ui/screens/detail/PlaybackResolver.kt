@@ -8,6 +8,7 @@ import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
 import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
@@ -58,6 +59,23 @@ private const val M3U8_HOOK_JS = """
     try {
       if (!text) return;
       var s = String(text).replace(/\\\//g, '/').replace(/\\u0026/gi, '&');
+      if (s.trim().indexOf('#EXTM3U') === 0) {
+        var playlistUrl = requestUrl ? abs(requestUrl) : '';
+        if (playlistUrl) {
+          try {
+            if (window.M3U8Bridge && window.M3U8Bridge.postMessage) {
+              window.M3U8Bridge.postMessage(JSON.stringify({
+                url: playlistUrl,
+                source: src,
+                requestUrl: playlistUrl,
+                page: location.href,
+                playlist: true
+              }));
+            }
+          } catch (e) {}
+        }
+        return;
+      }
       var re = /https?:[^\s"'<>()\\]*?\.m3u8[^\s"'<>()\\]*/gi;
       var m;
       while ((m = re.exec(s)) !== null) {
@@ -280,7 +298,8 @@ internal class PlaybackResolver(
                 url: String,
                 source: String,
                 trustedPageOrigin: String?,
-                requestUrl: String = ""
+                requestUrl: String = "",
+                attachCookie: Boolean = false
             ) {
                 val message = CapturedMediaMessage(
                     url = url,
@@ -300,7 +319,15 @@ internal class PlaybackResolver(
                 }
                 if (!reported.compareAndSet(false, true)) return
                 markCaptured()
-                val capturedHeaders = buildCapturedHeaders(userAgent, null)
+                val capturedHeaders = buildCapturedHeaders(userAgent, null).toMutableMap()
+                if (attachCookie) {
+                    val cookie = runCatching { CookieManager.getInstance().getCookie(url) }
+                        .getOrNull()
+                        .orEmpty()
+                    if (cookie.isNotBlank()) {
+                        capturedHeaders["Cookie"] = cookie
+                    }
+                }
                 AppLog.i(
                     M3U8_TAG,
                     "JS hook 抓到的播放地址回调 Media3/ExoPlayer: $url\n请求头: $capturedHeaders"
@@ -338,7 +365,7 @@ internal class PlaybackResolver(
                         ) {
                             if (!isMainFrame) return
                             val payload = parseCapturedMediaMessage(message.data) ?: return
-                            if (!payload.url.contains(".m3u8", ignoreCase = true)) return
+                            if (!payload.url.contains(".m3u8", ignoreCase = true) && !payload.playlist) return
                             val pageOrigin = sourceOrigin.toString()
                             AppLog.d(
                                 M3U8_TAG,
@@ -350,7 +377,8 @@ internal class PlaybackResolver(
                                     url = payload.url,
                                     source = payload.source,
                                     trustedPageOrigin = pageOrigin,
-                                    requestUrl = payload.requestUrl
+                                    requestUrl = payload.requestUrl,
+                                    attachCookie = payload.playlist
                                 )
                             }
                         }

@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -20,6 +21,7 @@ import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaCacheVideoMeta
 import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
+import com.av123.video.data.source.isLtxTokenPlaylistUrl
 import com.av123.video.shouldReleaseIdlePlayerOnTrimMemory
 import java.util.concurrent.atomic.AtomicReference
 
@@ -323,7 +325,7 @@ class PlayerViewModel : ViewModel() {
             initializedKey = key
             val resumePos = existing.currentPosition.coerceAtLeast(0L)
             val wasPlayWhenReady = existing.playWhenReady
-            existing.setMediaItem(MediaItem.fromUri(url), resumePos)
+            existing.setMediaItem(buildPlaybackMediaItem(url), resumePos)
             existing.prepare()
             existing.playWhenReady = wasPlayWhenReady
             return existing
@@ -399,7 +401,7 @@ class PlayerViewModel : ViewModel() {
             .apply {
                 setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
                 setHandleAudioBecomingNoisy(true)
-                setMediaItem(MediaItem.fromUri(url))
+                setMediaItem(buildPlaybackMediaItem(url))
                 if (pendingEviction != null && pendingEviction.positionMs > 0L) {
                     seekTo(pendingEviction.positionMs)
                 }
@@ -491,3 +493,16 @@ class PlayerViewModel : ViewModel() {
         releasePlayer()
     }
 }
+
+/**
+ * 为无 `.m3u8` 后缀的 HLS 播放列表地址（如 LTX 新版 `/p/{token}`）显式声明 M3U8 类型，
+ * 避免 DefaultMediaSourceFactory 按 URL 后缀误判为 progressive 媒体源。
+ */
+internal fun buildPlaybackMediaItem(url: String): MediaItem {
+    val builder = MediaItem.Builder().setUri(url)
+    if (isHlsPlaylistUrl(url)) builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+    return builder.build()
+}
+
+internal fun isHlsPlaylistUrl(url: String): Boolean =
+    url.contains(".m3u8", ignoreCase = true) || isLtxTokenPlaylistUrl(url)

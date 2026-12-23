@@ -9,6 +9,7 @@ import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.AppError
 import com.av123.video.data.net.HttpClient
+import com.av123.video.data.net.HttpResponse
 import com.av123.video.data.net.HttpStringResult
 import com.av123.video.data.repository.PlaybackSource
 import com.av123.video.data.runCatchingCancellable
@@ -16,6 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -27,12 +30,14 @@ import java.util.concurrent.atomic.AtomicReference
  * - 分类/筛选列表走 JSON `/videos/list`（32 条/页）
  * - 搜索走 `/search/list?q=`（无服务端分页，强约束 `pagination = null`）
  * - 女优列表 `/idols/list`、个人页 `/idol/{slug}` + `/idol/media`（并发补全 `/ja/idol/{slug}` 日文原名）
- * - 播放地址通过 1 次轻量 `GET /embed/{slug}` 正则直出 `playlist.m3u8`
+ * - 播放地址：解析嵌入页 `play = {s,n}` 后单次 `POST /p/t/{slug}` 换取 `/p/{token}` 播放列表
+ *   （需携带响应下发的 `lxp` Cookie）
  */
 class LtxJavVideoDataSource(
     private val configProvider: () -> JsoupSiteConfig,
     private val httpGet: suspend (url: String, headers: Map<String, String>) -> String = DEFAULT_HTTP_GET,
-    private val httpGetWithFinalUrl: (suspend (url: String, headers: Map<String, String>) -> HttpStringResult)? = null
+    private val httpGetWithFinalUrl: (suspend (url: String, headers: Map<String, String>) -> HttpStringResult)? = null,
+    private val httpPostJson: (suspend (url: String, jsonBody: String, headers: Map<String, String>) -> HttpResponse)? = null
 ) : VideoDataSource {
 
     constructor(config: JsoupSiteConfig) : this(configProvider = { config })
@@ -92,11 +97,11 @@ class LtxJavVideoDataSource(
                 )
             }.getOrNull() ?: return@withContext null
 
-            val m3u8Url = LtxJavParsers.parseEmbedM3u8Url(html)
-            if (m3u8Url == null) {
+            val playInfo = LtxJavParsers.parseEmbedPlayInfo(html)
+            if (playInfo == null) {
                 DiagnosticLogStore.record(
                     stage = DiagnosticStage.PLAYBACK_DIRECT_RESOLVE,
-                    summary = "嵌入页未解析到 m3u8 地址（将回退 WebView 抓流）",
+                    summary = "嵌入页未解析到取流令牌（将回退 WebView 抓流）",
                     siteId = siteId,
                     videoId = video.id,
                     episodeIndex = episodeIndex,
@@ -107,11 +112,120 @@ class LtxJavVideoDataSource(
                 )
                 return@withContext null
             }
-            PlaybackSource(
-                url = m3u8Url,
-                headers = buildPlaybackHeaders(baseUrl = baseUrl, embedUrl = candidateEmbed)
+            resolveTokenPlaylistPlayback(
+                baseUrl = baseUrl,
+                embedUrl = candidateEmbed,
+                playInfo = playInfo,
+                fallbackSlug = video.id,
+                video = video,
+                episodeIndex = episodeIndex
             )
         }
+
+    /**
+     * 新版 LTX 取流：`POST /p/t/{slug}`（body 携带嵌入页下发的一次性 nonce `n`）
+     * 返回 `{"u":"/p/{token}"}` 播放列表地址，同时通过 `Set-Cookie: lxp=...` 下发取流 Cookie。
+     * 该 Cookie 是 `/p/` 播放列表的访问凭证，必须随播放源请求头一并交给播放器。
+     */
+    private suspend fun resolveTokenPlaylistPlayback(
+        baseUrl: String,
+        embedUrl: String,
+        playInfo: LtxEmbedPlayInfo,
+        fallbackSlug: String,
+        video: Video,
+        episodeIndex: Int
+    ): PlaybackSource? {
+        val slug = playInfo.slug.ifBlank { fallbackSlug }.trim()
+        if (slug.isBlank()) return null
+        val encodedSlug = URLEncoder.encode(slug, "UTF-8").replace("+", "%20")
+        val tokenUrl = SiteUrls.resolve(baseUrl, "/p/t/$encodedSlug")
+        val origin = SiteUrls.origin(baseUrl)
+        val postHeaders = buildMap {
+            put("Accept", "application/json")
+            put("Content-Type", "application/json; charset=utf-8")
+            put("User-Agent", config.userAgent.ifBlank { HttpClient.DEFAULT_USER_AGENT })
+            if (config.sendSiteReferer) {
+                if (embedUrl.isNotBlank()) put("Referer", embedUrl)
+                if (origin.isNotBlank()) put("Origin", origin)
+            }
+        }
+        val jsonBody = buildJsonObject { put("n", playInfo.nonce) }.toString()
+        val response = runCatchingCancellable {
+            postJson(tokenUrl, jsonBody, postHeaders)
+        }.onFailure { throwable ->
+            val error = AppError.from(throwable)
+            DiagnosticLogStore.record(
+                stage = DiagnosticStage.PLAYBACK_DIRECT_RESOLVE,
+                summary = "取流令牌接口请求失败: ${error.detailMessage ?: throwable.message ?: error.kind.name}",
+                siteId = siteId,
+                videoId = video.id,
+                episodeIndex = episodeIndex,
+                requestUrl = error.requestUrl ?: tokenUrl,
+                pageUrl = video.sourcePageUrl,
+                httpCode = error.httpCode,
+                errorCodeName = error.exceptionName.orEmpty(),
+                requestHeaders = postHeaders,
+                responseSnippet = error.responseSnippet.orEmpty(),
+                stackTrace = error.stackTrace.orEmpty()
+            )
+        }.getOrNull() ?: return null
+
+        if (response.code !in 200..299) {
+            DiagnosticLogStore.record(
+                stage = DiagnosticStage.PLAYBACK_DIRECT_RESOLVE,
+                summary = "取流令牌接口返回 HTTP ${response.code}（将回退 WebView 抓流）",
+                siteId = siteId,
+                videoId = video.id,
+                episodeIndex = episodeIndex,
+                requestUrl = tokenUrl,
+                pageUrl = video.sourcePageUrl,
+                httpCode = response.code,
+                requestHeaders = postHeaders,
+                responseSnippet = response.body.trim().take(400)
+            )
+            return null
+        }
+
+        val playlistUrl = LtxJavParsers.parsePlayUrlResponse(response.body, baseUrl)
+        if (playlistUrl == null) {
+            DiagnosticLogStore.record(
+                stage = DiagnosticStage.PLAYBACK_DIRECT_RESOLVE,
+                summary = "取流令牌接口未返回播放地址（将回退 WebView 抓流）",
+                siteId = siteId,
+                videoId = video.id,
+                episodeIndex = episodeIndex,
+                requestUrl = tokenUrl,
+                pageUrl = video.sourcePageUrl,
+                requestHeaders = postHeaders,
+                responseSnippet = response.body.trim().take(400)
+            )
+            return null
+        }
+
+        val playbackHeaders = buildPlaybackHeaders(baseUrl = baseUrl, embedUrl = embedUrl).toMutableMap()
+        extractPlaybackCookie(response.setCookies)?.let { cookie ->
+            playbackHeaders["Cookie"] = cookie
+        }
+        return PlaybackSource(url = playlistUrl, headers = playbackHeaders)
+    }
+
+    private suspend fun postJson(
+        url: String,
+        jsonBody: String,
+        headers: Map<String, String>
+    ): HttpResponse? {
+        httpPostJson?.let { return it(url, jsonBody, headers) }
+        if (usesDefaultHttpGet) return HttpClient.postJson(url, jsonBody, headers)
+        return null
+    }
+
+    /** 从 Set-Cookie 中提取 LTX 取流所需的 `lxp=...` Cookie 键值对（不含属性） */
+    private fun extractPlaybackCookie(setCookies: List<String>): String? {
+        val pair = setCookies.firstNotNullOfOrNull { raw ->
+            raw.substringBefore(';').trim().takeIf { it.startsWith("lxp=", ignoreCase = true) }
+        } ?: return null
+        return pair.takeIf { it.length > "lxp=".length }
+    }
 
     private fun buildEmbedRequestHeaders(baseUrl: String, video: Video): Map<String, String> = buildMap {
         if (config.sendSiteReferer) {

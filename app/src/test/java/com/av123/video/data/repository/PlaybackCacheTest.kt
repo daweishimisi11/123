@@ -52,6 +52,12 @@ class PlaybackCacheTest {
             savedAt + SHORT_SITE_PLAYBACK_TTL_MS,
             computePlaybackCacheExpiresAtMs(url123, DEFAULT_SITE_ID, savedAt)
         )
+
+        val tokenPlaylistUrl = "https://ltxjav.com/p/QgEHPA0jHtkKmXsDvIZBMi9X_Dc5DzwQ8MnVWNyEETr5kSe-9gmKmZXCOu344weh"
+        assertEquals(
+            savedAt + LTX_TOKEN_PLAYLIST_TTL_MS,
+            computePlaybackCacheExpiresAtMs(tokenPlaylistUrl, LTXJAV_SITE_ID, savedAt)
+        )
     }
 
     @Test

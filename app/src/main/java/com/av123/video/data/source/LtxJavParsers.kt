@@ -16,16 +16,36 @@ import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoInfoRow
 import com.av123.video.data.model.isUsableAvatarUrl
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
 
 internal const val LTXJAV_SITE_ID = "ltxjav"
 internal const val LTX_VIDEOS_PAGE_SIZE = 32
 internal const val LTX_IDOLS_PAGE_SIZE = 32
+
+/**
+ * LTX 嵌入页里的 `play = {"s": slug, "n": nonce}` 描述：
+ * 页面不内联播放地址，而是携带一次性 [nonce] POST `/p/t/{slug}` 换取播放列表地址。
+ */
+internal data class LtxEmbedPlayInfo(
+    val slug: String,
+    val nonce: String
+)
+
+/** 是否为 LTX 新版无后缀令牌播放列表地址（`https://ltxjav.com/p/{token}`） */
+internal fun isLtxTokenPlaylistUrl(url: String): Boolean {
+    val uri = runCatching { URI(url) }.getOrNull() ?: return false
+    val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+    val path = uri.path.orEmpty()
+    return (host == "ltxjav.com" || host.endsWith(".ltxjav.com")) && path.startsWith("/p/")
+}
 
 internal object LtxJavParsers {
 
@@ -37,7 +57,7 @@ internal object LtxJavParsers {
 
     private val titleCodeRegex = Regex("""^\[(?:LTX\s+)?([^\]]+)\]""", RegexOption.IGNORE_CASE)
     private val ltxRestoredTitlePrefixRegex = Regex("""^\[LTX\s+[^\]]+\]""", RegexOption.IGNORE_CASE)
-    private val jwPlayerFileRegex = Regex("""\bfile\s*:\s*["']([^"']+\.m3u8[^"']*)["']""")
+    private val embedPlayInfoRegex = Regex("""\bplay\s*=\s*(\{[^{}]*\})""")
     private val jsStudiosRegex = Regex("""(?:const|let|var)\s+studios\s*=\s*(\[[\s\S]*?\])\s*;""")
     private val jsTagsRegex = Regex("""(?:const|let|var)\s+tags\s*=\s*(\[[\s\S]*?\])\s*;""")
     private val jaAliasPrefixRegex = Regex("""^(?:also\s+known\s+as|別名|别名|aka)\s*[:：]\s*""", RegexOption.IGNORE_CASE)
@@ -682,18 +702,35 @@ internal object LtxJavParsers {
             .mapNotNull { parseVideoCard(it, baseUrl) }
     }
 
-    fun parseEmbedM3u8Url(html: String): String? {
-        val match = jwPlayerFileRegex.find(html) ?: return null
-        val raw = match.groupValues.getOrNull(1)?.trim().orEmpty()
-        if (raw.isBlank()) return null
-        val unescaped = raw
-            .replace("\\/", "/")
-            .replace("\\u0026", "&", ignoreCase = true)
-            .replace("&amp;", "&", ignoreCase = true)
-            .trim()
-        return unescaped.takeIf {
+    /** 解析嵌入页中的 `play = {...}` 取流令牌描述 */
+    fun parseEmbedPlayInfo(html: String): LtxEmbedPlayInfo? {
+        val rawJson = embedPlayInfoRegex.find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        if (rawJson.isBlank()) return null
+        val obj = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+        val nonce = obj.stringOrEmpty("n")
+        if (nonce.isBlank()) return null
+        return LtxEmbedPlayInfo(
+            slug = obj.stringOrEmpty("s"),
+            nonce = nonce
+        )
+    }
+
+    /** 解析 `POST /p/t/{slug}` 返回的 `{"u":"/p/..."}` 播放列表地址并补全为绝对 URL */
+    fun parsePlayUrlResponse(body: String, baseUrl: String): String? {
+        val trimmed = body.trim()
+        if (trimmed.isBlank()) return null
+        val obj = runCatching { json.parseToJsonElement(trimmed) as? JsonObject }.getOrNull() ?: return null
+        val rawUrl = obj.stringOrEmpty("u")
+        if (rawUrl.isBlank()) return null
+        val resolved = SiteUrls.resolve(baseUrl, rawUrl)
+        return resolved.takeIf {
             it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true)
         }
+    }
+
+    private fun JsonObject.stringOrEmpty(key: String): String {
+        val element = this[key] ?: return ""
+        return runCatching { element.jsonPrimitive.content }.getOrNull()?.trim().orEmpty()
     }
 
     private fun parseVideoCard(card: Element, baseUrl: String): Video? {

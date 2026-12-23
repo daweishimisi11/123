@@ -1,6 +1,7 @@
 package com.av123.video.data.source
 
 import kotlinx.coroutines.runBlocking
+import com.av123.video.data.net.HttpResponse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -168,10 +169,6 @@ class LtxJavParsersTest {
 
         val related = LtxJavParsers.parseRelatedVideosFromDetailHtml(detailHtml, baseUrl)
         assertEquals("sone-638", related.single().id)
-
-        val embedHtml = readFixture("embed-player.html")
-        val m3u8 = LtxJavParsers.parseEmbedM3u8Url(embedHtml)
-        assertEquals("https://media8.ltxjav.com/videos/snos-461/playlist.m3u8", m3u8)
     }
 
     @Test
@@ -232,9 +229,31 @@ class LtxJavParsersTest {
     }
 
     @Test
-    fun resolveDirectPlayback_attachesSiteRefererOriginAndUserAgentHeaders() = runBlocking {
+    fun parseEmbedPlayInfo_readsTokenDescriptor_andParsePlayUrlResolvesRelativeUrl() {
+        val html = readFixture("embed-player.html")
+        val info = LtxJavParsers.parseEmbedPlayInfo(html)
+        assertNotNull(info)
+        assertEquals("snos-461", info!!.slug)
+        assertEquals("tqh591.bd91b46dc835a098.S-YRUEDtK5K5WXjLu5WhOz", info.nonce)
+
+        val playlistUrl = LtxJavParsers.parsePlayUrlResponse(
+            """{"u":"/p/QgEHPA0jHtkKmXsDvIZBMi9X_Dc5DzwQ8MnVWNyEETr5kSe-9gmKmZXCOu344weh"}""",
+            baseUrl
+        )
+        assertEquals(
+            "https://ltxjav.com/p/QgEHPA0jHtkKmXsDvIZBMi9X_Dc5DzwQ8MnVWNyEETr5kSe-9gmKmZXCOu344weh",
+            playlistUrl
+        )
+        assertNull(LtxJavParsers.parsePlayUrlResponse("{}", baseUrl))
+        assertNull(LtxJavParsers.parsePlayUrlResponse("not-json", baseUrl))
+    }
+
+    @Test
+    fun resolveDirectPlayback_exchangesPlayNonceForTokenPlaylist_andCarriesCookie() = runBlocking {
         val embedHtml = readFixture("embed-player.html")
-        var capturedEmbedHeaders: Map<String, String> = emptyMap()
+        var postUrl = ""
+        var postBody = ""
+        var postHeaders: Map<String, String> = emptyMap()
         val ds = LtxJavVideoDataSource(
             configProvider = {
                 JsoupSiteConfig(
@@ -245,9 +264,17 @@ class LtxJavParsersTest {
                     userAgent = "CustomAgent/1.0"
                 )
             },
-            httpGet = { _, headers ->
-                capturedEmbedHeaders = headers
-                embedHtml
+            httpGet = { _, _ -> embedHtml },
+            httpPostJson = { url, body, headers ->
+                postUrl = url
+                postBody = body
+                postHeaders = headers
+                HttpResponse(
+                    code = 200,
+                    body = """{"u":"/p/QgEHPA0jHtkKmXsDvIZBMi9X_Dc5DzwQ8MnVWNyEETr5kSe-9gmKmZXCOu344weh"}""",
+                    headers = mapOf("Set-Cookie" to "lxp=abc123; Path=/p; Max-Age=86400; HttpOnly"),
+                    setCookies = listOf("lxp=abc123; Path=/p; Max-Age=86400; HttpOnly")
+                )
             }
         )
 
@@ -262,12 +289,39 @@ class LtxJavParsersTest {
 
         val source = ds.resolveDirectPlayback(video, 0)
         assertNotNull(source)
-        assertEquals("https://media8.ltxjav.com/videos/snos-461/playlist.m3u8", source!!.url)
+        assertEquals(
+            "https://ltxjav.com/p/QgEHPA0jHtkKmXsDvIZBMi9X_Dc5DzwQ8MnVWNyEETr5kSe-9gmKmZXCOu344weh",
+            source!!.url
+        )
+        assertEquals("lxp=abc123", source.headers["Cookie"])
         assertEquals("https://ltxjav.com/embed/snos-461", source.headers["Referer"])
         assertEquals("https://ltxjav.com", source.headers["Origin"])
         assertEquals("CustomAgent/1.0", source.headers["User-Agent"])
-        assertEquals("https://ltxjav.com/video/snos-461", capturedEmbedHeaders["Referer"])
-        assertEquals("https://ltxjav.com", capturedEmbedHeaders["Origin"])
+
+        assertEquals("https://ltxjav.com/p/t/snos-461", postUrl)
+        assertEquals("""{"n":"tqh591.bd91b46dc835a098.S-YRUEDtK5K5WXjLu5WhOz"}""", postBody)
+        assertEquals("https://ltxjav.com/embed/snos-461", postHeaders["Referer"])
+        assertEquals("https://ltxjav.com", postHeaders["Origin"])
+        assertEquals("application/json; charset=utf-8", postHeaders["Content-Type"])
+    }
+
+    @Test
+    fun resolveDirectPlayback_returnsNullWhenTokenEndpointReturnsEmptyObject() = runBlocking {
+        val embedHtml = readFixture("embed-player.html")
+        val ds = LtxJavVideoDataSource(
+            configProvider = { JsoupSiteConfig(id = LTXJAV_SITE_ID, version = 2, baseUrl = baseUrl) },
+            httpGet = { _, _ -> embedHtml },
+            httpPostJson = { _, _, _ -> HttpResponse(code = 200, body = "{}") }
+        )
+        val video = com.av123.video.data.model.Video(
+            id = "snos-461",
+            title = "SNOS-461",
+            category = "",
+            sourcePageUrl = "https://ltxjav.com/video/snos-461",
+            embedUrl = "https://ltxjav.com/embed/snos-461",
+            siteId = LTXJAV_SITE_ID
+        )
+        assertNull(ds.resolveDirectPlayback(video, 0))
     }
 
     @Test

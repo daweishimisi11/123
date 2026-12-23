@@ -10,9 +10,11 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.EventListener
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody
 import java.io.ByteArrayOutputStream
@@ -44,7 +46,9 @@ data class HttpResponse(
     /** 响应头（保留原始大小写）；远程配置用 ETag 做条件请求 */
     val headers: Map<String, String> = emptyMap(),
     /** OkHttp 自动跟随重定向后的最终落地 URL */
-    val finalUrl: String = ""
+    val finalUrl: String = "",
+    /** 响应携带的全部 Set-Cookie 原始值（同名多 Cookie 时避免被 Map 去重） */
+    val setCookies: List<String> = emptyList()
 )
 
 /** 成功 GET 的响应体与最终落地 URL（重定向检测用） */
@@ -195,23 +199,46 @@ object HttpClient {
                 continue
             }
 
-            return@withContext response.use { r ->
-                val responseHeaders = buildMap {
-                    r.headers.names().forEach { name ->
-                        put(name, r.header(name).orEmpty())
-                    }
-                }
-                HttpResponse(
-                    code = r.code,
-                    body = readBodyCapped(r.body),
-                    headers = responseHeaders,
-                    finalUrl = r.request.url.toString()
-                )
-            }
+            return@withContext response.use { r -> r.toHttpResponse() }
         }
         val error = lastError ?: IOException("网络请求失败")
         throw HttpRequestException(url, error)
     }
+
+    /**
+     * 发起单次 JSON POST 并返回原始响应（不校验状态码，不自动重试）。
+     *
+     * 不重试是有意设计：用于 LTX 取流令牌等一次性接口，服务端可能已消费令牌，
+     * 盲目重试会得到空响应；失败由上层重新获取页面令牌后再试。
+     */
+    suspend fun postJson(
+        url: String,
+        jsonBody: String,
+        headers: Map<String, String> = emptyMap()
+    ): HttpResponse = withContext(Dispatchers.IO) {
+        val requestBuilder = Request.Builder()
+            .url(url)
+            .post(jsonBody.toRequestBody(JSON_MEDIA_TYPE))
+        headers.forEach { (key, value) -> requestBuilder.header(key, value) }
+        client.newCall(requestBuilder.build()).awaitResponse().use { r -> r.toHttpResponse() }
+    }
+
+    private fun Response.toHttpResponse(): HttpResponse {
+        val responseHeaders = buildMap {
+            headers.names().forEach { name ->
+                put(name, header(name).orEmpty())
+            }
+        }
+        return HttpResponse(
+            code = code,
+            body = readBodyCapped(body),
+            headers = responseHeaders,
+            finalUrl = request.url.toString(),
+            setCookies = headers.values("Set-Cookie")
+        )
+    }
+
+    private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
     private fun readBodyCapped(body: ResponseBody?): String {
         if (body == null) return ""

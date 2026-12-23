@@ -87,4 +87,27 @@ class MediaCaptureMessageTest {
 
         assertTrue(isAllowedCapturedMedia(allowlist, message, null))
     }
+
+    @Test
+    fun playlistFlagAllowsExtensionlessTokenPlaylistFromTrustedFetchResponse() {
+        val ltxAllowlist = HostAllowlist(
+            baseUrl = "https://ltxjav.com/",
+            embedHosts = emptyList(),
+            mediaHosts = listOf("media*.ltxjav.com"),
+            allowDynamicMediaHosts = true
+        )
+        val message = parseCapturedMediaMessage(
+            """
+            {
+              "url": "https://ltxjav.com/p/QgEHPA0jHtkKmXsDvIZBMi9X_Dc5DzwQ8MnVWNyEETr5kSe-9gmKmZXCOu344weh",
+              "source": "fetch-resp(https://ltxjav.com/p/QgEHPA0jHtkKmXsDvIZBMi9X_Dc5DzwQ8MnVWNyEETr5kSe-9gmKmZXCOu344weh)",
+              "requestUrl": "https://ltxjav.com/p/QgEHPA0jHtkKmXsDvIZBMi9X_Dc5DzwQ8MnVWNyEETr5kSe-9gmKmZXCOu344weh",
+              "page": "https://ltxjav.com/embed/snos-461",
+              "playlist": true
+            }
+            """.trimIndent()
+        )
+        assertTrue(message?.playlist == true)
+        assertTrue(isAllowedCapturedMedia(ltxAllowlist, message!!, "https://ltxjav.com"))
+    }
 }

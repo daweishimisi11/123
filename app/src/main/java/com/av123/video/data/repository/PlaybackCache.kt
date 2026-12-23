@@ -3,6 +3,7 @@ package com.av123.video.data.repository
 import com.av123.video.data.db.AppJson
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.isLtxTokenPlaylistUrl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -208,6 +209,9 @@ class PlaybackCache(
 internal const val URL_EXPIRES_SAFETY_MARGIN_MS = 5L * 60_000L
 internal const val SHORT_SITE_PLAYBACK_TTL_MS = 2L * 60L * 60_000L
 
+/** LTX 新版 `/p/{token}` 播放列表依赖 24h `lxp` Cookie，缓存留出余量按 12h 过期 */
+internal const val LTX_TOKEN_PLAYLIST_TTL_MS = 12L * 60L * 60_000L
+
 private val URL_EXPIRES_REGEX = Regex("""(?i)(?:[?&/]|^)expires=(\d{9,13})(?:[&/#]|$)""")
 
 /** 从 CDN 链接中提取显式 `expires=` 时间戳并转为毫秒；支持秒级（9-10位）与毫秒级（13位） */
@@ -231,7 +235,11 @@ internal fun computePlaybackCacheExpiresAtMs(
     val urlExpiresWithMargin = extractUrlExpiresEpochMs(url)
         ?.let { (it - URL_EXPIRES_SAFETY_MARGIN_MS).coerceAtLeast(0L) }
     return if (normalizedSite == LTXJAV_SITE_ID) {
-        urlExpiresWithMargin
+        urlExpiresWithMargin ?: if (isLtxTokenPlaylistUrl(url)) {
+            savedAtMs + LTX_TOKEN_PLAYLIST_TTL_MS
+        } else {
+            null
+        }
     } else {
         val shortExpiry = savedAtMs + SHORT_SITE_PLAYBACK_TTL_MS
         urlExpiresWithMargin?.let { minOf(it, shortExpiry) } ?: shortExpiry

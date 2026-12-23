@@ -14,7 +14,9 @@ internal data class CapturedMediaMessage(
     val url: String = "",
     val source: String = "",
     val requestUrl: String = "",
-    val page: String = ""
+    val page: String = "",
+    /** JS hook 从响应体识别出的 `#EXTM3U` 播放列表（URL 可能不带 `.m3u8` 后缀） */
+    val playlist: Boolean = false
 )
 
 private val captureMessageJson = Json { ignoreUnknownKeys = true }
