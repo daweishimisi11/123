@@ -117,6 +117,9 @@ object MediaCache {
     /** 达标前的纯内存临时缓冲池：未播或试看退出时不落闪存、不写索引 */
     private val memoryStaging = MemoryMediaStagingCache()
 
+    /** 本会话内已尝试过本地清单回填且未命中的 videoId，避免 getEpisodeCoverage 反复扫全池 keys */
+    private val manifestBackfillMissVideoIds = ConcurrentHashMap.newKeySet<String>()
+
     /** 是否全局开启「普通播放分片仅缓存在内存，不写入闪存」 */
     @Volatile
     private var memoryOnlySegmentCacheEnabled: Boolean = false
@@ -521,10 +524,12 @@ object MediaCache {
         val offline = getOffline(appContext)
         val store = getIndexStore(appContext)
         reconcileOrphanKeys(appContext)
-        store.migrateLegacyKinds(collectLiveStats(offline).keys)
+        val autoStats = collectLiveStats(auto)
+        val offlineStats = collectLiveStats(offline)
+        store.migrateLegacyKinds(offlineStats.keys)
         return store.summarize(
-            autoKeyStats = collectLiveStats(auto),
-            offlineKeyStats = collectLiveStats(offline),
+            autoKeyStats = autoStats,
+            offlineKeyStats = offlineStats,
             kindFilter = KIND_DOWNLOAD
         )
     }
@@ -565,9 +570,12 @@ object MediaCache {
         val offline = getOffline(appContext)
         val store = getIndexStore(appContext)
         var manifest = store.getManifest(videoId, episodeIndex)
-        if (manifest == null) {
+        if (manifest == null && videoId !in manifestBackfillMissVideoIds) {
             backfillMissingManifestsFromCache(auto, offline, store, targetVideoId = videoId)
             manifest = store.getManifest(videoId, episodeIndex)
+            if (manifest == null) {
+                manifestBackfillMissVideoIds.add(videoId)
+            }
         }
         if (manifest == null) return EpisodeCoverageInfo()
         val pendingUnpins = pendingUnpinsFor(videoId)
@@ -2051,6 +2059,7 @@ object MediaCache {
                     videoScope = auxScope
                 )
                 val durationsMs = parsed.segments.map { (it.durationUs.coerceAtLeast(0L)) / 1_000L }
+                manifestBackfillMissVideoIds.remove(videoId)
                 store.saveManifest(
                     meta = baseMeta.copy(episodeIndex = epIdx),
                     manifest = MediaManifestSnapshot(

@@ -316,12 +316,11 @@ fun DetailScreen(
         mutableStateOf(false)
     }
     LaunchedEffect(storageKey, selectedEpisodeIndex, cacheRevision, playback) {
-        val (coverage, pinned) = withContext(Dispatchers.IO) {
-            MediaCache.getEpisodeCoverage(appContext, storageKey, selectedEpisodeIndex) to
-                MediaCache.isEpisodePinned(appContext, storageKey, selectedEpisodeIndex)
+        val coverage = withContext(Dispatchers.IO) {
+            MediaCache.getEpisodeCoverage(appContext, storageKey, selectedEpisodeIndex)
         }
         episodeCoverage = coverage
-        isCachePinned = pinned
+        isCachePinned = coverage.isPinned
     }
     val currentEpisodeTask = offlineTasks[
         OfflineDownloadManager.taskKey(storageKey, selectedEpisodeIndex)
