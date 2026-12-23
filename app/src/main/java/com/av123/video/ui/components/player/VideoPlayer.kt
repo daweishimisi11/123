@@ -364,6 +364,7 @@ fun VideoPlayer(
             isLongPressSpeed = false
             isSeeking = false
             seekPreviewTargetMs = null
+            doubleSeekFeedback = null
             verticalGestureVisible = false
             verticalGestureOverlay = null
         }
@@ -450,6 +451,7 @@ fun VideoPlayer(
         mainActivity?.let { hostActivity ->
             val eligible = currentPipEnabled &&
                 currentFullscreen &&
+                currentIsPlaying &&
                 !currentHasError &&
                 currentPlaybackState != Player.STATE_ENDED &&
                 !currentIsAppLocked
@@ -466,10 +468,17 @@ fun VideoPlayer(
                     isControllerVisible = false
                     isControlPopupVisible = false
                     showPlaybackStats = false
+                    isLongPressSpeed = false
+                    isSeeking = false
+                    seekPreviewTargetMs = null
+                    doubleSeekFeedback = null
+                    verticalGestureVisible = false
+                    verticalGestureOverlay = null
                 }
             }
             mainActivity.pipEligibilityProvider = {
-                currentPipEnabled && currentFullscreen && !currentHasError &&
+                currentPipEnabled && currentFullscreen && currentIsPlaying &&
+                    !currentHasError &&
                     currentPlaybackState != Player.STATE_ENDED &&
                     appLockState?.isLockedOrPendingRelock() != true
             }
@@ -939,9 +948,10 @@ fun VideoPlayer(
 
         // 全屏且控件隐藏时横滑：只在底部浮出一条细进度条，不展开整个底栏
         AnimatedVisibility(
-            visible = isFullscreen && isSeeking && !isControllerVisible && !isRotationTransitioning,
+            visible = isFullscreen && isSeeking && !isControllerVisible &&
+                !pipHidden && !isRotationTransitioning,
             enter = fadeIn(Motion.Overlay),
-            exit = fadeOut(Motion.Overlay),
+            exit = if (pipHidden) ExitTransition.None else fadeOut(Motion.Overlay),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             MiniSeekOverlay(
@@ -958,9 +968,10 @@ fun VideoPlayer(
 
         // 竖屏未呼出时横滑：贴播放器下沿浮出一条无圆点的细轨道，与时间胶囊一起显示
         AnimatedVisibility(
-            visible = !isFullscreen && isSeeking && !isControllerVisible && !isRotationTransitioning,
+            visible = !isFullscreen && isSeeking && !isControllerVisible &&
+                !pipHidden && !isRotationTransitioning,
             enter = fadeIn(Motion.Overlay),
-            exit = fadeOut(Motion.Overlay),
+            exit = if (pipHidden) ExitTransition.None else fadeOut(Motion.Overlay),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             PortraitMiniSeekBar(
@@ -972,7 +983,7 @@ fun VideoPlayer(
 
         // 双击左右半屏快退/快进的动画反馈（顶部居中，和长按 2× 提示同位置，避免被手指遮挡）
         val feedback = doubleSeekFeedback
-        if (feedback != null && !isRotationTransitioning) {
+        if (feedback != null && !pipHidden && !isRotationTransitioning) {
             LaunchedEffect(feedback) {
                 delay(DOUBLE_TAP_FEEDBACK_MS.milliseconds)
                 doubleSeekFeedback = null
@@ -992,7 +1003,8 @@ fun VideoPlayer(
             hasError = error != null,
             playbackState = playbackState,
             progressState = progressState,
-            showNetworkSpeed = uiConfig.showNetworkSpeed
+            showNetworkSpeed = uiConfig.showNetworkSpeed,
+            isInPip = pipHidden
         )
 
         // 播完终态（最后一集/关闭自动连播）：居中重播按钮，不随控制层隐藏
@@ -1013,25 +1025,41 @@ fun VideoPlayer(
 
         // 错误层
         if (error != null) {
-            ErrorOverlay(
-                error = error,
-                onRetry = {
-                    val reResolve = uiCallbacks.onReResolve
-                    if (reResolve != null && shouldReResolveOnError(error, retryAttempts)) {
-                        reResolve()
-                    } else {
-                        retryAttempts += 1
-                        error = null
-                        errorDiagnostic = null
-                        player.prepare()
-                        player.playWhenReady = true
-                    }
-                },
-                playbackUrl = url,
-                playbackHeaders = headers,
-                diagnosticEntry = errorDiagnostic,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (pipHidden) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.72f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = AppIcons.ErrorOutline,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            } else {
+                ErrorOverlay(
+                    error = error,
+                    onRetry = {
+                        val reResolve = uiCallbacks.onReResolve
+                        if (reResolve != null && shouldReResolveOnError(error, retryAttempts)) {
+                            reResolve()
+                        } else {
+                            retryAttempts += 1
+                            error = null
+                            errorDiagnostic = null
+                            player.prepare()
+                            player.playWhenReady = true
+                        }
+                    },
+                    playbackUrl = url,
+                    playbackHeaders = headers,
+                    diagnosticEntry = errorDiagnostic,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         // 控制层（长按快放/画中画/方向旋转过渡期间隐藏，避免按钮与目标方向错位或闪烁）
@@ -1071,7 +1099,7 @@ fun VideoPlayer(
         // 横滑 Seek 读数：小胶囊，贴在进度条上方并跟随拖动位置（隔离 durationMs 读取）。
         // 必须绘制在控制层之后：控制栏自带 120dp 渐变背景，若先声明胶囊会被渐变盖住而显得"被遮挡"。
         val seekTarget = seekPreviewTargetMs
-        if (seekTarget != null && !isRotationTransitioning) {
+        if (seekTarget != null && !pipHidden && !isRotationTransitioning) {
             val useSeekAvatar = uiConfig.progressBarActressAvatarEnabled
             val effectiveAvatarDp = if (isFullscreen) {
                 uiConfig.progressBarActressAvatarSizeDp
@@ -1126,7 +1154,7 @@ fun VideoPlayer(
 
         // 全屏锁定键：置于右侧居中，避开横屏时左侧居中的打孔屏摄像头；锁定态下超时隐藏，点画面重新唤出
         val showLockControl = if (isLocked) isLockControlVisible else isControllerVisible
-        if (isFullscreen && showLockControl && !isControlPopupVisible && !isRotationTransitioning) {
+        if (isFullscreen && showLockControl && !isControlPopupVisible && !pipHidden && !isRotationTransitioning) {
             LockButton(
                 locked = isLocked,
                 onClick = {
@@ -1227,7 +1255,8 @@ private fun PlaybackBufferingOverlay(
     hasError: Boolean,
     playbackState: Int,
     progressState: PlaybackProgressState,
-    showNetworkSpeed: Boolean
+    showNetworkSpeed: Boolean,
+    isInPip: Boolean = false
 ) {
     if (hasError) return
     val hasPlaybackStarted by remember(progressState) {
@@ -1237,7 +1266,7 @@ private fun PlaybackBufferingOverlay(
         (playbackState == Player.STATE_BUFFERING && !hasPlaybackStarted)
     val isRebuffering = playbackState == Player.STATE_BUFFERING && hasPlaybackStarted
     val speedText = rememberNetworkSpeedText(
-        enabled = showNetworkSpeed && (isInitialBuffering || isRebuffering)
+        enabled = !isInPip && showNetworkSpeed && (isInitialBuffering || isRebuffering)
     )
     if (isInitialBuffering) {
         Box(
@@ -1249,10 +1278,12 @@ private fun PlaybackBufferingOverlay(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(
                     color = Color.White,
-                    strokeWidth = 3.dp,
-                    modifier = Modifier.size(48.dp)
+                    strokeWidth = if (isInPip) 2.5.dp else 3.dp,
+                    modifier = Modifier.size(if (isInPip) 24.dp else 48.dp)
                 )
-                BufferingSpeedLabel(speedText = speedText)
+                if (!isInPip) {
+                    BufferingSpeedLabel(speedText = speedText)
+                }
             }
         }
     }
@@ -1266,10 +1297,12 @@ private fun PlaybackBufferingOverlay(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(
                     color = Color.White,
-                    strokeWidth = 3.dp,
-                    modifier = Modifier.size(40.dp)
+                    strokeWidth = if (isInPip) 2.5.dp else 3.dp,
+                    modifier = Modifier.size(if (isInPip) 24.dp else 40.dp)
                 )
-                BufferingSpeedLabel(speedText = speedText)
+                if (!isInPip) {
+                    BufferingSpeedLabel(speedText = speedText)
+                }
             }
         }
     }

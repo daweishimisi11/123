@@ -9,6 +9,15 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v2.0.2",
+        date = "2026-12-23 17:30",
+        highlights = listOf(
+            "画中画界面与准入优化：补全小窗模式下进度预览、双击快进反馈与锁屏键的隐藏与状态清理，缓冲指示器改为精简小转圈并隐藏网速文字，错误态改为极简图标占位；仅视频正在播放时按 Home 自动进入画中画，暂停态不再误弹出小窗",
+            "画中画任务栈加固：主界面启用 singleTask 启动模式，避免小窗存在时重复拉起实例或任务栈异常",
+            "修复画中画锁屏后卡在锁定小窗：锁屏触发应用锁时若处于画中画模式，直接收起小窗回到后台，避免解锁手机后桌面残留无法点击解锁的小窗；下次打开应用即可在全屏界面正常解锁"
+        )
+    ),
+    ChangelogEntry(
         version = "v2.0.1",
         date = "2026-12-23 15:20",
         highlights = listOf(

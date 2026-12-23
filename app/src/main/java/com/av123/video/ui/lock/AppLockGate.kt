@@ -583,11 +583,18 @@ fun AppLockGate(
                         lockState.lockImmediately()
                         mainActivity?.updateSecureScreenFlag()
                         activity?.let { act ->
-                            appliedLockWindowState = true
-                            applyAppLockWindowState(
-                                activity = act,
-                                preserveLandscapeFullscreen = lockState.isFullscreenContentActive
-                            )
+                            if (act.isInPictureInPictureMode || mainActivity?.isInPipMode == true) {
+                                // PiP 小窗下系统拦截触控且无窗口焦点，锁屏后直接收起小窗回到后台，
+                                // 避免解锁手机后桌面残留无法点击解锁的锁定小窗；下次打开 App 直接全屏解锁。
+                                lockState.markBackgrounded()
+                                act.moveTaskToBack(true)
+                            } else {
+                                appliedLockWindowState = true
+                                applyAppLockWindowState(
+                                    activity = act,
+                                    preserveLandscapeFullscreen = lockState.isFullscreenContentActive
+                                )
+                            }
                         }
                     }
 
