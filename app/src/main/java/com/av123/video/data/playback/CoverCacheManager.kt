@@ -111,7 +111,7 @@ object CoverCacheManager {
         codeOrId: String = "",
         isStandard123: Boolean = true,
         placeholderCardUrl: String = "",
-        crossfadeMs: Int = 200,
+        crossfadeMs: Int = 100,
         isManualCover: Boolean = false
     ): ImageRequest {
         val appContext = context.applicationContext

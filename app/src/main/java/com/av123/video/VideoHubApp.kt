@@ -161,7 +161,7 @@ class VideoHubApp : Application(), ImageLoaderFactory {
                         .maxSizeBytes(safeMaxBytes)
                         .build()
                 }
-                .crossfade(200)
+                .crossfade(100)
                 .networkCachePolicy(CachePolicy.ENABLED)
                 .build()
         }
