@@ -26,15 +26,19 @@ import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoDataSource
 import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -42,6 +46,7 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 /** “我的关注”二级页面筛选范围：全部 / 未分组 / 指定分组 */
 sealed interface FollowedFilter {
@@ -89,6 +94,11 @@ class FollowedViewModel(
 
     private val vmScope: CoroutineScope = injectedScope ?: viewModelScope
 
+    // 生产环境默认切到 Default 后台线程计算；单测传入 injectedScope 时复用其调度器以保持时序确定
+    private val computeDispatcher: CoroutineDispatcher =
+        (injectedScope?.coroutineContext?.get(ContinuationInterceptor) as? CoroutineDispatcher)
+            ?: Dispatchers.Default
+
     constructor(
         followedActressRepository: FollowedActressRepository,
         dataSource: VideoDataSource
@@ -113,7 +123,26 @@ class FollowedViewModel(
             mappings = mappings,
             ltxBaseUrl = ltxBaseUrl()
         )
-    }
+    }.flowOn(computeDispatcher)
+
+    private val enrichedCachedFeedsFlow = combine(
+        followedActressRepository.feeds,
+        coverResolver?.mappingRevision ?: flowOf(0L)
+    ) { cachedFeeds, _ ->
+        buildMap<String, FollowedActressFeed> {
+            cachedFeeds.forEach { entry ->
+                val upgradedVideos = coverResolver?.let { resolver ->
+                    runCatchingCancellable { resolver.applyCachedCovers(entry.videos) }.getOrNull()
+                } ?: entry.videos
+                val resolvedEntry = if (upgradedVideos == entry.videos) {
+                    entry
+                } else {
+                    entry.copy(videos = upgradedVideos)
+                }
+                put(feedCompositeKey(entry.actressPath, entry.siteId), resolvedEntry)
+            }
+        }
+    }.flowOn(computeDispatcher)
 
     val actresses: StateFlow<List<FollowedActress>> =
         enrichedActressesFlow.stateIn(
@@ -180,41 +209,29 @@ class FollowedViewModel(
         vmScope.launch {
             combine(
                 actresses,
-                followedActressRepository.feeds,
+                enrichedCachedFeedsFlow,
                 _currentFilter,
                 sitePreferencesFlow,
                 activeSiteIdFlow ?: flowOf(preferredSiteId)
-            ) { list, cachedFeeds, activeFilter, prefs, activeSiteId ->
+            ) { list, cachedByCompositeKey, activeFilter, prefs, activeSiteId ->
                 Combined(
                     list = list,
-                    cachedFeeds = cachedFeeds,
+                    cachedFeeds = cachedByCompositeKey,
                     activeFilter = activeFilter,
                     prefs = prefs,
                     activeSiteId = activeSiteId
                 )
-            }.collect { (list, cachedFeeds, activeFilter, prefs, activeSiteId) ->
+            }.collect { (list, cachedByCompositeKey, activeFilter, prefs, activeSiteId) ->
                 val currentPaths = list.mapTo(HashSet()) { it.path }
                 initialSyncHandled.removeAll { key -> key.substringBefore('|') !in currentPaths }
                 avatarUpgradeAttempted.removeAll { key -> key.substringBefore('|') !in currentPaths }
 
-                val cachedByCompositeKey = buildMap<String, FollowedActressFeed> {
-                    cachedFeeds.forEach { entry ->
-                        val upgradedVideos = coverResolver?.let { resolver ->
-                            runCatchingCancellable { resolver.applyCachedCovers(entry.videos) }.getOrNull()
-                        } ?: entry.videos
-                        val resolvedEntry = if (upgradedVideos == entry.videos) {
-                            entry
-                        } else {
-                            entry.copy(videos = upgradedVideos)
-                        }
-                        put(feedCompositeKey(entry.actressPath, entry.siteId), resolvedEntry)
-                    }
-                }
-
                 // 若某演员在本地还没有目标站点的缓存条目，则在展示层兜底复用已缓存的最新站源数据
-                val fallbackCachedByPath = cachedByCompositeKey.values
-                    .groupBy { it.actressPath }
-                    .mapValues { (_, entries) -> entries.maxByOrNull { it.updatedAt } }
+                val fallbackCachedByPath = withContext(computeDispatcher) {
+                    cachedByCompositeKey.values
+                        .groupBy { it.actressPath }
+                        .mapValues { (_, entries) -> entries.maxByOrNull { it.updatedAt } }
+                }
 
                 val nextFeedsByKey = _feedsByKey.updateAndGet { prev ->
                     buildMap {

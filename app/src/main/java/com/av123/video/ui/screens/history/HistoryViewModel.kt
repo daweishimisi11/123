@@ -8,11 +8,13 @@ import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.repository.CacheManager
 import com.av123.video.data.repository.HistoryRepository
 import com.av123.video.data.runCatchingCancellable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -36,6 +38,7 @@ class HistoryViewModel(
             if (nextVideo == record.video) record else record.copy(video = nextVideo)
         }
     }
+        .flowOn(Dispatchers.Default)
         .distinctUntilChanged()
         .stateIn(
             scope = viewModelScope,

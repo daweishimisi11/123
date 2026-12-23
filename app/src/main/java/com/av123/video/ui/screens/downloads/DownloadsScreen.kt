@@ -129,10 +129,23 @@ fun DownloadsScreen(
             }
             .sortedByDescending { it.updatedAtMs }
     }
+    val rawActiveCoverKeys = remember(rawActiveTasks) {
+        rawActiveTasks.map { task ->
+            listOf(
+                task.taskKey,
+                task.status,
+                task.coverUrl,
+                task.fallbackCoverUrl,
+                task.isCoverResolvedFromPeer,
+                task.isManualCover
+            )
+        }
+    }
     var activeTasks by remember { mutableStateOf(rawActiveTasks) }
-    LaunchedEffect(rawActiveTasks, mappingRevision) {
+    var activeCoverUpgrades by remember { mutableStateOf<Map<String, Video>>(emptyMap()) }
+    LaunchedEffect(rawActiveCoverKeys, mappingRevision) {
         if (rawActiveTasks.isEmpty()) {
-            activeTasks = emptyList()
+            activeCoverUpgrades = emptyMap()
         } else {
             val probes = rawActiveTasks.map { task ->
                 Video(
@@ -150,26 +163,36 @@ fun DownloadsScreen(
             val upgraded = runCatching {
                 container.crossSiteCoverResolver.applyCachedCovers(probes)
             }.getOrNull()
-            activeTasks = if (upgraded == null) {
-                rawActiveTasks
+            activeCoverUpgrades = if (upgraded == null) {
+                emptyMap()
             } else {
-                rawActiveTasks.mapIndexed { idx, task ->
-                    val next = upgraded.getOrElse(idx) { probes[idx] }
-                    if (next.coverUrl != task.coverUrl ||
-                        next.fallbackCoverUrl != task.fallbackCoverUrl ||
-                        next.isCoverResolvedFromPeer != task.isCoverResolvedFromPeer ||
-                        next.isManualCover != task.isManualCover
-                    ) {
-                        task.copy(
-                            coverUrl = next.coverUrl,
-                            fallbackCoverUrl = next.fallbackCoverUrl,
-                            isCoverResolvedFromPeer = next.isCoverResolvedFromPeer,
-                            isManualCover = next.isManualCover
-                        )
-                    } else {
-                        task
+                buildMap {
+                    rawActiveTasks.forEachIndexed { idx, task ->
+                        val next = upgraded.getOrElse(idx) { probes[idx] }
+                        if (next.coverUrl != task.coverUrl ||
+                            next.fallbackCoverUrl != task.fallbackCoverUrl ||
+                            next.isCoverResolvedFromPeer != task.isCoverResolvedFromPeer ||
+                            next.isManualCover != task.isManualCover
+                        ) {
+                            put(task.taskKey, next)
+                        }
                     }
                 }
+            }
+        }
+    }
+    activeTasks = remember(rawActiveTasks, activeCoverUpgrades) {
+        if (activeCoverUpgrades.isEmpty()) {
+            rawActiveTasks
+        } else {
+            rawActiveTasks.map { task ->
+                val next = activeCoverUpgrades[task.taskKey] ?: return@map task
+                task.copy(
+                    coverUrl = next.coverUrl,
+                    fallbackCoverUrl = next.fallbackCoverUrl,
+                    isCoverResolvedFromPeer = next.isCoverResolvedFromPeer,
+                    isManualCover = next.isManualCover
+                )
             }
         }
     }

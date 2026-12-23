@@ -11,11 +11,13 @@ import com.av123.video.data.repository.FavoriteGroupItem
 import com.av123.video.data.repository.FavoriteRepository
 import com.av123.video.data.repository.GroupEditResult
 import com.av123.video.data.runCatchingCancellable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -125,6 +127,7 @@ class FavoritesViewModel(
             loaded = true
         )
     }
+        .flowOn(Dispatchers.Default)
         .distinctUntilChanged()
         .stateIn(
         scope = viewModelScope,
