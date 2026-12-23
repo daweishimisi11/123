@@ -863,6 +863,7 @@ fun DetailScreen(
                             flipToExitEnabled = appSettings.flipToExitEnabled,
                             showBufferHealth = appSettings.showBufferHealth,
                             showNetworkSpeed = appSettings.showNetworkSpeed,
+                            showFullscreenNetworkSpeed = appSettings.showFullscreenNetworkSpeed,
                             wifiBufferSize = appSettings.wifiBufferSize,
                             cellularBufferSize = appSettings.cellularBufferSize,
                             backBufferSize = appSettings.backBufferSize,
@@ -941,6 +942,9 @@ fun DetailScreen(
                         },
                         onShowNetworkSpeedChange = { enabled ->
                             scope.launch { container.settingsStore.setShowNetworkSpeed(enabled) }
+                        },
+                        onShowFullscreenNetworkSpeedChange = { enabled ->
+                            scope.launch { container.settingsStore.setShowFullscreenNetworkSpeed(enabled) }
                         },
                         onWifiBufferSizeChange = { size ->
                             scope.launch { container.settingsStore.setWifiBufferSize(size) }

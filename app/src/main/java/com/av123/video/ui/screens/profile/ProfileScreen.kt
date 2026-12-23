@@ -760,6 +760,24 @@ fun ProfileScreen(
                         }
                     )
                     SettingsDivider()
+                    SettingsItem(
+                        icon = AppIcons.Wifi,
+                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        title = stringResource(R.string.profile_show_fullscreen_network_speed),
+                        subtitle = stringResource(R.string.profile_show_fullscreen_network_speed_desc),
+                        trailing = {
+                            HapticSwitch(
+                                checked = settings.showFullscreenNetworkSpeed,
+                                onCheckedChange = { enabled ->
+                                    scope.launch {
+                                        container.settingsStore.setShowFullscreenNetworkSpeed(enabled)
+                                    }
+                                }
+                            )
+                        }
+                    )
+                    SettingsDivider()
                     val visibleButtonLabels = buildList {
                         if (settings.showSpeedButton) add(stringResource(R.string.player_speed_title))
                         if (settings.showEpisodeButton) add(stringResource(R.string.player_episodes))

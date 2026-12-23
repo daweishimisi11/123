@@ -699,8 +699,11 @@
     <string name="player_stat_buffer_health">缓冲健康</string>
     <string name="player_settings_buffer_health">左上角缓冲秒数</string>
     <string name="player_settings_network_speed">显示实时网速</string>
+    <string name="player_settings_fullscreen_network_speed">右上角常驻网速</string>
     <string name="profile_show_buffer_health">左上角显示缓冲健康</string>
     <string name="profile_show_buffer_health_desc">全屏播放时在左上角常驻显示当前可播缓冲秒数</string>
+    <string name="profile_show_fullscreen_network_speed">右上角显示实时网速</string>
+    <string name="profile_show_fullscreen_network_speed_desc">全屏播放时在右上角常驻显示当前下行网速</string>
     <string name="profile_buffer_size">视频缓冲大小</string>
     <string name="profile_buffer_size_summary">Wi-Fi %1$s · 数据流量 %2$s · 回退 %3$s</string>
     <string name="profile_buffer_size_sheet_desc">分别设置 Wi-Fi / 数据流量的向前预缓冲时长，以及进度条往回拖时的内存回退缓冲</string>

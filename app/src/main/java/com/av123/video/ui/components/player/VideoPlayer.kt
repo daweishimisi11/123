@@ -1211,6 +1211,28 @@ fun VideoPlayer(
             PlayerBufferHealthBadge(progressState = progressState)
         }
 
+        // 全屏最右侧实时网速胶囊（与左侧缓冲秒数对称，仅在未呼出控制栏或锁屏时显示）
+        val showPersistentSpeedBadge = isFullscreen &&
+            uiConfig.showFullscreenNetworkSpeed &&
+            (!isControllerVisible || isLocked) &&
+            error == null &&
+            !pipHidden &&
+            !showPlaybackStats &&
+            !isRotationTransitioning
+        val persistentSpeedText = rememberNetworkSpeedText(enabled = showPersistentSpeedBadge)
+        AnimatedVisibility(
+            visible = showPersistentSpeedBadge && persistentSpeedText != null,
+            enter = fadeIn(Motion.Overlay),
+            exit = if (pipHidden) ExitTransition.None else fadeOut(Motion.Overlay),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = 16.dp, top = 12.dp)
+        ) {
+            if (persistentSpeedText != null) {
+                NetworkSpeedBadge(speedText = persistentSpeedText)
+            }
+        }
+
         // 长按快放提示：顶部居中的紧凑小胶囊（不遮暗画面），松手即消失
         AnimatedVisibility(
             visible = isLongPressSpeed && error == null && !pipHidden && !isLocked && !isRotationTransitioning,
@@ -1542,7 +1564,7 @@ private fun MiniSeekBar(
         14.dp
     }
     val cacheColor = rememberPlayerCacheSegmentColor()
-    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryColor = rememberPlayerActiveTrackColor()
     BoxWithConstraints(modifier = modifier.height(maxOf(24.dp, baseContainerHeight))) {
         Box(
             modifier = Modifier
@@ -1609,7 +1631,7 @@ internal fun PortraitMiniSeekBar(
     val fraction = (position.toFloat() / safeDuration).coerceIn(0f, 1f)
     val buffered = (progressState.bufferedPositionMs.toFloat() / safeDuration).coerceIn(0f, 1f)
     val cacheColor = rememberPlayerCacheSegmentColor()
-    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryColor = rememberPlayerActiveTrackColor()
     Canvas(
         modifier = modifier
             .testTag(PORTRAIT_MINI_SEEK_TEST_TAG)

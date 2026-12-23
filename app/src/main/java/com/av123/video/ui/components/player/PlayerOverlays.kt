@@ -616,3 +616,33 @@ internal fun BufferHealthBadge(
         )
     }
 }
+
+/**
+ * 全屏右上角轻量级实时网速胶囊：与左上角 [BufferHealthBadge] 同款半透明圆角底与等宽数字，
+ * 不呼出控制栏时也常驻显示当前应用下行网速。
+ */
+@Composable
+internal fun NetworkSpeedBadge(
+    speedText: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.34f))
+            .border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = speedText,
+            color = Color.White.copy(alpha = 0.92f),
+            fontSize = AppTypeScale.Caption,
+            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFeatureSettings = "tnum"
+            ),
+            maxLines = 1
+        )
+    }
+}

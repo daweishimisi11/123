@@ -152,9 +152,18 @@ internal fun rememberPlayerCacheSegmentColor(): Color {
     }
 }
 
+/** 略微提亮的已播进度条颜色，让已播区域的深色缓存分段对比更清晰 */
+@Composable
+internal fun rememberPlayerActiveTrackColor(): Color {
+    val primary = MaterialTheme.colorScheme.primary
+    return remember(primary) {
+        lerp(primary, Color.White, 0.22f)
+    }
+}
+
 /**
  * 统一绘制播放进度条上的实时内存缓冲（仅播放点前方）与分段缓存覆盖层。
- * 普通缓存与离线缓存共用同一颜色 [cacheColor]，已播部分略微淡化（0.34f）。
+ * 普通缓存与离线缓存共用同一颜色 [cacheColor]，已播部分采用同色系更深且高不透明度的颜色。
  */
 internal fun DrawScope.drawPlayerTrackOverlays(
     playFrac: Float,
@@ -176,11 +185,12 @@ internal fun DrawScope.drawPlayerTrackOverlays(
         val count = cachedSlots.size
         val slotW = size.width / count.toFloat()
         val playedX = playFrac * size.width
+        val playedCacheColor = lerp(cacheColor.copy(alpha = 1f), Color.Black, 0.34f).copy(alpha = 0.96f)
         cachedSlots.forEachIndexed { index, state ->
             if (state != SegmentCacheState.UNCACHED) {
                 val startX = index * slotW
                 val color = if (startX + slotW <= playedX) {
-                    cacheColor.copy(alpha = 0.34f)
+                    playedCacheColor
                 } else {
                     cacheColor
                 }
@@ -425,7 +435,7 @@ internal fun PlayerProgressSlider(
                                 sliderState = sliderState,
                                 modifier = Modifier.fillMaxSize(),
                                 colors = SliderDefaults.colors(
-                                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                                    activeTrackColor = rememberPlayerActiveTrackColor(),
                                     inactiveTrackColor = Color.White.copy(alpha = 0.24f)
                                 ),
                                 drawStopIndicator = {},
