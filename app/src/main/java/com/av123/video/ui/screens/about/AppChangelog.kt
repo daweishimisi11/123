@@ -9,6 +9,13 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v2.1.3",
+        date = "2026-12-23 22:38",
+        highlights = listOf(
+            "修复 LTX 分片缓存键因 ?v=<时间戳>-<签名> 时效参数导致跨次播放失配：剥离 ltxjav.com 及子域下符合时效签名格式的 v 参数（保留普通 ?v=1、?part=2 等定位参数），解决已缓存体积与分片数/覆盖率条不一致及重复回源重下问题"
+        )
+    ),
+    ChangelogEntry(
         version = "v2.1.2",
         date = "2026-12-23 21:35",
         highlights = listOf(
