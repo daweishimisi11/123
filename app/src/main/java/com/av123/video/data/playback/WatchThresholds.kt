@@ -6,8 +6,8 @@ internal const val HISTORY_RECORD_THRESHOLD_MS = 5_000L
 /** 首页「继续观看」展示的最高进度阈值（达到 95% 视为已播完，不再挂在继续观看） */
 internal const val CONTINUE_WATCHING_MAX_PROGRESS = 0.95f
 
-/** 从内存临时缓冲转存到闪存缓存池（`exo-media`）的最低真实播放时长门槛（60 秒） */
-internal const val DISK_CACHE_THRESHOLD_MS = 60_000L
+/** 从内存临时缓冲转存到闪存缓存池（`exo-media`）的最低真实播放时长门槛（30 秒，仅首次无缓存影片生效） */
+internal const val DISK_CACHE_THRESHOLD_MS = 30_000L
 
 /**
  * 统一的「继续观看」准入判断：

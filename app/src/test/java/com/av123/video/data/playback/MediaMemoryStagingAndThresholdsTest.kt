@@ -125,11 +125,11 @@ class MediaMemoryStagingAndThresholdsTest {
         assertTrue(tracker.historyCommitted)
         assertFalse(tracker.diskCacheCommitted)
 
-        // 5s ~ 59.999s 不重复触发历史，也不解锁闪存
-        assertEquals(ThresholdAdvanceResult(), tracker.onElapsed(54_999L))
+        // 5s ~ 29.999s 不重复触发历史，也不解锁闪存
+        assertEquals(ThresholdAdvanceResult(), tracker.onElapsed(24_999L))
         assertFalse(tracker.diskCacheCommitted)
 
-        // 跨越 60 秒：仅触发一次闪存转存
+        // 跨越 30 秒：仅触发一次闪存转存
         assertEquals(
             ThresholdAdvanceResult(shouldCommitHistory = false, shouldCommitDiskCache = true),
             tracker.onElapsed(1L)

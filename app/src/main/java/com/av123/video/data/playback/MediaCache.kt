@@ -117,8 +117,16 @@ object MediaCache {
     /** 达标前的纯内存临时缓冲池：未播或试看退出时不落闪存、不写索引 */
     private val memoryStaging = MemoryMediaStagingCache()
 
-    /** 本会话内已尝试过本地清单回填且未命中的 videoId，避免 getEpisodeCoverage 反复扫全池 keys */
-    private val manifestBackfillMissVideoIds = ConcurrentHashMap.newKeySet<String>()
+    /** 本会话内已尝试过本地清单回填且未命中的 `videoId#episodeIndex`，避免 getEpisodeCoverage 反复扫全池 keys */
+    private val manifestBackfillMissScopes = ConcurrentHashMap.newKeySet<String>()
+
+    private fun manifestBackfillMissKey(videoId: String, episodeIndex: Int): String =
+        "$videoId#${episodeIndex.coerceAtLeast(0)}"
+
+    private fun clearManifestBackfillMissesForVideo(videoId: String) {
+        val prefix = "$videoId#"
+        manifestBackfillMissScopes.removeIf { it.startsWith(prefix) }
+    }
 
     /** 是否全局开启「普通播放分片仅缓存在内存，不写入闪存」 */
     @Volatile
@@ -415,6 +423,7 @@ object MediaCache {
         releaseAutoLocked()
         unlockedDiskVideos.clear()
         memoryStaging.clearAll()
+        manifestBackfillMissScopes.clear()
         pendingAutoCleanupKeys.clear()
         val appContext = context.applicationContext
         val cacheDir = File(appContext.cacheDir, AUTO_CACHE_DIR_NAME)
@@ -569,12 +578,13 @@ object MediaCache {
         val auto = get(appContext)
         val offline = getOffline(appContext)
         val store = getIndexStore(appContext)
+        val missKey = manifestBackfillMissKey(videoId, episodeIndex)
         var manifest = store.getManifest(videoId, episodeIndex)
-        if (manifest == null && videoId !in manifestBackfillMissVideoIds) {
+        if (manifest == null && missKey !in manifestBackfillMissScopes) {
             backfillMissingManifestsFromCache(auto, offline, store, targetVideoId = videoId)
             manifest = store.getManifest(videoId, episodeIndex)
             if (manifest == null) {
-                manifestBackfillMissVideoIds.add(videoId)
+                manifestBackfillMissScopes.add(missKey)
             }
         }
         if (manifest == null) return EpisodeCoverageInfo()
@@ -693,6 +703,7 @@ object MediaCache {
         if (videoId.isBlank() || memoryOnlySegmentCacheEnabled) return@withContext false
         val appContext = context.applicationContext
         markDiskCacheUnlocked(videoId)
+        clearManifestBackfillMissesForVideo(videoId)
         commitStagingToAuto(appContext, videoId, videoMeta)
         val store = getIndexStore(appContext)
         if (store.getManifest(videoId, videoMeta.episodeIndex) == null && fallbackSource != null) {
@@ -1696,6 +1707,7 @@ object MediaCache {
         val appContext = context.applicationContext
         val store = getIndexStore(appContext)
         val resolved = fetchAndBuildManifest(url, headers, videoMeta) ?: return@withContext null
+        manifestBackfillMissScopes.remove(manifestBackfillMissKey(videoMeta.videoId, videoMeta.episodeIndex))
         store.saveManifest(videoMeta, resolved.snapshot)
         resolved
     }
@@ -2059,7 +2071,7 @@ object MediaCache {
                     videoScope = auxScope
                 )
                 val durationsMs = parsed.segments.map { (it.durationUs.coerceAtLeast(0L)) / 1_000L }
-                manifestBackfillMissVideoIds.remove(videoId)
+                manifestBackfillMissScopes.remove(manifestBackfillMissKey(videoId, epIdx))
                 store.saveManifest(
                     meta = baseMeta.copy(episodeIndex = epIdx),
                     manifest = MediaManifestSnapshot(
