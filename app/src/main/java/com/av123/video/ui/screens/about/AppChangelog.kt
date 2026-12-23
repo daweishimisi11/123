@@ -9,6 +9,16 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v2.0.0",
+        date = "2026-12-23 10:30",
+        highlights = listOf(
+            "LTX 播放解析适配新版取流协议：嵌入页改为解析 `play = {s,n}` 后向 `/p/t/{slug}` 提交一次性令牌换取 `/p/{token}` 播放列表，并自动携带响应下发的 `lxp` Cookie；旧版内联 `playlist.m3u8` 解析与兼容分支已移除",
+            "无后缀播放列表播放适配：对无 `.m3u8` 后缀的 LTX 令牌播放列表显式按 HLS 源解析，播放源缓存对该类地址按 12 小时过期，避免旧缓存长期失效",
+            "WebView 兜底抓流同步升级：新增识别响应体以 `#EXTM3U` 开头的播放列表并从 Cookie 管理补齐鉴权 Cookie，在直解异常时仍可正常接管播放",
+            "同步更新站点调研文档与示例页，并补充令牌取流、空响应降级与缓存过期单元测试"
+        )
+    ),
+    ChangelogEntry(
         version = "v1.9.1",
         date = "2026-12-22 18:30",
         highlights = listOf(
