@@ -293,8 +293,25 @@ object CoverCacheManager {
             var effectiveRequest = request
             var logicalLoadedUrl: String = rawUrl
 
-            // 快速内存命中直通：已为标准 123av 且命中内存缓存时无需切线程读盘/查表
-            val fastMemoryHit = isStandard123 && !isCardRequest && hasMemoryCacheEntry(appContext, rawUrl)
+            // 快速内存命中直通：已为标准 123av 且命中内存缓存时（含卡片图与其 s800 高清图）无需切线程读盘/查表
+            var fastMemoryHit = false
+            if (isStandard123) {
+                if (isCardRequest) {
+                    val highResUrl = CoverUrlPolicy.toHighResolutionUrl(rawUrl)
+                    if (highResUrl != rawUrl && hasMemoryCacheEntry(appContext, highResUrl)) {
+                        effectiveRequest = effectiveRequest.newBuilder()
+                            .data(highResUrl)
+                            .memoryCacheKey(MemoryCache.Key(highResUrl))
+                            .build()
+                        logicalLoadedUrl = highResUrl
+                        fastMemoryHit = true
+                    } else if (hasMemoryCacheEntry(appContext, rawUrl)) {
+                        fastMemoryHit = true
+                    }
+                } else if (hasMemoryCacheEntry(appContext, rawUrl)) {
+                    fastMemoryHit = true
+                }
+            }
             if (!fastMemoryHit) {
                 withContext(Dispatchers.IO) {
                     var activeUrl = rawUrl

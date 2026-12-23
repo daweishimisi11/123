@@ -42,6 +42,15 @@ object OfflineCoverStore {
     private val SAFE_FILENAME_CHARS = Regex("""[^A-Za-z0-9._-]""")
     private val indexLock = Any()
 
+    private data class CachedIndexEntry(
+        val index: OfflineCoverIndex,
+        val fileExists: Boolean,
+        val lastModified: Long,
+        val length: Long
+    )
+
+    private val indexCache = HashMap<String, CachedIndexEntry>()
+
     fun existingCoverFile(
         context: Context,
         coverUrl: String,
@@ -585,20 +594,59 @@ object OfflineCoverStore {
         }?.value
     }
 
+    private fun indexCacheKey(dir: File): String =
+        runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+
     private fun loadIndexLocked(dir: File): OfflineCoverIndex {
         val file = File(dir, INDEX_FILE_NAME)
-        if (!file.isFile) return OfflineCoverIndex()
-        return runCatching {
-            AppJson.decodeFromString(OfflineCoverIndex.serializer(), file.readText())
-        }.getOrElse { OfflineCoverIndex() }
+        val exists = file.isFile
+        val lastModified = if (exists) file.lastModified() else 0L
+        val length = if (exists) file.length() else 0L
+        val key = indexCacheKey(dir)
+        val cached = indexCache[key]
+        if (cached != null &&
+            cached.fileExists == exists &&
+            cached.lastModified == lastModified &&
+            cached.length == length
+        ) {
+            return cached.index
+        }
+        val loaded = if (!exists) {
+            OfflineCoverIndex()
+        } else {
+            runCatching {
+                AppJson.decodeFromString(OfflineCoverIndex.serializer(), file.readText())
+            }.getOrElse { OfflineCoverIndex() }
+        }
+        indexCache[key] = CachedIndexEntry(
+            index = loaded,
+            fileExists = exists,
+            lastModified = lastModified,
+            length = length
+        )
+        return loaded
     }
 
     private fun saveIndexLocked(dir: File, index: OfflineCoverIndex) {
+        val key = indexCacheKey(dir)
         runCatching {
             dir.mkdirs()
             val target = File(dir, INDEX_FILE_NAME)
             val payload = AppJson.encodeToString(OfflineCoverIndex.serializer(), index)
-            writeAtomically(target) { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val written = writeAtomically(target) { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            if (written) {
+                val exists = target.isFile
+                indexCache[key] = CachedIndexEntry(
+                    index = index,
+                    fileExists = exists,
+                    lastModified = if (exists) target.lastModified() else 0L,
+                    length = if (exists) target.length() else 0L
+                )
+            } else {
+                indexCache.remove(key)
+            }
+        }.onFailure {
+            indexCache.remove(key)
         }
     }
 
