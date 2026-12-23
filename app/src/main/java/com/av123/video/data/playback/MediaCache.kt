@@ -2170,6 +2170,18 @@ private fun isEphemeralAuthQueryParam(nameLowercase: String): Boolean =
     nameLowercase in EPHEMERAL_AUTH_QUERY_PARAMS ||
         EPHEMERAL_AUTH_QUERY_PREFIXES.any { prefix -> nameLowercase.startsWith(prefix) }
 
+/** LTX 分片地址路径：`/s/{token}/segment_000.ts` 或 `/i/{token}/segment_000.ts`（前缀与 token 每次拉清单都会轮换） */
+private val LTX_SEGMENT_TOKEN_PATH_REGEX = Regex("""^/(?:s|i)/[^/]+/([^/]+)$""")
+
+private fun normalizeLtxSegmentPath(host: String?, path: String): String? {
+    if (host.isNullOrBlank()) return null
+    val lowerHost = host.lowercase(Locale.ROOT)
+    if (!lowerHost.startsWith("media") || !lowerHost.endsWith(".ltxjav.com")) return null
+    val fileName = LTX_SEGMENT_TOKEN_PATH_REGEX.matchEntire(path)?.groupValues?.getOrNull(1)
+        ?: return null
+    return "/ltx-seg/$fileName"
+}
+
 /** 删除自动池原件时的执行决策 */
 internal enum class AutoOriginalsRemovalAction {
     SKIP_EMPTY,
@@ -2228,7 +2240,10 @@ internal fun buildMediaCacheKey(
     }
 
     if (!videoScope.isNullOrBlank() && pathPart.isNotBlank()) {
-        return "$videoScope:$pathPart$keptQuery$fragment"
+        // LTX 新方案每次拉播放列表都会轮换分片路径中的 token 与前缀（/s/ 或 /i/），
+        // 用 videoScope + 归一化后的文件名建键，跨次播放才能命中已缓存分片。
+        val scopedPath = normalizeLtxSegmentPath(parsedUri?.host, pathPart) ?: pathPart
+        return "$videoScope:$scopedPath$keptQuery$fragment"
     }
     return "$base$keptQuery$fragment"
 }

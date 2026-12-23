@@ -1,6 +1,7 @@
 package com.av123.video.data.playback
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class MediaCacheKeyAndPrefetchTest {
@@ -53,6 +54,30 @@ class MediaCacheKeyAndPrefetchTest {
         // 播放列表仍保留完整 URL 以便拉取最新清单
         assertEquals(m3u8A, buildMediaCacheKey(m3u8A, videoScope = "vdd-211#0"))
         assertEquals(m3u8B, buildMediaCacheKey(m3u8B, videoScope = "vdd-211#0"))
+    }
+
+    @Test
+    fun `buildMediaCacheKey normalizes rotating LTX segment token paths when videoScope provided`() {
+        val tokenA = "https://media7.ltxjav.com/s/ZHU40Nj3rsztBT83m0uPIO7kRSAeqP6PKnOl0ZdFkv6PRVoly3nmQvrjBnGxtBHm/segment_000.ts"
+        val tokenB = "https://media6.ltxjav.com/i/BQrGnBBi52VC3KuGLT3SXm5Xk03su2suYpynKtmwuYqVq7YkprqasU2VuSX9a2OL/segment_000.ts"
+
+        val keyA = buildMediaCacheKey(tokenA, videoScope = "snos-461#0")
+        val keyB = buildMediaCacheKey(tokenB, videoScope = "snos-461#0")
+        assertEquals("snos-461#0:/ltx-seg/segment_000.ts", keyA)
+        assertEquals(keyA, keyB)
+
+        // 不同分片文件名与不同选集仍区分
+        assertEquals(
+            "snos-461#0:/ltx-seg/segment_001.ts",
+            buildMediaCacheKey(tokenA.replace("segment_000.ts", "segment_001.ts"), videoScope = "snos-461#0")
+        )
+        assertEquals(
+            "snos-461#1:/ltx-seg/segment_000.ts",
+            buildMediaCacheKey(tokenA, videoScope = "snos-461#1")
+        )
+
+        // 无 videoScope 时保留 token 路径，避免跨影片碰撞
+        assertNotEquals(buildMediaCacheKey(tokenA), buildMediaCacheKey(tokenB))
     }
 
     @Test
