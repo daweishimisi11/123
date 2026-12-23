@@ -403,8 +403,7 @@ internal class DetailViewModel(
                 }
             }
         }
-        val initialPlayback = videoRepository.getCachedPlayback(videoId, episodeIndex = 0, siteId = normalizedSiteId)
-            ?: context?.let { MediaCache.getOfflinePlaybackSource(it, storageVideoKey, episodeIndex = 0) }
+        val initialPlayback = resolveInitialPlaybackSource(episodeIndex = 0)
         initialPlayback?.let { cached ->
             _playback.value = cached
             playbackFromCache = true
@@ -1266,8 +1265,7 @@ internal class DetailViewModel(
             silentValidationJob?.cancel()
             awaitingSilentReplacement = false
             _silentBackgroundCapture.value = false
-            val cached = videoRepository.getCachedPlayback(videoId, index, normalizedSiteId)
-                ?: context?.let { MediaCache.getOfflinePlaybackSource(it, storageVideoKey, index) }
+            val cached = resolveInitialPlaybackSource(index)
             if (cached != null) {
                 _playback.value = cached
                 playbackFromCache = true
@@ -1287,6 +1285,13 @@ internal class DetailViewModel(
         }
     }
 
+    private fun resolveInitialPlaybackSource(episodeIndex: Int): PlaybackSource? {
+        val onlineCached = videoRepository.getCachedPlayback(videoId, episodeIndex, normalizedSiteId)
+        if (onlineCached != null) return onlineCached
+        val ctx = context ?: return null
+        return MediaCache.getOfflinePlaybackSource(ctx, storageVideoKey, episodeIndex)
+    }
+
     private fun hasLocalCachedSegmentsAtCurrentPosition(episodeIndex: Int): Boolean {
         val ctx = context ?: return false
         val posMs = episodePositions[episodeIndex] ?: _resumePositionMs.value
@@ -1301,6 +1306,9 @@ internal class DetailViewModel(
      */
     private fun scheduleSilentCacheValidation(episodeIndex: Int, source: PlaybackSource) {
         silentValidationJob?.cancel()
+        if (hasLocalCachedSegmentsAtCurrentPosition(episodeIndex)) {
+            cachedPlaybackWatchdog?.cancel()
+        }
         silentValidationJob = viewModelScope.launch {
             val playable = withTimeoutOrNull(SILENT_VALIDATION_TIMEOUT_MS) {
                 playbackValidator(source.url, source.headers)
