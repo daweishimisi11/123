@@ -50,6 +50,7 @@ import com.av123.video.ui.components.GroupSortItem
 import com.av123.video.ui.components.GroupSortSheet
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.showAppSnackbar
+import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.launch
 
@@ -105,9 +106,10 @@ private val FavoritesDestinationSaver = Saver<FavoritesDestination, String>(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FavoritesScreen(
-    onBack: () -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
-    initialDestination: FavoritesDestination = FavoritesDestination.Overview
+    onBack: (() -> Unit)? = null,
+    initialDestination: FavoritesDestination = FavoritesDestination.Overview,
+    scrollToTopTick: Int = 0
 ) {
     val container = LocalAppContainer.current
     val viewModel: FavoritesViewModel = viewModel {
@@ -175,6 +177,14 @@ fun FavoritesScreen(
     // 返回键优先级：多选 → 退出多选；内容页 → 回总览；总览不拦截（离开本页）
     BackHandler(enabled = selectionMode || destination !is FavoritesDestination.Overview) {
         if (selectionMode) exitSelection() else switchDestination(FavoritesDestination.Overview)
+    }
+
+    // 重复点击底栏「收藏」Tab：退出多选并回到总览
+    ScrollToTopOnTickEffect(scrollToTopTick = scrollToTopTick) {
+        exitSelection()
+        if (destination !is FavoritesDestination.Overview) {
+            switchDestination(FavoritesDestination.Overview)
+        }
     }
 
     val scopedRecords = remember(state, contentFilter) {
@@ -250,9 +260,13 @@ fun FavoritesScreen(
                     FavoritesTopBar(
                         destination = dest,
                         totalCount = state.records.size,
-                        onBack = {
-                            if (dest is FavoritesDestination.Overview) onBack()
-                            else switchDestination(FavoritesDestination.Overview)
+                        onBack = if (dest is FavoritesDestination.Overview && onBack == null) {
+                            null
+                        } else {
+                            {
+                                if (dest is FavoritesDestination.Overview) onBack?.invoke()
+                                else switchDestination(FavoritesDestination.Overview)
+                            }
                         },
                         onClear = { showClearDialog = true },
                         onGroupMenu = { group ->

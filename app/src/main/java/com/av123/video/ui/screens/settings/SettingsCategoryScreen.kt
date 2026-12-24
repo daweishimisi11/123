@@ -65,8 +65,7 @@ import java.time.LocalDate
 @Composable
 fun SettingsCategoryScreen(
     category: SettingsCategory,
-    onBack: () -> Unit,
-    workspaceName: String = stringResource(R.string.workspace_default_name)
+    onBack: () -> Unit
 ) {
     val container = LocalAppContainer.current
     val context = LocalContext.current
@@ -78,6 +77,7 @@ fun SettingsCategoryScreen(
     val settings = settingsState.settings
 
     var showDarkModeSheet by remember { mutableStateOf(false) }
+    var showBottomBarConfigSheet by remember { mutableStateOf(false) }
     var showLauncherIconSheet by remember { mutableStateOf(false) }
     var launcherIconStyle by remember { mutableStateOf(LauncherIconManager.current(context)) }
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -224,6 +224,7 @@ fun SettingsCategoryScreen(
                     onSetFloatingNavBar = { enabled ->
                         scope.launch { container.settingsStore.setFloatingNavBar(enabled) }
                     },
+                    onOpenBottomBarConfigSheet = { showBottomBarConfigSheet = true },
                     onSetHapticsEnabled = { enabled ->
                         scope.launch { container.settingsStore.setHapticsEnabled(enabled) }
                     },
@@ -294,7 +295,6 @@ fun SettingsCategoryScreen(
                 )
 
                 SettingsCategory.BACKUP -> backupSettingsItems(
-                    workspaceName = workspaceName,
                     iconBg = iconBg,
                     iconTint = iconTint,
                     onExportData = {
@@ -304,7 +304,6 @@ fun SettingsCategoryScreen(
                 )
 
                 SettingsCategory.ADVANCED -> advancedSettingsItems(
-                    workspaceName = workspaceName,
                     settings = settings,
                     iconBg = iconBg,
                     iconTint = iconTint,
@@ -343,6 +342,17 @@ fun SettingsCategoryScreen(
                 scope.launch { container.settingsStore.setDarkMode(mode) }
                 showDarkModeSheet = false
             }
+        )
+    }
+
+    if (showBottomBarConfigSheet) {
+        BottomBarConfigSheet(
+            config = settings.bottomBarConfig,
+            floatingNavBar = settings.floatingNavBar,
+            onConfigChange = { next ->
+                scope.launch { container.settingsStore.setBottomBarConfig(next) }
+            },
+            onDismiss = { showBottomBarConfigSheet = false }
         )
     }
 

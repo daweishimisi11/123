@@ -316,7 +316,10 @@ internal fun resolveLegacyMediaLimitBytes(legacyPresetName: String?): Long? {
 data class AppSettings(
     val dynamicColor: Boolean = false,
     /** 底部导航改为悬浮胶囊样式；默认保持贴底 NavigationBar */
+    /** 是否启用悬浮毛玻璃底栏 */
     val floatingNavBar: Boolean = false,
+    /** 底栏槽位配置（3 或 4 个 Tab，中间项支持在关注/历史/收藏中自选与调序） */
+    val bottomBarConfig: BottomBarConfig = DEFAULT_BOTTOM_BAR_CONFIG,
     /** 全局触感反馈开关；关闭后全 App 不再震动（默认开启，保持既有手感） */
     val hapticsEnabled: Boolean = true,
     val darkMode: DarkMode = DarkMode.SYSTEM,
@@ -445,6 +448,7 @@ class SettingsStore(context: Context) {
         AppSettings(
             dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
             floatingNavBar = prefs[KEY_FLOATING_NAV_BAR] ?: false,
+            bottomBarConfig = parseBottomBarConfig(prefs[KEY_BOTTOM_BAR_CONFIG]),
             hapticsEnabled = prefs[KEY_HAPTICS_ENABLED] ?: true,
             darkMode = runCatching {
                 DarkMode.valueOf(prefs[KEY_DARK_MODE] ?: DarkMode.SYSTEM.name)
@@ -540,6 +544,10 @@ class SettingsStore(context: Context) {
 
     suspend fun setFloatingNavBar(enabled: Boolean) {
         store.edit { it[KEY_FLOATING_NAV_BAR] = enabled }
+    }
+
+    suspend fun setBottomBarConfig(config: BottomBarConfig) {
+        store.edit { it[KEY_BOTTOM_BAR_CONFIG] = serializeBottomBarConfig(config) }
     }
 
     suspend fun setHapticsEnabled(enabled: Boolean) {
@@ -714,6 +722,7 @@ class SettingsStore(context: Context) {
 
         val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val KEY_FLOATING_NAV_BAR = booleanPreferencesKey("floating_nav_bar")
+        val KEY_BOTTOM_BAR_CONFIG = stringPreferencesKey("bottom_bar_config")
         val KEY_HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val KEY_DARK_MODE = stringPreferencesKey("dark_mode")
         val KEY_PIP_ENABLED = booleanPreferencesKey("pip_enabled")

@@ -47,6 +47,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.av123.video.R
 import com.av123.video.data.model.FavoriteRecord
 import com.av123.video.data.repository.FavoriteGroup
@@ -101,6 +102,7 @@ internal fun WorkspaceOverviewCard(
     onOpenStats: () -> Unit,
     modifier: Modifier = Modifier,
     workspaceId: String = "default",
+    siteBadges: List<String> = emptyList(),
     workspaceActionSlot: (@Composable () -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -123,7 +125,7 @@ internal fun WorkspaceOverviewCard(
                 color = scheme.outlineVariant.copy(alpha = 0.4f),
                 shape = AppShapes.ExtraLarge
             )
-            .padding(horizontal = 16.dp, vertical = 15.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -131,12 +133,12 @@ internal fun WorkspaceOverviewCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
                     .background(scheme.primary.copy(alpha = if (isDark) 0.22f else 0.12f))
                     .border(
                         width = 0.8.dp,
-                        color = scheme.primary.copy(alpha = 0.2f),
+                        color = scheme.primary.copy(alpha = 0.22f),
                         shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
@@ -145,20 +147,56 @@ internal fun WorkspaceOverviewCard(
                     imageVector = AppIcons.Person,
                     contentDescription = workspaceId,
                     tint = scheme.primary,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = workspaceName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = workspaceName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (siteBadges.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            siteBadges.forEach { badge ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(AppShapes.Small)
+                                        .background(
+                                            scheme.surfaceContainerHigh.copy(
+                                                alpha = if (isDark) 0.78f else 0.9f
+                                            )
+                                        )
+                                        .border(
+                                            width = 0.5.dp,
+                                            color = scheme.outlineVariant.copy(alpha = 0.45f),
+                                            shape = AppShapes.Small
+                                        )
+                                        .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                ) {
+                                    Text(
+                                        text = badge,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = scheme.primary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = workspaceSubtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -167,36 +205,47 @@ internal fun WorkspaceOverviewCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             if (workspaceActionSlot != null) {
                 workspaceActionSlot()
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
             }
-            // 今日观看时长轻量读数，点击直达统计页
-            Column(
+            // 今日观看时长醒目读数，点击直达统计页
+            Row(
                 modifier = Modifier
                     .clip(AppShapes.Medium)
+                    .background(scheme.surface.copy(alpha = if (isDark) 0.36f else 0.6f))
                     .clickable {
                         haptics.tick()
                         onOpenStats()
                     }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.End
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = formatWatchDurationMs(todayWatchMs),
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontSize = AppTypeScale.Title,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = scheme.primary,
-                    maxLines = 1
-                )
-                Text(
-                    text = stringResource(R.string.workspace_today_watch),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = formatWatchDurationMs(todayWatchMs),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = AppTypeScale.Title,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = scheme.primary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = stringResource(R.string.workspace_today_watch),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.width(2.dp))
+                Icon(
+                    imageVector = AppIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
@@ -204,73 +253,100 @@ internal fun WorkspaceOverviewCard(
 }
 
 /**
- * 一行 4 快捷入口：直接落于页面背景，克制使用统一 tonal 图标底块，
- * 仅在存在进行中或失败下载任务时展示轻量角标。
+ * 2×2 醒目数据快捷卡片（M3 Expressive Bento 风格）：
+ * 直接把观看历史、我的关注、我的收藏与离线下载的真实数值突出展示，
+ * 避免额外重复统计行，同时无论底栏怎么定制都保证四大核心入口一键可达。
  */
 @Composable
-internal fun ProfileQuickActionsRow(
+internal fun ProfileMetricActionsGrid(
+    historyCount: Int,
+    followedCount: Int,
+    favoriteCount: Int,
+    offlineCount: Int,
     activeDownloadCount: Int,
     failedDownloadCount: Int,
     onOpenHistory: () -> Unit,
+    onOpenFollowed: () -> Unit,
     onOpenFavorites: () -> Unit,
     onOpenDownloads: () -> Unit,
-    onOpenStats: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    val statusBadgeText = when {
+        failedDownloadCount > 0 -> stringResource(R.string.profile_metric_badge_failed, failedDownloadCount)
+        activeDownloadCount > 0 -> stringResource(R.string.profile_metric_badge_active, activeDownloadCount)
+        else -> null
+    }
+    Column(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        QuickActionItem(
-            icon = AppIcons.History,
-            label = stringResource(R.string.profile_quick_history),
-            onClick = onOpenHistory,
-            modifier = Modifier.weight(1f)
-        )
-        QuickActionItem(
-            icon = AppIcons.FavoriteBorder,
-            label = stringResource(R.string.profile_quick_favorites),
-            onClick = onOpenFavorites,
-            modifier = Modifier.weight(1f)
-        )
-        QuickActionItem(
-            icon = AppIcons.FileDownload,
-            label = stringResource(R.string.profile_quick_downloads),
-            badgeCount = when {
-                failedDownloadCount > 0 -> failedDownloadCount
-                activeDownloadCount > 0 -> activeDownloadCount
-                else -> 0
-            },
-            badgeIsError = failedDownloadCount > 0,
-            onClick = onOpenDownloads,
-            modifier = Modifier.weight(1f)
-        )
-        QuickActionItem(
-            icon = AppIcons.QueryStats,
-            label = stringResource(R.string.profile_quick_stats),
-            onClick = onOpenStats,
-            modifier = Modifier.weight(1f)
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            MetricActionCard(
+                icon = AppIcons.History,
+                label = stringResource(R.string.profile_quick_history),
+                count = historyCount,
+                unit = stringResource(R.string.profile_metric_unit_video),
+                onClick = onOpenHistory,
+                modifier = Modifier.weight(1f)
+            )
+            MetricActionCard(
+                icon = AppIcons.Stars,
+                label = stringResource(R.string.profile_quick_followed),
+                count = followedCount,
+                unit = stringResource(R.string.profile_metric_unit_creator),
+                onClick = onOpenFollowed,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            MetricActionCard(
+                icon = AppIcons.FavoriteBorder,
+                label = stringResource(R.string.profile_quick_favorites),
+                count = favoriteCount,
+                unit = stringResource(R.string.profile_metric_unit_video),
+                onClick = onOpenFavorites,
+                modifier = Modifier.weight(1f)
+            )
+            MetricActionCard(
+                icon = AppIcons.FileDownload,
+                label = stringResource(R.string.profile_quick_downloads),
+                count = offlineCount,
+                unit = stringResource(R.string.profile_metric_unit_video),
+                badgeText = statusBadgeText,
+                badgeIsError = failedDownloadCount > 0,
+                onClick = onOpenDownloads,
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 }
 
 @Composable
-private fun QuickActionItem(
+private fun MetricActionCard(
     icon: ImageVector,
     label: String,
+    count: Int,
+    unit: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    badgeCount: Int = 0,
+    badgeText: String? = null,
     badgeIsError: Boolean = false
 ) {
     val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
     val haptics = rememberAppHaptics()
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
+        targetValue = if (pressed) 0.965f else 1f,
         animationSpec = Motion.PressSpring,
-        label = "quickActionScale"
+        label = "metricCardScale"
     )
 
     Column(
@@ -279,7 +355,13 @@ private fun QuickActionItem(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(AppShapes.Medium)
+            .clip(AppShapes.Large)
+            .background(appCardContainerColor())
+            .border(
+                width = 0.65.dp,
+                color = scheme.outlineVariant.copy(alpha = 0.36f),
+                shape = AppShapes.Large
+            )
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -288,55 +370,87 @@ private fun QuickActionItem(
                     onClick()
                 }
             )
-            .padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
-        Box(contentAlignment = Alignment.TopEnd) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(AppShapes.Large)
-                    .background(appCardContainerColor())
-                    .border(
-                        width = 0.6.dp,
-                        color = scheme.outlineVariant.copy(alpha = 0.32f),
-                        shape = AppShapes.Large
-                    ),
+                    .size(34.dp)
+                    .clip(AppShapes.Medium)
+                    .background(scheme.primaryContainer.copy(alpha = if (isDark) 0.52f else 0.72f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = scheme.primary,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
-            if (badgeCount > 0) {
+            Spacer(Modifier.weight(1f))
+            if (badgeText != null) {
                 Box(
                     modifier = Modifier
-                        .padding(2.dp)
-                        .widthIn(min = 17.dp)
-                        .height(17.dp)
                         .clip(CircleShape)
-                        .background(if (badgeIsError) scheme.error else scheme.primary)
-                        .padding(horizontal = 4.dp),
-                    contentAlignment = Alignment.Center
+                        .background(
+                            if (badgeIsError) scheme.errorContainer
+                            else scheme.primaryContainer
+                        )
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = if (badgeCount > 99) "99+" else badgeCount.toString(),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = AppTypeScale.Caption),
-                        color = if (badgeIsError) scheme.onError else scheme.onPrimary,
-                        fontWeight = FontWeight.Bold,
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = AppTypeScale.Caption,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = if (badgeIsError) scheme.onErrorContainer else scheme.onPrimaryContainer,
                         maxLines = 1
                     )
                 }
+            } else {
+                Icon(
+                    imageVector = AppIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.size(17.dp)
+                )
             }
         }
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.height(11.dp))
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontSize = 23.sp,
+                    lineHeight = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = scheme.onSurface,
+                maxLines = 1
+            )
+            Text(
+                text = unit,
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier.padding(bottom = 2.dp)
+            )
+        }
+        Spacer(Modifier.height(2.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = scheme.onSurface,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Medium
+            ),
+            color = scheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

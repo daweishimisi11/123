@@ -10,7 +10,7 @@ import com.av123.video.ui.components.videoBackBufferSizeLabel
 import com.av123.video.ui.components.videoBufferSizeLabel
 import com.av123.video.ui.icons.AppIcons
 
-/** 播放设置分类列表项（纯机械拆分自 SettingsCategoryScreen） */
+/** 播放设置分类列表项：按「播放行为 / 缓冲与网络 / 播放器界面」分组 */
 internal fun LazyListScope.playbackSettingsItems(
     settings: AppSettings,
     iconBg: Color,
@@ -26,7 +26,7 @@ internal fun LazyListScope.playbackSettingsItems(
     onOpenProgressAvatarSheet: () -> Unit
 ) {
     item {
-        SettingsSection(title = null) {
+        SettingsSection(title = stringResource(R.string.settings_section_playback_behavior)) {
             SettingsItem(
                 icon = AppIcons.PictureInPictureAlt,
                 iconContainerColor = iconBg,
@@ -68,7 +68,10 @@ internal fun LazyListScope.playbackSettingsItems(
                 },
                 onClick = onOpenSeekSensitivitySheet
             )
-            SettingsDivider()
+        }
+    }
+    item {
+        SettingsSection(title = stringResource(R.string.settings_section_playback_buffer)) {
             SettingsItem(
                 icon = AppIcons.Router,
                 iconContainerColor = iconBg,
@@ -111,7 +114,10 @@ internal fun LazyListScope.playbackSettingsItems(
                     )
                 }
             )
-            SettingsDivider()
+        }
+    }
+    item {
+        SettingsSection(title = stringResource(R.string.settings_section_playback_ui)) {
             val visibleButtonLabels = buildList {
                 if (settings.showSpeedButton) add(stringResource(R.string.player_speed_title))
                 if (settings.showEpisodeButton) add(stringResource(R.string.player_episodes))

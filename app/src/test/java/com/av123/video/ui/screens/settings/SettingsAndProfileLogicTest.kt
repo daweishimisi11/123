@@ -1,13 +1,21 @@
 package com.av123.video.ui.screens.settings
 
 import com.av123.video.data.prefs.AppSettings
+import com.av123.video.data.prefs.BottomBarConfig
+import com.av123.video.data.prefs.BottomBarMiddleItem
 import com.av123.video.data.prefs.VideoLayout
+import com.av123.video.ui.navigation.FLOATING_BOTTOM_BAR_3_TAB_MAX_WIDTH
+import com.av123.video.ui.navigation.FLOATING_BOTTOM_BAR_4_TAB_MAX_WIDTH
+import com.av123.video.ui.navigation.TopLevelDestination
+import com.av123.video.ui.navigation.resolveBottomBarDestinations
+import com.av123.video.ui.navigation.resolveFloatingBarMaxWidth
 import com.av123.video.ui.screens.favorites.FavoritesDestination
 import com.av123.video.ui.screens.favorites.FavoritesFilter
 import com.av123.video.ui.screens.favorites.parseFavoritesRouteFilter
 import com.av123.video.ui.screens.profile.FavoritesShelfMode
 import com.av123.video.ui.screens.profile.resolveFavoritesShelfMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsAndProfileLogicTest {
@@ -17,6 +25,7 @@ class SettingsAndProfileLogicTest {
         layoutList = "单列",
         floatingNav = "悬浮底栏",
         dockedNav = "贴底底栏",
+        navCount = { "${it} 栏" },
         pip = "画中画",
         autoNext = "连播",
         speedCount = { "${it} 档倍速" },
@@ -44,27 +53,67 @@ class SettingsAndProfileLogicTest {
     }
 
     @Test
-    fun `SettingsCategory scopes isolate backup and advanced to workspace`() {
-        assertEquals(SettingsScope.GLOBAL, SettingsCategory.APPEARANCE.scope)
-        assertEquals(SettingsScope.GLOBAL, SettingsCategory.PLAYBACK.scope)
-        assertEquals(SettingsScope.GLOBAL, SettingsCategory.SECURITY.scope)
-        assertEquals(SettingsScope.WORKSPACE, SettingsCategory.BACKUP.scope)
-        assertEquals(SettingsScope.WORKSPACE, SettingsCategory.ADVANCED.scope)
-        assertEquals(SettingsScope.GLOBAL, SettingsCategory.ABOUT.scope)
+    fun `all SettingsCategory entries are globally scoped`() {
+        SettingsCategory.entries.forEach { category ->
+            assertEquals(SettingsScope.GLOBAL, category.scope)
+        }
     }
 
     @Test
-    fun `buildAppearanceSummary reflects layout, dark mode, and bottom bar style`() {
-        val gridFloating = AppSettings(videoLayout = VideoLayout.GRID, floatingNavBar = true)
+    fun `buildAppearanceSummary reflects layout, dark mode, bar style, and tab count`() {
+        val gridFloating = AppSettings(
+            videoLayout = VideoLayout.GRID,
+            floatingNavBar = true,
+            bottomBarConfig = BottomBarConfig(tabCount = 3)
+        )
         assertEquals(
-            "双列 · 跟随系统 · 悬浮底栏",
+            "双列 · 跟随系统 · 悬浮底栏 · 3 栏",
             buildAppearanceSummary(gridFloating, "跟随系统", strings)
         )
-        val listDocked = AppSettings(videoLayout = VideoLayout.LIST, floatingNavBar = false)
+        val listDocked = AppSettings(
+            videoLayout = VideoLayout.LIST,
+            floatingNavBar = false,
+            bottomBarConfig = BottomBarConfig(tabCount = 4)
+        )
         assertEquals(
-            "单列 · 深色 · 贴底底栏",
+            "单列 · 深色 · 贴底底栏 · 4 栏",
             buildAppearanceSummary(listDocked, "深色", strings)
         )
+    }
+
+    @Test
+    fun `resolveBottomBarDestinations and floating width follow 3 and 4 tab rules`() {
+        val threeHistory = BottomBarConfig(
+            tabCount = 3,
+            primaryMiddle = BottomBarMiddleItem.HISTORY
+        )
+        assertEquals(
+            listOf(
+                TopLevelDestination.HOME,
+                TopLevelDestination.HISTORY,
+                TopLevelDestination.PROFILE
+            ),
+            resolveBottomBarDestinations(threeHistory)
+        )
+
+        val fourFavFollowed = BottomBarConfig(
+            tabCount = 4,
+            primaryMiddle = BottomBarMiddleItem.FAVORITES,
+            secondaryMiddle = BottomBarMiddleItem.FOLLOWED
+        )
+        assertEquals(
+            listOf(
+                TopLevelDestination.HOME,
+                TopLevelDestination.FAVORITES,
+                TopLevelDestination.FOLLOWED,
+                TopLevelDestination.PROFILE
+            ),
+            resolveBottomBarDestinations(fourFavFollowed)
+        )
+
+        assertEquals(FLOATING_BOTTOM_BAR_3_TAB_MAX_WIDTH, resolveFloatingBarMaxWidth(3))
+        assertEquals(FLOATING_BOTTOM_BAR_4_TAB_MAX_WIDTH, resolveFloatingBarMaxWidth(4))
+        assertTrue(resolveFloatingBarMaxWidth(3) < resolveFloatingBarMaxWidth(4))
     }
 
     @Test

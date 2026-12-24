@@ -29,15 +29,14 @@ import com.av123.video.ui.util.appVersionName
 import com.av123.video.ui.util.rememberAppHaptics
 
 /**
- * 设置总览页：按「全局设置 / 当前空间 / 其他」三组呈现 6 个二级分类入口，
- * 每项副标题动态反映当前真实配置值，图标底色克制统一。
+ * 设置总览页：按「通用设置 / 数据与接口 / 其他」三组呈现 6 个二级分类入口，
+ * 每项副标题动态反映当前真实配置值；备份与外部接口均按全局共用展示。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
-    onOpenCategory: (SettingsCategory) -> Unit,
-    workspaceName: String = stringResource(R.string.workspace_default_name)
+    onOpenCategory: (SettingsCategory) -> Unit
 ) {
     val container = LocalAppContainer.current
     val context = LocalContext.current
@@ -46,11 +45,13 @@ fun SettingsScreen(
     val settings = settingsState.settings
     val versionName = remember(context) { context.appVersionName() }
     val darkModeText = darkModeLabel(settings.darkMode)
+    val tabCount = settings.bottomBarConfig.normalize().tabCount
 
     val layoutGrid = stringResource(R.string.settings_summary_layout_grid)
     val layoutList = stringResource(R.string.settings_summary_layout_list)
     val floatingNav = stringResource(R.string.settings_summary_floating)
     val dockedNav = stringResource(R.string.settings_summary_docked)
+    val navCountFmt = stringResource(R.string.settings_summary_nav_count, tabCount)
     val pip = stringResource(R.string.settings_summary_pip)
     val autoNext = stringResource(R.string.settings_summary_auto_next)
     val lockOn = stringResource(R.string.settings_summary_lock_on)
@@ -65,7 +66,7 @@ fun SettingsScreen(
     val aboutFmt = stringResource(R.string.settings_summary_about, versionName)
 
     val summaryStrings = remember(
-        layoutGrid, layoutList, floatingNav, dockedNav, pip, autoNext,
+        layoutGrid, layoutList, floatingNav, dockedNav, navCountFmt, pip, autoNext,
         lockOn, lockOff, secure, flipExit, backup, tpdbOn, tpdbOnNoToken,
         tpdbOff, speedCountFmt, aboutFmt
     ) {
@@ -74,6 +75,7 @@ fun SettingsScreen(
             layoutList = layoutList,
             floatingNav = floatingNav,
             dockedNav = dockedNav,
+            navCount = { navCountFmt },
             pip = pip,
             autoNext = autoNext,
             speedCount = { speedCountFmt },
@@ -173,9 +175,7 @@ fun SettingsScreen(
             }
 
             item {
-                SettingsSection(
-                    title = stringResource(R.string.settings_group_workspace, workspaceName)
-                ) {
+                SettingsSection(title = stringResource(R.string.settings_group_data_api)) {
                     SettingsItem(
                         icon = AppIcons.FileUpload,
                         iconContainerColor = iconBg,

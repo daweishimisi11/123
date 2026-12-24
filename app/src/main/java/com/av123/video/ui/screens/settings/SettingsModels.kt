@@ -3,23 +3,22 @@ package com.av123.video.ui.screens.settings
 import com.av123.video.data.prefs.AppSettings
 import com.av123.video.data.prefs.VideoLayout
 
-/** 设置作用域：区分全局共用偏好与当前空间（Workspace）专属配置 */
+/** 设置作用域：当前所有设置（含统一备份与跨数据源接口）均归属全局 */
 enum class SettingsScope {
-    GLOBAL,
-    WORKSPACE
+    GLOBAL
 }
 
-/** 设置二级分类枚举，与总览页 3 个分组及二级子页路由一一对应 */
+/** 设置二级分类枚举，与总览页分组及二级子页路由一一对应 */
 enum class SettingsCategory(
     val routeKey: String,
-    val scope: SettingsScope
+    val scope: SettingsScope = SettingsScope.GLOBAL
 ) {
-    APPEARANCE("appearance", SettingsScope.GLOBAL),
-    PLAYBACK("playback", SettingsScope.GLOBAL),
-    SECURITY("security", SettingsScope.GLOBAL),
-    BACKUP("backup", SettingsScope.WORKSPACE),
-    ADVANCED("advanced", SettingsScope.WORKSPACE),
-    ABOUT("about", SettingsScope.GLOBAL);
+    APPEARANCE("appearance"),
+    PLAYBACK("playback"),
+    SECURITY("security"),
+    BACKUP("backup"),
+    ADVANCED("advanced"),
+    ABOUT("about");
 
     companion object {
         fun fromRouteKey(raw: String?): SettingsCategory =
@@ -34,6 +33,7 @@ internal data class SettingsSummaryStrings(
     val layoutList: String,
     val floatingNav: String,
     val dockedNav: String,
+    val navCount: (Int) -> String,
     val pip: String,
     val autoNext: String,
     val speedCount: (Int) -> String,
@@ -56,6 +56,7 @@ internal fun buildAppearanceSummary(
     add(if (settings.videoLayout == VideoLayout.LIST) strings.layoutList else strings.layoutGrid)
     add(darkModeLabel)
     add(if (settings.floatingNavBar) strings.floatingNav else strings.dockedNav)
+    add(strings.navCount(settings.bottomBarConfig.normalize().tabCount))
 }.joinToString(" · ")
 
 internal fun buildPlaybackSummary(

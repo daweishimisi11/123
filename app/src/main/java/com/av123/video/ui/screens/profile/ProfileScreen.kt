@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.map
 @Composable
 fun ProfileScreen(
     onOpenSettings: () -> Unit,
+    onOpenFollowed: () -> Unit,
     onOpenFavorites: (filter: String?, groupId: Long?) -> Unit,
     onOpenHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
@@ -67,6 +68,10 @@ fun ProfileScreen(
     val haptics = rememberAppHaptics()
     val todayWatchMs by container.historyRepository.observeDayPlayMs()
         .collectAsStateWithLifecycle(initialValue = 0L)
+    val historyCount by container.historyRepository.recordCount
+        .collectAsStateWithLifecycle(initialValue = 0)
+    val followedCount by container.followedActressRepository.actressCount
+        .collectAsStateWithLifecycle(initialValue = 0)
     val favoritesFlow = remember(container.favoriteRepository, container.crossSiteCoverResolver) {
         combine(
             container.favoriteRepository.favorites,
@@ -136,12 +141,16 @@ fun ProfileScreen(
     }
 
     var cacheSizeBytes by remember { mutableStateOf<Long?>(null) }
+    var offlineCompletedCount by remember { mutableStateOf(0) }
     val resumeTick = rememberResumeTick()
     LaunchedEffect(resumeTick, offlineRevision) {
         if (cacheSizeBytes != null) {
             delay(300L)
         }
         cacheSizeBytes = runCatching { container.cacheManager.sizeBytes() }.getOrNull()
+        offlineCompletedCount = runCatching {
+            container.cacheManager.mediaVideos().count { it.isPinned || it.offlineBytes > 0L }
+        }.getOrDefault(0)
     }
     val cacheSummary = cacheSizeBytes?.let { formatCacheSize(it) }
 
@@ -196,28 +205,33 @@ fun ProfileScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            // 1. 空间概览条（轻量 tonal 渐变 + 今日观看时长，无空切换按钮）
+            // 1. 空间概览条（含 123 / LTX 站点标签 + 今日观看时长入口）
             item {
                 WorkspaceOverviewCard(
                     workspaceId = "default",
                     workspaceName = stringResource(R.string.workspace_default_name),
                     workspaceSubtitle = stringResource(R.string.workspace_default_subtitle),
+                    siteBadges = listOf("123", "LTX"),
                     todayWatchMs = todayWatchMs,
                     onOpenStats = onOpenStats,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
 
-            // 2. 一行 4 快捷入口（直接落于页面背景）
+            // 2. 醒目 2×2 数据快捷卡片（观看历史 / 我的关注 / 我的收藏 / 离线下载）
             item {
-                ProfileQuickActionsRow(
+                ProfileMetricActionsGrid(
+                    historyCount = historyCount,
+                    followedCount = followedCount,
+                    favoriteCount = favorites.size,
+                    offlineCount = offlineCompletedCount,
                     activeDownloadCount = activeDownloadCount,
                     failedDownloadCount = failedDownloadCount,
                     onOpenHistory = onOpenHistory,
+                    onOpenFollowed = onOpenFollowed,
                     onOpenFavorites = { onOpenFavorites(null, null) },
                     onOpenDownloads = onOpenDownloads,
-                    onOpenStats = onOpenStats,
-                    modifier = Modifier.padding(horizontal = 12.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
 

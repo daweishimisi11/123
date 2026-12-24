@@ -4,10 +4,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import com.av123.video.R
 import com.av123.video.data.repository.FavoriteGroup
 import com.av123.video.ui.components.VideoLayoutToggle
@@ -24,22 +26,33 @@ import com.av123.video.ui.util.rememberAppHaptics
 internal fun FavoritesTopBar(
     destination: FavoritesDestination,
     totalCount: Int,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     onClear: () -> Unit,
     onGroupMenu: (FavoriteGroup) -> Unit,
     resolveGroup: (Long) -> FavoriteGroup?,
     onSearchClick: (() -> Unit)? = null
 ) {
     val haptics = rememberAppHaptics()
+    val isTopLevelOverview = destination is FavoritesDestination.Overview && onBack == null
     TopAppBar(
         title = {
             when (destination) {
                 FavoritesDestination.Overview ->
                     Text(
-                        if (totalCount > 0) {
+                        text = if (totalCount > 0) {
                             stringResource(R.string.favorites_title_count, totalCount)
                         } else {
                             stringResource(R.string.favorites_title)
+                        },
+                        style = if (isTopLevelOverview) {
+                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                        } else {
+                            MaterialTheme.typography.titleLarge
+                        },
+                        color = if (isTopLevelOverview) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
                         }
                     )
 
@@ -55,16 +68,18 @@ internal fun FavoritesTopBar(
             }
         },
         navigationIcon = {
-            IconButton(
-                onClick = {
-                    haptics.tick()
-                    onBack()
+            if (destination !is FavoritesDestination.Overview || onBack != null) {
+                IconButton(
+                    onClick = {
+                        haptics.tick()
+                        onBack?.invoke()
+                    }
+                ) {
+                    Icon(
+                        AppIcons.ArrowBack,
+                        contentDescription = stringResource(R.string.favorites_back)
+                    )
                 }
-            ) {
-                Icon(
-                    AppIcons.ArrowBack,
-                    contentDescription = stringResource(R.string.favorites_back)
-                )
             }
         },
         actions = {

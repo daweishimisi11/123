@@ -9,7 +9,7 @@ import com.av123.video.R
 import com.av123.video.data.prefs.AppSettings
 import com.av123.video.ui.icons.AppIcons
 
-/** 隐私与安全 / 数据与备份 / 高级与接口 / 关于 分类列表项（纯机械拆分自 SettingsCategoryScreen） */
+/** 隐私与安全 / 数据与备份 / 高级与接口 / 关于 分类列表项（均归属全局） */
 internal fun LazyListScope.securitySettingsItems(
     settings: AppSettings,
     iconBg: Color,
@@ -20,7 +20,7 @@ internal fun LazyListScope.securitySettingsItems(
     onSetFlipToExitEnabled: (Boolean) -> Unit
 ) {
     item {
-        SettingsSection(title = null) {
+        SettingsSection(title = stringResource(R.string.settings_section_app_lock)) {
             SettingsItem(
                 icon = AppIcons.Lock,
                 iconContainerColor = iconBg,
@@ -46,7 +46,10 @@ internal fun LazyListScope.securitySettingsItems(
                     onClick = onOpenLockTimeoutSheet
                 )
             }
-            SettingsDivider()
+        }
+    }
+    item {
+        SettingsSection(title = stringResource(R.string.settings_section_screen_guard)) {
             SettingsItem(
                 icon = AppIcons.VisibilityOff,
                 iconContainerColor = iconBg,
@@ -79,22 +82,19 @@ internal fun LazyListScope.securitySettingsItems(
 }
 
 internal fun LazyListScope.backupSettingsItems(
-    workspaceName: String,
     iconBg: Color,
     iconTint: Color,
     onExportData: () -> Unit,
     onImportData: () -> Unit
 ) {
     item {
-        SettingsSection(
-            title = stringResource(R.string.settings_group_workspace, workspaceName)
-        ) {
+        SettingsSection(title = stringResource(R.string.settings_section_backup)) {
             SettingsItem(
                 icon = AppIcons.FileUpload,
                 iconContainerColor = iconBg,
                 iconTint = iconTint,
                 title = stringResource(R.string.profile_export_data),
-                subtitle = stringResource(R.string.profile_export_data_desc),
+                subtitle = stringResource(R.string.settings_export_all_spaces_desc),
                 trailing = { ItemChevron() },
                 onClick = onExportData
             )
@@ -104,7 +104,7 @@ internal fun LazyListScope.backupSettingsItems(
                 iconContainerColor = iconBg,
                 iconTint = iconTint,
                 title = stringResource(R.string.profile_import_data),
-                subtitle = stringResource(R.string.profile_import_data_desc),
+                subtitle = stringResource(R.string.settings_import_all_spaces_desc),
                 trailing = { ItemChevron() },
                 onClick = onImportData
             )
@@ -113,7 +113,6 @@ internal fun LazyListScope.backupSettingsItems(
 }
 
 internal fun LazyListScope.advancedSettingsItems(
-    workspaceName: String,
     settings: AppSettings,
     iconBg: Color,
     iconTint: Color,
@@ -121,15 +120,13 @@ internal fun LazyListScope.advancedSettingsItems(
     onOpenTpdbTokenDialog: () -> Unit
 ) {
     item {
-        SettingsSection(
-            title = stringResource(R.string.settings_group_workspace, workspaceName)
-        ) {
+        SettingsSection(title = stringResource(R.string.settings_section_interface)) {
             SettingsItem(
                 icon = AppIcons.Public,
                 iconContainerColor = iconBg,
                 iconTint = iconTint,
                 title = stringResource(R.string.profile_tpdb_enrichment),
-                subtitle = stringResource(R.string.profile_tpdb_enrichment_desc),
+                subtitle = stringResource(R.string.settings_tpdb_global_desc),
                 trailing = {
                     HapticSwitch(
                         checked = settings.tpdbEnrichmentEnabled,
@@ -163,7 +160,7 @@ internal fun LazyListScope.aboutSettingsItems(
     onOpenAboutSheet: () -> Unit
 ) {
     item {
-        SettingsSection(title = null) {
+        SettingsSection(title = stringResource(R.string.settings_section_about)) {
             SettingsItem(
                 icon = AppIcons.DescriptionOutline,
                 iconContainerColor = iconBg,
