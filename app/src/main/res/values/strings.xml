@@ -3,6 +3,7 @@
 
     <!-- 底部导航 -->
     <string name="tab_home">首页</string>
+    <string name="tab_followed">关注</string>
     <string name="tab_channels">分栏</string>
     <string name="tab_history">历史</string>
     <string name="tab_profile">我的</string>
@@ -955,4 +956,41 @@
     <string name="profile_progress_avatar_preview_sizes">全屏 %1$d dp · 竖屏 %2$d dp</string>
     <string name="player_settings_progress_avatar">进度条女优头像</string>
     <string name="player_settings_memory_only_cache">分片仅内存不写闪存</string>
+
+    <!-- 设置总览与二级分类 -->
+    <string name="settings_title">设置</string>
+    <string name="settings_category_appearance">外观与交互</string>
+    <string name="settings_category_playback">播放设置</string>
+    <string name="settings_category_privacy">隐私与安全</string>
+    <string name="settings_category_data_backup">数据与备份</string>
+    <string name="settings_category_advanced">高级与接口</string>
+    <string name="settings_category_about">关于</string>
+    <string name="settings_group_global">全局偏好</string>
+    <string name="settings_group_workspace_with_name">当前空间 · %1$s</string>
+    <string name="settings_group_other">其他</string>
+    <string name="settings_section_layout">显示与布局</string>
+    <string name="settings_section_interaction">交互与图标</string>
+    <string name="settings_section_playback_behavior">播放行为</string>
+    <string name="settings_section_playback_buffer">缓冲与显示</string>
+    <string name="settings_section_playback_ui">播放器界面</string>
+    <string name="settings_section_app_lock">应用锁</string>
+    <string name="settings_section_screen_guard">屏幕与手势</string>
+    <string name="settings_section_backup">本地备份</string>
+    <string name="settings_section_interface">数据源接口</string>
+    <string name="settings_layout_title">列表布局</string>
+    <string name="settings_layout_desc">网格双列展示封面，单列每行一条</string>
+    <string name="settings_layout_grid">网格</string>
+    <string name="settings_layout_list">单列</string>
+
+    <!-- 我的页 -->
+    <string name="profile_workspace_overline">当前空间</string>
+    <string name="profile_workspace_name">默认空间</string>
+    <string name="profile_workspace_subtitle">本地视频库 · 仅保存在本机</string>
+    <string name="profile_today_watch">今日观看</string>
+    <string name="profile_quick_downloads">离线下载</string>
+    <string name="profile_favorites_all_title">全部收藏</string>
+    <string name="profile_favorites_view_all">查看全部</string>
+    <string name="profile_group_data_status">数据与状态</string>
+    <string name="profile_diagnostics_title">数据源诊断</string>
+    <string name="profile_diagnostics_subtitle">站点连通性与网络环境检测</string>
 </resources>

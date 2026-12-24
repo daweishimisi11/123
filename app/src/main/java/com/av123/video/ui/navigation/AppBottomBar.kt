@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -12,6 +13,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -36,8 +38,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -45,6 +49,7 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import com.av123.video.R
 import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
 import dev.chrisbanes.haze.HazeState
@@ -52,7 +57,7 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 
-/** 底部一级目的地 */
+/** 底部一级目的地：首页 / 关注 / 我的 */
 enum class TopLevelDestination(
     val route: String,
     val labelRes: Int,
@@ -60,8 +65,7 @@ enum class TopLevelDestination(
     val unselectedIcon: ImageVector
 ) {
     HOME(Routes.HOME, R.string.tab_home, AppIcons.Home, AppIcons.HomeOutline),
-    CHANNELS(Routes.CHANNELS, R.string.tab_channels, AppIcons.Category, AppIcons.CategoryOutline),
-    HISTORY(Routes.HISTORY, R.string.tab_history, AppIcons.History, AppIcons.HistoryOutline),
+    FOLLOWED(Routes.FOLLOWED, R.string.tab_followed, AppIcons.Favorite, AppIcons.FavoriteBorder),
     PROFILE(Routes.PROFILE, R.string.tab_profile, AppIcons.Person, AppIcons.PersonOutline);
 
     companion object {
@@ -69,9 +73,40 @@ enum class TopLevelDestination(
     }
 }
 
+/** 3 Tab 底栏的指示块几何：宽度不再按单格铺满，而是收敛为图标后的圆润胶囊 */
+internal data class BottomBarTabMetrics(
+    val itemWidth: Dp,
+    val indicatorWidth: Dp,
+    val indicatorHeight: Dp,
+    val indicatorTop: Dp
+)
+
+/**
+ * 按容器宽度、Tab 数量与贴底/悬浮形变进度计算选中指示块几何：
+ * - 单格变宽时，指示块固定收敛在 64–68dp 的胶囊区间，避免宽扁呆板；
+ * - 贴底态 68×32 居中于图标区，悬浮态收为 64×32，随 morph 平滑过渡。
+ */
+internal fun computeBottomBarTabMetrics(
+    containerWidth: Dp,
+    tabCount: Int,
+    morph: Float
+): BottomBarTabMetrics {
+    val count = tabCount.coerceAtLeast(1)
+    val progress = morph.coerceIn(0f, 1f)
+    val itemWidth = containerWidth / count
+    val preferredWidth = 68.dp - 4.dp * progress
+    val indicatorWidth = minOf(preferredWidth, (itemWidth - 12.dp).coerceAtLeast(32.dp))
+    return BottomBarTabMetrics(
+        itemWidth = itemWidth,
+        indicatorWidth = indicatorWidth,
+        indicatorHeight = 32.dp,
+        indicatorTop = 16.dp - 8.dp * progress
+    )
+}
+
 /**
  * 单一底栏：在“贴底满宽”和“悬浮胶囊”之间按 [morph] 形变。
- * morph = 0 贴底（80dp、满宽、不透明），morph = 1 悬浮（64dp、24dp 边距、32dp 圆角、Haze 模糊）。
+ * morph = 0 贴底（80dp、满宽、不透明），morph = 1 悬浮（64dp、28dp 边距、32dp 圆角、Haze 模糊）。
  */
 @Composable
 internal fun MorphingAppBottomBar(
@@ -87,7 +122,7 @@ internal fun MorphingAppBottomBar(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp * morph, vertical = 10.dp * morph)
+            .padding(horizontal = 28.dp * morph, vertical = 10.dp * morph)
     ) {
         Surface(
             modifier = Modifier
@@ -126,40 +161,60 @@ internal fun MorphingAppBottomBar(
                     )
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val itemWidth = maxWidth / TopLevelDestination.entries.size
+                    val metrics = computeBottomBarTabMetrics(
+                        containerWidth = maxWidth,
+                        tabCount = TopLevelDestination.entries.size,
+                        morph = morph
+                    )
                     val selectedIndex = TopLevelDestination.entries
                         .indexOfFirst { it.route == currentRoute }
                         .coerceAtLeast(0)
                     val indicatorOffset by animateDpAsState(
-                        targetValue = itemWidth * selectedIndex,
+                        targetValue = metrics.itemWidth * selectedIndex +
+                            (metrics.itemWidth - metrics.indicatorWidth) / 2,
                         animationSpec = Motion.pageEnter<Dp>(),
                         label = "tabIndicator"
                     )
-                    // 选中胶囊铺满条目，并在条目之间滑动
+                    // 选中指示胶囊：固定在图标后方，随选中项滑动
                     Box(
                         Modifier
-                            .offset { IntOffset((indicatorOffset + 4.dp).roundToPx(), 0) }
-                            .width(itemWidth - 8.dp)
-                            .fillMaxHeight()
-                            .padding(vertical = 6.dp)
-                            .clip(RoundedCornerShape(24.dp))
+                            .offset {
+                                IntOffset(
+                                    indicatorOffset.roundToPx(),
+                                    metrics.indicatorTop.roundToPx()
+                                )
+                            }
+                            .width(metrics.indicatorWidth)
+                            .height(metrics.indicatorHeight)
+                            .clip(AppShapes.Pill)
                             .background(scheme.primaryContainer)
                     )
                     val haptics = rememberAppHaptics()
                     Row(Modifier.fillMaxSize()) {
                         TopLevelDestination.entries.forEach { destination ->
                             val selected = currentRoute == destination.route
-                            val tint by animateColorAsState(
+                            val iconTint by animateColorAsState(
                                 targetValue = if (selected) scheme.onPrimaryContainer
                                 else scheme.onSurfaceVariant,
                                 animationSpec = Motion.MorphColorSpring,
-                                label = "tabTint"
+                                label = "tabIconTint"
+                            )
+                            val labelTint by animateColorAsState(
+                                targetValue = if (selected) scheme.primary
+                                else scheme.onSurfaceVariant,
+                                animationSpec = Motion.MorphColorSpring,
+                                label = "tabLabelTint"
+                            )
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (selected) 1f else 0.92f,
+                                animationSpec = Motion.PressSpring,
+                                label = "tabIconScale"
                             )
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                                    .padding(horizontal = 4.dp, vertical = 4.dp)
                                     .clip(RoundedCornerShape(24.dp))
                                     .clickable {
                                         // 底栏属应用外壳：切换与重复点回顶都给一次轻反馈
@@ -181,28 +236,48 @@ internal fun MorphingAppBottomBar(
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Crossfade(
-                                        targetState = selected,
-                                        animationSpec = Motion.FadeThrough,
-                                        label = "tabIcon"
-                                    ) { isSelected ->
-                                        Icon(
-                                            imageVector = if (isSelected) {
-                                                destination.selectedIcon
-                                            } else {
-                                                destination.unselectedIcon
-                                            },
-                                            contentDescription = null,
-                                            tint = tint,
-                                            modifier = Modifier.size(22.dp)
-                                        )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(64.dp)
+                                            .height(32.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Crossfade(
+                                            targetState = selected,
+                                            animationSpec = Motion.FadeThrough,
+                                            label = "tabIcon"
+                                        ) { isSelected ->
+                                            Icon(
+                                                imageVector = if (isSelected) {
+                                                    destination.selectedIcon
+                                                } else {
+                                                    destination.unselectedIcon
+                                                },
+                                                contentDescription = null,
+                                                tint = iconTint,
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .graphicsLayer {
+                                                        scaleX = iconScale
+                                                        scaleY = iconScale
+                                                    }
+                                            )
+                                        }
                                     }
                                     Spacer(Modifier.height(2.dp))
                                     Text(
                                         text = stringResource(destination.labelRes),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = tint,
+                                        fontWeight = if (selected) {
+                                            FontWeight.SemiBold
+                                        } else {
+                                            FontWeight.Normal
+                                        },
+                                        color = labelTint,
                                         maxLines = 1
                                     )
                                 }

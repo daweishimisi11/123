@@ -393,7 +393,7 @@ private fun NewFolderCard(enabled: Boolean, onClick: () -> Unit) {
 
 /** 2×2 封面拼贴；不足四张的格子留主题底，不拉伸、不重复 */
 @Composable
-private fun CoverCollage(records: List<FavoriteRecord>, modifier: Modifier = Modifier) {
+internal fun CoverCollage(records: List<FavoriteRecord>, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .clip(AppShapes.Medium)

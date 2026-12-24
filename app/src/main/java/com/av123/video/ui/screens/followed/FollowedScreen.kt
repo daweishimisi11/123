@@ -15,14 +15,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.av123.video.LocalAppContainer
+import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
 import com.av123.video.data.prefs.FollowedSitePreference
 import com.av123.video.data.repository.FollowedActress
@@ -69,6 +72,7 @@ import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.Motion
+import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.launch
 
@@ -114,11 +118,14 @@ private val FollowedDestinationSaver = Saver<FollowedDestination, String>(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FollowedScreen(
-    onBack: () -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
-    onOpenChannel: (siteId: String, title: String, path: String) -> Unit
+    onOpenChannel: (siteId: String, title: String, path: String) -> Unit,
+    scrollToTopTick: Int = 0
 ) {
     val container = LocalAppContainer.current
+    val appSettings by container.appSettingsState.collectAsStateWithLifecycle()
+    val floatingNavBar = appSettings.settings.floatingNavBar
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val activeSiteId by container.videoRepository.activeSiteId.collectAsStateWithLifecycle()
     val viewModel: FollowedViewModel = viewModel {
         FollowedViewModel(
@@ -230,7 +237,9 @@ fun FollowedScreen(
         snackbarHost = {
             AppSnackbarHost(
                 snackbarHostState,
-                modifier = Modifier.navigationBarsPadding()
+                modifier = Modifier.padding(
+                    bottom = LocalBottomBarInset.current + if (floatingNavBar) navBarBottom else 0.dp
+                )
             )
         },
         topBar = {
@@ -239,24 +248,35 @@ fun FollowedScreen(
                     Text(
                         text = topTitle,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        style = if (contentFilter == null) {
+                            MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            MaterialTheme.typography.titleLarge
+                        },
+                        color = if (contentFilter == null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
                     )
                 },
                 navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            if (destination is FollowedDestination.Content) {
+                    // 一级 Tab 根层不再显示返回箭头；仅在进入分组内容后返回总览
+                    if (destination is FollowedDestination.Content) {
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
                                 destination = FollowedDestination.Overview
-                            } else {
-                                onBack()
                             }
+                        ) {
+                            Icon(
+                                AppIcons.ArrowBack,
+                                contentDescription = stringResource(R.string.followed_back)
+                            )
                         }
-                    ) {
-                        Icon(
-                            AppIcons.ArrowBack,
-                            contentDescription = stringResource(R.string.followed_back)
-                        )
                     }
                 },
                 actions = {
@@ -337,7 +357,8 @@ fun FollowedScreen(
                     allExpanded = allActressesExpanded,
                     onToggleAllExpanded = {
                         viewModel.setAllActressesExpanded(!allActressesExpanded)
-                    }
+                    },
+                    scrollToTopTick = scrollToTopTick
                 )
 
                 is FollowedDestination.Content -> {
@@ -361,7 +382,8 @@ fun FollowedScreen(
                         onManageActress = { actress -> editingActressGroups = actress },
                         onRetry = { path -> viewModel.retry(path, filter = currentDest.filter) },
                         onVideoClick = onVideoClick,
-                        contentAlpha = refreshAlpha.value
+                        contentAlpha = refreshAlpha.value,
+                        scrollToTopTick = scrollToTopTick
                     )
                 }
             }
@@ -597,7 +619,8 @@ private fun FollowedContent(
     onManageActress: (FollowedActress) -> Unit,
     onRetry: (String) -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
-    contentAlpha: Float
+    contentAlpha: Float,
+    scrollToTopTick: Int = 0
 ) {
     val haptics = rememberAppHaptics()
 
@@ -609,6 +632,11 @@ private fun FollowedContent(
             modifier = Modifier.fillMaxSize()
         )
         return
+    }
+
+    val listState = rememberLazyListState()
+    ScrollToTopOnTickEffect(scrollToTopTick = scrollToTopTick) {
+        listState.scrollToItem(0)
     }
 
     val emptyCount = remember(actresses, feeds) {
@@ -630,10 +658,14 @@ private fun FollowedContent(
         modifier = Modifier.fillMaxSize()
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = contentAlpha },
-            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(
+                top = 8.dp,
+                bottom = 24.dp + LocalBottomBarInset.current
+            ),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             item {
