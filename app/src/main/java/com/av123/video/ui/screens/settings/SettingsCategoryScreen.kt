@@ -37,13 +37,10 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
-import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.data.repository.BackupImportResult
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.showAppSnackbar
-import com.av123.video.ui.components.videoBackBufferSizeLabel
-import com.av123.video.ui.components.videoBufferSizeLabel
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.lock.AppLockToggleAction
 import com.av123.video.ui.lock.authenticateAppLock
@@ -208,477 +205,132 @@ fun SettingsCategoryScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             when (category) {
-                SettingsCategory.APPEARANCE -> {
-                    item {
-                        VideoLayoutPickerCard(
-                            current = settings.videoLayout,
-                            onSelect = { next ->
-                                if (next != settings.videoLayout) {
-                                    haptics.tick()
-                                    scope.launch { container.settingsStore.setVideoLayout(next) }
-                                }
-                            }
-                        )
-                    }
-                    item {
-                        SettingsSection(title = stringResource(R.string.settings_group_global)) {
-                            SettingsItem(
-                                icon = AppIcons.DarkMode,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_dark_mode),
-                                trailing = {
-                                    ValueChevronTrailing(darkModeLabel(settings.darkMode))
-                                },
-                                onClick = { showDarkModeSheet = true }
-                            )
-                            SettingsDivider()
-                            SettingsItem(
-                                icon = AppIcons.Palette,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_dynamic_color),
-                                subtitle = if (dynamicColorSupported) {
-                                    stringResource(R.string.profile_dynamic_color_desc)
-                                } else {
-                                    stringResource(R.string.profile_dynamic_color_unsupported)
-                                },
-                                trailing = {
-                                    HapticSwitch(
-                                        checked = settings.dynamicColor && dynamicColorSupported,
-                                        enabled = dynamicColorSupported,
-                                        onCheckedChange = { enabled ->
-                                            scope.launch {
-                                                container.settingsStore.setDynamicColor(enabled)
-                                            }
-                                        }
-                                    )
-                                }
-                            )
-                            SettingsDivider()
-                            SettingsItem(
-                                icon = AppIcons.ViewAgenda,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_floating_nav),
-                                subtitle = stringResource(R.string.profile_floating_nav_desc),
-                                trailing = {
-                                    HapticSwitch(
-                                        checked = settings.floatingNavBar,
-                                        onCheckedChange = { enabled ->
-                                            scope.launch {
-                                                container.settingsStore.setFloatingNavBar(enabled)
-                                            }
-                                        }
-                                    )
-                                }
-                            )
-                            SettingsDivider()
-                            SettingsItem(
-                                icon = AppIcons.PhoneAndroid,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_haptics_title),
-                                subtitle = stringResource(R.string.profile_haptics_desc),
-                                trailing = {
-                                    HapticSwitch(
-                                        checked = settings.hapticsEnabled,
-                                        forceFeedback = true,
-                                        onCheckedChange = { enabled ->
-                                            scope.launch {
-                                                container.settingsStore.setHapticsEnabled(enabled)
-                                            }
-                                        }
-                                    )
-                                }
-                            )
-                            SettingsDivider()
-                            SettingsItem(
-                                icon = AppIcons.ImageOutline,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_launcher_icon),
-                                trailing = {
-                                    ValueChevronTrailing(stringResource(launcherIconStyle.labelRes))
-                                },
-                                onClick = { showLauncherIconSheet = true }
-                            )
+                SettingsCategory.APPEARANCE -> appearanceSettingsItems(
+                    settings = settings,
+                    dynamicColorSupported = dynamicColorSupported,
+                    launcherIconStyle = launcherIconStyle,
+                    iconBg = iconBg,
+                    iconTint = iconTint,
+                    onSelectVideoLayout = { next ->
+                        if (next != settings.videoLayout) {
+                            haptics.tick()
+                            scope.launch { container.settingsStore.setVideoLayout(next) }
                         }
-                    }
-                }
+                    },
+                    onOpenDarkModeSheet = { showDarkModeSheet = true },
+                    onSetDynamicColor = { enabled ->
+                        scope.launch { container.settingsStore.setDynamicColor(enabled) }
+                    },
+                    onSetFloatingNavBar = { enabled ->
+                        scope.launch { container.settingsStore.setFloatingNavBar(enabled) }
+                    },
+                    onSetHapticsEnabled = { enabled ->
+                        scope.launch { container.settingsStore.setHapticsEnabled(enabled) }
+                    },
+                    onOpenLauncherIconSheet = { showLauncherIconSheet = true }
+                )
 
-                SettingsCategory.PLAYBACK -> {
-                    item {
-                        SettingsSection(title = null) {
-                            SettingsItem(
-                                icon = AppIcons.PictureInPictureAlt,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_pip),
-                                subtitle = stringResource(R.string.profile_pip_desc),
-                                trailing = {
-                                    HapticSwitch(
-                                        checked = settings.pipEnabled,
-                                        onCheckedChange = { enabled ->
-                                            scope.launch {
-                                                container.settingsStore.setPipEnabled(enabled)
-                                            }
-                                        }
-                                    )
-                                }
-                            )
-                            SettingsDivider()
-                            SettingsItem(
-                                icon = AppIcons.PlaylistPlay,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_auto_next),
-                                subtitle = stringResource(R.string.profile_auto_next_desc),
-                                trailing = {
-                                    HapticSwitch(
-                                        checked = settings.autoPlayNext,
-                                        onCheckedChange = { enabled ->
-                                            scope.launch {
-                                                container.settingsStore.setAutoPlayNext(enabled)
-                                            }
-                                        }
-                                    )
-                                }
-                            )
-                            SettingsDivider()
-                            SettingsItem(
-                                icon = AppIcons.SettingsEthernet,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_seek_sensitivity),
-                                subtitle = seekGestureSensitivityDesc(settings.seekGestureSensitivity),
-                                trailing = {
-                                    ValueChevronTrailing(
-                                        seekGestureSensitivityLabel(settings.seekGestureSensitivity)
-                                    )
-                                },
-                                onClick = { showSeekSensitivitySheet = true }
-                            )
-                            SettingsDivider()
-                            SettingsItem(
-                                icon = AppIcons.Router,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_buffer_size),
-                                subtitle = stringResource(
-                                    R.string.profile_buffer_size_summary,
-                                    videoBufferSizeLabel(settings.wifiBufferSize),
-                                    videoBufferSizeLabel(settings.cellularBufferSize),
-                                    videoBackBufferSizeLabel(settings.backBufferSize)
+                SettingsCategory.PLAYBACK -> playbackSettingsItems(
+                    settings = settings,
+                    iconBg = iconBg,
+                    iconTint = iconTint,
+                    onSetPipEnabled = { enabled ->
+                        scope.launch { container.settingsStore.setPipEnabled(enabled) }
+                    },
+                    onSetAutoPlayNext = { enabled ->
+                        scope.launch { container.settingsStore.setAutoPlayNext(enabled) }
+                    },
+                    onOpenSeekSensitivitySheet = { showSeekSensitivitySheet = true },
+                    onOpenBufferSizeSheet = { showBufferSizeSheet = true },
+                    onSetShowBufferHealth = { enabled ->
+                        scope.launch { container.settingsStore.setShowBufferHealth(enabled) }
+                    },
+                    onSetShowFullscreenNetworkSpeed = { enabled ->
+                        scope.launch { container.settingsStore.setShowFullscreenNetworkSpeed(enabled) }
+                    },
+                    onOpenPlayerButtonsSheet = { showPlayerButtonsSheet = true },
+                    onOpenSpeedOptionsSheet = { showSpeedOptionsSheet = true },
+                    onOpenProgressAvatarSheet = { showProgressAvatarSheet = true }
+                )
+
+                SettingsCategory.SECURITY -> securitySettingsItems(
+                    settings = settings,
+                    iconBg = iconBg,
+                    iconTint = iconTint,
+                    onToggleAppLock = { enabled ->
+                        val activity = context.findActivity() as? FragmentActivity
+                        val canAuth = activity != null && canAuthenticateAppLock(activity)
+                        when (resolveAppLockToggleAction(enabled, canAuth)) {
+                            AppLockToggleAction.SHOW_UNAVAILABLE ->
+                                showLockUnavailableDialog = true
+
+                            AppLockToggleAction.DISABLE_DIRECT -> scope.launch {
+                                container.settingsStore.setAppLockEnabled(false)
+                            }
+
+                            AppLockToggleAction.REQUIRE_AUTH -> authenticateAppLock(
+                                activity = activity!!,
+                                title = resources.getString(R.string.app_lock_prompt_title),
+                                subtitle = resources.getString(
+                                    if (enabled) R.string.profile_app_lock
+                                    else R.string.profile_app_lock_disable_verify
                                 ),
-                                trailing = { ItemChevron() },
-                                onClick = { showBufferSizeSheet = true }
-                            )
-                            SettingsDivider()
-                            SettingsItem(
-                                icon = AppIcons.Timer,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_show_buffer_health),
-                                subtitle = stringResource(R.string.profile_show_buffer_health_desc),
-                                trailing = {
-                                    HapticSwitch(
-                                        checked = settings.showBufferHealth,
-                                        onCheckedChange = { enabled ->
-                                            scope.launch {
-                                                container.settingsStore.setShowBufferHealth(enabled)
-                                            }
-                                        }
-                                    )
-                                }
-                            )
-                            SettingsDivider()
-                            SettingsItem(
-                                icon = AppIcons.Wifi,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_show_fullscreen_network_speed),
-                                subtitle = stringResource(R.string.profile_show_fullscreen_network_speed_desc),
-                                trailing = {
-                                    HapticSwitch(
-                                        checked = settings.showFullscreenNetworkSpeed,
-                                        onCheckedChange = { enabled ->
-                                            scope.launch {
-                                                container.settingsStore.setShowFullscreenNetworkSpeed(enabled)
-                                            }
-                                        }
-                                    )
-                                }
-                            )
-                            SettingsDivider()
-                            val visibleButtonLabels = buildList {
-                                if (settings.showSpeedButton) add(stringResource(R.string.player_speed_title))
-                                if (settings.showEpisodeButton) add(stringResource(R.string.player_episodes))
-                                if (settings.showTrackButton) add(stringResource(R.string.player_track_title))
-                            }
-                            SettingsItem(
-                                icon = AppIcons.ViewAgendaOutlined,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_player_buttons),
-                                subtitle = when (visibleButtonLabels.size) {
-                                    3 -> stringResource(R.string.profile_player_buttons_all)
-                                    0 -> stringResource(R.string.profile_player_buttons_none)
-                                    else -> visibleButtonLabels.joinToString(" · ")
+                                onSuccess = {
+                                    scope.launch {
+                                        container.settingsStore.setAppLockEnabled(enabled)
+                                    }
                                 },
-                                trailing = { ItemChevron() },
-                                onClick = { showPlayerButtonsSheet = true }
-                            )
-                            SettingsDivider()
-                            SettingsItem(
-                                icon = AppIcons.PlaylistPlay,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_speed_options),
-                                subtitle = settings.speedOptions.joinToString(" · ") {
-                                    "${formatPlaybackSpeed(it)}x"
-                                },
-                                trailing = { ItemChevron() },
-                                onClick = { showSpeedOptionsSheet = true }
-                            )
-                            SettingsDivider()
-                            val borderLabel = formatAvatarBorderDpLabel(
-                                borderDp = settings.progressBarActressAvatarBorderDp,
-                                noneLabel = stringResource(R.string.profile_progress_avatar_border_none)
-                            )
-                            SettingsItem(
-                                icon = AppIcons.Person,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_progress_avatar_title),
-                                subtitle = when {
-                                    !settings.progressBarActressAvatarEnabled ->
-                                        stringResource(R.string.profile_progress_avatar_summary_off)
-                                    settings.progressBarActressAvatarDragZoomEnabled ->
-                                        stringResource(
-                                            R.string.profile_progress_avatar_summary_on_zoom,
-                                            settings.progressBarActressAvatarSizeDp,
-                                            borderLabel
-                                        )
-                                    else ->
-                                        stringResource(
-                                            R.string.profile_progress_avatar_summary_on,
-                                            settings.progressBarActressAvatarSizeDp,
-                                            borderLabel
-                                        )
-                                },
-                                trailing = { ItemChevron() },
-                                onClick = { showProgressAvatarSheet = true }
+                                onError = { _, _ -> }
                             )
                         }
+                    },
+                    onOpenLockTimeoutSheet = { showLockTimeoutSheet = true },
+                    onSetSecureScreenEnabled = { enabled ->
+                        scope.launch { container.settingsStore.setSecureScreenEnabled(enabled) }
+                    },
+                    onSetFlipToExitEnabled = { enabled ->
+                        scope.launch { container.settingsStore.setFlipToExitEnabled(enabled) }
                     }
-                }
+                )
 
-                SettingsCategory.SECURITY -> {
-                    item {
-                        SettingsSection(title = null) {
-                            SettingsItem(
-                                icon = AppIcons.Lock,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_app_lock),
-                                subtitle = stringResource(R.string.profile_app_lock_desc),
-                                trailing = {
-                                    HapticSwitch(
-                                        checked = settings.appLockEnabled,
-                                        onCheckedChange = { enabled ->
-                                            val activity =
-                                                context.findActivity() as? FragmentActivity
-                                            val canAuth =
-                                                activity != null && canAuthenticateAppLock(activity)
-                                            when (resolveAppLockToggleAction(enabled, canAuth)) {
-                                                AppLockToggleAction.SHOW_UNAVAILABLE ->
-                                                    showLockUnavailableDialog = true
+                SettingsCategory.BACKUP -> backupSettingsItems(
+                    workspaceName = workspaceName,
+                    iconBg = iconBg,
+                    iconTint = iconTint,
+                    onExportData = {
+                        exportLauncher.launch("123-backup-${LocalDate.now()}.json")
+                    },
+                    onImportData = { showImportConfirm = true }
+                )
 
-                                                AppLockToggleAction.DISABLE_DIRECT -> scope.launch {
-                                                    container.settingsStore.setAppLockEnabled(false)
-                                                }
-
-                                                AppLockToggleAction.REQUIRE_AUTH -> authenticateAppLock(
-                                                    activity = activity!!,
-                                                    title = resources.getString(
-                                                        R.string.app_lock_prompt_title
-                                                    ),
-                                                    subtitle = resources.getString(
-                                                        if (enabled) R.string.profile_app_lock
-                                                        else R.string.profile_app_lock_disable_verify
-                                                    ),
-                                                    onSuccess = {
-                                                        scope.launch {
-                                                            container.settingsStore.setAppLockEnabled(enabled)
-                                                        }
-                                                    },
-                                                    onError = { _, _ -> }
-                                                )
-                                            }
-                                        }
-                                    )
-                                }
-                            )
-                            if (settings.appLockEnabled) {
-                                SettingsDivider()
-                                SettingsItem(
-                                    icon = AppIcons.Timer,
-                                    iconContainerColor = iconBg,
-                                    iconTint = iconTint,
-                                    title = stringResource(R.string.profile_app_lock_relock),
-                                    subtitle = appLockTimeoutLabel(settings.appLockTimeout),
-                                    trailing = { ItemChevron() },
-                                    onClick = { showLockTimeoutSheet = true }
+                SettingsCategory.ADVANCED -> advancedSettingsItems(
+                    workspaceName = workspaceName,
+                    settings = settings,
+                    iconBg = iconBg,
+                    iconTint = iconTint,
+                    onToggleTpdbEnrichment = { enabled ->
+                        scope.launch {
+                            container.settingsStore.setTpdbEnrichmentEnabled(enabled)
+                            if (enabled && settings.tpdbApiToken.isBlank()) {
+                                snackbarHostState.showAppSnackbar(
+                                    message = resources.getString(
+                                        R.string.profile_tpdb_enabled_need_token
+                                    ),
+                                    tone = SnackbarTone.Neutral
                                 )
                             }
-                            SettingsDivider()
-                            SettingsItem(
-                                icon = AppIcons.VisibilityOff,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_secure_screen),
-                                subtitle = stringResource(R.string.profile_secure_screen_desc),
-                                trailing = {
-                                    HapticSwitch(
-                                        checked = settings.secureScreenEnabled,
-                                        onCheckedChange = { enabled ->
-                                            scope.launch {
-                                                container.settingsStore.setSecureScreenEnabled(enabled)
-                                            }
-                                        }
-                                    )
-                                }
-                            )
-                            SettingsDivider()
-                            SettingsItem(
-                                icon = AppIcons.PhoneAndroid,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_flip_to_exit),
-                                subtitle = stringResource(R.string.profile_flip_to_exit_desc),
-                                trailing = {
-                                    HapticSwitch(
-                                        checked = settings.flipToExitEnabled,
-                                        onCheckedChange = { enabled ->
-                                            scope.launch {
-                                                container.settingsStore.setFlipToExitEnabled(enabled)
-                                            }
-                                        }
-                                    )
-                                }
-                            )
                         }
-                    }
-                }
+                    },
+                    onOpenTpdbTokenDialog = { showTpdbTokenDialog = true }
+                )
 
-                SettingsCategory.BACKUP -> {
-                    item {
-                        SettingsSection(
-                            title = stringResource(R.string.settings_group_workspace, workspaceName)
-                        ) {
-                            SettingsItem(
-                                icon = AppIcons.FileUpload,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_export_data),
-                                subtitle = stringResource(R.string.profile_export_data_desc),
-                                trailing = { ItemChevron() },
-                                onClick = {
-                                    exportLauncher.launch("123-backup-${LocalDate.now()}.json")
-                                }
-                            )
-                            SettingsDivider()
-                            SettingsItem(
-                                icon = AppIcons.FileDownload,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_import_data),
-                                subtitle = stringResource(R.string.profile_import_data_desc),
-                                trailing = { ItemChevron() },
-                                onClick = { showImportConfirm = true }
-                            )
-                        }
-                    }
-                }
-
-                SettingsCategory.ADVANCED -> {
-                    item {
-                        SettingsSection(
-                            title = stringResource(R.string.settings_group_workspace, workspaceName)
-                        ) {
-                            SettingsItem(
-                                icon = AppIcons.Public,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_tpdb_enrichment),
-                                subtitle = stringResource(R.string.profile_tpdb_enrichment_desc),
-                                trailing = {
-                                    HapticSwitch(
-                                        checked = settings.tpdbEnrichmentEnabled,
-                                        onCheckedChange = { enabled ->
-                                            scope.launch {
-                                                container.settingsStore.setTpdbEnrichmentEnabled(enabled)
-                                                if (enabled && settings.tpdbApiToken.isBlank()) {
-                                                    snackbarHostState.showAppSnackbar(
-                                                        message = resources.getString(
-                                                            R.string.profile_tpdb_enabled_need_token
-                                                        ),
-                                                        tone = SnackbarTone.Neutral
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    )
-                                }
-                            )
-                            SettingsDivider()
-                            SettingsItem(
-                                icon = AppIcons.Lock,
-                                iconContainerColor = iconBg,
-                                iconTint = iconTint,
-                                title = stringResource(R.string.profile_tpdb_token),
-                                subtitle = if (settings.tpdbApiToken.isBlank()) {
-                                    stringResource(R.string.profile_tpdb_token_empty)
-                                } else {
-                                    maskTpdbToken(settings.tpdbApiToken)
-                                },
-                                trailing = { ItemChevron() },
-                                onClick = { showTpdbTokenDialog = true }
-                            )
-                        }
-                    }
-                }
-
-                SettingsCategory.ABOUT -> {
-                    item {
-                        SettingsSection(title = null) {
-                            SettingsItem(
-                                icon = AppIcons.DescriptionOutline,
-                                iconContainerColor = iconBg,
-                                iconTint = neutralTint,
-                                title = stringResource(R.string.about_disclaimer),
-                                trailing = { ItemChevron() },
-                                onClick = { showAboutDialog = true }
-                            )
-                            SettingsDivider()
-                            SettingsItem(
-                                icon = AppIcons.Info,
-                                iconContainerColor = iconBg,
-                                iconTint = neutralTint,
-                                title = stringResource(R.string.profile_about_version),
-                                trailing = {
-                                    Text(
-                                        text = "v$versionName",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                onClick = { showAboutSheet = true }
-                            )
-                        }
-                    }
-                }
+                SettingsCategory.ABOUT -> aboutSettingsItems(
+                    versionName = versionName,
+                    iconBg = iconBg,
+                    neutralTint = neutralTint,
+                    onOpenDisclaimer = { showAboutDialog = true },
+                    onOpenAboutSheet = { showAboutSheet = true }
+                )
             }
         }
     }
@@ -857,7 +509,7 @@ fun SettingsCategoryScreen(
 }
 
 @Composable
-private fun ItemChevron() {
+internal fun ItemChevron() {
     Icon(
         AppIcons.ChevronRight,
         contentDescription = null,
@@ -866,7 +518,7 @@ private fun ItemChevron() {
 }
 
 @Composable
-private fun ValueChevronTrailing(value: String) {
+internal fun ValueChevronTrailing(value: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = value,
