@@ -23,16 +23,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,7 +49,6 @@ import com.av123.video.ui.screens.about.AboutSheet
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
 import com.av123.video.data.playback.OfflineDownloadStatus
-import com.av123.video.data.prefs.DarkMode
 import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.data.repository.BackupImportResult
 import com.av123.video.data.repository.formatCacheSize
@@ -67,12 +62,30 @@ import com.av123.video.ui.lock.AppLockToggleAction
 import com.av123.video.ui.lock.authenticateAppLock
 import com.av123.video.ui.lock.canAuthenticateAppLock
 import com.av123.video.ui.lock.resolveAppLockToggleAction
+import com.av123.video.ui.screens.settings.AppLockTimeoutSheet
+import com.av123.video.ui.screens.settings.DarkModeSheet
+import com.av123.video.ui.screens.settings.HapticSwitch
+import com.av123.video.ui.screens.settings.LauncherIconSheet
+import com.av123.video.ui.screens.settings.PlayerButtonsSheet
+import com.av123.video.ui.screens.settings.ProgressBarAvatarSheet
+import com.av123.video.ui.screens.settings.SeekSensitivitySheet
+import com.av123.video.ui.screens.settings.SettingsDivider
+import com.av123.video.ui.screens.settings.SettingsItem
+import com.av123.video.ui.screens.settings.SettingsSection
+import com.av123.video.ui.screens.settings.SpeedOptionsSheet
+import com.av123.video.ui.screens.settings.TpdbTokenDialog
+import com.av123.video.ui.screens.settings.VideoBufferSizeSheet
+import com.av123.video.ui.screens.settings.appLockTimeoutLabel
+import com.av123.video.ui.screens.settings.darkModeLabel
+import com.av123.video.ui.screens.settings.formatAvatarBorderDpLabel
+import com.av123.video.ui.screens.settings.maskTpdbToken
+import com.av123.video.ui.screens.settings.seekGestureSensitivityDesc
+import com.av123.video.ui.screens.settings.seekGestureSensitivityLabel
 import com.av123.video.ui.util.LauncherIconManager
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.appVersionName
 import com.av123.video.ui.util.findActivity
 import com.av123.video.ui.util.formatWatchDurationMs
-import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.rememberResumeTick
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.Dispatchers
@@ -1189,94 +1202,4 @@ fun ProfileScreen(
             }
         )
     }
-}
-
-internal fun maskTpdbToken(token: String): String {
-    val trimmed = token.trim()
-    if (trimmed.isBlank()) return ""
-    if (trimmed.length <= 8) return "•".repeat(trimmed.length)
-    return "${trimmed.take(4)}••••${trimmed.takeLast(4)}"
-}
-
-@Composable
-private fun TpdbTokenDialog(
-    initialToken: String,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit
-) {
-    var draft by remember(initialToken) { mutableStateOf(initialToken) }
-    var visible by remember { mutableStateOf(false) }
-
-    AppAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.profile_tpdb_token)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = stringResource(R.string.profile_tpdb_token_dialog_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.profile_tpdb_token_placeholder)) },
-                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        androidx.compose.material3.IconButton(onClick = { visible = !visible }) {
-                            Icon(
-                                imageVector = if (visible) AppIcons.VisibilityOff else AppIcons.VisibilityOutline,
-                                contentDescription = null
-                            )
-                        }
-                    }
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(draft) }) {
-                Text(stringResource(R.string.common_save))
-            }
-        },
-        dismissButton = {
-            Row {
-                if (draft.isNotBlank()) {
-                    TextButton(onClick = { onSave("") }) {
-                        Text(stringResource(R.string.common_clear))
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            }
-        }
-    )
-}
-
-/**
- * 设置开关统一带一次轻反馈：开关属于会改变行为的操作。
- *
- * [forceFeedback] 只给「触感反馈」开关自身用：关闭的那一刻仍要给出一次确认，
- * 开启的那一刻设置还没生效也要有反馈。其余开关必须走 `tick()` 尊重全局开关，
- * 否则用户关掉触感后，改任何设置都还在震。
- */
-@Composable
-private fun HapticSwitch(
-    checked: Boolean,
-    onCheckedChange: ((Boolean) -> Unit)?,
-    enabled: Boolean = true,
-    forceFeedback: Boolean = false
-) {
-    val haptics = rememberAppHaptics()
-    Switch(
-        checked = checked,
-        onCheckedChange = onCheckedChange?.let { callback ->
-            { value ->
-                if (forceFeedback) haptics.tickForced() else haptics.tick()
-                callback(value)
-            }
-        },
-        enabled = enabled
-    )
 }
