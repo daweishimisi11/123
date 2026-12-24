@@ -321,7 +321,17 @@ fun DetailScreen(
     var isCachePinned by remember(storageKey, selectedEpisodeIndex) {
         mutableStateOf(false)
     }
-    LaunchedEffect(storageKey, selectedEpisodeIndex, cacheRevision, activeEpisodeProgressRevision, playback) {
+    var localCoverageRefreshTick by remember(storageKey, selectedEpisodeIndex) {
+        mutableLongStateOf(0L)
+    }
+    LaunchedEffect(
+        storageKey,
+        selectedEpisodeIndex,
+        cacheRevision,
+        activeEpisodeProgressRevision,
+        localCoverageRefreshTick,
+        playback
+    ) {
         val coverage = withContext(Dispatchers.IO) {
             MediaCache.getEpisodeCoverage(appContext, storageKey, selectedEpisodeIndex)
         }
@@ -329,7 +339,15 @@ fun DetailScreen(
         isCachePinned = coverage.isPinned
     }
     var abLoopState by remember(storageKey, selectedEpisodeIndex) { mutableStateOf(AbLoopState()) }
-    var lastCoverageRefreshMs by remember(storageKey, selectedEpisodeIndex) { mutableLongStateOf(0L) }
+    LaunchedEffect(storageKey, selectedEpisodeIndex, playbackStarted, playback) {
+        if (!playbackStarted || playback == null) return@LaunchedEffect
+        // 独立按 1.5s 轮询当前播放剧集的磁盘缓存覆盖率：
+        // 不再依赖每 5s 且仅播放中才触发的 onPlaybackProgress，暂停缓冲中也能实时看到进度条分段增长。
+        while (true) {
+            delay(1_500L)
+            localCoverageRefreshTick += 1L
+        }
+    }
     LaunchedEffect(playback, selectedEpisodeIndex, video?.id, storageKey) {
         val source = playback ?: return@LaunchedEffect
         val currentVideo = video
@@ -899,11 +917,6 @@ fun DetailScreen(
                                     epoch
                                 )
                             ) {
-                                val nowMs = System.currentTimeMillis()
-                                if (nowMs - lastCoverageRefreshMs >= 6_000L) {
-                                    lastCoverageRefreshMs = nowMs
-                                    container.offlineDownloadManager.notifyCacheChanged()
-                                }
                                 if (appSettings.autoPlayNext &&
                                     durationMs > 0L &&
                                     (durationMs - positionMs) in 1L..NEXT_EPISODE_PREFETCH_LEAD_MS
