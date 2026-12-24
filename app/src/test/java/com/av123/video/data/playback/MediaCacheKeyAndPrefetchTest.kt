@@ -173,15 +173,18 @@ class MediaCacheKeyAndPrefetchTest {
             "?v=1798007950-hxU-3z56pwN-Nw_iKg984w0xoyXm-gBl9TWQU3nbELI"
         val segB = "https://media8.ltxjav.com/videos/sone-870/segment_030.ts" +
             "?v=1798009999-aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789_-AA"
+        val segToken = "https://media7.ltxjav.com/s/ZHU40Nj3rsztBT83m0uPIO7kRSAeqP6PKnOl0ZdFkv6PRVoly3nmQvrjBnGxtBHm/segment_030.ts"
 
         val keyA = buildMediaCacheKey(segA, videoScope = "ltxjav:sone-870#0")
         val keyB = buildMediaCacheKey(segB, videoScope = "ltxjav:sone-870#0")
-        assertEquals("ltxjav:sone-870#0:/videos/sone-870/segment_030.ts", keyA)
+        val keyToken = buildMediaCacheKey(segToken, videoScope = "ltxjav:sone-870#0")
+        assertEquals("ltxjav:sone-870#0:/ltx-seg/segment_030.ts", keyA)
         assertEquals(keyA, keyB)
+        assertEquals(keyA, keyToken)
 
         // 普通 v 参数与其它定位参数仍应保留
         assertEquals(
-            "ltxjav:sone-870#0:/videos/sone-870/segment_030.ts?v=1&part=2",
+            "ltxjav:sone-870#0:/ltx-seg/segment_030.ts?v=1&part=2",
             buildMediaCacheKey(
                 "https://media8.ltxjav.com/videos/sone-870/segment_030.ts?v=1&part=2",
                 videoScope = "ltxjav:sone-870#0"
@@ -189,7 +192,7 @@ class MediaCacheKeyAndPrefetchTest {
         )
         // 混合场景：仅剥离时效 v 参数，保留 part=2
         assertEquals(
-            "ltxjav:sone-870#0:/videos/sone-870/segment_030.ts?part=2",
+            "ltxjav:sone-870#0:/ltx-seg/segment_030.ts?part=2",
             buildMediaCacheKey(
                 "https://media8.ltxjav.com/videos/sone-870/segment_030.ts?v=1798007950-hxU-3z56pwN-Nw_iKg984w0xoyXm-gBl9TWQU3nbELI&part=2",
                 videoScope = "ltxjav:sone-870#0"

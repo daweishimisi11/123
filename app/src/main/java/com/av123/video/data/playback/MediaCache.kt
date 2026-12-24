@@ -2213,8 +2213,14 @@ internal fun resolveOfflineManifestFallback(
         ?.takeIf { it.mediaPlaylistRaw.isNotBlank() }
 }
 
-/** LTX 分片地址路径：`/{前缀}/{token}/segment_000.ts`（前缀与 token 每次拉清单都会轮换，如 `/s/`、`/i/`） */
+/**
+ * LTX 分片地址路径：
+ * - `/{前缀}/{token}/segment_000.ts`（前缀与 token 每次拉清单都会轮换，如 `/s/`、`/i/`）
+ * - `/videos/{slug}/segment_000.ts`（另一路 CDN 分片路径）
+ * 结合 `videoScope`（`videoId#episodeIndex`）统一归一化为 `/ltx-seg/{fileName}`，防止两路路径切换时缓存键分裂。
+ */
 private val LTX_SEGMENT_TOKEN_PATH_REGEX = Regex("""^/[A-Za-z0-9_-]{1,8}/[A-Za-z0-9_-]{16,}/([^/]+)$""")
+private val LTX_SEGMENT_VIDEOS_PATH_REGEX = Regex("""^/videos/[^/]+/([^/]+)$""")
 
 /** LTX 分片时效签名参数值：`?v=<timestamp>-<signature>`（如 `1798007950-hxU-3z56pwN-...`） */
 private val LTX_EPHEMERAL_V_PARAM_REGEX = Regex("""^\d{9,}-[A-Za-z0-9_-]{16,}$""")
@@ -2231,6 +2237,7 @@ private fun isLtxEphemeralVParam(host: String?, nameLowercase: String, rawValue:
 private fun normalizeLtxSegmentPath(host: String?, path: String): String? {
     if (!isLtxHost(host)) return null
     val fileName = LTX_SEGMENT_TOKEN_PATH_REGEX.matchEntire(path)?.groupValues?.getOrNull(1)
+        ?: LTX_SEGMENT_VIDEOS_PATH_REGEX.matchEntire(path)?.groupValues?.getOrNull(1)
         ?: return null
     return "/ltx-seg/$fileName"
 }
