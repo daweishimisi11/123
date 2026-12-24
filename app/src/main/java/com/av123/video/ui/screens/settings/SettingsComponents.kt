@@ -35,17 +35,19 @@ import com.av123.video.ui.util.rememberAppHaptics
 /** 设置分组：小标题 + 轻量化 tonal 圆角容器（无重阴影，避免卡片套卡片观感） */
 @Composable
 internal fun SettingsSection(
-    title: String,
+    title: String? = null,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column(modifier) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 12.dp, bottom = 8.dp)
-        )
+        if (!title.isNullOrBlank()) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 12.dp, bottom = 8.dp)
+            )
+        }
         Card(
             shape = AppShapes.Large,
             colors = CardDefaults.cardColors(

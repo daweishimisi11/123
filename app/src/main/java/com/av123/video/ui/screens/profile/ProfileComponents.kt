@@ -668,16 +668,18 @@ private fun StackedFolderFrame(
     count: Int
 ) {
     val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
     Column(modifier = Modifier.fillMaxWidth()) {
-        // 顶部文件夹叠层“舌片”
+        // 顶部文件夹叠层“舌片”，提高对比度并保留细微间隙，使叠层轮廓在浅深色下都清晰可辨
         Box(
             modifier = Modifier
                 .padding(horizontal = 14.dp)
                 .fillMaxWidth()
                 .height(5.dp)
                 .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
-                .background(scheme.outlineVariant.copy(alpha = 0.34f))
+                .background(scheme.outlineVariant.copy(alpha = if (isDark) 0.58f else 0.56f))
         )
+        Spacer(Modifier.height(1.5.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()

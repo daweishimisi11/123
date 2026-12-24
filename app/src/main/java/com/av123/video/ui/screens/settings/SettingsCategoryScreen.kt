@@ -309,7 +309,7 @@ fun SettingsCategoryScreen(
 
                 SettingsCategory.PLAYBACK -> {
                     item {
-                        SettingsSection(title = stringResource(R.string.settings_cat_playback)) {
+                        SettingsSection(title = null) {
                             SettingsItem(
                                 icon = AppIcons.PictureInPictureAlt,
                                 iconContainerColor = iconBg,
@@ -476,7 +476,7 @@ fun SettingsCategoryScreen(
 
                 SettingsCategory.SECURITY -> {
                     item {
-                        SettingsSection(title = stringResource(R.string.settings_cat_security)) {
+                        SettingsSection(title = null) {
                             SettingsItem(
                                 icon = AppIcons.Lock,
                                 iconContainerColor = iconBg,
@@ -652,7 +652,7 @@ fun SettingsCategoryScreen(
 
                 SettingsCategory.ABOUT -> {
                     item {
-                        SettingsSection(title = stringResource(R.string.settings_cat_about)) {
+                        SettingsSection(title = null) {
                             SettingsItem(
                                 icon = AppIcons.DescriptionOutline,
                                 iconContainerColor = iconBg,
