@@ -1,0 +1,217 @@
+{
+  "success": 1,
+  "action": null,
+  "message": null,
+  "data": {
+    "share_info": "SNIS-229\nhttps://javdb586.com/v/QNE0M",
+    "show_vip_banner": true,
+    "movie": {
+      "id": "QNE0M",
+      "type": 0,
+      "number": "SNIS-229",
+      "number_letter": "SNIS",
+      "title": "<作品标题已脱敏>",
+      "origin_title": "<原始标题已脱敏>",
+      "summary": "<简介已脱敏>",
+      "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/qn/QNE0M.jpg",
+      "cover_url": "https://tp.mllsh.com/rhe951l4q/covers/qn/QNE0M.jpg",
+      "has_cnsub": false,
+      "has_preview_images": true,
+      "duration": 150,
+      "score": "4.16",
+      "reviews_count": 149,
+      "comments_count": 1,
+      "want_watch_count": 120,
+      "watched_count": 29,
+      "magnets_count": 14,
+      "has_preview_video": true,
+      "can_play": true,
+      "play_subtitle": 0,
+      "crack_model": null,
+      "play_sources": [
+        {
+          "id": 1,
+          "name": "播放源1"
+        }
+      ],
+      "release_date": "2014-09-07",
+      "top_rankings": [],
+      "maker_id": "7R",
+      "maker_name": "<厂牌名已脱敏>",
+      "director_id": "QZ4",
+      "director_name": "K.C.武田",
+      "publisher_id": "2B",
+      "publisher_name": "<厂牌名已脱敏>",
+      "series_id": "OXA0",
+      "series_name": "<系列名已脱敏>",
+      "tags": [
+        {
+          "id": "102",
+          "name": "标签1"
+        },
+        {
+          "id": "28",
+          "name": "标签2"
+        },
+        {
+          "id": "5",
+          "name": "标签3"
+        },
+        {
+          "id": "70",
+          "name": "标签4"
+        },
+        {
+          "id": "83",
+          "name": "标签5"
+        }
+      ],
+      "actors": [
+        {
+          "id": "BEr4",
+          "name": "创作者1",
+          "gender": 0,
+          "avatar_url": "https://tp.mllsh.com/rhe951l4q/avatars/be/BEr4.jpg"
+        }
+      ],
+      "review": null,
+      "preview_video_url": "https://jdforrepam.com/api/v1/movies/ttm3u8/preview/109015/0/720p.m3u8?sign=<redacted>&t=<redacted>",
+      "preview_images": [
+        {
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_s_0.jpg",
+          "large_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_l_0.jpg"
+        },
+        {
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_s_1.jpg",
+          "large_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_l_1.jpg"
+        },
+        {
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_s_2.jpg",
+          "large_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_l_2.jpg"
+        },
+        {
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_s_3.jpg",
+          "large_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_l_3.jpg"
+        },
+        {
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_s_4.jpg",
+          "large_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_l_4.jpg"
+        },
+        {
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_s_5.jpg",
+          "large_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_l_5.jpg"
+        },
+        {
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_s_6.jpg",
+          "large_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_l_6.jpg"
+        },
+        {
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_s_7.jpg",
+          "large_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_l_7.jpg"
+        },
+        {
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_s_8.jpg",
+          "large_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_l_8.jpg"
+        },
+        {
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_s_9.jpg",
+          "large_url": "https://tp.mllsh.com/rhe951l4q/samples/qn/QNE0M_l_9.jpg"
+        }
+      ],
+      "relative_movies": [
+        {
+          "id": "bKEmB",
+          "number": "SNIS-426",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/bk/bKEmB.jpg"
+        },
+        {
+          "id": "NwYGN",
+          "number": "SNIS-435",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/nw/NwYGN.jpg"
+        },
+        {
+          "id": "p3O65",
+          "number": "SNIS-611",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/p3/p3O65.jpg"
+        },
+        {
+          "id": "mkVM",
+          "number": "SNIS-486",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/mk/mkVM.jpg"
+        },
+        {
+          "id": "vDARz",
+          "number": "SNIS-938",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/vd/vDARz.jpg"
+        },
+        {
+          "id": "P90g9",
+          "number": "SNIS-519",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/p9/P90g9.jpg"
+        },
+        {
+          "id": "Ebm73",
+          "number": "SNIS-187",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/eb/Ebm73.jpg"
+        },
+        {
+          "id": "e8DvR",
+          "number": "SNIS-212",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/e8/e8DvR.jpg"
+        },
+        {
+          "id": "VwJwX",
+          "number": "SNIS-654",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/vw/VwJwX.jpg"
+        }
+      ],
+      "actor_movies": [
+        {
+          "id": "YkEz",
+          "number": "YRH-101",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/yk/YkEz.jpg"
+        },
+        {
+          "id": "5nkK7",
+          "number": "SNIS-171",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/5n/5nkK7.jpg"
+        },
+        {
+          "id": "DYnp",
+          "number": "OVG-037",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/dy/DYnp.jpg"
+        },
+        {
+          "id": "2mpKZ",
+          "number": "MEYD-054",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/2m/2mpKZ.jpg"
+        },
+        {
+          "id": "r4Vz",
+          "number": "DANDY-479",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/r4/r4Vz.jpg"
+        },
+        {
+          "id": "8VVWE",
+          "number": "ULT-053",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/8v/8VVWE.jpg"
+        },
+        {
+          "id": "vePd9",
+          "number": "LNP-003",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/ve/vePd9.jpg"
+        },
+        {
+          "id": "akPXO",
+          "number": "SCPX-120",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/ak/akPXO.jpg"
+        },
+        {
+          "id": "N4xw",
+          "number": "NHDTA-680",
+          "thumb_url": "https://tp.mllsh.com/rhe951l4q/small_covers/n4/N4xw.jpg"
+        }
+      ]
+    }
+  }
+}

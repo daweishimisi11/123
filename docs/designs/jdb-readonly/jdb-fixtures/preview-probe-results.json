@@ -1,0 +1,183 @@
+{
+  "SNIS-229": {
+    "javfree": {
+      "code": "SNIS-229",
+      "search_status": 200,
+      "img_url": null
+    },
+    "projectjav": {
+      "code": "SNIS-229",
+      "search_status": 200
+    },
+    "javstore": {
+      "code": "SNIS-229",
+      "search_status": 200,
+      "img_url": "https://img.javstore.net/images/2023/11/14/MOSAIC-ARCHIVE-snis-229_s.jpg"
+    },
+    "javdb_web": {
+      "code": "SNIS-229",
+      "search_status": 200,
+      "n_stills": 10,
+      "full_raw_c0_browser": {
+        "status": 200,
+        "len": 78174,
+        "ctype": "image/jpeg",
+        "size": [
+          800,
+          537
+        ],
+        "format": "JPEG"
+      }
+    }
+  },
+  "IPZZ-001": {
+    "javfree": {
+      "code": "IPZZ-001",
+      "search_status": 200,
+      "img_url": "https://cf.javfree.me/HLIC/IPZZ-001-demosaic.jpeg",
+      "img_no_ref_okhttp_ua": {
+        "status": 200,
+        "len": 782648,
+        "ctype": "image/webp",
+        "size": [
+          1200,
+          6848
+        ],
+        "format": "WEBP"
+      }
+    },
+    "projectjav": {
+      "code": "IPZZ-001",
+      "search_status": 200,
+      "img_url": "https://images.projectjav.com/data/screenshots/133637.jpg",
+      "img_no_ref_okhttp_ua": {
+        "status": 200,
+        "len": 1124237,
+        "ctype": "image/jpeg",
+        "size": [
+          1224,
+          5817
+        ],
+        "format": "JPEG"
+      },
+      "img_with_ref": {
+        "status": 200,
+        "len": 1124237,
+        "ctype": "image/jpeg",
+        "size": [
+          1224,
+          5817
+        ],
+        "format": "JPEG"
+      }
+    },
+    "javstore": {
+      "code": "IPZZ-001",
+      "search_status": 200,
+      "img_url": "https://img.javstore.net/images/2023/03/10/ARCHIVE-SD-IPZZ-001_s.jpg"
+    },
+    "javdb_web": {
+      "code": "IPZZ-001",
+      "search_status": 200,
+      "n_stills": 12,
+      "full_raw_c0_browser": {
+        "status": 200,
+        "len": 115280,
+        "ctype": "image/jpeg",
+        "size": [
+          800,
+          534
+        ],
+        "format": "JPEG"
+      }
+    }
+  },
+  "fc2": {
+    "javfree": {
+      "code": "4790000",
+      "search_status": 200
+    },
+    "projectjav": {
+      "code": "4790000",
+      "search_status": 200
+    },
+    "javstore": {
+      "code": "4790000",
+      "search_status": 200
+    }
+  },
+  "extra_verified": {
+    "javfree_ipzz_demosaic": {
+      "url": "https://cf.javfree.me/HLIC/IPZZ-001-demosaic.jpeg",
+      "size": [
+        1200,
+        6848
+      ],
+      "format": "WEBP",
+      "bytes": 782648,
+      "okhttp_ua": 200
+    },
+    "javfree_snis_plain_jpeg": {
+      "url": "https://cf.javfree.me/HLIC/SNIS-229.jpeg",
+      "size": [
+        1440,
+        4040
+      ],
+      "format": "WEBP",
+      "bytes": 303712,
+      "okhttp_ua": 200
+    },
+    "javfree_fc2_long_underscore": {
+      "url": "https://cf.javfree.me/HLIC/FC2-PPV-5025035_1.jpeg",
+      "size": [
+        1602,
+        9156
+      ],
+      "format": "JPEG",
+      "bytes": 2811276,
+      "okhttp_ua": 200
+    },
+    "javfree_fc2_individual_sample": {
+      "url": "https://cf.javfree.me/HLIC/FC2-PPV-5025035-1.jpg",
+      "size": [
+        1280,
+        720
+      ],
+      "format": "JPEG",
+      "bytes": 139705,
+      "okhttp_ua": 200
+    },
+    "javstore_click_here_s_jpg": {
+      "url": "https://img.javstore.net/images/2023/03/10/ARCHIVE-SD-IPZZ-001_s.jpg",
+      "size": [
+        1024,
+        2743
+      ],
+      "format": "JPEG",
+      "bytes": 959963,
+      "okhttp_ua_no_referer": 200
+    },
+    "javstore_l_jpg_replace": {
+      "note": "将 _s.jpg 替换为 _l.jpg 实测非 200/无法解码，不要替换"
+    },
+    "projectjav_image_okhttp_no_referer": {
+      "url": "https://images.projectjav.com/data/screenshots/133637.jpg",
+      "size": [
+        1224,
+        5817
+      ],
+      "format": "JPEG",
+      "bytes": 1124237,
+      "okhttp_ua_no_referer": 200
+    },
+    "jdb_c0_thumb_size": {
+      "url": "https://c0.jdbstatic.com/samples/qn/QNE0M_s_0.jpg",
+      "size": [
+        120,
+        90
+      ],
+      "format": "JPEG",
+      "note": "Android Chrome UA 200；okhttp UA 403"
+    }
+  }
+}
