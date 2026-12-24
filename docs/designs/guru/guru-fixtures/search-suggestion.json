@@ -1,0 +1,14 @@
+{
+  "_comment": "Sanitized sample of GET https://www.guru.porn/search_suggestion.php?query=ana&lang=en (application/json). Max 20 suggestions: up to 5 each for pornstars/categories/channels/networks. lang=zh translates category names only. minChars=1 in main.js. channels entries have no working /channels/{dir}/ page (404).",
+  "query": "ana",
+  "suggestions": [
+    {"value": "Model A", "data": {"content": "pornstars", "dir": "model-a", "quantity": 1}},
+    {"value": "Model B", "data": {"content": "pornstars", "dir": "model-b", "quantity": 275}},
+    {"value": "Category A", "data": {"content": "categories", "dir": "category-a", "quantity": 25582}},
+    {"value": "Category B", "data": {"content": "categories", "dir": "category-b", "quantity": 1842}},
+    {"value": "Channel A", "data": {"content": "channels", "dir": "channel-a", "quantity": 207}},
+    {"value": "Channel B", "data": {"content": "channels", "dir": "channel-b", "quantity": 36}},
+    {"value": "Network A", "data": {"content": "networks", "dir": "network-a", "quantity": 4}},
+    {"value": "Network B", "data": {"content": "networks", "dir": "network-b", "quantity": 162}}
+  ]
+}

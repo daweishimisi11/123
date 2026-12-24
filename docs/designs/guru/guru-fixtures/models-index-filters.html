@@ -1,0 +1,63 @@
+<!-- Sanitized core HTML fixture from https://www.guru.porn/models/ (filter/sort controls only; cards/pager are in models-list.html) -->
+<!-- Working: country_id (248 countries), section=A..Z, gender_id=0 (female) | 1 (male), /models/title/ (A-Z), /models/total-videos/. Combine e.g. /models/?section=A&gender_id=0. BROKEN: /models/top-rated/ serves the site-wide Top Rated VIDEO list (25 cards, canonical /top-rated/) - do NOT use. First/Last Name buttons are client-side only (no URL change). -->
+<div class="filters-container-models">
+ <div class="form">
+  <div class="form-row">
+   <label>Country</label>
+   <div class="select sort-wrap">
+    <div class="select__label sort-btn"><div class="label">All</div><span><svg class="svg-icon icon"><use xlink:href="#chevron"></use></svg></span></div>
+    <div class="select__list sort-list">
+     <div class="search-row"><input class="input input--invert js-search-country" type="text"/></div>
+     <ul data-country="">
+      <li><a href="https://www.guru.porn/models/?country_id=10">Afghanistan</a></li>
+      <li><a href="https://www.guru.porn/models/?country_id=130">Australia</a></li>
+      <li><a href="https://www.guru.porn/models/?country_id=2270">United States</a></li>
+     </ul>
+    </div>
+   </div>
+  </div>
+  <div class="form-row">
+   <label>Sort</label>
+   <div class="select sort-wrap">
+    <div class="select__label sort-btn"><div class="label">Most Viewed</div><span><svg class="svg-icon icon"><use xlink:href="#chevron"></use></svg></span></div>
+    <div class="select__list sort-list">
+     <ul>
+      <li><a href="https://www.guru.porn/models/top-rated/">Top Rated</a></li>
+      <li><a href="https://www.guru.porn/models/title/">Alphabetically</a></li>
+      <li><a href="https://www.guru.porn/models/total-videos/">Total Videos</a></li>
+     </ul>
+    </div>
+   </div>
+  </div>
+  <div class="form-row">
+   <label>Letter</label>
+   <div class="select sort-wrap">
+    <div class="select__label sort-btn"><div class="label">All</div><span><svg class="svg-icon icon"><use xlink:href="#chevron"></use></svg></span></div>
+    <div class="select__list sort-list alphabet-list">
+     <ul class="alphabet">
+      <li><a data-section="A" href="https://www.guru.porn/models/?section=A">A</a></li>
+      <li><a data-section="B" href="https://www.guru.porn/models/?section=B">B</a></li>
+      <li><a data-section="Z" href="https://www.guru.porn/models/?section=Z">Z</a></li>
+     </ul>
+    </div>
+   </div>
+  </div>
+  <div class="form-row">
+   <label>Gender</label>
+   <div class="select sort-wrap">
+    <div class="select__label sort-btn"><div class="label">All</div><span><svg class="svg-icon icon"><use xlink:href="#chevron"></use></svg></span></div>
+    <div class="select__list sort-list">
+     <ul>
+      <li><a class="selected" href="https://www.guru.porn/models/">All</a></li>
+      <li><a href="https://www.guru.porn/models/?gender_id=0">Female</a></li>
+      <li><a href="https://www.guru.porn/models/?gender_id=1">Male</a></li>
+     </ul>
+    </div>
+   </div>
+  </div>
+ </div>
+</div>
+<div class="filters_name">
+ <button class="js-name btn_name current" data-name="first">First Name</button>
+ <button class="js-name btn_name" data-name="last">Last Name</button>
+</div>

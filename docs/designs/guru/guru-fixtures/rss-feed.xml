@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sanitized snippet of https://www.guru.porn/rss/ (text/xml; also /rss/tags/<tag>/ and /zh/rss/). RSS 2.0, 12 items. NOTE: /rss/categories|models|sites/<slug>/ return HTML list pages (aliases), NOT XML; /rss/private/ and /rss/premium/ are empty channels; /rss/2/ is a soft 404. -->
+<rss version="2.0">
+<channel>
+	<title><![CDATA[Latest Full Porn & Free Premium HD Updates - Guru.porn]]></title>
+	<link>https://www.guru.porn/latest-updates/</link>
+	<description><![CDATA[Sanitized channel description]]></description>
+	<lastBuildDate>Wed 16 Dec 2026 16:06:55 +0200</lastBuildDate>
+	<item>
+		<title><![CDATA[Sample Scene Title]]></title>
+		<link>https://www.guru.porn/videos/video-a/</link>
+		<description><![CDATA[<a href="https://www.guru.porn/videos/video-a/"><img src="https://img.guru.porn/93823000/93823841/medium@2x/1.jpg" border="0"><br></a>]]></description>
+		<pubDate>Wed 16 Dec 2026 03:19:22 +0200</pubDate>
+		<guid>https://www.guru.porn/videos/video-a/</guid>
+	</item>
+	<item>
+		<title><![CDATA[Sample Scene Title Two]]></title>
+		<link>https://www.guru.porn/videos/video-b/</link>
+		<description><![CDATA[<a href="https://www.guru.porn/videos/video-b/"><img src="https://img.guru.porn/93824000/93824033/medium@2x/1.jpg" border="0"><br></a>]]></description>
+		<pubDate>Tue 15 Dec 2026 23:04:53 +0200</pubDate>
+		<guid>https://www.guru.porn/videos/video-b/</guid>
+	</item>
+</channel>
+</rss>

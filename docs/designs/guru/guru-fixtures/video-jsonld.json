@@ -1,0 +1,23 @@
+{
+  "_comment": "Sanitized VideoObject JSON-LD from a /videos/<slug>/ page (inside <script type=\"application/ld+json\">, stripped from video-detail.html). uploadDate is an absolute date (YYYY-MM-DD); duration is ALWAYS broken ('PTHMS') and must be ignored; embedUrl has no trailing slash. interactionStatistic carries raw view/like counts but may disagree with DOM counters - use DOM for display.",
+  "@context": "https://schema.org",
+  "@type": "VideoObject",
+  "name": "[Studio] - Sample Scene Title",
+  "description": "",
+  "thumbnailUrl": "https://img.guru.porn/93823000/93823841/preview.jpg",
+  "uploadDate": "2024-05-31",
+  "duration": "PTHMS",
+  "embedUrl": "https://www.guru.porn/embed/93823841",
+  "interactionStatistic": [
+    {
+      "@type": "InteractionCounter",
+      "interactionType": "http://schema.org/WatchAction",
+      "userInteractionCount": "74820"
+    },
+    {
+      "@type": "InteractionCounter",
+      "interactionType": "http://schema.org/LikeAction",
+      "userInteractionCount": "33"
+    }
+  ]
+}
