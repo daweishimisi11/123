@@ -1,11 +1,12 @@
 <resources>
-    <string name="app_name">123</string>
+    <string name="app_name">123 Exp G</string>
 
     <!-- 底部导航 -->
     <string name="tab_home">首页</string>
     <string name="tab_followed">关注</string>
     <string name="tab_channels">分栏</string>
     <string name="tab_history">历史</string>
+    <string name="tab_favorites">收藏</string>
     <string name="tab_profile">我的</string>
 
     <!-- 分栏 -->
@@ -963,9 +964,14 @@
     <string name="workspace_today_watch">今日观看</string>
     <string name="profile_settings">设置</string>
     <string name="profile_quick_history">观看历史</string>
+    <string name="profile_quick_followed">我的关注</string>
     <string name="profile_quick_favorites">我的收藏</string>
     <string name="profile_quick_downloads">离线下载</string>
     <string name="profile_quick_stats">观看统计</string>
+    <string name="profile_metric_unit_video">部</string>
+    <string name="profile_metric_unit_creator">位</string>
+    <string name="profile_metric_badge_active">进行中 %1$d</string>
+    <string name="profile_metric_badge_failed">失败 %1$d</string>
     <string name="profile_section_favorites">我的收藏夹</string>
     <string name="profile_favorites_all_action">全部 (%1$d)</string>
     <string name="profile_favorites_empty_title">还没有收藏内容</string>
@@ -975,9 +981,34 @@
     <string name="profile_section_data_status">数据与状态</string>
     <string name="profile_data_status_diagnostics">数据源诊断</string>
     <string name="settings_title">设置</string>
-    <string name="settings_group_global">全局设置</string>
+    <string name="settings_group_global">通用设置</string>
+    <string name="settings_group_data_api">数据与接口</string>
     <string name="settings_group_workspace">当前空间 · %1$s</string>
     <string name="settings_group_other">其他</string>
+    <string name="settings_section_display">显示与外观</string>
+    <string name="settings_section_navigation">底部导航</string>
+    <string name="settings_section_interaction">交互与图标</string>
+    <string name="settings_section_playback_behavior">播放行为</string>
+    <string name="settings_section_playback_buffer">缓冲与网络</string>
+    <string name="settings_section_playback_ui">播放器界面</string>
+    <string name="settings_section_app_lock">应用锁</string>
+    <string name="settings_section_screen_guard">屏幕与手势</string>
+    <string name="settings_section_backup">本地备份</string>
+    <string name="settings_section_interface">创作者资料补全（TPDB）</string>
+    <string name="settings_section_about">软件信息</string>
+    <string name="settings_bottom_bar_title">底栏布局与槽位</string>
+    <string name="settings_bottom_bar_sheet_hint">首尾固定为「首页」与「我的」，中间项可自选并实时预览</string>
+    <string name="settings_bottom_bar_summary">%1$d 栏 · %2$s</string>
+    <string name="settings_bottom_bar_count_label">底栏数量</string>
+    <string name="settings_bottom_bar_3_tabs">3 个</string>
+    <string name="settings_bottom_bar_4_tabs">4 个</string>
+    <string name="settings_bottom_bar_middle_single">中间入口</string>
+    <string name="settings_bottom_bar_slot_2">第 2 栏</string>
+    <string name="settings_bottom_bar_slot_3">第 3 栏</string>
+    <string name="settings_bottom_bar_swap">互换顺序</string>
+    <string name="settings_export_all_spaces_desc">导出全部空间本地记录为 JSON（后续扩展支持设置项）</string>
+    <string name="settings_import_all_spaces_desc">从 JSON 备份合并恢复全部空间本地记录</string>
+    <string name="settings_tpdb_global_desc">跨数据源通用，启用后按需补全创作者资料与头像</string>
     <string name="settings_cat_appearance">外观与交互</string>
     <string name="settings_cat_playback">播放设置</string>
     <string name="settings_cat_security">隐私与安全</string>
@@ -992,6 +1023,7 @@
     <string name="settings_summary_layout_list">单列</string>
     <string name="settings_summary_floating">悬浮底栏</string>
     <string name="settings_summary_docked">贴底底栏</string>
+    <string name="settings_summary_nav_count">%1$d 栏</string>
     <string name="settings_summary_pip">画中画</string>
     <string name="settings_summary_auto_next">连播</string>
     <string name="settings_summary_speed_count">%1$d 档倍速</string>
