@@ -3,6 +3,7 @@
 
     <!-- 底部导航 -->
     <string name="tab_home">首页</string>
+    <string name="tab_followed">关注</string>
     <string name="tab_channels">分栏</string>
     <string name="tab_history">历史</string>
     <string name="tab_profile">我的</string>
@@ -955,4 +956,52 @@
     <string name="profile_progress_avatar_preview_sizes">全屏 %1$d dp · 竖屏 %2$d dp</string>
     <string name="player_settings_progress_avatar">进度条女优头像</string>
     <string name="player_settings_memory_only_cache">分片仅内存不写闪存</string>
+
+    <!-- v2.2.0 导航、个人页与设置分层 -->
+    <string name="workspace_default_name">默认空间</string>
+    <string name="workspace_default_subtitle">本地空间 · 数据仅保存在本机</string>
+    <string name="workspace_today_watch">今日观看</string>
+    <string name="profile_settings">设置</string>
+    <string name="profile_quick_history">观看历史</string>
+    <string name="profile_quick_favorites">我的收藏</string>
+    <string name="profile_quick_downloads">离线下载</string>
+    <string name="profile_quick_stats">观看统计</string>
+    <string name="profile_section_favorites">我的收藏夹</string>
+    <string name="profile_favorites_all_action">全部 (%1$d)</string>
+    <string name="profile_favorites_empty_title">还没有收藏内容</string>
+    <string name="profile_favorites_empty_subtitle">在视频详情页点收藏后会出现在这里</string>
+    <string name="profile_favorites_all_card">全部收藏</string>
+    <string name="profile_favorites_item_count">%1$d 部</string>
+    <string name="profile_section_data_status">数据与状态</string>
+    <string name="profile_data_status_diagnostics">数据源诊断</string>
+    <string name="settings_title">设置</string>
+    <string name="settings_group_global">全局设置</string>
+    <string name="settings_group_workspace">当前空间 · %1$s</string>
+    <string name="settings_group_other">其他</string>
+    <string name="settings_cat_appearance">外观与交互</string>
+    <string name="settings_cat_playback">播放设置</string>
+    <string name="settings_cat_security">隐私与安全</string>
+    <string name="settings_cat_backup">数据与备份</string>
+    <string name="settings_cat_advanced">高级与接口</string>
+    <string name="settings_cat_about">关于</string>
+    <string name="settings_layout_title">列表布局</string>
+    <string name="settings_layout_desc">首页、频道、收藏与搜索页共用</string>
+    <string name="settings_layout_grid">双列网格</string>
+    <string name="settings_layout_list">单列列表</string>
+    <string name="settings_summary_layout_grid">双列</string>
+    <string name="settings_summary_layout_list">单列</string>
+    <string name="settings_summary_floating">悬浮底栏</string>
+    <string name="settings_summary_docked">贴底底栏</string>
+    <string name="settings_summary_pip">画中画</string>
+    <string name="settings_summary_auto_next">连播</string>
+    <string name="settings_summary_speed_count">%1$d 档倍速</string>
+    <string name="settings_summary_lock_on">应用锁已开</string>
+    <string name="settings_summary_lock_off">未开应用锁</string>
+    <string name="settings_summary_secure">防截屏</string>
+    <string name="settings_summary_flip_exit">翻转退出</string>
+    <string name="settings_summary_backup">导出或导入 JSON 备份</string>
+    <string name="settings_summary_tpdb_on">TPDB 已开启</string>
+    <string name="settings_summary_tpdb_on_no_token">TPDB 已开 · 未填 Token</string>
+    <string name="settings_summary_tpdb_off">TPDB 未开启</string>
+    <string name="settings_summary_about">v%1$s · 免责声明</string>
 </resources>

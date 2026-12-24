@@ -60,10 +60,23 @@ internal data class GroupEditorState(
 )
 
 /** 收藏页内部导航位置：文件夹总览 / 某个范围（全部·未分组·指定收藏夹）的内容 */
-internal sealed interface FavoritesDestination {
+sealed interface FavoritesDestination {
     data object Overview : FavoritesDestination
     data class Content(val filter: FavoritesFilter) : FavoritesDestination
 }
+
+/** 解析收藏路由参数为初始子位置；无效或缺失参数回退到总览 */
+internal fun parseFavoritesRouteFilter(filter: String?, groupId: Long?): FavoritesDestination =
+    when (filter?.trim()?.lowercase()) {
+        "all" -> FavoritesDestination.Content(FavoritesFilter.All)
+        "ungrouped" -> FavoritesDestination.Content(FavoritesFilter.Ungrouped)
+        "group" -> if (groupId != null && groupId > 0L) {
+            FavoritesDestination.Content(FavoritesFilter.Group(groupId))
+        } else {
+            FavoritesDestination.Overview
+        }
+        else -> FavoritesDestination.Overview
+    }
 
 /** 序列化收藏页当前子位置，确保从视频详情页返回时保留在原收藏夹/全部视频视图 */
 private val FavoritesDestinationSaver = Saver<FavoritesDestination, String>(
@@ -93,7 +106,8 @@ private val FavoritesDestinationSaver = Saver<FavoritesDestination, String>(
 @Composable
 fun FavoritesScreen(
     onBack: () -> Unit,
-    onVideoClick: (siteId: String, videoId: String) -> Unit
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
+    initialDestination: FavoritesDestination = FavoritesDestination.Overview
 ) {
     val container = LocalAppContainer.current
     val viewModel: FavoritesViewModel = viewModel {
@@ -114,7 +128,7 @@ fun FavoritesScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var destination by rememberSaveable(stateSaver = FavoritesDestinationSaver) {
-        mutableStateOf<FavoritesDestination>(FavoritesDestination.Overview)
+        mutableStateOf<FavoritesDestination>(initialDestination)
     }
     var showClearDialog by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }

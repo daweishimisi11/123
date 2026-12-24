@@ -415,7 +415,7 @@ private fun CoverCollage(records: List<FavoriteRecord>, modifier: Modifier = Mod
 
 /** 单个视频封面缩略图：有封面时加载缓存请求，缺失时显示浅主题底 */
 @Composable
-private fun FavoriteCoverThumb(record: FavoriteRecord?, modifier: Modifier = Modifier) {
+internal fun FavoriteCoverThumb(record: FavoriteRecord?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     Box(modifier = modifier) {
         if (record != null && record.video.coverUrl.isNotBlank()) {

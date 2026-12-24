@@ -105,7 +105,6 @@ import com.av123.video.ui.components.SiteSwipeGestureGuard
 import com.av123.video.ui.components.SiteSwitcherPill
 import com.av123.video.ui.components.VideoCompactCard
 import com.av123.video.ui.components.VideoGridCard
-import com.av123.video.ui.components.VideoLayoutToggle
 import com.av123.video.ui.components.VideoListRow
 import com.av123.video.ui.components.VideoPreviewDialog
 import com.av123.video.ui.components.excludeFromSiteSwipe
@@ -122,6 +121,7 @@ fun HomeScreen(
     onVideoClick: (siteId: String, videoId: String) -> Unit,
     onSearchClick: () -> Unit,
     onSectionMore: (siteId: String, title: String, path: String) -> Unit,
+    onOpenChannels: () -> Unit = {},
     scrollToTopTick: Int = 0
 ) {
     val container = LocalAppContainer.current
@@ -180,7 +180,7 @@ fun HomeScreen(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         BrandLogo()
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(8.dp))
                         SiteSwitcherPill(
                             sites = sites,
                             activeSiteId = activeSiteId,
@@ -202,8 +202,19 @@ fun HomeScreen(
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
-                    // 网格 / 单列切换：偏好全局生效，四个网格页同步
-                    VideoLayoutToggle()
+                    // 分栏收束到首页顶栏，原列表布局切换迁入设置 → 外观与交互
+                    IconButton(
+                        onClick = {
+                            haptics.tick()
+                            onOpenChannels()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.CategoryOutline,
+                            contentDescription = stringResource(R.string.channels_title),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 },
                 windowInsets = WindowInsets(0, 0, 0, 0)
             )

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -41,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import com.av123.video.R
@@ -52,7 +54,14 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 
-/** 底部一级目的地 */
+/** 贴底满宽高度 / 悬浮胶囊高度与最大宽度 */
+internal val DOCKED_BOTTOM_BAR_HEIGHT = 74.dp
+internal val FLOATING_BOTTOM_BAR_HEIGHT = 62.dp
+private val FLOATING_BOTTOM_BAR_MAX_WIDTH = 288.dp
+private val FLOATING_BOTTOM_BAR_MIN_H_MARGIN = 24.dp
+private val FLOATING_INDICATOR_MAX_WIDTH = 82.dp
+
+/** 底部一级目的地（精简为 3 Tab：首页 / 关注 / 我的） */
 enum class TopLevelDestination(
     val route: String,
     val labelRes: Int,
@@ -60,8 +69,7 @@ enum class TopLevelDestination(
     val unselectedIcon: ImageVector
 ) {
     HOME(Routes.HOME, R.string.tab_home, AppIcons.Home, AppIcons.HomeOutline),
-    CHANNELS(Routes.CHANNELS, R.string.tab_channels, AppIcons.Category, AppIcons.CategoryOutline),
-    HISTORY(Routes.HISTORY, R.string.tab_history, AppIcons.History, AppIcons.HistoryOutline),
+    FOLLOWED(Routes.FOLLOWED, R.string.tab_followed, AppIcons.Stars, AppIcons.StarsOutline),
     PROFILE(Routes.PROFILE, R.string.tab_profile, AppIcons.Person, AppIcons.PersonOutline);
 
     companion object {
@@ -71,7 +79,8 @@ enum class TopLevelDestination(
 
 /**
  * 单一底栏：在“贴底满宽”和“悬浮胶囊”之间按 [morph] 形变。
- * morph = 0 贴底（80dp、满宽、不透明），morph = 1 悬浮（64dp、24dp 边距、32dp 圆角、Haze 模糊）。
+ * - morph = 0 贴底（74dp、满宽、不透明、顶部细分割线）
+ * - morph = 1 悬浮（62dp、居中胶囊最宽 288dp、31dp 圆角、Haze 模糊）
  */
 @Composable
 internal fun MorphingAppBottomBar(
@@ -82,42 +91,58 @@ internal fun MorphingAppBottomBar(
     morph: Float
 ) {
     val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(32.dp * morph)
-    Box(
+    val clampedMorph = morph.coerceIn(0f, 1f)
+    val barHeight = lerp(DOCKED_BOTTOM_BAR_HEIGHT, FLOATING_BOTTOM_BAR_HEIGHT, clampedMorph)
+    val cornerRadius = (FLOATING_BOTTOM_BAR_HEIGHT / 2) * clampedMorph
+    val shape = RoundedCornerShape(cornerRadius)
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp * morph, vertical = 10.dp * morph)
+            .padding(vertical = 10.dp * clampedMorph),
+        contentAlignment = Alignment.Center
     ) {
+        val floatingWidth = (maxWidth - FLOATING_BOTTOM_BAR_MIN_H_MARGIN * 2)
+            .coerceAtMost(FLOATING_BOTTOM_BAR_MAX_WIDTH)
+            .coerceAtLeast(0.dp)
+        val barWidth = lerp(maxWidth, floatingWidth, clampedMorph)
+
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(80.dp - 16.dp * morph)
-                .border(
-                    width = 1.dp,
-                    color = scheme.outlineVariant.copy(alpha = 0.4f * morph),
-                    shape = shape
+                .width(barWidth)
+                .height(barHeight)
+                .then(
+                    if (clampedMorph > 0.01f) {
+                        Modifier.border(
+                            width = 0.8.dp,
+                            color = scheme.outlineVariant.copy(alpha = 0.45f * clampedMorph),
+                            shape = shape
+                        )
+                    } else {
+                        Modifier
+                    }
                 ),
             shape = shape,
-            color = scheme.surfaceContainerHigh.copy(alpha = 1f - morph),
-            shadowElevation = 8.dp * morph
+            color = scheme.surfaceContainerHigh.copy(alpha = 1f - clampedMorph),
+            shadowElevation = 6.dp * clampedMorph
         ) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .then(
-                        if (morph > 0.01f && hazeState != null) {
+                        if (clampedMorph > 0.01f && hazeState != null) {
                             Modifier.hazeEffect(
                                 state = hazeState,
                                 style = HazeStyle(
                                     backgroundColor = scheme.surface,
                                     tints = listOf(
                                         HazeTint(
-                                            scheme.surfaceContainerHigh.copy(alpha = 0.45f)
+                                            scheme.surfaceContainerHigh.copy(alpha = 0.54f)
                                         )
                                     ),
                                     blurRadius = 24.dp,
-                                    noiseFactor = 0.04f
+                                    noiseFactor = 0.03f
                                 )
                             )
                         } else {
@@ -125,24 +150,38 @@ internal fun MorphingAppBottomBar(
                         }
                     )
             ) {
+                if (clampedMorph < 0.99f) {
+                    HorizontalDivider(
+                        modifier = Modifier.align(Alignment.TopCenter),
+                        thickness = 0.6.dp,
+                        color = scheme.outlineVariant.copy(alpha = 0.4f * (1f - clampedMorph))
+                    )
+                }
+
                 BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val itemWidth = maxWidth / TopLevelDestination.entries.size
+                    val count = TopLevelDestination.entries.size
+                    val itemWidth = maxWidth / count
                     val selectedIndex = TopLevelDestination.entries
                         .indexOfFirst { it.route == currentRoute }
                         .coerceAtLeast(0)
+                    val indicatorWidth = (itemWidth - 12.dp)
+                        .coerceAtMost(FLOATING_INDICATOR_MAX_WIDTH)
+                        .coerceAtLeast(48.dp)
+                    val indicatorVerticalPad = lerp(11.dp, 6.dp, clampedMorph)
+                    val indicatorCorner = lerp(26.dp, 25.dp, clampedMorph)
                     val indicatorOffset by animateDpAsState(
-                        targetValue = itemWidth * selectedIndex,
+                        targetValue = itemWidth * selectedIndex + (itemWidth - indicatorWidth) / 2,
                         animationSpec = Motion.pageEnter<Dp>(),
                         label = "tabIndicator"
                     )
-                    // 选中胶囊铺满条目，并在条目之间滑动
+                    // 选中胶囊居中于各槽位，比例收敛避免 3 Tab 显得宽扁
                     Box(
                         Modifier
-                            .offset { IntOffset((indicatorOffset + 4.dp).roundToPx(), 0) }
-                            .width(itemWidth - 8.dp)
+                            .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
+                            .width(indicatorWidth)
                             .fillMaxHeight()
-                            .padding(vertical = 6.dp)
-                            .clip(RoundedCornerShape(24.dp))
+                            .padding(vertical = indicatorVerticalPad)
+                            .clip(RoundedCornerShape(indicatorCorner))
                             .background(scheme.primaryContainer)
                     )
                     val haptics = rememberAppHaptics()

@@ -142,13 +142,13 @@ private fun CompactShell() {
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // 贴底时给底栏留出占位；切到悬浮时高度动画到 0，内容自然铺开
     val reservedBarHeight by animateDpAsState(
-        targetValue = if (!showBottomBar || floatingNavBar) 0.dp else 80.dp + navBarBottom,
+        targetValue = if (!showBottomBar || floatingNavBar) 0.dp else DOCKED_BOTTOM_BAR_HEIGHT + navBarBottom,
         animationSpec = Motion.pageEnter<Dp>(),
         label = "bottomBarReserved"
     )
     // 悬浮时列表底部要让出胶囊高度
     val listBottomInset by animateDpAsState(
-        targetValue = if (floatingNavBar && showBottomBar) 96.dp else 0.dp,
+        targetValue = if (floatingNavBar && showBottomBar) 92.dp else 0.dp,
         animationSpec = Motion.pageEnter<Dp>(),
         label = "bottomBarListInset"
     )
