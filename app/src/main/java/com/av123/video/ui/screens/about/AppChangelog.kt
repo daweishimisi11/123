@@ -9,6 +9,15 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v2.1.4",
+        date = "2026-12-24 09:15",
+        highlights = listOf(
+            "修复 LTX 两路分片路径导致的缓存键分裂：将 /videos/{slug}/{fileName} 与 /{前缀}/{token}/{fileName} 统一归一化为 /ltx-seg/{fileName}，解决部分已缓存分片无法匹配清单与重复下载问题",
+            "优化播放器磁盘缓存条实时性：改为独立的 1.5 秒局部轮询，不再依赖每 5 秒且仅播放中触发的进度回调，播放中与暂停缓冲中均实时刷新且不触发个人页/存储页/下载页全盘扫描",
+            "统一进度条已播区域与未播区域的磁盘缓存分段颜色，避免已播缓存被压暗后不易辨认"
+        )
+    ),
+    ChangelogEntry(
         version = "v2.1.3",
         date = "2026-12-23 22:38",
         highlights = listOf(
