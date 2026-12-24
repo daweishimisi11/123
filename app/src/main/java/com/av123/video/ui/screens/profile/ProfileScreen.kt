@@ -31,6 +31,7 @@ import com.av123.video.R
 import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.repository.formatCacheSize
+import com.av123.video.data.runCatchingCancellable
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.screens.settings.SettingsDivider
 import com.av123.video.ui.screens.settings.SettingsItem
@@ -38,7 +39,12 @@ import com.av123.video.ui.screens.settings.SettingsSection
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.rememberResumeTick
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 
 /**
  * 「我的」页（精简分层版）：
@@ -61,7 +67,28 @@ fun ProfileScreen(
     val haptics = rememberAppHaptics()
     val todayWatchMs by container.historyRepository.observeDayPlayMs()
         .collectAsStateWithLifecycle(initialValue = 0L)
-    val favorites by container.favoriteRepository.favorites
+    val favoritesFlow = remember(container.favoriteRepository, container.crossSiteCoverResolver) {
+        combine(
+            container.favoriteRepository.favorites,
+            container.crossSiteCoverResolver.mappingRevision
+        ) { rawRecords, _ -> rawRecords }
+            .map { rawRecords ->
+                if (rawRecords.isEmpty()) rawRecords
+                else {
+                    val upgraded = runCatchingCancellable {
+                        container.crossSiteCoverResolver.applyCachedCovers(rawRecords.map { it.video })
+                    }.getOrNull()
+                    if (upgraded == null) rawRecords
+                    else rawRecords.mapIndexed { idx, record ->
+                        val nextVideo = upgraded.getOrElse(idx) { record.video }
+                        if (nextVideo == record.video) record else record.copy(video = nextVideo)
+                    }
+                }
+            }
+            .flowOn(Dispatchers.Default)
+            .distinctUntilChanged()
+    }
+    val favorites by favoritesFlow
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val favoriteGroups by container.favoriteRepository.groups
         .collectAsStateWithLifecycle(initialValue = emptyList())
