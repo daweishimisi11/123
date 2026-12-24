@@ -17,14 +17,28 @@ description: >-
 - **发版打标**：仅当用户明确要求发版或打 tag 时，执行第 1 节全量校验 + 第 2 节 + 第 3 节。
 - 校验失败必须先修复，禁止跳过校验提交；严禁使用 `git push --force`。
 
-### 按改动范围选择校验粒度（避免无效全量构建）
+### 按改动大类选择最小必要校验（避免无效全量构建）
 
-| 本次改动范围 | 本地推荐校验 | 说明 |
+只跑与本次改动直接相关的最小 Gradle 任务；不要遇到非纯文档改动就习惯性带上 `assembleDebug` 或全量 `testDebugUnitTest`。
+
+| 改动大类 | 代表范围 | 最小必要校验 |
 | --- | --- | --- |
-| 仅文档 / Skill / 规则 / 注释（如 `*.md`、`docs/**`、`.agents/**`） | **跳过 Gradle 校验** | 直接核对 `git diff` 即可，不运行编译或单测 |
-| 仅纯 Kotlin 逻辑 / ViewModel / Repository / 单元测试 | `.\gradlew.bat testDebugUnitTest --console=plain` | 可进一步加 `--tests` 只跑相关测试类 |
-| 涉及 Compose UI / 资源 / Manifest / `androidTest` | `.\gradlew.bat lintDebug testDebugUnitTest compileDebugAndroidTestKotlin --console=plain` | 视需要加 `assembleDebug` |
-| 涉及 Gradle / ProGuard / Release 专用代码，或**发版打标 / 用户明确要求全量校验** | `.\gradlew.bat lintDebug testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin compileReleaseKotlin --console=plain` | 与 `.github/workflows/ci.yml` 门禁一致 |
+| 文档 / Skill / 规则 / 注释 | `*.md`、`docs/**`、`.agents/**`、纯注释 | **跳过 Gradle**，直接核对 `git diff` |
+| 静态资源 / 图标 / 文案 | `res/drawable/**`、`res/color/**`、`res/mipmap*/**`、`res/values/**` | `.\gradlew.bat processDebugResources --console=plain`（改文案占位符或规范敏感资源时按需加 `lintDebug`） |
+| `assets/` 静态文件与配置 | `app/src/main/assets/**`（如 `site-config.json`） | `.\gradlew.bat mergeDebugAssets --console=plain`（涉及解析校验时补对应 `--tests`） |
+| 仅单元测试 | `app/src/test/**` | `.\gradlew.bat testDebugUnitTest --tests <改动测试类> --console=plain` |
+| 纯 Kotlin 逻辑 / 解析器 / 数据层 | Model、Parser、Repository、Util、ViewModel（无 UI/资源改动） | `.\gradlew.bat testDebugUnitTest --tests <相关测试类> --console=plain`（影响公共基建时去掉 `--tests`） |
+| Compose UI / 主题 / 导航 | `ui/**`、`MainActivity.kt` 等 UI 层代码 | `.\gradlew.bat compileDebugKotlin lintDebug --console=plain`（连带改了状态/纯逻辑时补对应 `--tests`） |
+| `AndroidManifest.xml` / 组件声明 | `**/AndroidManifest.xml`、`<activity-alias>` | `.\gradlew.bat processDebugMainManifest processDebugResources lintDebug --console=plain` |
+| `androidTest` / Room Schema | `app/src/androidTest/**`、`app/schemas/**`、Entity/DAO/Migration | `.\gradlew.bat compileDebugAndroidTestKotlin testDebugUnitTest --console=plain` |
+| 构建脚本 / 依赖 / ProGuard / Release 专用代码 | `*.gradle.kts`、`libs.versions.toml`、`proguard-rules.pro`、`src/release/**` | `.\gradlew.bat lintDebug testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin compileReleaseKotlin --console=plain` |
+| 发版打标 / 用户明确要求全量校验 | `v*` tag 发版前 | `.\gradlew.bat lintDebug testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin compileReleaseKotlin --console=plain`（与 `.github/workflows/ci.yml` 门禁一致） |
+
+执行原则：
+- **混合改动取并集去重**：例如同时改了 `strings.xml` + `ui/**`，只跑 `processDebugResources compileDebugKotlin lintDebug`，不自动升级为 `assembleDebug` 或全量单测。
+- **仅在需要产包或影响打包时才跑 `assembleDebug`**：如修改依赖/签名/混淆/`packaging`、需要生成 APK 安装真机验证、或发版前全量校验。
+- **单测优先 `--tests`**：只影响单个模块/解析器时精准跑对应测试类；涉及共享工具、数据库或跨模块契约时再跑全量 `testDebugUnitTest`。
+- **注意任务依赖与范围**：涉及 `lintDebug` 时会额外触发代码分析与报告生成，纯静态图标/配色/间距微调优先只跑 `processDebugResources`（或 `compileDebugKotlin`）。
 
 ## 1. 本地校验（Windows PowerShell）
 
