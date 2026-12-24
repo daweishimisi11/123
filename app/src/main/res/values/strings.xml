@@ -985,7 +985,7 @@
     <!-- 我的页 -->
     <string name="profile_workspace_overline">当前空间</string>
     <string name="profile_workspace_name">默认空间</string>
-    <string name="profile_workspace_subtitle">本地视频库 · 仅保存在本机</string>
+    <string name="profile_workspace_subtitle">数据仅保存在本机</string>
     <string name="profile_today_watch">今日观看</string>
     <string name="profile_quick_downloads">离线下载</string>
     <string name="profile_favorites_all_title">全部收藏</string>
