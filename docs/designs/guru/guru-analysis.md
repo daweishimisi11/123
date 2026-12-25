@@ -109,7 +109,7 @@
 | 既无 cookie 也无 Referer | **403** |
 | 有效 cookie + 外站 `Referer: https://evil.example/` | **403** |
 | 伪造 cookie（`Base64(207.32.216.109)`）、同前缀 IPv6、随机 IPv6、`Base64(8.8.8.8)`、乱码 | **403** |
-| 只带 `PHPSESSID`，不带 `kt_acctoken` | **403** |
+| 只带 `PHPSESSID`，不带 `kt_acctoken` | **403**（2026-12-25 复测已变化：真实 `PHPSESSID` 实测 `4/4` 返回 `302`；伪造 `PHPSESSID` 或外站 Referer 仍 `403`。客户端仍须显式透传 `kt_acctoken`） |
 | 去掉 query 里的 `v-acctoken`（带 cookie + Referer） | **403**（立即返回，不是挂起） |
 | `HEAD /get_file/...` + cookie + Referer | **302**（与 GET 一致）；不带 cookie 的 HEAD → 403 |
 | 同一页面的 2160p / 480p 源 URL + 同一 cookie | 各自 302，`reftag` 尾部为 `_2160.mp4` / `_480.mp4` |
@@ -265,11 +265,11 @@
 - 各排序结果集确实不同（`categories/anal` 默认 vs latest 重叠 1/25、vs top-rated 10/25、vs most-relevant 0/25；`search/lily` relevance vs latest 0/24、vs top-rated 2/24、vs most-popular 0/24）。
 - 分类/演员/站点/网络/搜索页 canonical 都去掉排序与页码，指向基础路径。
 
-**⚠️ `/latest-updates/` 时间筛选分页异常（v2 复测）**
+**⚠️ `/latest-updates/` 时间筛选（v2 复测 + 2026-12-25 更新）**
 
-- `3-days` / `3-months` / `6-months`：都只给出 2 页；第 2 页首条 = 第 1 页第 15 条（两页重叠 11 条），`3-days` 第 2 页仅 12 条；`3-months` / `6-months` 实际返回的视频日期只有最近 2–3 天（2026-12-12 ~ 12-15），**时间筛选基本失效**。
-- `this-week` / `this-month`：第 1 页分页器写 1–4 页，但第 2 页分页器只有 1–2，`/3/`、`/4/` 直接硬 404；第 1/2 页各 25 条且 0 重叠。
-- 结论：客户端不要依赖 latest 时间筛选的分页；要按时间筛选时只取第 1 页，或用全量 `/latest-updates/{n}/` + 详情页 JSON-LD `uploadDate` 自行过滤。抽查 `/top-rated/today/2/`、`/most-popular/week/2/`：第 2 页 25 条、与第 1 页 0 重叠（周期榜单分页正常）。
+- v2（2026-12-17）曾测到 `3-days`/`3-months`/`6-months` 仅 2 页且重叠 11 条、`this-week`/`this-month` 的 `/3/`、`/4/` 硬 404。
+- **2026-12-25 两地复测更新**：5 个筛选第 1/2/3 页均已恢复 `200`、页码 `1–5`、`ov12=ov23=ov13=0`（`3-days/3` 仅 4 条，其余 25 条）；**但筛选语义仍失效**——5 个筛选第 1 页两两 `25/25` 完全相同，`3-months`/`6-months` 抽样 JSON-LD `uploadDate` 均为最近 1–4 天。
+- 结论：客户端不要依赖 latest 时间筛选；如需时间筛选，改用全量 `/latest-updates/{n}/` + 详情页 JSON-LD `uploadDate` 本地过滤。抽查 `/top-rated/today/2/`、`/most-popular/week/2/`：第 2 页 25 条、与第 1 页 0 重叠（周期榜单分页正常）。
 
 **索引页筛选**
 
@@ -561,7 +561,7 @@ GET /get_file/0/{TOKEN_720}.mp4/?v-acctoken={ACC_720}
 ```
 
 - `end` = 签发时刻 + **3600 s**（实测剩余 3599 s）。
-- `Location` 路径里直接是逗号分隔的 `key=…,end=…,ip=…,country=…,speed=…,buffer=…,reftag=…`（**没有 `?`**，不是标准查询串）。
+- `Location` 路径里直接是参数段（**没有 `?`**，不是标准查询串）：`d*.fpvcdn.com`（`Server: Angie`）为全逗号分隔 7 键 `key,end,ip,country,speed,buffer,reftag`；**2026-12-25 补充**：近 1–2 天部分新片的 `480p` 与 `/embed/` 全档会 302 到裸域 `fpvcdn.com`（`Server: cloudflare`），前 3 键 `key,end,ip` 用逗号分隔、后续 `speed/buffer/initial_buffer` **用 `/` 分隔**且无 `country`/`reftag`。在 IPv6 隧道轮换网络下裸域返回 `403 'Wrong IP'`；IPv4 固定出口下再 302 跳至二跳 `ip<9位>.ahcdn.com`（`Server: nginx`，`206 video/mp4`）。客户端严禁拆解重写 `Location`，应原样交给播放器跟随跳转。
 - `reftag` 尾部 `_2160.mp4` / `_720.mp4` / `_480.mp4` 即档位；其中存储 ID（`1564756`）与 `videoId`（`93788111`）不是同一套编号。
 - `country=` 随出口地区变化（本轮 `US`）。
 
@@ -594,7 +594,7 @@ GET https://d494211.fpvcdn.com/key=…
 <source src="…/get_file/0/{TOKEN_480}.mp4/?v-acctoken={ACC}&embed=true"        label="480p" selected="true">
 ```
 
-- 实测 `q=4K` / `q=720p` / 不带 `q` 三种 URL 302 后 `reftag` 全部是 `_480.mp4`（新片 `1564756_480.mp4`；老片 `93518810` 的 720p/480p 两档同样都落到 `_480.mp4`）→ **embed 只有 480p，`q=` 是装饰参数**；`data-redirect="1"` 只是前端切档时 `window.open` 回详情页的标记。
+- 实测 `q=4K` / `q=720p` / 不带 `q` 三种 URL 302 后（落 `d*` 时）`reftag` 全部是 `_480.mp4`（新片 `1564756_480.mp4`；老片 `93518810` 的 720p/480p 两档同样都落到 `_480.mp4`）→ **embed 只有 480p，`q=` 是装饰参数**；`data-redirect="1"` 只是前端切档时 `window.open` 回详情页的标记。**2026-12-25 补充**：命中裸域 `fpvcdn.com` 的 embed 首跳无 `reftag`（IPv4 二跳 `*.ahcdn.com` 才带 `_480`），且受影响新片 embed 全档易落裸域，**不宜作为可靠播放兜底**。
 - embed 页面同样下发 `PHPSESSID` + `kt_acctoken`，可走通 `/get_file`。
 - `<link rel="canonical" href="https://www.guru.porn/videos/{slug}/">`，`og:image` 用 `preview.jpg`。
 - **结论**：要拿多清晰度必须解析详情页；embed 仅适合已知 videoId、只要 480p 的快速起播/预览。
@@ -851,4 +851,4 @@ PlaybackSource(
 - **延迟样本**：14 个页面（首页、latest 1/2/3000、top-rated、most-popular/week、categories/anal、categories/teen/top-rated、models/ellie-nova、sites/daughter-swap、networks/brazzers-com、tags/teen、search/lily/2、zh 首页）：min 0.43 s，median 0.56 s，max 1.66 s，0 失败。
 - **出口**：美国（CF-RAY 后缀 `LAX` 为主，另有 `SJC` / `BOS` / `PDX`）；`kt_acctoken` 解出的 IP 在 IPv4 与 IPv6 池间轮换，故 §1.4 的跨连接 403 属测试环境出口轮换现象，不代表真机行为；真机固定 IP 下透传同页 cookie 即可。
 - **未做/不涉及**：未登录账号、未提交投票/举报/上传等写操作；未全量抓取 16 万视频；未穷举 `/models-selector/` 中 4.3 万条脏标签。
-- **脱敏样本**：仍沿用 [`docs/designs/guru/guru-fixtures/`](file:///c:/code/123_android/docs/designs/guru/guru-fixtures/README.md)（初版生成的 14 个片段）；本版新增结论（tags、RSS、sitemap、autocomplete、索引筛选、404 分级、模型×分类）尚未生成对应 fixture 文件，接入时可按本文档给出的选择器直接对照线上页面。
+- **脱敏样本**：见 [`docs/designs/guru/guru-fixtures/`](file:///c:/code/123_android/docs/designs/guru/guru-fixtures/README.md)（v2 已补齐至 **26 个脱敏样本文件 + README**，覆盖 tags、RSS、sitemap、autocomplete、索引筛选、404 分级、模型×分类等，可直接用于 JVM 单测）。

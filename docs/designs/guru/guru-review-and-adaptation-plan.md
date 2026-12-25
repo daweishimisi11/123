@@ -1,10 +1,10 @@
 # `docs/designs/guru` 有效性审查与初步适配方案（面向 `123_exp_g`）
 
-> 审查与起草日期：2026-12-25
+> 审查与起草日期：2026-12-25（同日晚间合入另一网络环境交叉复核结论）
 > 审查对象：[`guru-analysis.md`](./guru-analysis.md)（v2，2026-12-17）及 [`guru-fixtures/`](./guru-fixtures/README.md)
 > 目标分支：`exp/profile-refactor-g`（`C:/test_code/123_exp_g`，`661eb71`）
 > 关联文档：[`navigation-profile-refactor-plan.md`](../../plans/v2.2.0-navigation-profile-refactor/navigation-profile-refactor-plan.md)
-> 核验方式：多轮只读 HTTP 实测（含重试、会话复用、跨影片对照）+ 目标分支代码逐项核对，**未修改任何项目源码**。
+> 核验方式：两地不同网络环境多轮只读 HTTP 探测（含强制 IPv4-only 与 IPv6 出口对照、`Origin` 矩阵、11 部跨时期影片样本、同/新会话复测）+ 目标分支代码逐项核对，**未修改任何项目源码**。
 
 ---
 
@@ -12,9 +12,13 @@
 
 ### 1.1 总体判断
 
-- **站点侧主体结论仍然有效**（核心抓取链路、DOM 选择器、防盗链机制、路由陷阱与 404 分级均复现一致）。
-- **发现 2 项站点侧新变化/异常**（均经多轮复核确认，其中裸域 `fpvcdn.com` 的 `403 'Wrong IP'` 直接影响播放成功率与白名单配置）。
-- **发现多处代码侧前提已过时或遗漏关键阻塞点**：报告基准停留在 2026-12-17，未覆盖当前 `exp/profile-refactor-g` 的多空间重构方向、`HttpResponse.setCookies` 已落地现状、`123`/`LTX` 二元硬编码、以及播放器/校验器/离线下载的纯 HLS 假设。
+- **站点侧主体结论仍然有效**（核心抓取链路、DOM 选择器、防盗链主矩阵、路由陷阱与 404 分级在两地网络下均复现一致）。
+- **两地交叉复核已定位全部关键悬念**：
+  1. **`fpvcdn.com` 裸域与 `403 'Wrong IP'` 根因已确认**：属于「近 1–2 天部分新片（主要集中在详情 `480p` 与全部 `/embed/` 档）走裸域首跳」+「裸域严格校验来源 IP，在新建隧道轮换 IPv6 的代理网络下必现 `403 'Wrong IP'`」；**IPv4 固定出口下裸域会再 302 跳至二跳 `ip<9位>.ahcdn.com` 并正常返回 `206 video/mp4`**。而常规 `d*.fpvcdn.com`（Angie）对 IP/协议族变化容忍度高，稳定 `206`。
+  2. **`Origin` 头兼容性已解除顾虑**：两地/双协议族对照确认 `Origin: https://www.guru.porn` 完全兼容，不会引入额外 `403`。
+  3. **`/latest-updates/` 时间筛选“分页修好但语义失效”**：5 个时间窗口第 1–3 页均 `200` 且零重叠，但第 1 页 25 条结果集两两 `25/25` 完全相同（抽样 `uploadDate` 均仅覆盖最近几天）。
+  4. **仅带真实 `PHPSESSID` 现可 `302`**：与 v2 报告不同，但实现仍应固定透传 `kt_acctoken`。
+- **代码侧前提过时与阻塞点不变**：报告基准停留在 2026-12-17，未覆盖当前 `exp/profile-refactor-g` 的多空间重构方向、`HttpResponse.setCookies` 已落地现状、`123`/`LTX` 二元硬编码、以及播放器/校验器/离线下载的纯 HLS 假设。
 
 ---
 
@@ -22,13 +26,19 @@
 
 #### A. 确认失效或发生变化的项目（多轮复核）
 
-| # | 原报告结论 | 2026-12-25 复核结果 | 证据与复核过程 | 影响 |
+| # | 原报告结论 | 2026-12-25 两地交叉复核结果 | 证据与复核过程 | 影响 |
 | --- | --- | --- | --- | --- |
-| 1 | 302 CDN 域名恒为 `d{6位数字}.fpvcdn.com`，`Server: Angie`，建议 `mediaHosts` 只配 `*.fpvcdn.com` | **不完整 / 存在裸域变体**。部分影片及部分 `/embed/` 源会 302 到**裸域 `fpvcdn.com`**（响应头 `Server: cloudflare`，路径仅含 `key/end/ip`，缺失 `country/speed/buffer/reftag`），且在同会话请求下返回 **`403`（8 字节 `text/plain`，正文 `'Wrong IP'`）** | 第 2–5 轮复核：① 某最新影片（`uploadDate: 2026-12-24`）3 档详情源与 embed 源全部 302 到裸域 `fpvcdn.com` → `403 'Wrong IP'`；② 另两部影片详情 `720p` 302 到 `d494211.fpvcdn.com`（Angie，`206 video/mp4`，含 `ftyp`）正常；其中一部的 embed 302 仍落到裸域 `fpvcdn.com`，另一部 embed 落到 `d923341.fpvcdn.com` | **高**。`HostAllowlist` 中 `*.fpvcdn.com` **不匹配**裸域 `fpvcdn.com`；且需在真机固定网络确认 `'Wrong IP'` 是出口 IPv4/IPv6 双栈差异还是站点侧资产故障 |
-| 2 | `/latest-updates/` 时间筛选分页异常：`this-week`/`this-month` 的 `/3/` 硬 404；`3-days`/`3-months`/`6-months` 仅 2 页且第 2 页与第 1 页重叠 11 条 | **当前已不可复现**。5 个时间筛选（`3-days`、`this-week`、`this-month`、`3-months`、`6-months`）第 1/2/3 页均返回 `200`，分页器均显示 `1–5`，且 `ov12=0`、`ov23=0`（`3-days/3` 仅 4 条，其余 `/3/` 均为 25 条） | 第 2 轮发现 `this-week/3` 返回 `200` 与 `3-months` 零重叠后，第 3 轮对全部 5 个时间筛选分别抓取 p1/p2/p3 交叉核对 | **低**。原结论已随时间/站点调整失效，但客户端仍建议对翻页结果按 `slug` 去重作为防御 |
-| 3 | `guru-analysis.md` §6.3 末尾称“仍沿用初版 14 个片段，本版新增结论尚未生成 fixture 文件” | **文档内部过时/不一致** | `guru-fixtures/README.md` 与实际目录均已包含 **26 个样本文件 + README（共 27 个）** | **低**。编写单测时可直接使用现有样本，无需重复抓取 |
+| 1 | 302 CDN 域名恒为 `d{6位数字}.fpvcdn.com`，`Server: Angie`，建议 `mediaHosts` 只配 `*.fpvcdn.com` | **不完整 / 存在裸域两跳变体**。部分新片（主要为详情 `480p` 与全部 `/embed/` 档）会 302 到**裸域 `fpvcdn.com`**（`Server: cloudflare`，首跳 **6 键**：`key,end,ip` 逗号分隔，后续 `speed/buffer/initial_buffer` **以 `/` 分隔**，缺 `country` 且无 `reftag`）。修正混用分隔符解析后，`loc_ip == decoded(kt_acctoken)` 为 `true`。**IPv6 隧道轮换网络下必现 `403 'Wrong IP'`**；**IPv4 固定出口下首跳再 302 到二跳 `ip<9位>.ahcdn.com`（`Server: nginx`，`206 video/mp4`，含 `ftyp`）** | 早前审查发现裸域 + `'Wrong IP'`（当时仅按逗号切分误记为 3 键）；晚间跨网络复核通过强制 IPv4-only 与 IPv6 隧道对照 + 11 部跨时期影片样本彻底确认：11 部中仅 1 部最新片命中裸域（详情仅 `480p`，`2160p/720p` 仍在 `d*`；embed 全档命中裸域）；而另一次最新前 4 部抽样中 3 部命中裸域。老片/榜单片基本全部在 `d*` | **高**。`*.fpvcdn.com` 不匹配裸域，且二跳在跨域 `*.ahcdn.com`；不能把 `/embed/` 当可靠兜底，客户端也严禁拆解重写 `Location` |
+| 2 | `/latest-updates/` 时间筛选分页异常：`this-week`/`this-month` 的 `/3/` 硬 404；`3-days`/`3-months`/`6-months` 仅 2 页且重叠 11 条 | **分页已修复，但筛选语义失效**。5 个筛选第 1/2/3 页均 `200`、页码 `1–5`、`ov12=ov23=ov13=0`（`3-days/3` 4 条，其余 25 条）；但 **5 个筛选第 1 页两两 `25/25` 完全相同**，`3-months`/`6-months` 抽样 `uploadDate` 均为最近 1–4 天 | 早前审查验证了分页 200 且零重叠；晚间复核补充了 10 组两两集合对比与 JSON-LD `uploadDate` 抽样 | **中**。不应直接信任该路由参数提供时间筛选 UI；若需要时间筛选，应本地按 JSON-LD `uploadDate` 过滤 |
+| 3 | v2 报告称“只带 `PHPSESSID`（无 `kt_acctoken`）必 `403`” | **已变化**。两地复测主矩阵不变，但晚间复核中仅带真实 `PHPSESSID` 在同/新 Session 下均为 **`4/4` 返回 `302`**（伪造 `PHPSESSID` 或外站 Referer 仍 `403`） | 2 部独立影片 × 同 Session/新连接 × 4 次重复 | **低**。说明服务端会话本身持有取流凭据；客户端仍应显式透传 `kt_acctoken`，不依赖此行为 |
+| 4 | v2 报告称“所有 embed 302 的 `reftag` 尾恒为 `_480.mp4`” | **字面不完整，480p 实质不变**。落 `d*` 的 embed 仍为 `_480.mp4`；命中裸域的 embed 首跳**无 `reftag`**，IPv4 二跳 `*.ahcdn.com` 才出现含 `_480` 且以 `.mp4` 结尾的 `reftag` | 晚间复核跨时期影片与强制 IPv4 对照 | **低**。不要解析 `reftag` 尾做断言 |
+| 5 | `guru-analysis.md` §6.3 末尾称“仍沿用初版 14 个片段，本版新增结论尚未生成 fixture 文件” | **文档内部过时/不一致** | `guru-fixtures/README.md` 与实际目录均已包含 **26 个样本文件 + README（共 27 个）** | **低**。编写单测时可直接使用现有样本，无需重复抓取 |
 
-> **说明（非失效，属正常数据增长）**：`/latest-updates/` 总页数 `6474 → 6485`、`/models/` `771 → 773`、`/tags/` `1985 → 1988`、`/sitemap.xml` 子图 `374 → 375`；`/categories/` 仍为 `354`、`/sites/` 仍为 `34` 页。
+> **测量避坑备忘（供后续复核者）**：① 裸域 `Location` 混用 `,` 与 `/` 分隔符，仅按 `,` 切分会漏键并污染 `ip` 字段；② 部分 CDN 节点对 `Range` 可能返回 `200` 全量流，探测脚本必须有界读取（如 8 KiB）后立即关闭连接；③ `requests.Response` 在 403 下 `bool(r)` 为 `False`，需用 `r is not None`。
+>
+> **网络波动与延迟基线**：晚间 14 个不同页面连续探测 `14/14` 返回 `200`、0 失败、0 重试、0 `IncompleteRead`（min 517 ms / median 860 ms / max 1,679 ms，gzip 45–68 KB）；早前另一网络首轮 `urllib` 曾出现 `IncompleteRead`。客户端保留 20–30 s 超时与有限重试仍然必要。
+>
+> **正常数据增长（非失效）**：`/latest-updates/` 总页数 `6474 → 6485`、`/models/` `771 → 773`、`/tags/` `1985 → 1988`、`/sitemap.xml` 子图 `374 → 375`；`/categories/` 仍为 `354`、`/sites/` 仍为 `34` 页。
 
 #### B. 确认仍然有效的核心结论
 
@@ -45,13 +55,11 @@
 | 多语言 `/zh/` | ✅ 有效 | `200`，`lang="zh"`，351 KB |
 | 详情页与 JSON-LD | ✅ 有效 | `<video><source>` 3 档（`2160p/720p/480p`，`selected="true"` 在 `720p`，均含 `v-acctoken`）；响应下发 `kt_acctoken`（Base64 公网 IP）；JSON-LD `uploadDate` 正常，`duration` 仍恒为坏值 `PTHMS` |
 | 相关推荐与广告卡 | ✅ 有效 | SSR `#list_videos_related_videos_items > .item` 15 项含 1 个 `.ourdreamai-native` 广告卡；`get_related_videos.php?id=...&count=15&offset=15` 同样 15 项含 1 广告卡，`offset=60` 返回 0 字节 |
-| Embed 降级通道 | ✅ 有效 | 约 3.8 KB；3 档仍复用同一文件，`4K/720p/480p` 的 `reftag` 全部落到 `_480.mp4` |
-| `/get_file` 防盗链矩阵 | ✅ 有效 | 带 `kt_acctoken` + 同源 Referer → `302`；带 `kt_acctoken` + 无 Referer → `302`；缺 cookie → `403`；外站 Referer → `403`；伪造 cookie → `403`；去 `v-acctoken` → `403` |
-| CDN 直链 Range（正常节点） | ✅ 有效 | `d494211.fpvcdn.com` 支持 `206` / `200`，`video/mp4`，首部含 `ftyp`，`end - now ≈ 3600s` |
+| Embed 降级通道 | ✅ 有效（降级谨慎） | 约 3.8 KB；3 档仍复用同一文件（实际 480p，直落 `d*` 时 `reftag` 尾为 `_480.mp4`，落裸域时首跳无 `reftag`）；受影响新片 embed 全档易落裸域，**不宜作为可靠兜底** |
+| `/get_file` 防盗链矩阵 | ✅ 有效（`Origin` 已解除顾虑） | 带 `kt_acctoken` + 同源 Referer → `302`；**带 `Origin: https://www.guru.porn` 同样全通**；带 `kt_acctoken` + 无 Referer → `302`；缺 cookie → `403`；外站 Referer → `403`；伪造 cookie → `403`；去 `v-acctoken` → 立即 `403`；`HEAD` 与 `GET` 一致 |
+| CDN 直链 Range（`d*` 正常节点） | ✅ 有效 | `d*.fpvcdn.com`（Angie）支持 `206` / `200`，`video/mp4`，首部含 `ftyp`，`end - now ≈ 3600s`；对来源 IP / 协议族变化及 Referer/Origin 均不敏感 |
 | 图片 / 预览片 CDN | ✅ 有效 | `img.guru.porn` 与 `cast.guru.porn` 带外站 Referer 仍 `206` |
 | 404 分级 / RSS / Sitemap / JS | ✅ 有效 | 硬 404（459 B，JS 跳 `404.php`）、软 404（248 KB，含 `thumb-404` 与推荐块）、embed 404（314 B）、`/login/` 0 B 404、`/upgrade/` 0 B 403；`/rss/` XML 12 条、`/rss/models/2/` 仍返回 HTML；`/js/main.js` `200` |
-
-> **网络波动提示**：首轮探测使用 `urllib` 时遇到若干 `IncompleteRead` / 连接中断；改用带重试的 `requests.Session` 后第二轮全部正常（单页耗时约 `1.0–1.8 s`）。提示客户端侧保留合理的超时（20–30 s）与有限重试策略是必要的。
 
 ---
 
@@ -79,8 +87,8 @@
 | 2 | **`PlaybackValidator` 仅认 HLS（`#EXTM3U`）** | [`PlaybackValidator.kt`](../../../app/src/main/java/com/av123/video/data/net/PlaybackValidator.kt) | 只检查响应前 2 KB 是否以 `#EXTM3U` 开头，渐进式 MP4 会被 100% 误判为不可播 |
 | 3 | **离线下载与覆盖率缓存是纯 HLS 模型** | `OfflineDownloadManager.kt`、`MediaCache.kt`（`resolveAndSnapshotManifest`、`buildHlsDataSpecs`、`getOfflinePlaybackSource`、`hasLocalCachedSegmentAt`） | 均依赖 `.m3u8` 清单与分片列表；MP4 无法直接复用该离线链路 |
 | 4 | **`buildMediaCacheKey` 未剥离 `v-acctoken`** | [`MediaCache.kt`](../../../app/src/main/java/com/av123/video/data/playback/MediaCache.kt) 的 `EPHEMERAL_AUTH_QUERY_PARAMS` | 跨次拉取详情页时若 `v-acctoken` 变更，同一影片 MP4 的 Range 缓存键会失配（另外 `DynamicAutoOrStagingDataSource` 遇到无长度上限的流式 MP4 会触发 `captureOverflowed`，跳过内存暂存） |
-| 5 | **`routeHeadersForUrl` 会同时注入 `Origin`** | [`SiteRegistry.kt`](../../../app/src/main/java/com/av123/video/data/source/SiteRegistry.kt) | 报告只测了 `Referer` 未测 `Origin`；需要在真机核实 `Origin` 对 `/get_file` 与 `fpvcdn.com` 是否兼容 |
-| 6 | **`HostAllowlist` 通配符不覆盖裸域** | [`HostAllowlist.kt`](../../../app/src/main/java/com/av123/video/data/source/HostAllowlist.kt) | `*.fpvcdn.com` 无法匹配实测出现的裸域 `fpvcdn.com` |
+| 5 | `routeHeadersForUrl` 会同时注入 `Origin` | [`SiteRegistry.kt`](../../../app/src/main/java/com/av123/video/data/source/SiteRegistry.kt) | **✅ 已解除顾虑**：晚间跨网络复核已验证 `Origin: https://www.guru.porn` 对 `/get_file`、`d*.fpvcdn.com` 与裸域 `fpvcdn.com`（IPv4）均完全兼容 |
+| 6 | **`HostAllowlist` 通配符不覆盖裸域与 `*.ahcdn.com` 二跳** | [`HostAllowlist.kt`](../../../app/src/main/java/com/av123/video/data/source/HostAllowlist.kt) | `*.fpvcdn.com` 无法匹配裸域 `fpvcdn.com`，且 IPv4 裸域二跳落在 `ip<9位>.ahcdn.com`（跨域新后缀）；`ahcdn.com` 建议真机验证稳定性后再决定是否静态放行 |
 
 ---
 
@@ -122,7 +130,9 @@
      - 卡片限定在视频列表容器内，并过滤 `.ourdreamai-native` 广告卡；
      - 严格区分 404（先判 HTTP 状态码，再防 `thumb-404` / `404_page`）；
      - 保留 `/networks/` 与 `/sites/` 的原始路径类型，禁用 `/models/top-rated/`、`/sites/top-rated/`、`/sites/most-popular/` 等坏排序路由；
-     - 观看数支持整数与 `K/M/B` 缩写，时长用正则提取时间段（兼容多语言前缀），发布时间优先读 JSON-LD `uploadDate` 并忽略恒坏的 `duration`。
+     - **不直接信任 `/latest-updates/` 时间筛选路由参数**（5 个窗口返回同一列表）；如需时间筛选应本地按 JSON-LD `uploadDate` 过滤；
+     - 观看数支持整数与 `K/M/B` 缩写，时长用正则提取时间段（兼容多语言前缀），发布时间优先读 JSON-LD `uploadDate` 并忽略恒坏的 `duration`；
+     - **不要解析/重写 302 `Location` 参数**（裸域混用 `,` 与 `/` 分隔符），直接原样交给播放器跟随跳转。
   3. **多语种与脱敏**：全部解析逻辑基于 class / 结构 / URL 模式，不依赖英文文案；公开文档与提交信息保持中性简体中文表述。
 - **留给实现者的开放空间**：
   - **首期 MVP 范围**：先打通首页、分类/榜单列表、搜索、详情、直解播放、静态相关推荐，还是首期一并接入 `/tags/`、创作者/厂牌索引筛选、`/get_related_videos.php` 翻页、`/search_suggestion.php` 联想；
@@ -134,12 +144,13 @@
 ### 2.3 播放、校验与缓存层（渐进式 MP4）
 
 - **必须满足的硬约束**：
-  1. **白名单补全**：`mediaHosts` 必须包含 `img.guru.porn`、`cast.guru.porn`、`*.fpvcdn.com`，并考虑裸域 `fpvcdn.com`（至少不要被误拦截后无法诊断）。
-  2. **`PlaybackValidator` 适配非 HLS**：按流类型区分校验逻辑——HLS 继续看 `#EXTM3U`；MP4 通过 `Range` / `Content-Type: video/mp4` / `ftyp` 等特征校验，或对明确的非 HLS 直解源走专用判定，避免 100% 误杀。
-  3. **签名时效与 `403` 恢复**：
-     - CDN 直链 1 小时 TTL + 绑 IP，且实测裸域 `fpvcdn.com` 可能返回 `403 'Wrong IP'`；
+  1. **白名单补全**：`mediaHosts` 必须包含 `img.guru.porn`、`cast.guru.porn`、`*.fpvcdn.com`；对于裸域 `fpvcdn.com` 与其 IPv4 二跳 `*.ahcdn.com`，建议先经阶段 0 真机确认稳定性后再决定静态放行边界（避免未验证就宽泛放行第三方域名；`ahcdn.com` 实测无 Referer/Origin 亦可 `206`）。
+  2. **`PlaybackValidator` 适配非 HLS**：按流类型区分校验逻辑——HLS 继续看 `#EXTM3U`；MP4 通过 `Range` / `Content-Type: video/mp4` / `ftyp` / `Content-Range` 等特征校验，或对明确的非 HLS 直解源走专用判定，避免 100% 误杀。
+  3. **签名时效、`403 'Wrong IP'` 与默认清晰度策略**：
+     - CDN 直链 1 小时 TTL + 绑 IP；裸域 `fpvcdn.com` 严格比对来源 IP，在 IPv6 轮换网络下会返回 `403 'Wrong IP'`（此时重刷详情页 cookie 也无效）；
      - 不要把 302 后的 CDN 直链长期持久化；
-     - 播放器遇 `403` 时应尝试重新拉取一次详情页刷新 `kt_acctoken` 与 `v-acctoken`；若刷新后仍命中同一失败原因（如 `'Wrong IP'`），应及时报错提示而非无限重试。
+     - 默认清晰度优先沿用详情页 `720p`（实测裸域高度集中于 `480p` 与 `/embed/` 全档）；**不要把 `/embed/{id}/` 当可靠降级兜底**；
+     - 播放器遇 `403` 时应区分原因：普通鉴权失效重拉一次详情页刷新 `kt_acctoken` 与 `v-acctoken`；若响应体为 `'Wrong IP'`，直接停止重试并提示用户切换清晰度或网络，防止死循环。
   4. **缓存键卫生**：若让渐进式 MP4 走 `MediaCache`，需把 `v-acctoken` 纳入 `EPHEMERAL_AUTH_QUERY_PARAMS`（或单独设计 MP4 缓存键），避免同一片跨次取流缓存失配；同时关注大文件 MP4（数百 MB–1.5 GB）与 `exo-media` 空间预算的关系。
 - **留给实现者的开放空间**：
   - **首期缓存/离线策略**：首期是否明确「在线直播为主，暂不开放 Guru 离线下载」（避免为 MP4 大改造 `OfflineDownloadManager`），仅保留后续扩展接口；还是评估引入独立 MP4 Range/下载器方案；
@@ -148,8 +159,10 @@
 
 ### 2.4 建议的推进阶段（参考顺序）
 
-1. **阶段 0 — 真机网络确认（前置）**
-   - 在真机（Wi-Fi 与移动网络各一次）核实：裸域 `fpvcdn.com` 的 `403 'Wrong IP'` 是否仍出现（区分双栈 IPv4/IPv6 差异与站点节点故障），以及携带 `Origin` 头请求 `/get_file` 与 `fpvcdn.com` 是否正常。
+1. **阶段 0 — 真机精简验证（同代理环境下可合并至阶段 3）**
+   - `Origin` 头兼容性、`d*.fpvcdn.com` 主链稳定性与 `/get_file` 防盗链矩阵均已在两地桌面环境解除顾虑；若手机与电脑使用相同代理（出口特征一致），**无需重复 Wi-Fi / 移动数据两轮网络探测**。
+   - 仅需在真机 Media3 `DefaultHttpDataSource` / 最小 `ExoPlayer` 上做一次单网络精简校验（1 部常规 `d*` `720p` + 1 部裸域 `fpvcdn.com` `480p`/embed），确认自动跟随 302 头转发、MP4 Range Seek、`403 'Wrong IP'` 行为及（IPv4 下）`fpvcdn.com → ip*.ahcdn.com` 二跳兼容性；也可直接跳过独立探针，合并到阶段 3 装 Debug 包端到端验收。
+   - **决策分支**：若真机裸域链稳定 `206`，再评估放开 `fpvcdn.com` 与（经确认的）`*.ahcdn.com` 白名单；若仍报 `'Wrong IP'` 或二跳不可控，保持默认 `720p` 并对裸域源给出明确切换清晰度提示 + 熔断不死循环。
 2. **阶段 1 — 最小多空间隔离骨架与前端三项无缝切换（`exp/profile-refactor-g`）**
    - 建立最小 `Workspace` 定义与分库机制（`videohub.db` 不动，新空间用 `workspace_<id>.db`）；首页、分栏、搜索页接入 `[123 | LTX | Guru]` 三项胶囊与横滑并自动联动活跃空间（`SearchScreen` 补横滑容器）；收口共用层的 `!= LTX` / `else` 二元判断为显式白名单，确保 `default` 空间内部只看见 `123` 与 `LTX`、行为 100% 不变。
 3. **阶段 2 — Guru 只读数据源与本地样本单测**
@@ -166,5 +179,5 @@
 - [ ] **默认空间零回归**：`123` + `LTX` 的首页/搜索/分栏切换体验、跨站封面/版本/创作者补全、历史/收藏/关注、备份导出均未受影响，`videohub.db` 零 schema 变更。
 - [ ] **前端横滑与空间隔离验证**：首页、分栏、搜索页的三格胶囊与左右横滑流畅且不重建导航栈（窄屏顶栏无挤压/截断）；切到新空间后「关注 / 历史 / 收藏 / 我的 / 备份」及继续观看自动读写独立库，不影响 `default` 空间，且不会误触发 `123 ↔ LTX` 跨站逻辑。
 - [ ] **弹窗与应用锁规范**：任何新增空间切换或错误提示弹窗均使用 `AppModalOverlays.kt` 封装组件，无裸调用残留。
-- [ ] **播放关键边界**：正常 `d*.fpvcdn.com` 节点可播、可 seek、可切档；遇 `403` 能刷新一次 token/cookie；裸域 `fpvcdn.com` `'Wrong IP'` 失败可控、不死循环；`PlaybackValidator` 不会把 MP4 误判为不可播。
+- [ ] **播放关键边界**：正常 `d*.fpvcdn.com` 节点可播、可 seek、可切档；默认优先 `720p` 且不把 `/embed/` 当可靠兜底；遇普通 `403` 能刷新一次 token/cookie；裸域 `fpvcdn.com` `'Wrong IP'` 直接熔断提示切换清晰度/网络、不死循环；`PlaybackValidator` 不会把 MP4 误判为不可播；302 `Location` 原样交给播放器、不做参数拆解重写。
 - [ ] **工程规范与校验**：提交信息与公开文档使用简体中文并保持中性表述；若涉及大文件改动，按仓库规范先评估并拆分提交。
