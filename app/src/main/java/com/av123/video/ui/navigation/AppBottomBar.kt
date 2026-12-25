@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,9 +36,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -57,11 +53,7 @@ import com.av123.video.data.prefs.DEFAULT_BOTTOM_BAR_CONFIG
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
-import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.HazeColorEffect
-import dev.chrisbanes.haze.blur.hazeBlur
 
 /** 贴底满宽高度 / 悬浮胶囊高度与自适应最大宽度 */
 internal val DOCKED_BOTTOM_BAR_HEIGHT = 74.dp
@@ -125,7 +117,6 @@ internal fun MorphingAppBottomBar(
     morph: Float
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.5f
     val clampedMorph = morph.coerceIn(0f, 1f)
     val tabCount = destinations.size.coerceAtLeast(1)
     val targetFloatingMaxWidth by animateDpAsState(
@@ -142,6 +133,20 @@ internal fun MorphingAppBottomBar(
     val cornerRadius = (FLOATING_BOTTOM_BAR_HEIGHT / 2) * clampedMorph
     val shape = RoundedCornerShape(cornerRadius)
 
+    val handleDestinationClick: (TopLevelDestination, Boolean) -> Unit = { destination, isReselect ->
+        if (isReselect) {
+            scrollToTopTicks[destination.route] = (scrollToTopTicks[destination.route] ?: 0) + 1
+        } else {
+            navController.navigate(destination.route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
@@ -154,75 +159,27 @@ internal fun MorphingAppBottomBar(
             .coerceAtLeast(0.dp)
         val barWidth = lerp(maxWidth, floatingWidth, clampedMorph)
 
-        // 光学玻璃描边：顶部更亮模拟环境光高光，底部柔和收边
-        val glassBorderBrush = Brush.verticalGradient(
-            colors = if (isDark) {
-                listOf(
-                    Color.White.copy(alpha = 0.24f * clampedMorph),
-                    scheme.outlineVariant.copy(alpha = 0.36f * clampedMorph),
-                    Color.White.copy(alpha = 0.08f * clampedMorph)
-                )
-            } else {
-                listOf(
-                    Color.White.copy(alpha = 0.88f * clampedMorph),
-                    scheme.outlineVariant.copy(alpha = 0.34f * clampedMorph),
-                    scheme.outlineVariant.copy(alpha = 0.20f * clampedMorph)
-                )
-            }
-        )
+        if (clampedMorph >= 0.98f) {
+            FloatingGlassDock(
+                destinations = destinations,
+                currentRoute = currentRoute,
+                hazeState = hazeState,
+                barWidth = barWidth,
+                barHeight = barHeight,
+                onDestinationClick = handleDestinationClick
+            )
+            return@BoxWithConstraints
+        }
 
         Surface(
             modifier = Modifier
                 .width(barWidth)
-                .height(barHeight)
-                .then(
-                    if (clampedMorph > 0.01f) {
-                        Modifier.border(
-                            width = 0.9.dp,
-                            brush = glassBorderBrush,
-                            shape = shape
-                        )
-                    } else {
-                        Modifier
-                    }
-                ),
+                .height(barHeight),
             shape = shape,
-            color = scheme.surfaceContainerHigh.copy(alpha = 1f - clampedMorph),
-            shadowElevation = (if (isDark) 8.dp else 10.dp) * clampedMorph
+            color = scheme.surfaceContainerHigh,
+            shadowElevation = 6.dp * clampedMorph
         ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (clampedMorph > 0.01f && hazeState != null) {
-                            Modifier.hazeBlur(
-                                input = HazeInput.Sources(hazeState),
-                                style = HazeBlurStyle {
-                                    backgroundColor(scheme.surface)
-                                    colorEffects(
-                                        listOf(
-                                            HazeColorEffect.tint(
-                                                scheme.surfaceContainerHigh.copy(
-                                                    alpha = if (isDark) 0.56f else 0.68f
-                                                )
-                                            )
-                                        )
-                                    )
-                                    blurRadius(28.dp)
-                                    noiseFactor(0.03f)
-                                }
-                            )
-                        } else if (clampedMorph > 0.01f) {
-                            Modifier.background(
-                                scheme.surfaceContainerHigh.copy(
-                                    alpha = if (isDark) 0.86f else 0.92f
-                                )
-                            )
-                        } else {
-                            Modifier
-                        }
-                    )
-            ) {
+            Box(Modifier.fillMaxSize()) {
                 if (clampedMorph < 0.99f) {
                     HorizontalDivider(
                         modifier = Modifier.align(Alignment.TopCenter),
@@ -240,18 +197,13 @@ internal fun MorphingAppBottomBar(
                         .coerceAtMost(FLOATING_INDICATOR_MAX_WIDTH)
                         .coerceAtLeast(48.dp)
                     val indicatorVerticalPad = lerp(11.dp, 6.dp, clampedMorph)
-                    val indicatorCorner = lerp(26.dp, 26.dp, clampedMorph)
+                    val indicatorCorner = 26.dp
                     val indicatorOffset by animateDpAsState(
                         targetValue = itemWidth * selectedIndex + (itemWidth - indicatorWidth) / 2,
                         animationSpec = Motion.pageEnter<Dp>(),
                         label = "tabIndicator"
                     )
-                    val indicatorAlpha = if (clampedMorph > 0.01f) {
-                        if (isDark) 0.86f else 0.90f
-                    } else {
-                        1f
-                    }
-                    // 选中胶囊居中于各槽位，随毛玻璃模式微透增强层级
+                    // 贴底与形变过渡期：实色胶囊指示器
                     Box(
                         Modifier
                             .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
@@ -259,7 +211,7 @@ internal fun MorphingAppBottomBar(
                             .fillMaxHeight()
                             .padding(vertical = indicatorVerticalPad)
                             .clip(RoundedCornerShape(indicatorCorner))
-                            .background(scheme.primaryContainer.copy(alpha = indicatorAlpha))
+                            .background(scheme.primaryContainer)
                     )
                     val haptics = rememberAppHaptics()
                     Row(Modifier.fillMaxSize()) {
@@ -280,20 +232,7 @@ internal fun MorphingAppBottomBar(
                                     .clickable {
                                         // 底栏属应用外壳：切换与重复点回顶都给一次轻反馈
                                         haptics.tick()
-                                        if (selected) {
-                                            scrollToTopTicks[destination.route] =
-                                                (scrollToTopTicks[destination.route] ?: 0) + 1
-                                        } else {
-                                            navController.navigate(destination.route) {
-                                                popUpTo(
-                                                    navController.graph.findStartDestination().id
-                                                ) {
-                                                    saveState = true
-                                                }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
-                                        }
+                                        handleDestinationClick(destination, selected)
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
