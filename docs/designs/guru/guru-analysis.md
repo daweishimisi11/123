@@ -126,7 +126,9 @@
   "mediaHosts": [
     "img.guru.porn",
     "cast.guru.porn",
-    "*.fpvcdn.com"                  // 302 目标；HostAllowlist 的 * 通配已支持
+    "*.fpvcdn.com",                 // 常规 Angie 节点；HostAllowlist 的 * 通配已支持
+    "fpvcdn.com",                   // 新片裸域首跳（通配符不匹配裸域）
+    "*.ahcdn.com"                   // IPv4 下裸域二跳（2026-12-25 真机 Media3 已验证 206）
   ],
   "allowDynamicMediaHosts": true,
   "sendSiteReferer": true           // /get_file 需要同源 Referer（空 Referer 也可，但外站必 403）
@@ -138,7 +140,7 @@
 1. **`sendSiteReferer = true`**：`routeHeadersForUrl()` 注入的 `Referer: https://www.guru.porn/` 正好满足要求；对 `fpvcdn.com` 注入同源 Referer 也实测可用。
 2. **必须新增 cookie 透传**：`HttpClient` 的 OkHttp 默认 `NO_COOKIES`，会把 `kt_acctoken` 丢掉 → `/get_file` 100% 403。两种补法：① 给 `OkHttpClient` 配 per-host 内存 `CookieJar`；② 从详情页响应 `Set-Cookie` 中解析 `kt_acctoken` 塞进 `PlaybackSource.headers["Cookie"]`。
 3. **`HttpResponse.headers` 丢多值**：页面一次下发 4–6 个 `Set-Cookie`（`PHPSESSID`、`campaign_data`、`kt_referer`、`kt_acctoken`，详情页另有 `vh`、`kt_qparams`），`r.header("Set-Cookie")` 只拿第一个；需收集 `r.headers.values("Set-Cookie")` 或直接上 `CookieJar`。
-4. **`*.fpvcdn.com` 必须进 `mediaHosts`**：CDN 子域为 `d` + 6 位数字且随视频/档位变化，无法枚举；可退化为 `d*.fpvcdn.com`。
+4. **`*.fpvcdn.com`、`fpvcdn.com` 与 `*.ahcdn.com`**：常规 CDN 子域为 `d` + 6 位数字；2026-12-25 真机 Media3 实测首页最新第 1–3 条的 `720p`/`480p` 均会 302 到裸域 `fpvcdn.com` 再二跳至 `ip*.ahcdn.com`（IPv4 下 `206 video/mp4` + `ftyp` 正常，Seek 正常）。若 WebView/校验/缓存/下载路径直接接触最终重定向地址，需一并放行裸域 `fpvcdn.com` 与 `*.ahcdn.com`。
 5. **超时**：建议 20–30 s + 1–2 次重试；开启 gzip（46.7 KB vs 300 KB）。
 6. 图片 / 预览片完全无防盗链，也不需要 cookie。
 

@@ -144,12 +144,12 @@
 ### 2.3 播放、校验与缓存层（渐进式 MP4）
 
 - **必须满足的硬约束**：
-  1. **白名单补全**：`mediaHosts` 必须包含 `img.guru.porn`、`cast.guru.porn`、`*.fpvcdn.com`；对于裸域 `fpvcdn.com` 与其 IPv4 二跳 `*.ahcdn.com`，建议先经阶段 0 真机确认稳定性后再决定静态放行边界（避免未验证就宽泛放行第三方域名；`ahcdn.com` 实测无 Referer/Origin 亦可 `206`）。
-  2. **`PlaybackValidator` 适配非 HLS**：按流类型区分校验逻辑——HLS 继续看 `#EXTM3U`；MP4 通过 `Range` / `Content-Type: video/mp4` / `ftyp` / `Content-Range` 等特征校验，或对明确的非 HLS 直解源走专用判定，避免 100% 误杀。
+  1. **白名单补全**：`mediaHosts` 建议同时包含 `img.guru.porn`、`cast.guru.porn`、`*.fpvcdn.com`、裸域 `fpvcdn.com` 以及 `*.ahcdn.com`（2026-12-25 真机 Media3 已确认最新第 1–3 条 `720p`/`480p` 均走 `fpvcdn.com → ip*.ahcdn.com` 且 IPv4 下 `206` + Seek 正常；若 WebView/校验/缓存/下载路径接触最终地址，只配 `*.fpvcdn.com` 会漏拦截）。
+  2. **`PlaybackValidator` 适配非 HLS 与超时放宽**：按流类型区分校验逻辑——HLS 继续看 `#EXTM3U`；MP4 通过 `Range` / `Content-Type: video/mp4` / `ftyp` / `Content-Range` 等特征校验，或对明确的非 HLS 直解源走专用判定，避免 100% 误杀。**特别注意**：当前 `PlaybackValidator` 默认超时仅 `6s/6s/8s`，而真机代理下裸域 `fpvcdn.com → ip*.ahcdn.com` 的 `open` 耗时实测达 **12.6 s**（`d*` 约 5.2 s），必须为 Guru 或 MP4 校验适当放宽超时（建议 20–30 s，与 `HttpClient` 一致），否则会把可播源误判失败。
   3. **签名时效、`403 'Wrong IP'` 与默认清晰度策略**：
-     - CDN 直链 1 小时 TTL + 绑 IP；裸域 `fpvcdn.com` 严格比对来源 IP，在 IPv6 轮换网络下会返回 `403 'Wrong IP'`（此时重刷详情页 cookie 也无效）；
+     - CDN 直链 1 小时 TTL + 绑 IP；裸域 `fpvcdn.com` 严格比对来源 IP，在 IPv6 轮换网络下会返回 `403 'Wrong IP'`（此时重刷详情页 cookie 也无效），在固定 IPv4 真机代理下可稳定走通 `ip*.ahcdn.com`（`206`）；
      - 不要把 302 后的 CDN 直链长期持久化；
-     - 默认清晰度优先沿用详情页 `720p`（实测裸域高度集中于 `480p` 与 `/embed/` 全档）；**不要把 `/embed/{id}/` 当可靠降级兜底**；
+     - 默认清晰度仍优先沿用详情页 `720p`（虽然最新 1–3 条 `720p` 也会落裸域，但老片/常规片 `720p` 主要走更快的 `d*` 节点）；**不要把 `/embed/{id}/` 当可靠降级兜底**；
      - 播放器遇 `403` 时应区分原因：普通鉴权失效重拉一次详情页刷新 `kt_acctoken` 与 `v-acctoken`；若响应体为 `'Wrong IP'`，直接停止重试并提示用户切换清晰度或网络，防止死循环。
   4. **缓存键卫生**：若让渐进式 MP4 走 `MediaCache`，需把 `v-acctoken` 纳入 `EPHEMERAL_AUTH_QUERY_PARAMS`（或单独设计 MP4 缓存键），避免同一片跨次取流缓存失配；同时关注大文件 MP4（数百 MB–1.5 GB）与 `exo-media` 空间预算的关系。
 - **留给实现者的开放空间**：
@@ -159,10 +159,12 @@
 
 ### 2.4 建议的推进阶段（参考顺序）
 
-1. **阶段 0 — 真机精简验证（同代理环境下可合并至阶段 3）**
-   - `Origin` 头兼容性、`d*.fpvcdn.com` 主链稳定性与 `/get_file` 防盗链矩阵均已在两地桌面环境解除顾虑；若手机与电脑使用相同代理（出口特征一致），**无需重复 Wi-Fi / 移动数据两轮网络探测**。
-   - 仅需在真机 Media3 `DefaultHttpDataSource` / 最小 `ExoPlayer` 上做一次单网络精简校验（1 部常规 `d*` `720p` + 1 部裸域 `fpvcdn.com` `480p`/embed），确认自动跟随 302 头转发、MP4 Range Seek、`403 'Wrong IP'` 行为及（IPv4 下）`fpvcdn.com → ip*.ahcdn.com` 二跳兼容性；也可直接跳过独立探针，合并到阶段 3 装 Debug 包端到端验收。
-   - **决策分支**：若真机裸域链稳定 `206`，再评估放开 `fpvcdn.com` 与（经确认的）`*.ahcdn.com` 白名单；若仍报 `'Wrong IP'` 或二跳不可控，保持默认 `720p` 并对裸域源给出明确切换清晰度提示 + 熔断不死循环。
+1. **阶段 0 — 真机精简验证（✅ 2026-12-25 已通过）**
+   - 在 USB 连接的 Android 真机（当前日常代理、IPv4 出口）上以 Media3 `DefaultHttpDataSource`（`setAllowCrossProtocolRedirects(true)`，携带 `kt_acctoken` + 同源 `Referer`/`Origin`，原样跟随 302）实测通过：
+     - **常规 `d*` `720p`（Most Recent 第 4 条）**：首段 `0–65535` → `206`（`Angie` / `video/mp4`，`ftyp=true`，`open` 5.2 s）；1 MiB Seek → `206`（`open` 4.8 s）。
+     - **裸域 `480p`（Most Recent 第 1 条）**：`fpvcdn.com → ip*.ahcdn.com` 首段 `0–65535` → `206`（`nginx/1.22.0` / `video/mp4`，`ftyp=true`，`open` 12.6 s）；1 MiB Seek → `206`（`open` 8.9 s）。未出现 `403 'Wrong IP'`，跨域请求头转发无异常。
+     - **新观察**：首页 Most Recent 第 1–3 条的 `720p` 与 `480p` **均**落裸域（并非仅限 `480p`）；详情页抓取偶发 1 次代理超时，重试后成功。
+   - **已敲定决策**：① 白名单需覆盖 `*.fpvcdn.com`、`fpvcdn.com` 与 `*.ahcdn.com`；② `PlaybackValidator` / 播放器连接与读取超时须放宽至 20–30 s（避开 `6s/8s` 误超时）；③ 保留 IPv6 轮换网络下的 `'Wrong IP'` 熔断提示逻辑；④ **可直接进入阶段 1 开发**。
 2. **阶段 1 — 最小多空间隔离骨架与前端三项无缝切换（`exp/profile-refactor-g`）**
    - 建立最小 `Workspace` 定义与分库机制（`videohub.db` 不动，新空间用 `workspace_<id>.db`）；首页、分栏、搜索页接入 `[123 | LTX | Guru]` 三项胶囊与横滑并自动联动活跃空间（`SearchScreen` 补横滑容器）；收口共用层的 `!= LTX` / `else` 二元判断为显式白名单，确保 `default` 空间内部只看见 `123` 与 `LTX`、行为 100% 不变。
 3. **阶段 2 — Guru 只读数据源与本地样本单测**
