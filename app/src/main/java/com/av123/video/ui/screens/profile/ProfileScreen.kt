@@ -49,9 +49,10 @@ import com.av123.video.ui.screens.settings.SettingsSection
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.rememberResumeTick
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
@@ -204,14 +205,18 @@ fun ProfileScreen(
         }
     }
     val topBarHazeStyle = remember(colorScheme.surface, isDark) {
-        HazeStyle(
-            backgroundColor = colorScheme.surface,
-            tints = listOf(
-                HazeTint(colorScheme.surface.copy(alpha = if (isDark) 0.66f else 0.72f))
-            ),
-            blurRadius = 22.dp,
-            noiseFactor = 0.025f
-        )
+        HazeBlurStyle {
+            backgroundColor(colorScheme.surface)
+            colorEffects(
+                listOf(
+                    HazeColorEffect.tint(
+                        colorScheme.surface.copy(alpha = if (isDark) 0.66f else 0.72f)
+                    )
+                )
+            )
+            blurRadius(22.dp)
+            noiseFactor(0.025f)
+        }
     }
 
     ScrollToTopOnTickEffect(
@@ -227,7 +232,10 @@ fun ProfileScreen(
                     modifier = Modifier
                         .matchParentSize()
                         .graphicsLayer { alpha = topBarGlassAlpha }
-                        .hazeEffect(state = pageHazeState, style = topBarHazeStyle)
+                        .hazeBlur(
+                            input = HazeInput.Sources(pageHazeState),
+                            style = topBarHazeStyle
+                        )
                 ) {
                     HorizontalDivider(
                         modifier = Modifier.align(Alignment.BottomCenter),
@@ -273,7 +281,7 @@ fun ProfileScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(state = pageHazeState),
+                .hazeSource(state = pageHazeState, zIndex = 0f),
             contentPadding = PaddingValues(
                 top = padding.calculateTopPadding() + 6.dp,
                 bottom = 28.dp + LocalBottomBarInset.current

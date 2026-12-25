@@ -47,7 +47,11 @@ val hasReleaseSigning = releaseStoreFile != null &&
 
 android {
     namespace = "com.av123.video"
-    compileSdk = libs.versions.compileSdk.get().toInt()
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.av123.video"
@@ -188,8 +192,11 @@ dependencies {
     // 图片加载（视频封面）
     implementation(libs.coil.compose)
 
-    // 悬浮底栏的真实背景模糊（Haze，API 31+ 走平台 RenderEffect）
+    // 液态玻璃与实时背景模糊（Haze 2.3.0）
     implementation(libs.haze)
+    implementation(libs.haze.blur)
+    implementation(libs.haze.glass)
+    implementation(libs.haze.glass.material3)
 
     // 视频播放：Media3/ExoPlayer 核心 + HLS（m3u8）
     implementation(libs.media3.exoplayer)

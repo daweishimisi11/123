@@ -185,8 +185,11 @@ private fun CompactShell() {
                     startDestination = Routes.HOME,
                     modifier = Modifier
                         .padding(if (detailFullscreen) PaddingValues(0.dp) else innerPadding)
-                        // 悬浮底栏开启时，把内容层作为 Haze 的采样源
-                        .then(if (floatingNavBar) Modifier.hazeSource(hazeState) else Modifier),
+                        // 悬浮底栏开启时，把内容层作为 Haze 的采样源（显式有限 zIndex）
+                        .then(
+                            if (floatingNavBar) Modifier.hazeSource(state = hazeState, zIndex = 0f)
+                            else Modifier
+                        ),
                     // Tab 之间：原地换内容，统一走 fadeThrough
                     enterTransition = { fadeIn(Motion.FadeThrough) },
                     exitTransition = { fadeOut(Motion.FadeThrough) },

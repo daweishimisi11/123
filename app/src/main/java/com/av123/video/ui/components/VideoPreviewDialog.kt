@@ -63,7 +63,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import android.graphics.Path
 import android.graphics.RectF
-import android.os.Build
 import android.view.LayoutInflater
 import android.view.Window
 import android.widget.FrameLayout
@@ -83,10 +82,8 @@ import com.av123.video.ui.theme.Motion
 private fun transparentSystemBars(window: Window) {
     window.statusBarColor = Color.Transparent.toArgb()
     window.navigationBarColor = Color.Transparent.toArgb()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        window.isStatusBarContrastEnforced = false
-        window.isNavigationBarContrastEnforced = false
-    }
+    window.isStatusBarContrastEnforced = false
+    window.isNavigationBarContrastEnforced = false
 }
 
 /**
@@ -195,7 +192,6 @@ fun VideoPreviewDialog(
     // 弹窗是独立窗口，跨窗口采不到页面内容：磨砂由外壳在弹窗期间整体模糊页面完成；
     // 这里只把本窗口的系统栏透明化，并同步状态栏图标明暗
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     // 入场：160ms 缩放淡入，避免弹窗和整屏模糊同时硬切
     var appeared by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { appeared = true }
@@ -209,11 +205,7 @@ fun VideoPreviewDialog(
         animationSpec = Motion.Overlay,
         label = "previewAlpha"
     )
-    val scrimBase = when {
-        !canBlur -> 0.6f
-        isDarkTheme -> 0.28f
-        else -> 0.35f
-    }
+    val scrimBase = if (isDarkTheme) 0.28f else 0.35f
     val scrimAlpha by animateFloatAsState(
         targetValue = if (appeared) scrimBase else 0f,
         animationSpec = Motion.Overlay,
@@ -309,14 +301,7 @@ fun VideoPreviewDialog(
                                                         Path.Direction.CW
                                                     )
                                                 }
-                                                // API 30 起改用 setPath（setConvexPath 已弃用），
-                                                // 旧系统保留凸路径版本以维持圆角裁剪
-                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                                    viewOutline.setPath(path)
-                                                } else {
-                                                    @Suppress("DEPRECATION")
-                                                    viewOutline.setConvexPath(path)
-                                                }
+                                                viewOutline.setPath(path)
                                             }
                                         }
                                         clipToOutline = true

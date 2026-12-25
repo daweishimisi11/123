@@ -13,7 +13,6 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.drawable.Icon
-import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import android.os.Handler
@@ -221,12 +220,10 @@ class MainActivity : FragmentActivity() {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(aspectRatio)
             .setActions(if (includeActions) buildPipActions(isPlaying) else emptyList())
-        // 源区域提示：Android 12+ 无缝缩放动画的起点/终点
+        // 源区域提示：无缝缩放动画的起点/终点
         sourceRect?.let { builder.setSourceRectHint(it) }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(eligible)
-            builder.setSeamlessResizeEnabled(true)
-        }
+        builder.setAutoEnterEnabled(eligible)
+        builder.setSeamlessResizeEnabled(true)
         val snapshot = PipParamsSnapshot(
             eligible = eligible,
             isPlaying = isPlaying,
@@ -277,26 +274,12 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * 用户按 Home 离开（而非直接返回桌面的其他路径）：全屏播放中自动进入画中画。
-     * Android 12+ 已通过 [PictureInPictureParams.Builder.setAutoEnterEnabled] 交给系统处理
-     * 手势 Home 的自动进入，此处不再主动调用——否则分享/跳转浏览器等场景也会误触发小窗，
-     * 且可能与系统转场重复进入。旧版本仍走手动进入；异常静默兜底。
+     * minSdk 已升至 33：手势 Home 自动进入画中画统一交给
+     * [PictureInPictureParams.Builder.setAutoEnterEnabled] 由系统处理，
+     * 不再在此处手动调用，避免分享/跳转浏览器时误触发小窗。
      */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
-        if (!isInPictureInPictureMode &&
-            runCatching { pipEligibilityProvider() }.getOrDefault(false)
-        ) {
-            notifyPipEntering()
-            val entered = runCatching {
-                val (params, snapshot) = buildPipParams(eligible = true)
-                lastPipParamsSnapshot = snapshot
-                enterPictureInPictureMode(params)
-            }.onFailure { AppLog.w(TAG_PIP, "进入画中画失败: ${it.message}") }
-                .getOrDefault(false)
-            if (!entered) notifyPipEnterFailed()
-        }
     }
 
     override fun onPictureInPictureModeChanged(
@@ -454,7 +437,8 @@ class MainActivity : FragmentActivity() {
 
                 VideoHubTheme(
                     darkTheme = darkTheme,
-                    dynamicColor = settings.dynamicColor
+                    dynamicColor = settings.dynamicColor,
+                    liquidGlassMode = settings.liquidGlassMode
                 ) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),

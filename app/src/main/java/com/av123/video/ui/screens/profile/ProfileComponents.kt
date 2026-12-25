@@ -65,9 +65,10 @@ import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.formatWatchDurationMs
 import com.av123.video.ui.util.relativeTime
 import com.av123.video.ui.util.rememberAppHaptics
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
@@ -147,7 +148,7 @@ private data class HeroQuickMetricItem(
  * 空间概览融合卡片（B-3 弥散光晕 + 光学毛玻璃 + 滚动微视差）：
  * - 底层 Canvas 绘制主题色驱动的三团低饱和弥散光晕，并仅在绘制阶段读取 [scrollProgressProvider]
  *   实现滑动微视差（静止 0 开销，滑动不触发重组）；
- * - 顶层「今日观看」胶囊与内嵌 1×4 快捷托盘通过 [hazeEffect] 模糊底层光晕并配顶部高光光学描边，
+ * - 顶层「今日观看」胶囊与内嵌 1×4 快捷托盘通过 [hazeBlur] 模糊底层光晕并配顶部高光光学描边，
  *   静止与滑动均呈现通透细腻的三层质感；
  * - 站点标签（123 / LTX）采用低透明暖调中性色，自然融入卡片底色并跟随动态取色。
  */
@@ -214,12 +215,16 @@ internal fun WorkspaceOverviewCard(
         lerp(scheme.surface, scheme.surfaceContainerLow, 0.65f)
     }
     val innerHazeStyle = remember(innerBase, isDark) {
-        HazeStyle(
-            backgroundColor = innerBase,
-            tints = listOf(HazeTint(innerBase.copy(alpha = if (isDark) 0.48f else 0.54f))),
-            blurRadius = 22.dp,
-            noiseFactor = 0.03f
-        )
+        HazeBlurStyle {
+            backgroundColor(innerBase)
+            colorEffects(
+                listOf(
+                    HazeColorEffect.tint(innerBase.copy(alpha = if (isDark) 0.48f else 0.54f))
+                )
+            )
+            blurRadius(22.dp)
+            noiseFactor(0.03f)
+        }
     }
     val rimBrush = remember(isDark, scheme.outlineVariant) {
         profileGlassRimBrush(isDark, scheme.outlineVariant)
@@ -280,7 +285,7 @@ internal fun WorkspaceOverviewCard(
         Canvas(
             modifier = Modifier
                 .matchParentSize()
-                .hazeSource(state = cardHazeState)
+                .hazeSource(state = cardHazeState, zIndex = 0f)
         ) {
             drawRect(
                 brush = Brush.linearGradient(
@@ -428,7 +433,10 @@ internal fun WorkspaceOverviewCard(
                 Row(
                     modifier = Modifier
                         .clip(AppShapes.Medium)
-                        .hazeEffect(state = cardHazeState, style = innerHazeStyle)
+                        .hazeBlur(
+                        input = HazeInput.Sources(cardHazeState),
+                        style = innerHazeStyle
+                    )
                         .border(
                             width = 0.8.dp,
                             brush = rimBrush,
@@ -479,7 +487,10 @@ internal fun WorkspaceOverviewCard(
                     .padding(horizontal = 9.dp)
                     .fillMaxWidth()
                     .clip(AppShapes.Large)
-                    .hazeEffect(state = cardHazeState, style = innerHazeStyle)
+                    .hazeBlur(
+                        input = HazeInput.Sources(cardHazeState),
+                        style = innerHazeStyle
+                    )
                     .border(
                         width = 0.8.dp,
                         brush = rimBrush,
@@ -962,7 +973,7 @@ private fun StackedFolderFrame(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .hazeSource(state = coverHazeState)
+                    .hazeSource(state = coverHazeState, zIndex = 0f)
             ) {
                 when {
                     previews.isEmpty() -> {
@@ -1028,14 +1039,16 @@ private fun StackedFolderFrame(
                         .align(Alignment.BottomEnd)
                         .padding(6.dp)
                         .clip(AppShapes.Small)
-                        .hazeEffect(
-                            state = coverHazeState,
-                            style = HazeStyle(
-                                backgroundColor = Color.Black.copy(alpha = 0.44f),
-                                tints = listOf(HazeTint(Color.Black.copy(alpha = 0.34f))),
-                                blurRadius = 12.dp,
-                                noiseFactor = 0.02f
-                            )
+                        .hazeBlur(
+                            input = HazeInput.Sources(coverHazeState),
+                            style = HazeBlurStyle {
+                                backgroundColor(Color.Black.copy(alpha = 0.44f))
+                                colorEffects(
+                                    listOf(HazeColorEffect.tint(Color.Black.copy(alpha = 0.34f)))
+                                )
+                                blurRadius(12.dp)
+                                noiseFactor(0.02f)
+                            }
                         )
                         .border(
                             width = 0.6.dp,

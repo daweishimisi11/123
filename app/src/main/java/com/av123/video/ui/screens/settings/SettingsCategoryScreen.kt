@@ -1,6 +1,5 @@
 package com.av123.video.ui.screens.settings
 
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -183,7 +182,7 @@ fun SettingsCategoryScreen(
         }
     }
 
-    val dynamicColorSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val dynamicColorSupported = true
     val versionName = remember(context) { context.appVersionName() }
     val colorScheme = MaterialTheme.colorScheme
     val iconBg = colorScheme.surfaceContainerHigh

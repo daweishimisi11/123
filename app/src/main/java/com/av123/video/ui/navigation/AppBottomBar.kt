@@ -57,10 +57,11 @@ import com.av123.video.data.prefs.DEFAULT_BOTTOM_BAR_CONFIG
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
+import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
 
 /** 贴底满宽高度 / 悬浮胶囊高度与自适应最大宽度 */
 internal val DOCKED_BOTTOM_BAR_HEIGHT = 74.dp
@@ -194,20 +195,22 @@ internal fun MorphingAppBottomBar(
                     .fillMaxSize()
                     .then(
                         if (clampedMorph > 0.01f && hazeState != null) {
-                            Modifier.hazeEffect(
-                                state = hazeState,
-                                style = HazeStyle(
-                                    backgroundColor = scheme.surface,
-                                    tints = listOf(
-                                        HazeTint(
-                                            scheme.surfaceContainerHigh.copy(
-                                                alpha = if (isDark) 0.56f else 0.68f
+                            Modifier.hazeBlur(
+                                input = HazeInput.Sources(hazeState),
+                                style = HazeBlurStyle {
+                                    backgroundColor(scheme.surface)
+                                    colorEffects(
+                                        listOf(
+                                            HazeColorEffect.tint(
+                                                scheme.surfaceContainerHigh.copy(
+                                                    alpha = if (isDark) 0.56f else 0.68f
+                                                )
                                             )
                                         )
-                                    ),
-                                    blurRadius = 28.dp,
-                                    noiseFactor = 0.03f
-                                )
+                                    )
+                                    blurRadius(28.dp)
+                                    noiseFactor(0.03f)
+                                }
                             )
                         } else if (clampedMorph > 0.01f) {
                             Modifier.background(

@@ -78,6 +78,24 @@ fun togglePlaybackSpeedOption(current: List<Float>, target: Float): List<Float> 
 /** 深色模式偏好 */
 enum class DarkMode { SYSTEM, LIGHT, DARK }
 
+/** 液态玻璃光学效果档位 */
+enum class LiquidGlassMode { NONE, STANDARD, ULTRA }
+
+/** 一级 Tab 切换动画模式 */
+enum class TabAnimationMode { FADE, SLIDE }
+
+/** 解析液态玻璃档位；空值、大小写差异或未知字符串均回退至默认 [LiquidGlassMode.ULTRA] */
+internal fun parseLiquidGlassMode(raw: String?): LiquidGlassMode {
+    val normalized = raw?.trim()?.uppercase(Locale.ROOT) ?: return LiquidGlassMode.ULTRA
+    return LiquidGlassMode.entries.firstOrNull { it.name == normalized } ?: LiquidGlassMode.ULTRA
+}
+
+/** 解析一级 Tab 动画模式；空值、大小写差异或未知字符串均回退至默认 [TabAnimationMode.SLIDE] */
+internal fun parseTabAnimationMode(raw: String?): TabAnimationMode {
+    val normalized = raw?.trim()?.uppercase(Locale.ROOT) ?: return TabAnimationMode.SLIDE
+    return TabAnimationMode.entries.firstOrNull { it.name == normalized } ?: TabAnimationMode.SLIDE
+}
+
 /** 视频条目布局：双列网格 / 单列一行一条 */
 enum class VideoLayout { GRID, LIST }
 
@@ -319,9 +337,12 @@ internal fun resolveLegacyMediaLimitBytes(legacyPresetName: String?): Long? {
 /** 全局外观与播放设置 */
 data class AppSettings(
     val dynamicColor: Boolean = false,
-    /** 底部导航改为悬浮胶囊样式；默认保持贴底 NavigationBar */
-    /** 是否启用悬浮毛玻璃底栏 */
-    val floatingNavBar: Boolean = false,
+    /** 是否启用悬浮毛玻璃底栏（默认开启） */
+    val floatingNavBar: Boolean = true,
+    /** 液态玻璃光学渲染档位（默认极致） */
+    val liquidGlassMode: LiquidGlassMode = LiquidGlassMode.ULTRA,
+    /** 一级 Tab 切换动画模式（默认滑动） */
+    val tabAnimationMode: TabAnimationMode = TabAnimationMode.SLIDE,
     /** 底栏槽位配置（3 或 4 个 Tab，中间项支持在关注/历史/收藏中自选与调序） */
     val bottomBarConfig: BottomBarConfig = DEFAULT_BOTTOM_BAR_CONFIG,
     /** 全局触感反馈开关；关闭后全 App 不再震动（默认开启，保持既有手感） */
@@ -455,7 +476,9 @@ class SettingsStore(context: Context) {
 
     private fun mapPreferencesToSettings(prefs: Preferences): AppSettings = AppSettings(
             dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
-            floatingNavBar = prefs[KEY_FLOATING_NAV_BAR] ?: false,
+            floatingNavBar = prefs[KEY_FLOATING_NAV_BAR] ?: true,
+            liquidGlassMode = parseLiquidGlassMode(prefs[KEY_LIQUID_GLASS_MODE]),
+            tabAnimationMode = parseTabAnimationMode(prefs[KEY_TAB_ANIMATION_MODE]),
             bottomBarConfig = parseBottomBarConfig(prefs[KEY_BOTTOM_BAR_CONFIG]),
             hapticsEnabled = prefs[KEY_HAPTICS_ENABLED] ?: true,
             darkMode = runCatching {
@@ -554,6 +577,14 @@ class SettingsStore(context: Context) {
 
     suspend fun setFloatingNavBar(enabled: Boolean) {
         store.edit { it[KEY_FLOATING_NAV_BAR] = enabled }
+    }
+
+    suspend fun setLiquidGlassMode(mode: LiquidGlassMode) {
+        store.edit { it[KEY_LIQUID_GLASS_MODE] = mode.name }
+    }
+
+    suspend fun setTabAnimationMode(mode: TabAnimationMode) {
+        store.edit { it[KEY_TAB_ANIMATION_MODE] = mode.name }
     }
 
     suspend fun setBottomBarConfig(config: BottomBarConfig) {
@@ -771,6 +802,8 @@ class SettingsStore(context: Context) {
 
         val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val KEY_FLOATING_NAV_BAR = booleanPreferencesKey("floating_nav_bar")
+        val KEY_LIQUID_GLASS_MODE = stringPreferencesKey("liquid_glass_mode")
+        val KEY_TAB_ANIMATION_MODE = stringPreferencesKey("tab_animation_mode")
         val KEY_BOTTOM_BAR_CONFIG = stringPreferencesKey("bottom_bar_config")
         val KEY_HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val KEY_DARK_MODE = stringPreferencesKey("dark_mode")
