@@ -7,6 +7,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.ui.unit.IntOffset
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
@@ -114,17 +115,18 @@ internal fun AnimatedContentTransitionScope<*>.horizontalPopExit(): ExitTransiti
 internal fun NavGraphBuilder.listDestinations(
     navController: NavHostController,
     scrollToTopTicks: Map<String, Int>,
-    bottomBarDestinations: List<TopLevelDestination>,
-    activeTabRoute: String,
-    tabAnimationMode: TabAnimationMode,
+    bottomBarDestinationsState: State<List<TopLevelDestination>>,
+    activeTabRouteState: State<String>,
+    tabAnimationModeState: State<TabAnimationMode>,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
     onPlayVideoClick: (siteId: String, videoId: String) -> Unit = onVideoClick
 ) {
     composable(Routes.TOP_LEVEL_HOST) {
+        // 必须在此 Composable 内读取 State.value，避免 NavGraph builder 仅执行一次导致捕获旧值
         TopLevelTabHost(
-            destinations = bottomBarDestinations,
-            activeRoute = activeTabRoute,
-            animationMode = tabAnimationMode
+            destinations = bottomBarDestinationsState.value,
+            activeRoute = activeTabRouteState.value,
+            animationMode = tabAnimationModeState.value
         ) { tabRoute ->
             when (tabRoute) {
                 Routes.HOME -> HomeScreen(

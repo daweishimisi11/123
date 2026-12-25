@@ -181,13 +181,13 @@ internal fun TopLevelTabHost(
             fromRoute = lastStableRoute,
             toRoute = activeRoute
         )
+        progress.snapTo(0f)
         currentSpec = spec
         lastStableRoute = activeRoute
         if (spec.direction == TabSlideDirection.NONE) {
             progress.snapTo(1f)
             return@LaunchedEffect
         }
-        progress.snapTo(0f)
         when (animationMode) {
             TabAnimationMode.SLIDE -> progress.animateTo(
                 targetValue = 1f,
@@ -206,12 +206,20 @@ internal fun TopLevelTabHost(
         }
     }
 
-    val isTransitioning = currentSpec.direction != TabSlideDirection.NONE && progress.value < 0.999f
+    // 同步推导当前帧过渡计划与进度，避免 activeRoute 变化首帧闪烁目标页
+    val hasPendingTransition = activeRoute != lastStableRoute
+    val effectiveSpec = if (hasPendingTransition) {
+        resolveTabTransition(orderedRoutes, lastStableRoute, activeRoute)
+    } else {
+        currentSpec
+    }
+    val effectiveProgress = if (hasPendingTransition) 0f else progress.value
+    val isTransitioning = effectiveSpec.direction != TabSlideDirection.NONE && effectiveProgress < 0.999f
     val routesToMount = if (isTransitioning) {
         if (animationMode == TabAnimationMode.FADE) {
-            listOf(currentSpec.fromRoute, currentSpec.toRoute)
+            listOf(effectiveSpec.fromRoute, effectiveSpec.toRoute)
         } else {
-            currentSpec.visibleRoutes
+            effectiveSpec.visibleRoutes
         }
     } else {
         listOf(activeRoute)
@@ -236,14 +244,14 @@ internal fun TopLevelTabHost(
     Box(modifier = modifier.fillMaxSize()) {
         routesToMount.forEach { route ->
             androidx.compose.runtime.key(route) {
-                val isEntering = route == currentSpec.toRoute
+                val isEntering = route == effectiveSpec.toRoute
                 val role = if (isEntering) TabLayerRole.ENTERING else TabLayerRole.EXITING
                 val layer = layerForRoute(route)
                 val useSnapshot = isTransitioning && route in recordedRoutes
                 val isTabActive = route == activeRoute && !hasOverlay
 
                 val motionModifier = Modifier.graphicsLayer {
-                    val p = progress.value
+                    val p = if (hasPendingTransition) 0f else progress.value
                     when {
                         !isTransitioning -> {
                             translationX = 0f
@@ -252,7 +260,7 @@ internal fun TopLevelTabHost(
                         animationMode == TabAnimationMode.SLIDE -> {
                             translationX = computeTabSlideOffsetPx(
                                 role = role,
-                                direction = currentSpec.direction,
+                                direction = effectiveSpec.direction,
                                 progress = p,
                                 widthPx = size.width
                             )

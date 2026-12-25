@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -112,6 +113,9 @@ private fun CompactShell() {
         bottomBarDestinations.map { it.route }.toSet()
     }
     var activeTabRoute by rememberSaveable { mutableStateOf(Routes.HOME) }
+    val bottomBarDestinationsState = rememberUpdatedState(bottomBarDestinations)
+    val activeTabRouteState = rememberUpdatedState(activeTabRoute)
+    val tabAnimationModeState = rememberUpdatedState(settingsState.settings.tabAnimationMode)
     LaunchedEffect(activeTopLevelRoutes) {
         if (activeTabRoute !in activeTopLevelRoutes) {
             activeTabRoute = Routes.HOME
@@ -195,9 +199,9 @@ private fun CompactShell() {
                     listDestinations(
                         navController = navController,
                         scrollToTopTicks = scrollToTopTicks,
-                        bottomBarDestinations = bottomBarDestinations,
-                        activeTabRoute = activeTabRoute,
-                        tabAnimationMode = settingsState.settings.tabAnimationMode,
+                        bottomBarDestinationsState = bottomBarDestinationsState,
+                        activeTabRouteState = activeTabRouteState,
+                        tabAnimationModeState = tabAnimationModeState,
                         onVideoClick = { siteId, videoId ->
                             navController.navigate(Routes.detail(videoId = videoId, siteId = siteId))
                         },
@@ -269,6 +273,9 @@ private fun ExpandedShell() {
         bottomBarDestinations.map { it.route }.toSet()
     }
     var activeTabRoute by rememberSaveable { mutableStateOf(Routes.HOME) }
+    val bottomBarDestinationsState = rememberUpdatedState(bottomBarDestinations)
+    val activeTabRouteState = rememberUpdatedState(activeTabRoute)
+    val tabAnimationModeState = rememberUpdatedState(settingsState.settings.tabAnimationMode)
     LaunchedEffect(activeTopLevelRoutes) {
         if (activeTabRoute !in activeTopLevelRoutes) {
             activeTabRoute = Routes.HOME
@@ -376,9 +383,9 @@ private fun ExpandedShell() {
                     listDestinations(
                         navController = listNav,
                         scrollToTopTicks = scrollToTopTicks,
-                        bottomBarDestinations = bottomBarDestinations,
-                        activeTabRoute = activeTabRoute,
-                        tabAnimationMode = settingsState.settings.tabAnimationMode,
+                        bottomBarDestinationsState = bottomBarDestinationsState,
+                        activeTabRouteState = activeTabRouteState,
+                        tabAnimationModeState = tabAnimationModeState,
                         // 列表点视频：展开态一律在右栏打开
                         onVideoClick = { siteId, videoId ->
                             detailNav.navigate(Routes.detail(videoId = videoId, siteId = siteId))
