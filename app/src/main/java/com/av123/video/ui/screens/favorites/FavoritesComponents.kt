@@ -26,8 +26,10 @@ import com.av123.video.ui.util.rememberAppHaptics
 internal fun FavoritesTopBar(
     destination: FavoritesDestination,
     totalCount: Int,
+    ungroupedCount: Int,
     onBack: (() -> Unit)?,
     onClear: () -> Unit,
+    onClearUngrouped: () -> Unit,
     onGroupMenu: (FavoriteGroup) -> Unit,
     resolveGroup: (Long) -> FavoriteGroup?,
     onSearchClick: (() -> Unit)? = null
@@ -126,7 +128,19 @@ internal fun FavoritesTopBar(
                         }
                     }
 
-                    FavoritesFilter.Ungrouped -> Unit
+                    FavoritesFilter.Ungrouped -> if (ungroupedCount > 0) {
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
+                                onClearUngrouped()
+                            }
+                        ) {
+                            Icon(
+                                AppIcons.DeleteSweep,
+                                contentDescription = stringResource(R.string.favorites_clear_ungrouped)
+                            )
+                        }
+                    }
                 }
             }
         },

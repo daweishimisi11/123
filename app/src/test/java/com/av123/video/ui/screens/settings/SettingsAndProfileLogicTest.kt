@@ -169,12 +169,14 @@ class SettingsAndProfileLogicTest {
     }
 
     @Test
-    fun `resolveFavoritesShelfMode handles 0, all only, 1 group, and multiple groups`() {
-        assertEquals(FavoritesShelfMode.EMPTY, resolveFavoritesShelfMode(0, 0))
-        assertEquals(FavoritesShelfMode.ALL_ONLY, resolveFavoritesShelfMode(5, 0))
-        assertEquals(FavoritesShelfMode.PAIR, resolveFavoritesShelfMode(3, 1))
-        assertEquals(FavoritesShelfMode.PAIR, resolveFavoritesShelfMode(0, 1))
-        assertEquals(FavoritesShelfMode.CAROUSEL, resolveFavoritesShelfMode(10, 2))
+    fun `resolveFavoritesShelfMode handles 0, all only, 1 group with or without ungrouped, and multiple groups`() {
+        assertEquals(FavoritesShelfMode.EMPTY, resolveFavoritesShelfMode(0, 0, 0))
+        assertEquals(FavoritesShelfMode.ALL_ONLY, resolveFavoritesShelfMode(5, 0, 5))
+        assertEquals(FavoritesShelfMode.PAIR, resolveFavoritesShelfMode(3, 1, 2))
+        assertEquals(FavoritesShelfMode.CAROUSEL, resolveFavoritesShelfMode(3, 1, 0))
+        assertEquals(FavoritesShelfMode.CAROUSEL, resolveFavoritesShelfMode(0, 1, 0))
+        assertEquals(FavoritesShelfMode.CAROUSEL, resolveFavoritesShelfMode(10, 2, 0))
+        assertEquals(FavoritesShelfMode.CAROUSEL, resolveFavoritesShelfMode(10, 2, 3))
     }
 
     @Test

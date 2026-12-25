@@ -131,9 +131,16 @@
     <string name="favorites_group_name_hint">收藏夹名称</string>
     <string name="favorites_group_duplicate">已存在同名收藏夹</string>
     <string name="favorites_dialog_done">完成</string>
-    <string name="favorites_manage_groups">加入收藏夹</string>
+    <string name="favorites_manage_groups">管理收藏夹</string>
     <string name="favorites_empty_group_title">这个收藏夹还是空的</string>
-    <!-- 收藏分组重构：文件夹总览 + 单选选择器 -->
+    <string name="favorites_empty_group_subtitle">在详情页或批量管理中将视频加入此收藏夹</string>
+    <string name="favorites_empty_ungrouped_title">未分组里还没有内容</string>
+    <string name="favorites_empty_ungrouped_subtitle">暂存待看或尚未归类的收藏会出现在这里，方便看完清理</string>
+    <string name="favorites_clear_ungrouped">清空未分组</string>
+    <string name="favorites_clear_ungrouped_confirm">确定取消未分组中的全部 %1$d 个收藏吗？</string>
+    <string name="favorites_ungrouped_hint">暂存待看 · 未归类</string>
+    <string name="favorites_ungrouped_clear_all">移出所有收藏夹（放回未分组）</string>
+    <!-- 收藏分组：文件夹总览 + 多选选择器 -->
     <string name="favorites_all_videos">全部视频</string>
     <string name="favorites_ungrouped_label">未分组</string>
     <string name="favorites_section_groups">我的收藏夹</string>
@@ -144,6 +151,7 @@
     <string name="favorites_last_added">最近添加 %1$s</string>
     <string name="favorites_recently_favorited">最近收藏 %1$s</string>
     <string name="favorites_sort_recent">最近收藏</string>
+    <string name="favorites_sort_recent_added">最近添加</string>
     <string name="favorites_sort_title">标题</string>
     <string name="favorites_search">搜索收藏</string>
     <string name="favorites_search_hint">搜索当前收藏</string>
@@ -152,9 +160,12 @@
     <string name="favorites_group_limit_reached">最多只能创建 %1$d 个收藏夹</string>
     <string name="favorites_group_limit_card">已达上限 %1$d 个</string>
     <string name="favorites_no_groups_hint">还没有收藏夹，新建后会显示在这里</string>
-    <string name="favorites_picker_title">把 %1$d 个视频添加到收藏夹</string>
+    <string name="favorites_picker_title">管理 %1$d 个视频的收藏夹</string>
+    <string name="favorites_picker_hint">可多选收藏夹；横线表示部分视频已在其中</string>
     <string name="favorites_picker_done">完成</string>
     <string name="favorites_added_group">已添加到“%1$s”</string>
+    <string name="favorites_groups_updated">已更新收藏夹归属</string>
+    <string name="favorites_moved_to_ungrouped">已移回未分组</string>
     <string name="favorites_folder_actions">收藏夹操作</string>
     <string name="favorites_edit_groups">编辑排序</string>
     <string name="favorites_group_sort_title">调整收藏夹顺序</string>
@@ -324,10 +335,15 @@
     <string name="detail_favorite_updated">已更新收藏夹</string>
     <string name="detail_favorite_remove_action">取消收藏</string>
     <string name="detail_favorite_picker_title">收藏到</string>
+    <string name="detail_favorite_instant_hint">点击即自动保存，关闭弹层也不会丢失</string>
     <string name="detail_favorite_only">未分组</string>
-    <string name="detail_favorite_pick_group">或选择一个收藏夹</string>
+    <string name="detail_favorite_only_hint">暂存待看，不归入任何收藏夹</string>
+    <string name="detail_favorite_pick_group">可同时加入多个收藏夹</string>
     <string name="detail_favorite_no_groups_short">还没有收藏夹</string>
     <string name="detail_favorited_to">已收藏到「%1$s」</string>
+    <string name="detail_favorited_to_multi">已收藏到 %1$d 个收藏夹</string>
+    <string name="detail_added_to_ungrouped">已收藏到未分组</string>
+    <string name="detail_moved_to_ungrouped">已移至未分组</string>
     <string name="detail_favorite_done">完成</string>
     <string name="detail_episodes">选集</string>
     <string name="detail_episode_n">第%1$d集</string>
@@ -974,6 +990,7 @@
     <string name="profile_metric_badge_failed">失败 %1$d</string>
     <string name="profile_section_favorites">我的收藏夹</string>
     <string name="profile_favorites_all_action">全部 (%1$d)</string>
+    <string name="profile_favorites_manage_action">收藏夹管理</string>
     <string name="profile_favorites_empty_title">还没有收藏内容</string>
     <string name="profile_favorites_empty_subtitle">在视频详情页点收藏后会出现在这里</string>
     <string name="profile_favorites_all_card">全部收藏</string>

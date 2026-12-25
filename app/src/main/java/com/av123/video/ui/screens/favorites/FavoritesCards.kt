@@ -220,16 +220,3 @@ internal fun SelectableFavoriteCard(
         }
     }
 }
-
-/**
- * 文件夹选择器预选：给定每个选中视频各自所属的收藏夹 id 集合，
- * 返回所有视频共有的收藏夹——仅当共有集合恰好一个时返回（多个/零个均不预选）。
- * 首项为空时以第一组为初始交集；纯函数便于单测。
- */
-internal fun commonSingleGroup(memberGroups: List<Set<Long>>): Long? {
-    if (memberGroups.isEmpty()) return null
-    val common = memberGroups.fold<Set<Long>, Set<Long>?>(null) { acc, set ->
-        if (acc == null) set else acc.intersect(set)
-    }.orEmpty()
-    return common.singleOrNull()
-}

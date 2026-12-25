@@ -113,20 +113,32 @@ fun ProfileScreen(
             memberships[key].isNullOrEmpty()
         }
     }
-    val groupCounts = remember(favorites, memberships, favoriteGroups) {
-        favoriteGroups.associate { group ->
-            group.id to favorites.count { record ->
-                val key = MediaStorageKeys.storageKey(record.video.siteId, record.video.id)
-                memberships[key]?.contains(group.id) == true
+    val recordsByKey = remember(favorites) {
+        favorites.associateBy { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }
+    }
+    val groupRecordsById = remember(recordsByKey, favoriteGroupItems) {
+        favoriteGroupItems
+            .groupBy { it.groupId }
+            .mapValues { (_, items) ->
+                items.mapNotNull { item ->
+                    val key = MediaStorageKeys.storageKey(item.siteId, item.videoId)
+                    recordsByKey[key]?.let { record -> record to item.addedAt }
+                }
+                    .sortedWith(
+                        compareByDescending<Pair<com.av123.video.data.model.FavoriteRecord, Long>> { it.second }
+                            .thenByDescending { it.first.favoritedAt }
+                    )
+                    .map { it.first }
             }
+    }
+    val groupCounts = remember(groupRecordsById, favoriteGroups) {
+        favoriteGroups.associate { group ->
+            group.id to (groupRecordsById[group.id]?.size ?: 0)
         }
     }
-    val groupPreviews = remember(favorites, memberships, favoriteGroups) {
+    val groupPreviews = remember(groupRecordsById, favoriteGroups) {
         favoriteGroups.associate { group ->
-            group.id to favorites.filter { record ->
-                val key = MediaStorageKeys.storageKey(record.video.siteId, record.video.id)
-                memberships[key]?.contains(group.id) == true
-            }.take(4)
+            group.id to groupRecordsById[group.id].orEmpty().take(4)
         }
     }
 
@@ -245,6 +257,7 @@ fun ProfileScreen(
                     groupPreviewOf = { id, limit -> groupPreviews[id].orEmpty().take(limit) },
                     ungroupedCount = ungroupedRecords.size,
                     ungroupedPreviews = ungroupedRecords.take(4),
+                    onOpenOverview = { onOpenFavorites(null, null) },
                     onOpenAll = { onOpenFavorites("all", null) },
                     onOpenUngrouped = { onOpenFavorites("ungrouped", null) },
                     onOpenGroup = { groupId -> onOpenFavorites("group", groupId) }

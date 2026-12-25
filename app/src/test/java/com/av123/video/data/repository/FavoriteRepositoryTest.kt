@@ -198,4 +198,42 @@ class FavoriteRepositoryTest {
         // 删除与重排后位次重新连续
         assertEquals(listOf(0, 1, 2), repo.groups.first().map { it.sortOrder })
     }
+
+    @Test
+    fun `group limits are raised to 100 for favorites and followed actresses`() = runBlocking {
+        assertEquals(100, MAX_FAVORITE_GROUPS)
+        assertEquals(100, MAX_FOLLOW_GROUPS)
+        val repo = FavoriteRepository(FakeFavoriteDao(), FakeFavoriteGroupDao())
+        repeat(25) { idx ->
+            assertTrue(repo.createGroup("收藏夹$idx") is GroupEditResult.Success)
+        }
+        assertEquals(25, repo.groups.first().size)
+    }
+
+    @Test
+    fun `applyGroupMembershipChanges adds and removes across multiple groups atomically`() = runBlocking {
+        val repo = FavoriteRepository(FakeFavoriteDao(), FakeFavoriteGroupDao())
+        repo.add(Video(id = "v1", title = "视频1", category = ""))
+        repo.add(Video(id = "v2", title = "视频2", category = ""))
+        val groupA = (repo.createGroup("A") as GroupEditResult.Success).group
+        val groupB = (repo.createGroup("B") as GroupEditResult.Success).group
+        val groupC = (repo.createGroup("C") as GroupEditResult.Success).group
+
+        repo.setGroupMembership(groupA.id, listOf("v1", "v2"), member = true)
+        repo.setGroupMembership(groupB.id, listOf("v1"), member = true)
+
+        repo.applyGroupMembershipChanges(
+            keys = listOf("123av" to "v1", "123av" to "v2"),
+            toAddGroupIds = setOf(groupB.id, groupC.id),
+            toRemoveGroupIds = setOf(groupA.id)
+        )
+
+        val items = repo.groupItems.first()
+        val v1Groups = items.filter { it.videoId == "v1" }.map { it.groupId }.toSet()
+        val v2Groups = items.filter { it.videoId == "v2" }.map { it.groupId }.toSet()
+        assertEquals(setOf(groupB.id, groupC.id), v1Groups)
+        assertEquals(setOf(groupB.id, groupC.id), v2Groups)
+        assertTrue(repo.isFavorite("v1"))
+        assertTrue(repo.isFavorite("v2"))
+    }
 }

@@ -32,7 +32,7 @@ data class FollowedActressFeed(
     val updatedAt: Long
 )
 
-const val MAX_FOLLOW_GROUPS = 20
+const val MAX_FOLLOW_GROUPS = 100
 const val MAX_FOLLOW_GROUP_NAME_LENGTH = 30
 
 sealed interface FollowGroupEditResult {

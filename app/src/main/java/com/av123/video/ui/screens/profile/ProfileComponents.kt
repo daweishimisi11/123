@@ -71,11 +71,12 @@ internal enum class FavoritesShelfMode {
 
 internal fun resolveFavoritesShelfMode(
     totalCount: Int,
-    groupCount: Int
+    groupCount: Int,
+    ungroupedCount: Int = 0
 ): FavoritesShelfMode = when {
     totalCount <= 0 && groupCount <= 0 -> FavoritesShelfMode.EMPTY
     groupCount <= 0 -> FavoritesShelfMode.ALL_ONLY
-    groupCount == 1 -> FavoritesShelfMode.PAIR
+    groupCount == 1 && ungroupedCount > 0 -> FavoritesShelfMode.PAIR
     else -> FavoritesShelfMode.CAROUSEL
 }
 
@@ -471,6 +472,7 @@ internal fun ProfileFavoritesShelf(
     groupPreviewOf: (Long, Int) -> List<FavoriteRecord>,
     ungroupedCount: Int,
     ungroupedPreviews: List<FavoriteRecord>,
+    onOpenOverview: () -> Unit,
     onOpenAll: () -> Unit,
     onOpenUngrouped: () -> Unit,
     onOpenGroup: (Long) -> Unit,
@@ -478,12 +480,12 @@ internal fun ProfileFavoritesShelf(
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = rememberAppHaptics()
-    val mode = resolveFavoritesShelfMode(records.size, groups.size)
+    val mode = resolveFavoritesShelfMode(records.size, groups.size, ungroupedCount)
     val allLabel = stringResource(R.string.profile_favorites_all_card)
     val ungroupedLabel = stringResource(R.string.favorites_ungrouped_label)
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // 标题行直接落于页面背景
+        // 标题行直接落于页面背景，字色、字号、左缩进与「数据与状态」分组标题对齐
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -492,12 +494,13 @@ internal fun ProfileFavoritesShelf(
         ) {
             Text(
                 text = stringResource(R.string.profile_section_favorites),
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = AppTypeScale.BodyLarge,
+                style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = FontWeight.SemiBold
                 ),
-                color = scheme.onSurface,
-                modifier = Modifier.weight(1f)
+                color = scheme.primary,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp)
             )
             if (records.isNotEmpty() || groups.isNotEmpty()) {
                 Row(
@@ -505,13 +508,13 @@ internal fun ProfileFavoritesShelf(
                         .clip(AppShapes.Small)
                         .clickable {
                             haptics.tick()
-                            onOpenAll()
+                            onOpenOverview()
                         }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = stringResource(R.string.profile_favorites_all_action, records.size),
+                        text = stringResource(R.string.profile_favorites_manage_action),
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.onSurfaceVariant
                     )
@@ -525,7 +528,7 @@ internal fun ProfileFavoritesShelf(
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
         when (mode) {
             FavoritesShelfMode.EMPTY -> {
@@ -641,23 +644,6 @@ internal fun ProfileFavoritesShelf(
 
             FavoritesShelfMode.PAIR -> {
                 val singleGroup = groups.first()
-                val secondTile = if (ungroupedCount > 0) {
-                    ProfileFolderTileModel(
-                        key = "ungrouped",
-                        title = ungroupedLabel,
-                        count = ungroupedCount,
-                        previews = ungroupedPreviews.take(4),
-                        filter = "ungrouped"
-                    )
-                } else {
-                    ProfileFolderTileModel(
-                        key = "all",
-                        title = allLabel,
-                        count = records.size,
-                        previews = records.take(4),
-                        filter = "all"
-                    )
-                }
                 val firstTile = ProfileFolderTileModel(
                     key = "group_${singleGroup.id}",
                     title = singleGroup.name,
@@ -665,6 +651,13 @@ internal fun ProfileFavoritesShelf(
                     previews = groupPreviewOf(singleGroup.id, 4),
                     filter = "group",
                     groupId = singleGroup.id
+                )
+                val secondTile = ProfileFolderTileModel(
+                    key = "ungrouped",
+                    title = ungroupedLabel,
+                    count = ungroupedCount,
+                    previews = ungroupedPreviews.take(4),
+                    filter = "ungrouped"
                 )
                 Row(
                     modifier = Modifier
@@ -679,8 +672,7 @@ internal fun ProfileFavoritesShelf(
                                 haptics.tick()
                                 when {
                                     tile.groupId != null -> onOpenGroup(tile.groupId)
-                                    tile.filter == "ungrouped" -> onOpenUngrouped()
-                                    else -> onOpenAll()
+                                    else -> onOpenUngrouped()
                                 }
                             },
                             modifier = Modifier.weight(1f)
