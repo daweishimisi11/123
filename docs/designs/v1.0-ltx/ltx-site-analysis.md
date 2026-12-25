@@ -316,6 +316,7 @@
 3. **DevTools 打开时** Worker 在 `debugger` 处被暂停，无法回报结果；主线程约 2~3 秒后判定命中，调用 `onInspect(true)`：
    - 移除 `jwplayer('vidPlayer')` 实例，向 `#embedFrame` 追加 `#inspectNote` 显示 `Please close the developer tools to watch this video.`（`ja` / `ko` 有对应译文）；
    - 上报 `POST /p/t/{slug}?i=1`（正常取流为 `?b=1`），写入 `sessionStorage.mzInspect=1`，不再请求视频源。
+   - **播放过程中（`granted=true`）才命中时**：除上报外还会记录续播点；若距上次续播超过 15 秒，则执行 `window.parent.location.reload()` 刷新整个详情页（表现为“一打开 DevTools 播放器/页面就重载”）；关闭 DevTools 后 Worker 恢复执行并触发 `onInspect(false)`，再通过 `location.replace(resumeUrl())` 带 `?t=秒数` 重载 iframe 续播。
 4. 另一条主线程 `console.table` 耗时分支（单次耗时 > 12ms 且 ≥ 8 倍 `console.log` 耗时，连续命中 6 次触发）仅在 `!window.chrome && !navigator.webdriver` 时执行；**真实 Chrome 中因 `window.chrome` 存在被跳过，实际生效的是 Worker `debugger` 路径**。
 5. 命中过一次后 `sessionStorage.mzInspect=1` 会让下一次加载传入 `delay=3000`，即使未再检测到调试器也会延迟 3 秒再放行。
 6. 抓包时出现的 `static.cloudflareinsights.com/beacon.min.js/vce7018...` 是 Cloudflare Insights 统计脚本，与检测无关。
@@ -327,22 +328,28 @@
 
 **绕过方式（2026-12-25 实测有效）**：
 
-1. **油猴脚本（推荐）**：仓库内 [`scripts/ltxjav-devtools-bypass.user.js`](../../../scripts/ltxjav-devtools-bypass.user.js)，`@match https://ltxjav.com/embed/*`、`@run-at document-start`、`@grant none`。在 `document-start` 用访问器属性占住 `window.lxd`：setter 吞掉 `player.js` 的赋值，getter 返回 `() => Promise.resolve()`。内联脚本执行 `window.lxd ? lxd(...) : Promise.resolve()` 时直接得到已完成的 Promise，`onInspect` 不会被调用，`lxq` 取流逻辑不受影响。
+1. **油猴脚本（推荐）**：仓库内 [`scripts/ltxjav-devtools-bypass.user.js`](../../../scripts/ltxjav-devtools-bypass.user.js)（v1.1.0），`@match https://ltxjav.com/*`、`@run-at document-start`、`@grant none`，同时作用于详情页父文档与 `/embed/*` iframe：
+   - **解除 F12 / 右键拦截**：在 `window` 捕获阶段（早于站点的 `document` 捕获监听器）对 `F12`、`Ctrl/Cmd+Shift+I/J/C/K/E/U`、`Ctrl/Cmd+U/S` 调用 `stopImmediatePropagation()`（不调用 `preventDefault()`），站点拦截器收不到事件，浏览器默认行为不受影响；`contextmenu` 同样截停，恢复原生右键菜单（可右键 → 检查 打开 DevTools）。
+   - **主方案（占住 `window.lxd`）**：用访问器属性占住 `window.lxd`，setter 吞掉 `player.js` 的赋值，getter 返回 `() => Promise.resolve()`。内联脚本执行 `window.lxd ? lxd(...) : Promise.resolve()` 时直接得到已完成的 Promise，`onInspect` 不会被调用，`lxq` 取流逻辑不受影响。
+   - **兜底方案（拦截检测 Worker）**：若 `lxd` 未被主方案拦截（例如脚本注入晚于页面脚本或站点更换全局名），包装 `Blob` / `URL.createObjectURL` / `Worker`，识别同时包含 `debugger` 与 `console.table` 的 Worker 脚本并替换为普通对象的假 Worker，每次 `postMessage` 立即回 `[0, 0]`，主线程拿不到“被 DevTools 暂停”的结果，不会触发 `onInspect`。
+   - 注意：油猴脚本只对**安装/更新后新加载的页面**生效。若页面在脚本生效前已开始播放，打开 DevTools 仍会触发真实检测并整页刷新一次，刷新后即恢复正常；安装或更新脚本后请先刷新一次视频页。
 2. **DevTools Local Overrides（不装扩展）**：DevTools → Sources → Overrides 选择本地文件夹并允许访问 → 在文件树中对 `player.js?v=...` 执行「Save for overrides / 保存以供替换」→ 在文件末尾追加以下片段并保存，刷新页面即可（Overrides 仅在 DevTools 打开时生效，恰好匹配使用场景；若站点更新导致 `?v=` 查询串变化需重新保存）：
 
    ```js
    ;try{Object.defineProperty(window,'lxd',{value:function(){return Promise.resolve();},writable:true,configurable:true});}catch(e){try{window.lxd=function(){return Promise.resolve();};}catch(e2){}}
    ```
 
-**验证记录**：在真实 Chrome 中通过 CDP 模拟「Worker 在 `debugger` 处暂停」：
+**验证记录**：在真实 Chrome 中通过 CDP 验证：
 
 | 场景 | 结果 |
 | :--- | :--- |
-| 无绕过 | 复现提示文案、`sessionStorage.mzInspect=1`、请求 `/p/t/ssni-833?i=1`、无 `.ts` 分片 |
-| 油猴脚本 | 无提示、`lxd` 为占位函数、正常请求 `/p/t/ssni-833?b=1` 并加载 `.ts` 分片 |
-| Local Overrides 改写 `player.js` | 同上，正常取流播放 |
+| 无绕过 + 模拟「Worker 在 `debugger` 处暂停」 | 复现提示文案、`sessionStorage.mzInspect=1`、请求 `/p/t/ssni-833?i=1`、无 `.ts` 分片 |
+| 油猴脚本 + 模拟「Worker 在 `debugger` 处暂停」 | 无提示、`lxd` 为占位函数、正常请求 `/p/t/ssni-833?b=1` 并加载 `.ts` 分片 |
+| 仅保留 Worker 兜底层（真实 `lxd` 运行） | 检测 Worker 被替换为假 Worker（每次 `postMessage` 回 `[0, 0]`），无提示、正常请求 `/p/t/ssni-833?b=1` 并加载 `.ts` 分片 |
+| Local Overrides 改写 `player.js` | 同油猴脚本，正常取流播放 |
+| 快捷键 / 右键 | 无脚本时 `F12`、`Ctrl+Shift+I`、`contextmenu` 均被站点 `preventDefault()`；加脚本后均不再被拦截 |
 
-> 维护提示：绕过脚本依赖全局名 `window.lxd` 与 `/embed/*` 的内联引导结构；若站点改版（如更换全局名或检测逻辑），需重新抓取 `/embed/{slug}` 与 `player.js` 核对。
+> 维护提示：绕过脚本依赖全局名 `window.lxd`、`/embed/*` 的内联引导结构，以及检测 Worker 的 `debugger` + `console.table` 特征；若站点改版（如更换全局名或检测逻辑），需重新抓取 `/embed/{slug}` 与 `player.js` 核对。
 
 ### 2. 客户端适配需要注意的非标准布局与细节差异
 
