@@ -9,6 +9,14 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v2.3.1",
+        date = "2026-12-25 21:35",
+        highlights = listOf(
+            "修复 LTX 新版加密取流协议：当嵌入页包含 play.b=1 时，改为请求 POST /p/t/{slug}?b=1 并携带 {\"n\": ..., \"b\": 1}，使用 AES-256-GCM 解密二进制响应（密钥 SHA-256(nonce|slug)）获取播放列表地址与 lxp Cookie，同时兼容原有明文 JSON 返回与 WebView 兜底抓流",
+            "封面图展示统一改为完整显示不裁剪（涉及视频卡片、预览弹窗、观看历史、收藏总览、离线下载与存储详情页）"
+        )
+    ),
+    ChangelogEntry(
         version = "v2.3.0",
         date = "2026-12-25 18:30",
         highlights = listOf(
