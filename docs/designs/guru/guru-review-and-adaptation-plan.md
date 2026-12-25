@@ -88,27 +88,27 @@
 
 > **定位说明**：本文只定义**架构边界、必须避开的硬坑与分阶段建议**；具体的类命名、文件拆分、UI 视觉细节、缓存策略与二期功能取舍刻意留白，交由后续实施的 AI 模型结合上下文与真机反馈自主权衡。
 
-### 2.1 顶层定位：首页统一横滑切胶囊，底层按 `Workspace` 分库隔离
+### 2.1 顶层定位：前端 `[123 | LTX | Guru]` 无缝横滑切换，后端按 `Workspace` 分库隔离
 
-与 [`navigation-profile-refactor-plan.md`](../../plans/v2.2.0-navigation-profile-refactor/navigation-profile-refactor-plan.md) 保持一致，并将「UI 切换体感」与「底层数据隔离」解耦：
+将「前端切换体感」与「底层数据隔离」彻底解耦（注：本决策覆盖 [`navigation-profile-refactor-plan.md`](../../plans/v2.2.0-navigation-profile-refactor/navigation-profile-refactor-plan.md) 第 2 节中“单站空间不展示 `SiteSwitcherPill`”的原约定，但完全保留其 `videohub.db` 零改动与分库隔离原则）：
 
-- **首页（`HomeScreen`）统一三项切换（体感对齐 `123 ↔ LTX`）**：
-  - 顶栏胶囊与左右横滑页支持 3 项（`123 | LTX | G`，短标可按窄屏视觉微调），复用现有 `SiteSwitcherPill` 与 `SiteHorizontalPager` 的点按、滑块联动与横滑手感。
-  - 底层按当前页 `siteId` 自动切换活跃空间：`123` / `LTX` → `default` 空间（`videohub.db`），新站点 → 独立空间（示例占位 `workspaceId` 如 `space_g`，数据库为 `workspace_<workspaceId>.db`）。
-  - 切换时只切活跃空间的状态引用并尽量预热/保留首页缓存状态，**不要重建整个导航图**，避免横滑到第 3 页时卡顿。
-- **搜索页 / 分栏页（`SearchScreen` / `ChannelsScreen`）不做三栏**：
-  - 直接跟随当前活跃空间上下文渲染；
-  - 在 `default` 空间（`123` / `LTX`）下进入时，完全保留现有 `[ 123 | LTX ]` 双站胶囊与逻辑；
-  - 在独立空间（`space_g`）下进入时，仅展示该空间自身内容，**不显示切换胶囊**（`sites.size <= 1` 自动隐藏）。
-- **默认空间（`default`）数据零侵入 & 跨站逻辑白名单化**：
-  - `videohub.db` **不改表结构**；历史、收藏、收藏夹、关注、搜索记录、备份导出与 TPDB 等空间级配置完全按库隔离。
+- **前端统一三项切换 `[123 | LTX | Guru]`**：
+  - 首页（`HomeScreen`）、分栏页（`ChannelsScreen`）与搜索页（`SearchScreen`）统一使用 `SiteSwitcherPill`（三格）与 `SiteHorizontalPager` 提供点按、滑块联动与无缝左右横滑体验（`SiteSwitcherPill` 与 `SiteHorizontalPager` 现有实现已支持任意数量站点，直接可用；`SearchScreen` 目前仅接入胶囊未接 `SiteHorizontalPager`，按需补一层横滑容器即可）。
+  - 切换时只切活跃空间的状态引用并尽量预热/保留各页状态，**不要重建整个导航图**，避免横滑到第 3 页时卡顿。
+  - 短标文案与窄屏（~360dp）顶栏 `BrandLogo + 3 格胶囊 + 右侧图标` 的宽度/内边距需协调处理，避免挤压或截断。
+- **后端按 `siteId → workspaceId` 自动路由、分库隔离**：
+  - `123` / `LTX` → `default` 空间（`videohub.db`，保留现有 `CrossSite*` 互查、封面/版本补全及共用历史/收藏/关注/备份）；
+  - 新站点（Guru）→ 独立空间（示例占位 `workspaceId` 如 `space_g`，数据库为 `workspace_<workspaceId>.db`，独立的 `VideoRepository` / `History` / `Favorite` / `Followed` / `Search` / `Backup`，不触发跨站查询、不混用 TPDB）。
+  - **无需额外空间切换按钮**：横滑或点按切到 `Guru` 时 `activeWorkspaceId` 自动切至 `space_g`，「关注 / 历史 / 收藏 / 我的 / 备份」及首页每页各自的「继续观看」均自动读写对应空间的库；切回 `123` / `LTX` 自动回到 `default`。
   - 全局偏好（外观、应用锁、播放器基础手势/倍速等）继续复用现有 `SettingsStore`。
-  - **必须修正二元硬编码判断**：将跨站解析器及共用层（`CoverCacheManager`、`CoverUrlPolicy`、`MediaCache`、`MediaCacheIndex`、`OfflineDownloadManager` 等）中的 `!= LTXJAV_SITE_ID` / `else` 改为显式判断是否属于 `default` 双站（`123` / `LTX`），确保新站点**绝不会误入 `123 ↔ LTX` 跨站逻辑**或被误判为 `123av`。
+- **默认空间（`default`）数据零侵入 & 跨站逻辑白名单化**：
+  - `videohub.db` **不改表结构**；`default` 空间内部的 `VideoRepository` / `FeedRepository` / `CrossSite*` **依然只看见 `123` 与 `LTX`**。
+  - **必须修正共用层二元硬编码判断**：将共用层（`CoverCacheManager`、`CoverUrlPolicy`、`MediaCache`、`MediaCacheIndex`、`OfflineDownloadManager` 等）中的 `!= LTXJAV_SITE_ID` / `else` 改为显式判断是否属于 `default` 双站（`123` / `LTX`），确保新站点**绝不会误入 `123 ↔ LTX` 跨站逻辑**或被误判为 `123av`。
 - **留给实现者的开放空间**：
   - 空间注册表与容器切换的组织形式（例如应用启动时多容器映射 vs 按需懒加载独立空间容器）；
-  - 窄屏下首页顶栏 `BrandLogo + 3 格胶囊 + 搜索 + 分栏` 的间距与短标细节；
-  - `WorkspaceOverviewCard` 是否同步展示当前活跃空间标识（以及是否保留额外快速回切入口）；
-  - 未来若扩展更多独立空间，切换与统计聚合的最小抽象程度。
+  - `SearchScreen` 补接 `SiteHorizontalPager` 时的搜索词同步与各空间搜索历史隔离方式；
+  - 窄屏下 `SiteSwitcherPill` 三格短标（如 `Guru` / `G`）与字号/内边距细节；
+  - `WorkspaceOverviewCard` 是否同步展示当前活跃空间标识（仅供状态感知，非必需切换入口），以及 `离线下载` / `观看统计` 是仅看当前空间还是支持全局分组聚合。
 
 ### 2.2 数据源适配层：独立 `VideoSite` 实现
 
@@ -150,8 +150,8 @@
 
 1. **阶段 0 — 真机网络确认（前置）**
    - 在真机（Wi-Fi 与移动网络各一次）核实：裸域 `fpvcdn.com` 的 `403 'Wrong IP'` 是否仍出现（区分双栈 IPv4/IPv6 差异与站点节点故障），以及携带 `Origin` 头请求 `/get_file` 与 `fpvcdn.com` 是否正常。
-2. **阶段 1 — 最小多空间隔离骨架与首页三项切换（`exp/profile-refactor-g`）**
-   - 建立最小 `Workspace` 定义与分库机制（`videohub.db` 不动，新空间用 `workspace_<id>.db`）；首页接入三项胶囊与横滑并联动活跃空间（搜索/分栏页保持跟随活跃空间，不做三栏）；收口跨站与共用层的 `!= LTX` / `else` 二元判断为显式白名单，确保未切到新空间时 `default` 行为 100% 不变。
+2. **阶段 1 — 最小多空间隔离骨架与前端三项无缝切换（`exp/profile-refactor-g`）**
+   - 建立最小 `Workspace` 定义与分库机制（`videohub.db` 不动，新空间用 `workspace_<id>.db`）；首页、分栏、搜索页接入 `[123 | LTX | Guru]` 三项胶囊与横滑并自动联动活跃空间（`SearchScreen` 补横滑容器）；收口共用层的 `!= LTX` / `else` 二元判断为显式白名单，确保 `default` 空间内部只看见 `123` 与 `LTX`、行为 100% 不变。
 3. **阶段 2 — Guru 只读数据源与本地样本单测**
    - 实现列表/搜索/详情/直解解析器；直接基于 [`guru-fixtures/`](./guru-fixtures/) 编写 JVM 单元测试覆盖全部已知陷阱（分页 `a.current`、搜索第 1 页陷阱、三种封面属性、广告卡过滤、404 分级、双命名空间、缩写观看数、JSON-LD `uploadDate`）。
 4. **阶段 3 — MP4 播放链路打通与真机端到端验收**
@@ -164,7 +164,7 @@
 ## 三、自查与验收重点
 
 - [ ] **默认空间零回归**：`123` + `LTX` 的首页/搜索/分栏切换体验、跨站封面/版本/创作者补全、历史/收藏/关注、备份导出均未受影响，`videohub.db` 零 schema 变更。
-- [ ] **首页横滑与空间隔离验证**：首页左右横滑与点按三格胶囊流畅不重建导航栈；搜索页/分栏页不做三栏（`default` 下维持双站胶囊，新空间下不显示胶囊）；在独立空间内新增历史/收藏/关注/备份不影响 `default` 空间，且不会误触发 `123 ↔ LTX` 跨站逻辑。
+- [ ] **前端横滑与空间隔离验证**：首页、分栏、搜索页的三格胶囊与左右横滑流畅且不重建导航栈（窄屏顶栏无挤压/截断）；切到新空间后「关注 / 历史 / 收藏 / 我的 / 备份」及继续观看自动读写独立库，不影响 `default` 空间，且不会误触发 `123 ↔ LTX` 跨站逻辑。
 - [ ] **弹窗与应用锁规范**：任何新增空间切换或错误提示弹窗均使用 `AppModalOverlays.kt` 封装组件，无裸调用残留。
 - [ ] **播放关键边界**：正常 `d*.fpvcdn.com` 节点可播、可 seek、可切档；遇 `403` 能刷新一次 token/cookie；裸域 `fpvcdn.com` `'Wrong IP'` 失败可控、不死循环；`PlaybackValidator` 不会把 MP4 误判为不可播。
 - [ ] **工程规范与校验**：提交信息与公开文档使用简体中文并保持中性表述；若涉及大文件改动，按仓库规范先评估并拆分提交。
