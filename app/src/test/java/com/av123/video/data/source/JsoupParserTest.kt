@@ -164,6 +164,51 @@ class JsoupParserTest {
         assertEquals(7, page.pagination?.totalPages)
     }
 
+    @Test
+    fun resolveCompactCodeSearch_andExactBaseSlugFiltering() {
+        assertEquals("IPX-589" to "ipx-589", JsoupVideoDataSource.resolveCompactCodeSearch("IPX589"))
+        assertEquals("ssis-001" to "ssis-001", JsoupVideoDataSource.resolveCompactCodeSearch(" ssis001 "))
+        assertEquals(null, JsoupVideoDataSource.resolveCompactCodeSearch("IPX-589"))
+        assertEquals(null, JsoupVideoDataSource.resolveCompactCodeSearch("4025269"))
+        assertEquals(null, JsoupVideoDataSource.resolveCompactCodeSearch("FC24025269"))
+        assertEquals(null, JsoupVideoDataSource.resolveCompactCodeSearch("FC123456"))
+
+        val html = """
+            <div class="pagehead">
+              <span class="pagehead__count">988个视频</span>
+            </div>
+            <div class="card">
+              <a class="card__cover" href="/cn/v/ipx-589">
+                <img class="card__img" src="/covers/1.jpg">
+              </a>
+              <div class="card__title"><a href="/cn/v/ipx-589">IPX-589 — 有码</a></div>
+            </div>
+            <div class="card">
+              <a class="card__cover" href="/cn/v/ipx-589-uncensored-leaked">
+                <img class="card__img" src="/covers/2.jpg">
+              </a>
+              <div class="card__title"><a href="/cn/v/ipx-589-uncensored-leaked">IPX-589-Uncensored-Leaked — 无码</a></div>
+            </div>
+            <div class="card">
+              <a class="card__cover" href="/cn/v/doks-589">
+                <img class="card__img" src="/covers/3.jpg">
+              </a>
+              <div class="card__title"><a href="/cn/v/doks-589">DOKS-589 — 模糊结果</a></div>
+            </div>
+            <div class="pager">
+              <div class="pager__pages">
+                <a class="is-on" href="/cn/search?keyword=IPX-589&page=1">1</a>
+                <a rel="last" href="/cn/search?keyword=IPX-589&page=40">40</a>
+              </div>
+            </div>
+        """.trimIndent()
+
+        val filtered = source.parseSearchDocument(parse(html), page = 1, exactBaseSlug = "ipx-589")
+        assertEquals(listOf("ipx-589", "ipx-589-uncensored-leaked"), filtered.videos.map { it.id })
+        assertEquals(2, filtered.totalCount)
+        assertEquals(null, filtered.pagination)
+    }
+
     // ---------- 首页 ----------
 
     @Test

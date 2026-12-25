@@ -466,9 +466,24 @@ class LtxJavVideoDataSource(
         }
         val baseUrl = config.baseUrl
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
-        val url = SiteUrls.resolve(baseUrl, "/search/list?q=$encoded")
+        // LTX 默认英文索引对日文/通用汉字词返回 0 条或少于日文站，含假名/汉字时直走 /ja/search/list
+        val useJaFirst = hasJapaneseScript(trimmed)
+        val primaryPath = if (useJaFirst) "/ja/search/list?q=$encoded" else "/search/list?q=$encoded"
+        val primary = fetchSearchPage(baseUrl, primaryPath)
+        if (useJaFirst || primary.videos.isNotEmpty()) {
+            return@withContext primary
+        }
+        // 非日文词在英文索引为空时兜底重试一次日文索引
+        val fallback = runCatchingCancellable {
+            fetchSearchPage(baseUrl, "/ja/search/list?q=$encoded")
+        }.getOrNull()
+        if (fallback != null && fallback.videos.isNotEmpty()) fallback else primary
+    }
+
+    private suspend fun fetchSearchPage(baseUrl: String, relativePath: String): CategoryPage {
+        val url = SiteUrls.resolve(baseUrl, relativePath)
         val body = httpGet(url, JSON_HEADERS)
-        if (body.trimStart().startsWith("<")) {
+        return if (body.trimStart().startsWith("<")) {
             LtxJavParsers.parseSearchHtml(body, baseUrl)
         } else {
             LtxJavParsers.parseSearchListJson(body, baseUrl)

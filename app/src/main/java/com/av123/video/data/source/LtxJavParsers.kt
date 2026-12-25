@@ -57,8 +57,8 @@ internal object LtxJavParsers {
         coerceInputValues = true
     }
 
-    private val titleCodeRegex = Regex("""^\[(?:LTX\s+)?([^\]]+)\]""", RegexOption.IGNORE_CASE)
-    private val ltxRestoredTitlePrefixRegex = Regex("""^\[LTX\s+[^\]]+\]""", RegexOption.IGNORE_CASE)
+    private val titleCodeRegex = Regex("""^[\[\u300C](?:LTX\s+)?([^\]\u300D]+)[\]\u300D]""", RegexOption.IGNORE_CASE)
+    private val ltxRestoredTitlePrefixRegex = Regex("""^[\[\u300C]LTX\s+[^\]\u300D]+[\]\u300D]""", RegexOption.IGNORE_CASE)
     private val embedPlayInfoRegex = Regex("""\bplay\s*=\s*(\{[^{}]*\})""")
     private val jsStudiosRegex = Regex("""(?:const|let|var)\s+studios\s*=\s*(\[[\s\S]*?\])\s*;""")
     private val jsTagsRegex = Regex("""(?:const|let|var)\s+tags\s*=\s*(\[[\s\S]*?\])\s*;""")
