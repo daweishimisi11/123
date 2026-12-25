@@ -300,8 +300,49 @@
 | :--- | :--- |
 | **第三方广告 / 横幅 / 悬浮广告** | **目前全站未发现任何第三方广告脚本、横幅广告位或播放器贴片广告**。站内仅接入了延迟加载的 Google Analytics (`gtag/js?id=G-WRHKF2SDLM`)。 |
 | **年龄确认弹窗 (Age Gate)** | **无阻塞弹窗**。仅在 `<meta name="rating" content="RTA-5042-1996-1400-1577-RTA">`、HTTP 响应头 `Rating` 与页脚展示 RTA 合规徽章，无需点击确认即可访问。 |
-| **透明遮罩 / 点击劫持 / 防调试** | **无**。`app.js` 与 `/embed/*` 中没有任何 `debugger` 循环、右键禁用、点击劫持跳转脚本。 |
+| **透明遮罩 / 点击劫持** | **无**点击劫持或透明遮罩跳转脚本。 |
+| **右键与快捷键拦截** | 详情页与 `/embed/*` 均注入了内联拦截脚本：`contextmenu` 在非 `a[href]` / `input` / `textarea` 目标上 `preventDefault()`；`keydown` 在捕获阶段拦截 `F12`、`Ctrl/Cmd+Shift+I/J/C/K/E/U` 与 `Ctrl/Cmd+U/S`。仅影响浏览器交互，不影响客户端直接 HTTP 请求。 |
+| **DevTools 防调试检测** | **2026-12 新增**。`/embed/*` 通过 `player.js` 暴露的 `window.lxd` 检测调试器，命中后移除播放器并显示 `Please close the developer tools to watch this video.`，详见下方「1.1」。 |
 | **功能性遮罩/弹窗节点** | 仅存在正常 UI 交互节点：`#drawerOverlay` / `#drawer`（移动端抽屉菜单）、`#findOverlay`（移动端全屏搜索栏）、`#vidFltModalOverlay` / `#vidFltModal`（移动端筛选底部弹层）。 |
+
+#### 1.1 2026-12 新增的 DevTools 检测与绕过方式（实测）
+
+**加载链路**：详情页 iframe 加载 `/embed/{slug}` → `/vendor/jwplayer/jwplayer.js` → `/player.js?v=...`（混淆脚本，向 `window` 暴露 `lxq` 取流函数与 `lxd` 检测函数）→ 内联引导脚本。
+
+**检测流程**：
+
+1. 内联引导脚本先执行 `const closed = window.lxd ? lxd(onInspect, caught ? 3000 : 0).then(...) : Promise.resolve();`，`fetchSource()` 中 `await closed` 后才请求 `/p/t/{slug}?b=1` 获取播放源。
+2. `lxd` 创建一个 Blob Worker（内嵌脚本）：先 `postMessage(1)`，紧接着执行 `debugger;`，随后对 500 个键的对象数组做 `console.table` / `console.log` 计时并 `postMessage([x, y])`。
+3. **DevTools 打开时** Worker 在 `debugger` 处被暂停，无法回报结果；主线程约 2~3 秒后判定命中，调用 `onInspect(true)`：
+   - 移除 `jwplayer('vidPlayer')` 实例，向 `#embedFrame` 追加 `#inspectNote` 显示 `Please close the developer tools to watch this video.`（`ja` / `ko` 有对应译文）；
+   - 上报 `POST /p/t/{slug}?i=1`（正常取流为 `?b=1`），写入 `sessionStorage.mzInspect=1`，不再请求视频源。
+4. 另一条主线程 `console.table` 耗时分支（单次耗时 > 12ms 且 ≥ 8 倍 `console.log` 耗时，连续命中 6 次触发）仅在 `!window.chrome && !navigator.webdriver` 时执行；**真实 Chrome 中因 `window.chrome` 存在被跳过，实际生效的是 Worker `debugger` 路径**。
+5. 命中过一次后 `sessionStorage.mzInspect=1` 会让下一次加载传入 `delay=3000`，即使未再检测到调试器也会延迟 3 秒再放行。
+6. 抓包时出现的 `static.cloudflareinsights.com/beacon.min.js/vce7018...` 是 Cloudflare Insights 统计脚本，与检测无关。
+
+**影响范围**：
+
+- 仅当浏览器/WebView 附加了调试器（DevTools 打开，或 WebView 通过 `chrome://inspect` 附加调试）时触发；未附加调试器时 Worker 的 `debugger` 不暂停，播放正常。
+- 客户端原生链路（直接 HTTP 请求 `/embed/{slug}` 解析，不执行页面 JS）不受影响；若通过 WebView 加载 `/embed/*` 并在 `chrome://inspect` 中附加调试器，也可能命中该检测（未单独实测，排查 WebView 问题时需留意）。
+
+**绕过方式（2026-12-25 实测有效）**：
+
+1. **油猴脚本（推荐）**：仓库内 [`scripts/ltxjav-devtools-bypass.user.js`](../../../scripts/ltxjav-devtools-bypass.user.js)，`@match https://ltxjav.com/embed/*`、`@run-at document-start`、`@grant none`。在 `document-start` 用访问器属性占住 `window.lxd`：setter 吞掉 `player.js` 的赋值，getter 返回 `() => Promise.resolve()`。内联脚本执行 `window.lxd ? lxd(...) : Promise.resolve()` 时直接得到已完成的 Promise，`onInspect` 不会被调用，`lxq` 取流逻辑不受影响。
+2. **DevTools Local Overrides（不装扩展）**：DevTools → Sources → Overrides 选择本地文件夹并允许访问 → 在文件树中对 `player.js?v=...` 执行「Save for overrides / 保存以供替换」→ 在文件末尾追加以下片段并保存，刷新页面即可（Overrides 仅在 DevTools 打开时生效，恰好匹配使用场景；若站点更新导致 `?v=` 查询串变化需重新保存）：
+
+   ```js
+   ;try{Object.defineProperty(window,'lxd',{value:function(){return Promise.resolve();},writable:true,configurable:true});}catch(e){try{window.lxd=function(){return Promise.resolve();};}catch(e2){}}
+   ```
+
+**验证记录**：在真实 Chrome 中通过 CDP 模拟「Worker 在 `debugger` 处暂停」：
+
+| 场景 | 结果 |
+| :--- | :--- |
+| 无绕过 | 复现提示文案、`sessionStorage.mzInspect=1`、请求 `/p/t/ssni-833?i=1`、无 `.ts` 分片 |
+| 油猴脚本 | 无提示、`lxd` 为占位函数、正常请求 `/p/t/ssni-833?b=1` 并加载 `.ts` 分片 |
+| Local Overrides 改写 `player.js` | 同上，正常取流播放 |
+
+> 维护提示：绕过脚本依赖全局名 `window.lxd` 与 `/embed/*` 的内联引导结构；若站点改版（如更换全局名或检测逻辑），需重新抓取 `/embed/{slug}` 与 `player.js` 核对。
 
 ### 2. 客户端适配需要注意的非标准布局与细节差异
 
