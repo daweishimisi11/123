@@ -135,7 +135,7 @@ class LtxJavParsersTest {
     }
 
     @Test
-    fun search_routesJapaneseToJaEndpoint_andFallsBackWhenEnglishEmpty() = runBlocking {
+    fun search_routesJapaneseToJaEndpoint_withoutFallbackForNonJapanese() = runBlocking {
         val requestedUrls = mutableListOf<String>()
         val emptyJson = """{"idols":[],"videos":[]}"""
         val jaVideoJson = """
@@ -194,13 +194,12 @@ class LtxJavParsersTest {
         assertTrue(requestedUrls.single().startsWith("https://ltxjav.com/search/list?q=asami"))
         assertEquals("RCTD-647-L", enResult.videos.single().code)
 
-        // 非日文词在英文索引为空：兜底请求 /ja/search/list
+        // 非日文词在英文索引为空：不再兜底请求 /ja/search/list
         requestedUrls.clear()
-        val fallbackResult = ds.search("unknown-token", 1)
-        assertEquals(2, requestedUrls.size)
-        assertTrue(requestedUrls[0].startsWith("https://ltxjav.com/search/list?q=unknown-token"))
-        assertTrue(requestedUrls[1].startsWith("https://ltxjav.com/ja/search/list?q=unknown-token"))
-        assertEquals("AVSA-334-L", fallbackResult.videos.single().code)
+        val emptyResult = ds.search("unknown-token", 1)
+        assertEquals(1, requestedUrls.size)
+        assertTrue(requestedUrls.single().startsWith("https://ltxjav.com/search/list?q=unknown-token"))
+        assertTrue(emptyResult.videos.isEmpty())
 
         // searchIdols 保持原路径不变，不接入 /ja 路由
         requestedUrls.clear()
