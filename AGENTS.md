@@ -66,10 +66,14 @@
 - **Windows PowerShell 5.1 + ADB 常用技巧**：
   - `adb` 守护进程偶发重连时，命令前先执行 `adb start-server; adb wait-for-device`。
   - 截屏请使用 `adb shell screencap -p /sdcard/x.png` 后 `adb pull`，**禁止**使用 PowerShell `>` 重定向（会损坏 PNG 二进制字节）。
+  - 截屏若仅约 20KB（纯黑/锁屏）先检查屏幕是否熄灭；读取 `uiautomator dump` XML 时必须加 `-Encoding UTF8`，否则中文属性乱码导致匹配不到控件坐标。
+  - 快速切换深浅色复测可使用 `adb shell cmd uimode night yes` / `no`；排查 44dp 小按钮边缘伪影时可用 PowerShell `System.Drawing.Bitmap.Clone` 裁切放大特写核验。
   - 异常排查优先同时查看 `dumpsys window | Select-String mCurrentFocus` 与 `logcat -b crash -d -t 50`。
+- **Gradle 单测退出码 5（Windows）**：常驻 Gradle Daemon 偶发触发测试执行器 `finished with non-zero exit value 5` / `管道正在被关闭`，执行 `.\gradlew.bat --stop` 或改加 `--no-daemon` 即可恢复；保存完整日志排查时用 `cmd /c "... > log 2>&1"` 避免 PowerShell 混淆 stderr。
 - **Compose / Haze 2.3.0 常见踩坑备忘**：
   - `GlassStyleScope` 运行时校验范围：`whitePoint` 与 `contrast` 为 **`-1f..1f`** 有符号偏移（0f 为中性），`edgeOutline.topAndBottomStrength` 为 **`0f..1f`**；`HazeProgressive.verticalGradient` 在 2.3.0 已无 `preferPerformance` 参数。
-  - 深色 OLED 模式下 `edgeOutline` 若使用较高透明度的纯白（如 0.14f+）叠加 `topAndBottomStrength = 1f` 与高强度 `rimHighlight`，会产生刺眼白边与棱角切面；应保持极低透明度细描边与温和的 `rimHighlight` / `specularIntensity`。
+  - 深色 OLED 模式下，即使低透明度 `edgeOutline` + `rimHighlight` + `specularIntensity` + `SurfaceProfile.Squircle`，仍会在圆形按钮的 12/3/6/9 点切点产生四段断开白线；静止态玻璃样式应显式清零（`edgeOutline(Color.Transparent, 0.dp, 0f)`、`rimHighlight(0f, 0.dp, 0f)`、`specularIntensity(0f)`）并对圆角/圆形组件使用 `SurfaceProfile.Circle`。
+  - 使用 `FloatingGlassHeader` 搭配 `PullToRefreshBox` 时，除内容区 `topInset` 外须同步给 `PullToRefreshDefaults.Indicator` 加 `.padding(top = headerBarHeight)`，防止刷新圆圈被顶栏遮挡。
   - `NavHost` 的 `composable { ... }` 构建闭包仅执行一次：向其传入会变化的导航状态时须用 `rememberUpdatedState` 传递 `State<T>` 并在闭包内读取 `.value`，避免状态过期。
   - 主窗口内嵌 `AppDropdownMenu` / `AppPopup` 必须通过 `parentLayoutCoordinates?.boundsInRoot()` 测量父容器边界，且调用处须将触发按钮与菜单包在同一 `Box` 中（禁止裸放在 `Row` / `TopAppBar.actions` 内）。
   - 切换期不要对含 `hazeSource` / `hazeGlass` 的页面手写 `layer.record` 缓存跳过 `drawContent()`，易导致首帧/过渡白屏；淡入淡出切换时应保持退场页 `alpha = 1f` 置于底层、进场页覆盖其上从 `0f → 1f` 渐显，避免亮度凹陷透出底色。
