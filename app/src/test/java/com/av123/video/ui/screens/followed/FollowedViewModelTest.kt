@@ -20,6 +20,7 @@ import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.HttpStatusException
+import com.av123.video.data.prefs.DEFAULT_FOLLOWED_SITE_PREFERENCE
 import com.av123.video.data.prefs.FollowedSitePreference
 import com.av123.video.data.repository.FollowGroupEditResult
 import com.av123.video.data.repository.FollowedActress
@@ -560,12 +561,17 @@ class FollowedViewModelTest {
                 vm.filterActresses(FollowedFilter.All).map { it.path }
             )
 
-            // 2. Per-filter site preference switches preferredSiteAndPath and feeds independently
-            vm.setSitePreference(FollowedFilter.Ungrouped, FollowedSitePreference.PREFER_LTX)
-            vm.setActiveFilter(FollowedFilter.Ungrouped)
+            // 2. Per-filter site preference defaults to LTX; manual 123 switches only that filter
             val lateActress = enriched.first { it.path == "/cn/actresses/late" }
             assertEquals(LTXJAV_SITE_ID to "/idol/late", vm.preferredSiteAndPath(lateActress, FollowedFilter.Ungrouped))
+            assertEquals(LTXJAV_SITE_ID to "/idol/late", vm.preferredSiteAndPath(lateActress, FollowedFilter.All))
+            vm.setActiveFilter(FollowedFilter.Ungrouped)
+            assertEquals("ltx-1", vm.feeds.value.getValue("/cn/actresses/late").videos.single().id)
+
+            // 手动切换「全部关注」为 123 后，仅该视图回到 123，未分组仍保持 LTX
+            vm.setSitePreference(FollowedFilter.All, FollowedSitePreference.PREFER_123)
             assertEquals(DEFAULT_SITE_ID to "/cn/actresses/late", vm.preferredSiteAndPath(lateActress, FollowedFilter.All))
+            assertEquals(LTXJAV_SITE_ID to "/idol/late", vm.preferredSiteAndPath(lateActress, FollowedFilter.Ungrouped))
             assertEquals("ltx-1", vm.feeds.value.getValue("/cn/actresses/late").videos.single().id)
 
             // 3. Manual refresh detects new video on All filter and keeps updated actress ahead even after clearing red dot
@@ -719,6 +725,39 @@ class FollowedViewModelTest {
 
             vm.reorderGroups(listOf(b.id, a.id))
             assertEquals(listOf("B", "A"), repo.groups.first().map { it.name })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `newly created group defaults to ltx site preference`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val repo = FollowedActressRepository(
+                dao = InMemoryActressDao(),
+                groupDao = InMemoryGroupDao()
+            )
+            // 模拟历史残留偏好：新建分组后应重置为默认 LTX
+            val sitePrefs = MutableStateFlow<Map<String, FollowedSitePreference>>(
+                mapOf("group:1" to FollowedSitePreference.PREFER_123)
+            )
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = SiteRegistry(bundleProvider = { SiteConfigBundle() }),
+                injectedScope = scope,
+                sitePreferencesFlow = sitePrefs,
+                onSaveSitePreference = { key, pref ->
+                    sitePrefs.value = if (pref == DEFAULT_FOLLOWED_SITE_PREFERENCE) {
+                        sitePrefs.value - key
+                    } else {
+                        sitePrefs.value + (key to pref)
+                    }
+                }
+            )
+            val group = (vm.createGroup("新分组") as FollowGroupEditResult.Success).group
+            assertEquals(FollowedSitePreference.PREFER_LTX, vm.sitePreferenceFor(FollowedFilter.Group(group.id)))
+            assertTrue(sitePrefs.value.isEmpty())
         } finally {
             scope.cancel()
         }

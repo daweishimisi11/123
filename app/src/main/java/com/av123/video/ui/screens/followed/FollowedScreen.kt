@@ -58,6 +58,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.av123.video.LocalAppContainer
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
+import com.av123.video.data.prefs.DEFAULT_FOLLOWED_SITE_PREFERENCE
 import com.av123.video.data.prefs.FollowedCardLayout
 import com.av123.video.data.prefs.FollowedSitePreference
 import com.av123.video.data.repository.FollowedActress
@@ -402,7 +403,7 @@ fun FollowedScreen(
             actions = {
                 if (contentFilter != null) {
                     val activePref = viewSitePreferences[followedFilterViewKey(contentFilter)]
-                        ?: FollowedSitePreference.FOLLOW_CURRENT
+                        ?: DEFAULT_FOLLOWED_SITE_PREFERENCE
                     FollowedSitePreferenceToggle(
                         current = activePref,
                         activeSiteBadge = container.siteRegistry.shortBadge(activeSiteId),

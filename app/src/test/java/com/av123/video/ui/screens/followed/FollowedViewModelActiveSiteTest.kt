@@ -83,7 +83,7 @@ class FollowedViewModelActiveSiteTest {
     }
 
     @Test
-    fun `follow current resolves to active site and follows site switches`() = runBlocking {
+    fun `default preference resolves to ltx and only manual switch selects 123`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val repo = FollowedActressRepository(dao = InMemoryActressDao())
@@ -123,23 +123,44 @@ class FollowedViewModelActiveSiteTest {
                 customSiteFactory = { dummySite }
             )
             val activeSite = MutableStateFlow(DEFAULT_SITE_ID)
+            val sitePrefs = MutableStateFlow<Map<String, FollowedSitePreference>>(emptyMap())
             val vm = FollowedViewModel(
                 followedActressRepository = repo,
                 siteRegistry = registry,
                 preferredSiteId = DEFAULT_SITE_ID,
                 coverResolver = null,
                 injectedScope = scope,
+                sitePreferencesFlow = sitePrefs,
+                onSaveSitePreference = { k, v -> sitePrefs.value = sitePrefs.value + (k to v) },
                 activeSiteIdFlow = activeSite
             )
             val stored = vm.actresses.value.firstOrNull() ?: repo.actresses.value.first()
+            assertEquals(FollowedSitePreference.PREFER_LTX, vm.sitePreferenceFor(FollowedFilter.All))
+            // 默认优先 LTX：即使全局激活站点为 123，二级列表也显示 LTX
             assertEquals(
-                DEFAULT_SITE_ID to "/cn/actresses/miku",
+                LTXJAV_SITE_ID to "/idol/miku",
                 vm.preferredSiteAndPath(stored)
+            )
+            assertEquals(
+                LTXJAV_SITE_ID to "/idol/miku",
+                vm.preferredSiteAndPath(stored, FollowedFilter.All)
             )
             activeSite.value = LTXJAV_SITE_ID
             assertEquals(
                 LTXJAV_SITE_ID to "/idol/miku",
                 vm.preferredSiteAndPath(stored)
+            )
+            // 只有手动切换到 123 才会使用 123，且不再随全局站点变化
+            vm.setSitePreference(FollowedFilter.All, FollowedSitePreference.PREFER_123)
+            assertEquals(FollowedSitePreference.PREFER_123, vm.sitePreferenceFor(FollowedFilter.All))
+            assertEquals(
+                DEFAULT_SITE_ID to "/cn/actresses/miku",
+                vm.preferredSiteAndPath(stored, FollowedFilter.All)
+            )
+            activeSite.value = LTXJAV_SITE_ID
+            assertEquals(
+                DEFAULT_SITE_ID to "/cn/actresses/miku",
+                vm.preferredSiteAndPath(stored, FollowedFilter.All)
             )
         } finally {
             scope.cancel()
@@ -147,7 +168,7 @@ class FollowedViewModelActiveSiteTest {
     }
 
     @Test
-    fun `switching active site reloads feeds for follow current without recreating viewModel`() = runBlocking {
+    fun `default loads ltx feed and switching active site does not leave ltx until manual preference change`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val repo = FollowedActressRepository(
@@ -212,16 +233,26 @@ class FollowedViewModelActiveSiteTest {
                 activeSiteIdFlow = activeSite
             )
 
+            // 默认优先 LTX：即使全局激活站点是 123，也先加载 LTX 作品
+            assertEquals("ltxjav-video", vm.feeds.value.getValue(actress.path).videos.single().id)
+            assertEquals(1, fetchCounts[LTXJAV_SITE_ID])
+            assertEquals(null, fetchCounts[DEFAULT_SITE_ID])
+
+            // 全局站点切换不改变默认 LTX 偏好，也不重复请求
+            activeSite.value = LTXJAV_SITE_ID
+            assertEquals("ltxjav-video", vm.feeds.value.getValue(actress.path).videos.single().id)
+            activeSite.value = DEFAULT_SITE_ID
+            assertEquals("ltxjav-video", vm.feeds.value.getValue(actress.path).videos.single().id)
+            assertEquals(1, fetchCounts[LTXJAV_SITE_ID])
+            assertEquals(null, fetchCounts[DEFAULT_SITE_ID])
+
+            // 手动切到「跟随当前站」后才跟随全局站点切换
+            vm.setSitePreference(FollowedFilter.All, FollowedSitePreference.FOLLOW_CURRENT)
             assertEquals("123av-video", vm.feeds.value.getValue(actress.path).videos.single().id)
             assertEquals(1, fetchCounts[DEFAULT_SITE_ID])
-            assertEquals(null, fetchCounts[LTXJAV_SITE_ID])
-
-            // 切换到 LTX 站点：FOLLOW_CURRENT 自动切换并补拉 LTX 作品
             activeSite.value = LTXJAV_SITE_ID
             assertEquals("ltxjav-video", vm.feeds.value.getValue(actress.path).videos.single().id)
             assertEquals(1, fetchCounts[LTXJAV_SITE_ID])
-
-            // 切回 123 站点：复用本地缓存，不重复请求
             activeSite.value = DEFAULT_SITE_ID
             assertEquals("123av-video", vm.feeds.value.getValue(actress.path).videos.single().id)
             assertEquals(1, fetchCounts[DEFAULT_SITE_ID])

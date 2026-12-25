@@ -110,6 +110,9 @@ enum class FollowedSitePreference {
     PREFER_LTX
 }
 
+/** 「我的关注」二级列表未显式设置时的默认站源：优先 LTX，仅手动切换才会改为 123 / 跟随当前站 */
+val DEFAULT_FOLLOWED_SITE_PREFERENCE: FollowedSitePreference = FollowedSitePreference.PREFER_LTX
+
 private val FollowedSitePrefsSerializer = MapSerializer(String.serializer(), String.serializer())
 
 fun parseFollowedViewSitePreferences(raw: String?): Map<String, FollowedSitePreference> {
@@ -122,7 +125,7 @@ fun parseFollowedViewSitePreferences(raw: String?): Map<String, FollowedSitePref
             val cleanKey = key.trim()
             if (cleanKey.isBlank()) return@forEach
             val pref = runCatching { FollowedSitePreference.valueOf(value) }.getOrNull() ?: return@forEach
-            if (pref != FollowedSitePreference.FOLLOW_CURRENT) {
+            if (pref != DEFAULT_FOLLOWED_SITE_PREFERENCE) {
                 put(cleanKey, pref)
             }
         }
@@ -133,7 +136,7 @@ fun serializeFollowedViewSitePreferences(prefs: Map<String, FollowedSitePreferen
     val cleaned = buildMap {
         prefs.forEach { (key, pref) ->
             val cleanKey = key.trim()
-            if (cleanKey.isNotBlank() && pref != FollowedSitePreference.FOLLOW_CURRENT) {
+            if (cleanKey.isNotBlank() && pref != DEFAULT_FOLLOWED_SITE_PREFERENCE) {
                 put(cleanKey, pref.name)
             }
         }
@@ -415,7 +418,7 @@ data class AppSettings(
     val tpdbEnrichmentEnabled: Boolean = false,
     /** 用户自备的 TPDB Bearer API Token（仅在用户主动勾选「导出密钥」时以明文写入备份） */
     val tpdbApiToken: String = "",
-    /** 「我的关注」各筛选视图独立的优先显示站源（key = "all" / "ungrouped" / "group:<id>"） */
+    /** 「我的关注」各筛选视图独立的优先显示站源（key = "all" / "ungrouped" / "group:<id>"，未设置时默认优先 LTX） */
     val followedViewSitePreferences: Map<String, FollowedSitePreference> = emptyMap(),
     /** 「我的关注」二级页视频卡片样式（单列横卡 / 单列大图卡片） */
     val followedCardLayout: FollowedCardLayout = FollowedCardLayout.COMPACT_ROW
@@ -741,7 +744,7 @@ class SettingsStore(context: Context) {
         if (cleanKey.isBlank()) return
         store.edit { prefs ->
             val current = parseFollowedViewSitePreferences(prefs[KEY_FOLLOWED_VIEW_SITE_PREFS]).toMutableMap()
-            if (preference == FollowedSitePreference.FOLLOW_CURRENT) {
+            if (preference == DEFAULT_FOLLOWED_SITE_PREFERENCE) {
                 current.remove(cleanKey)
             } else {
                 current[cleanKey] = preference
@@ -795,7 +798,7 @@ class SettingsStore(context: Context) {
     }
 
     suspend fun removeFollowedViewSitePreference(viewKey: String) {
-        setFollowedViewSitePreference(viewKey, FollowedSitePreference.FOLLOW_CURRENT)
+        setFollowedViewSitePreference(viewKey, DEFAULT_FOLLOWED_SITE_PREFERENCE)
     }
 
     internal companion object {

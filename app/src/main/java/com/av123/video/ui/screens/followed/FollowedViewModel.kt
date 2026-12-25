@@ -11,6 +11,7 @@ import com.av123.video.data.db.ActressOverrideDao
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.HttpStatusException
+import com.av123.video.data.prefs.DEFAULT_FOLLOWED_SITE_PREFERENCE
 import com.av123.video.data.prefs.FollowedSitePreference
 import com.av123.video.data.repository.FollowGroupEditResult
 import com.av123.video.data.repository.FollowedActress
@@ -373,7 +374,7 @@ class FollowedViewModel(
     }
 
     fun sitePreferenceFor(filter: FollowedFilter): FollowedSitePreference =
-        sitePreferencesFlow.value[followedFilterViewKey(filter)] ?: FollowedSitePreference.FOLLOW_CURRENT
+        sitePreferencesFlow.value[followedFilterViewKey(filter)] ?: DEFAULT_FOLLOWED_SITE_PREFERENCE
 
     fun setSitePreference(filter: FollowedFilter, preference: FollowedSitePreference) {
         onSaveSitePreference(followedFilterViewKey(filter), preference)
@@ -623,14 +624,25 @@ class FollowedViewModel(
         }
     }
 
-    suspend fun createGroup(rawName: String): FollowGroupEditResult =
-        followedActressRepository.createGroup(rawName)
+    suspend fun createGroup(rawName: String): FollowGroupEditResult {
+        val result = followedActressRepository.createGroup(rawName)
+        if (result is FollowGroupEditResult.Success) {
+            onSaveSitePreference(
+                followedFilterViewKey(FollowedFilter.Group(result.group.id)),
+                DEFAULT_FOLLOWED_SITE_PREFERENCE
+            )
+        }
+        return result
+    }
 
     suspend fun renameGroup(groupId: Long, rawName: String): FollowGroupEditResult =
         followedActressRepository.renameGroup(groupId, rawName)
 
     fun deleteGroup(groupId: Long) {
-        onSaveSitePreference(followedFilterViewKey(FollowedFilter.Group(groupId)), FollowedSitePreference.FOLLOW_CURRENT)
+        onSaveSitePreference(
+            followedFilterViewKey(FollowedFilter.Group(groupId)),
+            DEFAULT_FOLLOWED_SITE_PREFERENCE
+        )
         vmScope.launch {
             followedActressRepository.deleteGroup(groupId)
         }
@@ -661,7 +673,7 @@ class FollowedViewModel(
         prefs: Map<String, FollowedSitePreference>,
         activeSiteId: String
     ): Pair<String, String> {
-        val pref = filter?.let { prefs[followedFilterViewKey(it)] } ?: FollowedSitePreference.FOLLOW_CURRENT
+        val pref = filter?.let { prefs[followedFilterViewKey(it)] } ?: DEFAULT_FOLLOWED_SITE_PREFERENCE
         val desiredSiteId = when (pref) {
             FollowedSitePreference.FOLLOW_CURRENT -> activeSiteId.trim().ifBlank { DEFAULT_SITE_ID }
             FollowedSitePreference.PREFER_123 -> DEFAULT_SITE_ID
