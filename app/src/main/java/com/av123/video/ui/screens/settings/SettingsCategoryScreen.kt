@@ -37,7 +37,11 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
+import com.av123.video.data.repository.BackupCounts
 import com.av123.video.data.repository.BackupImportResult
+import com.av123.video.data.repository.BackupPreview
+import com.av123.video.data.repository.BackupPreviewResult
+import com.av123.video.data.repository.BackupSelection
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.showAppSnackbar
@@ -56,6 +60,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+
+private data class BackupSummaryUiState(
+    val mode: BackupSummaryMode,
+    val counts: BackupCounts,
+    val fileSizeBytes: Long,
+    val selection: BackupSelection
+)
+
+private data class PendingImportState(
+    val rawJson: String,
+    val preview: BackupPreview
+)
 
 /**
  * 设置二级分类详情页：
@@ -89,8 +105,11 @@ fun SettingsCategoryScreen(
     var showPlayerButtonsSheet by remember { mutableStateOf(false) }
     var showSpeedOptionsSheet by remember { mutableStateOf(false) }
     var showProgressAvatarSheet by remember { mutableStateOf(false) }
-    var showImportConfirm by remember { mutableStateOf(false) }
     var showTpdbTokenDialog by remember { mutableStateOf(false) }
+    var exportPreviewCounts by remember { mutableStateOf<BackupCounts?>(null) }
+    var pendingExportSelection by remember { mutableStateOf<BackupSelection?>(null) }
+    var pendingImport by remember { mutableStateOf<PendingImportState?>(null) }
+    var backupSummary by remember { mutableStateOf<BackupSummaryUiState?>(null) }
 
     val resumeTick = rememberResumeTick()
     LaunchedEffect(resumeTick) {
@@ -100,22 +119,33 @@ fun SettingsCategoryScreen(
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
+        val selection = pendingExportSelection ?: return@rememberLauncherForActivityResult
+        pendingExportSelection = null
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val exported = runCatching {
-                val json = container.backupRepository.exportJson()
+            val result = runCatching {
+                val exported = container.backupRepository.exportBackup(selection)
+                val bytes = exported.json.toByteArray(Charsets.UTF_8)
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use {
-                        it.write(json.toByteArray())
+                        it.write(bytes)
                     } ?: error("无法写入文件")
                 }
-            }.isSuccess
-            snackbarHostState.showAppSnackbar(
-                message = resources.getString(
-                    if (exported) R.string.profile_export_success else R.string.profile_export_failed
-                ),
-                tone = if (exported) SnackbarTone.Success else SnackbarTone.Error
-            )
+                exported.copy(sizeBytes = bytes.size.toLong())
+            }.getOrNull()
+            if (result != null) {
+                backupSummary = BackupSummaryUiState(
+                    mode = BackupSummaryMode.EXPORT,
+                    counts = result.counts,
+                    fileSizeBytes = result.sizeBytes,
+                    selection = result.selection
+                )
+            } else {
+                snackbarHostState.showAppSnackbar(
+                    message = resources.getString(R.string.profile_export_failed),
+                    tone = SnackbarTone.Error
+                )
+            }
         }
     }
 
@@ -124,22 +154,28 @@ fun SettingsCategoryScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val result = runCatching {
+            val outcome = runCatching {
                 val text = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
                         it.readText()
                     } ?: error("无法读取文件")
                 }
-                container.backupRepository.importJson(text)
-            }.getOrElse { BackupImportResult.Failure(it.message ?: "读取失败") }
-            when (result) {
-                is BackupImportResult.Success -> snackbarHostState.showAppSnackbar(
-                    message = resources.getString(R.string.profile_import_success),
-                    tone = SnackbarTone.Success,
+                text to container.backupRepository.previewBackupJson(text)
+            }.getOrElse {
+                snackbarHostState.showAppSnackbar(
+                    message = resources.getString(R.string.profile_import_failed, it.message ?: "读取失败"),
+                    tone = SnackbarTone.Error,
                     duration = SnackbarDuration.Long
                 )
-                is BackupImportResult.Failure -> snackbarHostState.showAppSnackbar(
-                    message = resources.getString(R.string.profile_import_failed, result.message),
+                return@launch
+            }
+            val (rawText, previewResult) = outcome
+            when (previewResult) {
+                is BackupPreviewResult.Success -> {
+                    pendingImport = PendingImportState(rawText, previewResult.preview)
+                }
+                is BackupPreviewResult.Failure -> snackbarHostState.showAppSnackbar(
+                    message = resources.getString(R.string.profile_import_failed, previewResult.message),
                     tone = SnackbarTone.Error,
                     duration = SnackbarDuration.Long
                 )
@@ -298,9 +334,23 @@ fun SettingsCategoryScreen(
                     iconBg = iconBg,
                     iconTint = iconTint,
                     onExportData = {
-                        exportLauncher.launch("123-backup-${LocalDate.now()}.json")
+                        scope.launch {
+                            val counts = runCatching {
+                                container.backupRepository.inspectLocalBackup()
+                            }.getOrNull()
+                            if (counts != null) {
+                                exportPreviewCounts = counts
+                            } else {
+                                snackbarHostState.showAppSnackbar(
+                                    message = resources.getString(R.string.profile_export_failed),
+                                    tone = SnackbarTone.Error
+                                )
+                            }
+                        }
                     },
-                    onImportData = { showImportConfirm = true }
+                    onImportData = {
+                        importLauncher.launch(arrayOf("application/json"))
+                    }
                 )
 
                 SettingsCategory.ADVANCED -> advancedSettingsItems(
@@ -474,13 +524,56 @@ fun SettingsCategoryScreen(
         )
     }
 
-    if (showImportConfirm) {
-        BackupImportConfirmDialog(
-            onDismiss = { showImportConfirm = false },
-            onConfirm = {
-                showImportConfirm = false
-                importLauncher.launch(arrayOf("application/json"))
+    exportPreviewCounts?.let { counts ->
+        BackupSelectionDialog(
+            mode = BackupSelectionMode.EXPORT,
+            counts = counts,
+            onDismiss = { exportPreviewCounts = null },
+            onConfirm = { selection ->
+                exportPreviewCounts = null
+                pendingExportSelection = selection
+                exportLauncher.launch("123-backup-${LocalDate.now()}.json")
             }
+        )
+    }
+
+    pendingImport?.let { state ->
+        BackupSelectionDialog(
+            mode = BackupSelectionMode.IMPORT,
+            counts = state.preview.counts,
+            fileSizeBytes = state.preview.fileSizeBytes,
+            exportedAt = state.preview.exportedAt,
+            onDismiss = { pendingImport = null },
+            onConfirm = { selection ->
+                pendingImport = null
+                scope.launch {
+                    when (val result = container.backupRepository.importJson(state.rawJson, selection)) {
+                        is BackupImportResult.Success -> {
+                            backupSummary = BackupSummaryUiState(
+                                mode = BackupSummaryMode.IMPORT,
+                                counts = result.counts,
+                                fileSizeBytes = result.fileSizeBytes,
+                                selection = result.appliedSelection
+                            )
+                        }
+                        is BackupImportResult.Failure -> snackbarHostState.showAppSnackbar(
+                            message = resources.getString(R.string.profile_import_failed, result.message),
+                            tone = SnackbarTone.Error,
+                            duration = SnackbarDuration.Long
+                        )
+                    }
+                }
+            }
+        )
+    }
+
+    backupSummary?.let { summary ->
+        BackupSummaryDialog(
+            mode = summary.mode,
+            counts = summary.counts,
+            fileSizeBytes = summary.fileSizeBytes,
+            selection = summary.selection,
+            onDismiss = { backupSummary = null }
         )
     }
 

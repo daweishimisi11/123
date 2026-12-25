@@ -380,7 +380,9 @@ class AppContainer(context: Context) {
         peerDetailCoordinator = peerDetailFetchCoordinator,
         actressPageLoader = actressPageLoader
     )
-    val backupRepository: BackupRepository by lazy { BackupRepository(database, appContext) }
+    val backupRepository: BackupRepository by lazy {
+        BackupRepository(database, appContext, settingsStore)
+    }
     val cacheManager: CacheManager = CacheManager(
         appContext,
         pageCacheStore,

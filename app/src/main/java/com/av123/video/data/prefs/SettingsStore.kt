@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.av123.video.data.db.AppJson
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.serialization.builtins.MapSerializer
@@ -381,7 +382,7 @@ data class AppSettings(
     val activeSiteId: String = DEFAULT_SITE_ID,
     /** 是否启用 TPDB 创作者资料补全高级功能（默认关闭） */
     val tpdbEnrichmentEnabled: Boolean = false,
-    /** 用户自备的 TPDB Bearer API Token（仅存本地 DataStore，不随备份导出） */
+    /** 用户自备的 TPDB Bearer API Token（仅在用户主动勾选「导出密钥」时以明文写入备份） */
     val tpdbApiToken: String = "",
     /** 「我的关注」各筛选视图独立的优先显示站源（key = "all" / "ungrouped" / "group:<id>"） */
     val followedViewSitePreferences: Map<String, FollowedSitePreference> = emptyMap()
@@ -705,6 +706,69 @@ class SettingsStore(context: Context) {
                 prefs[KEY_FOLLOWED_VIEW_SITE_PREFS] = serialized
             }
         }
+    }
+
+    suspend fun readSettings(): AppSettings = settings.first()
+
+    /**
+     * 应用从备份还原的非密钥设置快照，不触碰 [KEY_TPDB_API_TOKEN]。
+     */
+    suspend fun applyBackup(backup: AppSettingsBackup) {
+        val next = backup.toAppSettings()
+        store.edit { prefs ->
+            prefs[KEY_DYNAMIC_COLOR] = next.dynamicColor
+            prefs[KEY_FLOATING_NAV_BAR] = next.floatingNavBar
+            prefs[KEY_BOTTOM_BAR_CONFIG] = serializeBottomBarConfig(next.bottomBarConfig)
+            prefs[KEY_HAPTICS_ENABLED] = next.hapticsEnabled
+            prefs[KEY_DARK_MODE] = next.darkMode.name
+            prefs[KEY_PIP_ENABLED] = next.pipEnabled
+            prefs[KEY_AUTO_PLAY_NEXT] = next.autoPlayNext
+            prefs[KEY_FLIP_TO_EXIT] = next.flipToExitEnabled
+            prefs[KEY_VIDEO_LAYOUT] = next.videoLayout.name
+            prefs[KEY_APP_LOCK_ENABLED] = next.appLockEnabled
+            prefs[KEY_APP_LOCK_TIMEOUT] = next.appLockTimeout.name
+            prefs[KEY_SECURE_SCREEN] = next.secureScreenEnabled
+            prefs[KEY_SEEK_GESTURE_SENSITIVITY] = next.seekGestureSensitivity.name
+            prefs[KEY_SHOW_BUFFER_HEALTH] = next.showBufferHealth
+            prefs[KEY_SHOW_NETWORK_SPEED] = next.showNetworkSpeed
+            prefs[KEY_SHOW_FULLSCREEN_NETWORK_SPEED] = next.showFullscreenNetworkSpeed
+            prefs[KEY_WIFI_BUFFER_SIZE] = next.wifiBufferSize.name
+            prefs[KEY_CELLULAR_BUFFER_SIZE] = next.cellularBufferSize.name
+            prefs[KEY_BACK_BUFFER_SIZE] = next.backBufferSize.name
+            prefs[KEY_SHOW_SPEED_BUTTON] = next.showSpeedButton
+            prefs[KEY_SHOW_EPISODE_BUTTON] = next.showEpisodeButton
+            prefs[KEY_SHOW_TRACK_BUTTON] = next.showTrackButton
+            prefs[KEY_SPEED_OPTIONS] = serializePlaybackSpeedOptions(next.speedOptions)
+            prefs[KEY_PROGRESS_BAR_ACTRESS_AVATAR_ENABLED] = next.progressBarActressAvatarEnabled
+            prefs[KEY_PROGRESS_BAR_ACTRESS_AVATAR_SIZE_DP] = next.progressBarActressAvatarSizeDp
+            prefs[KEY_PROGRESS_BAR_ACTRESS_AVATAR_DRAG_ZOOM_ENABLED] =
+                next.progressBarActressAvatarDragZoomEnabled
+            prefs[KEY_PROGRESS_BAR_ACTRESS_AVATAR_BORDER_DP] = next.progressBarActressAvatarBorderDp
+            prefs[KEY_MEDIA_CACHE_LIMIT_BYTES] = next.mediaCacheLimitBytes
+            prefs[KEY_IMAGE_CACHE_LIMIT_MB] = next.imageCacheLimitMb
+            prefs[KEY_PAGE_CACHE_MAX_ENTRIES] = next.pageCacheMaxEntries
+            prefs[KEY_WIFI_ONLY_OFFLINE_DOWNLOAD] = next.wifiOnlyOfflineDownload
+            prefs[KEY_MEMORY_ONLY_SEGMENT_CACHE] = next.memoryOnlySegmentCache
+            prefs[KEY_ACTIVE_SITE_ID] = next.activeSiteId
+            prefs[KEY_TPDB_ENRICHMENT_ENABLED] = next.tpdbEnrichmentEnabled
+            val serializedPrefs = serializeFollowedViewSitePreferences(next.followedViewSitePreferences)
+            if (serializedPrefs.isBlank()) {
+                prefs.remove(KEY_FOLLOWED_VIEW_SITE_PREFS)
+            } else {
+                prefs[KEY_FOLLOWED_VIEW_SITE_PREFS] = serializedPrefs
+            }
+        }
+        writeStartupMirror(next)
+    }
+
+    /**
+     * 应用从备份还原的个人密钥；空值会被忽略，避免误清空本机已保存的 Token。
+     */
+    suspend fun applySecrets(secrets: BackupSecrets): Boolean {
+        val cleaned = secrets.tpdbApiToken.trim()
+        if (cleaned.isBlank()) return false
+        store.edit { it[KEY_TPDB_API_TOKEN] = cleaned }
+        return true
     }
 
     suspend fun removeFollowedViewSitePreference(viewKey: String) {

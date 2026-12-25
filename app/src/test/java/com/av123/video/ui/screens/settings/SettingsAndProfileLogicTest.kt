@@ -5,6 +5,7 @@ import com.av123.video.data.prefs.BottomBarConfig
 import com.av123.video.data.prefs.BottomBarMiddleItem
 import com.av123.video.data.prefs.VideoLayout
 import com.av123.video.data.repository.BackupCounts
+import com.av123.video.data.repository.BackupSelection
 import com.av123.video.ui.navigation.FLOATING_BOTTOM_BAR_3_TAB_MAX_WIDTH
 import com.av123.video.ui.navigation.FLOATING_BOTTOM_BAR_4_TAB_MAX_WIDTH
 import com.av123.video.ui.navigation.TopLevelDestination
@@ -171,7 +172,7 @@ class SettingsAndProfileLogicTest {
     }
 
     @Test
-    fun `buildBackupSummaryRows formats file size, units, groups, avatars and settings status`() {
+    fun `buildBackupSummaryRows formats file size, units, groups, avatars, settings, secrets and skipped rows`() {
         val labels = BackupSummaryLabels(
             fileSize = "文件大小",
             history = "观看历史",
@@ -185,8 +186,11 @@ class SettingsAndProfileLogicTest {
             manualMappings = "手动跨站关联",
             localAvatars = "本地裁剪头像",
             settings = "应用设置",
-            settingsIncluded = "已包含",
-            settingsExcluded = "未包含",
+            secrets = "个人密钥",
+            included = "已包含",
+            excluded = "未包含",
+            skipped = "已跳过",
+            formatIncludedWithCount = { "已包含（$it 项）" },
             formatItems = { "$it 条" },
             formatPeople = { "$it 位" },
             formatDays = { "$it 天" },
@@ -208,9 +212,23 @@ class SettingsAndProfileLogicTest {
                 actressOverrides = 3,
                 manualActressMappings = 2,
                 localAvatars = 7,
-                includesSettings = false
+                includesSettings = true,
+                settingsFieldCount = 35,
+                includesSecrets = false
             ),
             fileSizeBytes = 2048L,
+            selection = BackupSelection(
+                history = true,
+                favorites = true,
+                followedActresses = false,
+                searchKeywords = true,
+                watchDaily = true,
+                actressOverrides = true,
+                localAvatars = false,
+                manualActressMappings = true,
+                appSettings = true,
+                secrets = false
+            ),
             labels = labels
         )
         assertEquals(
@@ -219,14 +237,15 @@ class SettingsAndProfileLogicTest {
                 BackupSummaryRow("观看历史", "12 条"),
                 BackupSummaryRow("收藏视频", "8 条"),
                 BackupSummaryRow("收藏分组", "2 个（5 条关联）"),
-                BackupSummaryRow("关注创作者", "6 位"),
-                BackupSummaryRow("关注分组", "1 个"),
+                BackupSummaryRow("关注创作者", "已跳过", muted = true),
+                BackupSummaryRow("关注分组", "已跳过", muted = true),
                 BackupSummaryRow("搜索记录", "10 条"),
                 BackupSummaryRow("观看时长记录", "4 天"),
                 BackupSummaryRow("创作者资料覆盖", "3 条"),
                 BackupSummaryRow("手动跨站关联", "2 条"),
-                BackupSummaryRow("本地裁剪头像", "7 张"),
-                BackupSummaryRow("应用设置", "未包含")
+                BackupSummaryRow("本地裁剪头像", "已跳过", muted = true),
+                BackupSummaryRow("应用设置", "已包含（35 项）"),
+                BackupSummaryRow("个人密钥", "已跳过", muted = true)
             ),
             rows
         )

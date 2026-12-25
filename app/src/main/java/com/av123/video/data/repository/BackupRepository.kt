@@ -15,6 +15,11 @@ import com.av123.video.data.db.SearchKeywordEntity
 import com.av123.video.data.db.VideoHubDatabase
 import com.av123.video.data.db.WatchDailyEntity
 import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.prefs.APP_SETTINGS_BACKUP_FIELD_COUNT
+import com.av123.video.data.prefs.AppSettingsBackup
+import com.av123.video.data.prefs.BackupSecrets
+import com.av123.video.data.prefs.SettingsStore
+import com.av123.video.data.prefs.toBackup
 import com.av123.video.data.source.extractJapaneseActressKeys
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -39,8 +44,78 @@ internal data class BackupData(
     val actressOverrides: List<ActressOverrideEntity> = emptyList(),
     val manualActressMappings: List<ActressMappingEntity> = emptyList(),
     /** 仅导出备份时按需生成的本地裁剪头像 Base64（key = overrideKey），日常不落盘 */
-    val localAvatarData: Map<String, String> = emptyMap()
+    val localAvatarData: Map<String, String> = emptyMap(),
+    /** 非密钥应用设置快照；null 表示本次备份未包含设置项 */
+    val appSettings: AppSettingsBackup? = null,
+    /** 独立隔离的密钥快照；仅当用户主动勾选导出密钥时写入 */
+    val secrets: BackupSecrets? = null
 )
+
+/**
+ * 导出/导入时可选的数据类别。
+ * - `favorites` 联动收藏视频、收藏分组与分组关联；
+ * - `followedActresses` 联动关注创作者、关注分组与分组关联；
+ * - `localAvatars` 为 `actressOverrides` 的子选项；
+ * - `secrets` 导出时默认关闭，避免误将明文 Token 写入备份文件。
+ */
+data class BackupSelection(
+    val history: Boolean = true,
+    val favorites: Boolean = true,
+    val followedActresses: Boolean = true,
+    val searchKeywords: Boolean = true,
+    val watchDaily: Boolean = true,
+    val actressOverrides: Boolean = true,
+    val localAvatars: Boolean = true,
+    val manualActressMappings: Boolean = true,
+    val appSettings: Boolean = true,
+    val secrets: Boolean = false
+) {
+    val effectiveLocalAvatars: Boolean
+        get() = actressOverrides && localAvatars
+
+    fun hasAnySelected(): Boolean =
+        history ||
+            favorites ||
+            followedActresses ||
+            searchKeywords ||
+            watchDaily ||
+            actressOverrides ||
+            manualActressMappings ||
+            appSettings ||
+            secrets
+
+    companion object {
+        fun allForImport(counts: BackupCounts): BackupSelection = BackupSelection(
+            history = counts.history > 0,
+            favorites = counts.favorites > 0 || counts.favoriteGroups > 0 || counts.favoriteGroupItems > 0,
+            followedActresses = counts.followedActresses > 0 ||
+                counts.followedActressGroups > 0 ||
+                counts.followedActressGroupItems > 0,
+            searchKeywords = counts.searchKeywords > 0,
+            watchDaily = counts.watchDays > 0,
+            actressOverrides = counts.actressOverrides > 0,
+            localAvatars = counts.actressOverrides > 0 && counts.localAvatars > 0,
+            manualActressMappings = counts.manualActressMappings > 0,
+            appSettings = counts.includesSettings,
+            secrets = counts.includesSecrets
+        )
+
+        fun defaultForExport(counts: BackupCounts): BackupSelection = BackupSelection(
+            history = counts.history > 0,
+            favorites = counts.favorites > 0 || counts.favoriteGroups > 0 || counts.favoriteGroupItems > 0,
+            followedActresses = counts.followedActresses > 0 ||
+                counts.followedActressGroups > 0 ||
+                counts.followedActressGroupItems > 0,
+            searchKeywords = counts.searchKeywords > 0,
+            watchDaily = counts.watchDays > 0,
+            actressOverrides = counts.actressOverrides > 0,
+            localAvatars = counts.actressOverrides > 0 && counts.localAvatars > 0,
+            manualActressMappings = counts.manualActressMappings > 0,
+            appSettings = counts.includesSettings,
+            secrets = false
+        )
+    }
+}
 
 data class BackupCounts(
     val history: Int,
@@ -53,13 +128,49 @@ data class BackupCounts(
     val followedActressGroups: Int = 0,
     val followedActressGroupItems: Int = 0,
     val actressOverrides: Int = 0,
-    val manualActressMappings: Int = 0
+    val manualActressMappings: Int = 0,
+    val localAvatars: Int = 0,
+    val includesSettings: Boolean = false,
+    val settingsFieldCount: Int = 0,
+    val includesSecrets: Boolean = false
 )
 
+data class BackupExportResult(
+    val json: String,
+    val sizeBytes: Long,
+    val counts: BackupCounts,
+    val selection: BackupSelection = BackupSelection(
+        appSettings = counts.includesSettings,
+        secrets = counts.includesSecrets
+    )
+)
+
+data class BackupPreview(
+    val fileSizeBytes: Long,
+    val exportedAt: Long,
+    val schemaVersion: Int,
+    val counts: BackupCounts
+)
+
+sealed interface BackupPreviewResult {
+    data class Success(val preview: BackupPreview) : BackupPreviewResult
+    data class Failure(val message: String) : BackupPreviewResult
+}
+
 sealed interface BackupImportResult {
-    data class Success(val counts: BackupCounts) : BackupImportResult
+    data class Success(
+        val counts: BackupCounts,
+        val fileSizeBytes: Long = 0L,
+        val appliedSelection: BackupSelection = BackupSelection(
+            appSettings = counts.includesSettings,
+            secrets = counts.includesSecrets
+        )
+    ) : BackupImportResult
     data class Failure(val message: String) : BackupImportResult
 }
+
+/** 备份文件大小的可读格式（B / KB / MB / GB） */
+fun formatBackupSize(bytes: Long): String = formatCacheSize(bytes.coerceAtLeast(0L))
 
 private val BackupJson = Json {
     prettyPrint = true
@@ -166,62 +277,243 @@ internal fun normalizeImportedFollowedActresses(
  */
 class BackupRepository(
     private val database: VideoHubDatabase,
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    private val settingsStore: SettingsStore? = null
 ) {
 
-    suspend fun exportJson(): String = database.withTransaction {
-        val rawOverrides = database.actressOverrideDao().getAll()
-        val localAvatarData = linkedMapOf<String, String>()
-        val exportOverrides = rawOverrides.map { entity ->
-            if (ActressAvatarStore.isLocalFileAvatarUrl(entity.customAvatarUrl)) {
-                if (appContext != null) {
-                    val base64 = ActressAvatarStore.encodeLocalAvatarBase64(appContext, entity.customAvatarUrl)
-                    if (!base64.isNullOrBlank()) {
-                        localAvatarData[entity.overrideKey] = base64
-                    }
+    /**
+     * 快速扫描本机可导出数据数量（不做 Base64 编码），供导出选择弹窗实时展示。
+     */
+    suspend fun inspectLocalBackup(): BackupCounts {
+        val counts = database.withTransaction {
+            val rawOverrides = database.actressOverrideDao().getAll()
+            val localAvatarCount = if (appContext != null) {
+                rawOverrides.count { entity ->
+                    ActressAvatarStore.isLocalFileAvatarUrl(entity.customAvatarUrl) &&
+                        ActressAvatarStore.avatarFileExists(entity.customAvatarUrl)
                 }
-                // 不把本机私有绝对路径写入跨设备备份 JSON，由 localAvatarData 按需恢复
-                entity.copy(customAvatarUrl = "")
             } else {
-                entity
+                0
             }
-        }
-        val exportFollowed = database.followedActressDao().getAll().map { followed ->
-            if (ActressAvatarStore.isLocalFileAvatarUrl(followed.avatarUrl)) {
-                followed.copy(avatarUrl = "")
-            } else {
-                followed
-            }
-        }
-        encodeBackup(
-            BackupData(
-                exportedAt = System.currentTimeMillis(),
-                history = database.historyDao().getAll(),
-                favorites = database.favoriteDao().getAll(),
-                favoriteGroups = database.favoriteGroupDao().getAll(),
-                favoriteGroupItems = database.favoriteGroupDao().getAllItems(),
-                followedActresses = exportFollowed,
-                followedActressGroups = database.followedActressGroupDao().getAll(),
-                followedActressGroupItems = database.followedActressGroupDao().getAllItems(),
-                searchKeywords = database.searchKeywordDao().getAll(),
-                watchDaily = database.watchDailyDao().all(),
-                actressOverrides = exportOverrides,
-                manualActressMappings = database.actressMappingDao().getManualBindings(),
-                localAvatarData = localAvatarData
+            BackupCounts(
+                history = database.historyDao().getAll().size,
+                favorites = database.favoriteDao().getAll().size,
+                favoriteGroups = database.favoriteGroupDao().getAll().size,
+                favoriteGroupItems = database.favoriteGroupDao().getAllItems().size,
+                followedActresses = database.followedActressDao().getAll().size,
+                searchKeywords = database.searchKeywordDao().getAll().size,
+                watchDays = database.watchDailyDao().all().size,
+                followedActressGroups = database.followedActressGroupDao().getAll().size,
+                followedActressGroupItems = database.followedActressGroupDao().getAllItems().size,
+                actressOverrides = rawOverrides.size,
+                manualActressMappings = database.actressMappingDao().getManualBindings().size,
+                localAvatars = localAvatarCount
             )
+        }
+        val currentSettings = settingsStore?.readSettings()
+        return counts.copy(
+            includesSettings = settingsStore != null,
+            settingsFieldCount = if (settingsStore != null) APP_SETTINGS_BACKUP_FIELD_COUNT else 0,
+            includesSecrets = !currentSettings?.tpdbApiToken.isNullOrBlank()
         )
     }
 
-    suspend fun importJson(raw: String): BackupImportResult {
-        if (raw.isBlank()) return BackupImportResult.Failure("备份内容为空")
-        if (raw.length > MAX_BACKUP_CHARS) {
-            return BackupImportResult.Failure("备份文件过大（上限 20 MB）")
+    /**
+     * 校验并解析备份 JSON，返回文件大小、导出时间及各类条目数量预览（不写入数据库）。
+     */
+    fun previewBackupJson(raw: String): BackupPreviewResult {
+        val parsed = parseAndValidateBackup(raw)
+        return when (parsed) {
+            is ParsedBackup.Failure -> BackupPreviewResult.Failure(parsed.message)
+            is ParsedBackup.Success -> {
+                val data = parsed.data
+                val matchedLocalAvatarCount = data.actressOverrides.count { ov ->
+                    !data.localAvatarData[ov.overrideKey].isNullOrBlank()
+                }
+                BackupPreviewResult.Success(
+                    BackupPreview(
+                        fileSizeBytes = parsed.rawSizeBytes,
+                        exportedAt = data.exportedAt,
+                        schemaVersion = data.schemaVersion,
+                        counts = BackupCounts(
+                            history = data.history.size,
+                            favorites = data.favorites.size,
+                            favoriteGroups = data.favoriteGroups.size,
+                            favoriteGroupItems = data.favoriteGroupItems.size,
+                            followedActresses = data.followedActresses.size,
+                            searchKeywords = data.searchKeywords.size,
+                            watchDays = data.watchDaily.size,
+                            followedActressGroups = data.followedActressGroups.size,
+                            followedActressGroupItems = data.followedActressGroupItems.size,
+                            actressOverrides = data.actressOverrides.size,
+                            manualActressMappings = data.manualActressMappings.size,
+                            localAvatars = matchedLocalAvatarCount,
+                            includesSettings = data.appSettings != null,
+                            settingsFieldCount = if (data.appSettings != null) {
+                                APP_SETTINGS_BACKUP_FIELD_COUNT
+                            } else {
+                                0
+                            },
+                            includesSecrets = !data.secrets?.tpdbApiToken.isNullOrBlank()
+                        )
+                    )
+                )
+            }
         }
+    }
+
+    suspend fun exportJson(): String = exportBackup().json
+
+    suspend fun exportBackup(selection: BackupSelection = BackupSelection()): BackupExportResult {
+        val currentSettings = if (settingsStore != null && (selection.appSettings || selection.secrets)) {
+            settingsStore.readSettings()
+        } else {
+            null
+        }
+        val appSettingsBackup = if (selection.appSettings && currentSettings != null) {
+            currentSettings.toBackup()
+        } else {
+            null
+        }
+        val token = if (selection.secrets && currentSettings != null) {
+            currentSettings.tpdbApiToken.trim()
+        } else {
+            ""
+        }
+        val secretsBackup = if (token.isNotBlank()) BackupSecrets(tpdbApiToken = token) else null
+
+        return database.withTransaction {
+            val localAvatarData = linkedMapOf<String, String>()
+            val exportOverrides = if (selection.actressOverrides) {
+                database.actressOverrideDao().getAll().map { entity ->
+                    if (ActressAvatarStore.isLocalFileAvatarUrl(entity.customAvatarUrl)) {
+                        if (selection.effectiveLocalAvatars && appContext != null) {
+                            val base64 = ActressAvatarStore.encodeLocalAvatarBase64(
+                                appContext,
+                                entity.customAvatarUrl
+                            )
+                            if (!base64.isNullOrBlank()) {
+                                localAvatarData[entity.overrideKey] = base64
+                            }
+                        }
+                        // 不把本机私有绝对路径写入跨设备备份 JSON，由 localAvatarData 按需恢复
+                        entity.copy(customAvatarUrl = "")
+                    } else {
+                        entity
+                    }
+                }
+            } else {
+                emptyList()
+            }
+            val history = if (selection.history) database.historyDao().getAll() else emptyList()
+            val favorites = if (selection.favorites) database.favoriteDao().getAll() else emptyList()
+            val favoriteGroups = if (selection.favorites) database.favoriteGroupDao().getAll() else emptyList()
+            val favoriteGroupItems = if (selection.favorites) {
+                database.favoriteGroupDao().getAllItems()
+            } else {
+                emptyList()
+            }
+            val exportFollowed = if (selection.followedActresses) {
+                database.followedActressDao().getAll().map { followed ->
+                    if (ActressAvatarStore.isLocalFileAvatarUrl(followed.avatarUrl)) {
+                        followed.copy(avatarUrl = "")
+                    } else {
+                        followed
+                    }
+                }
+            } else {
+                emptyList()
+            }
+            val followedActressGroups = if (selection.followedActresses) {
+                database.followedActressGroupDao().getAll()
+            } else {
+                emptyList()
+            }
+            val followedActressGroupItems = if (selection.followedActresses) {
+                database.followedActressGroupDao().getAllItems()
+            } else {
+                emptyList()
+            }
+            val searchKeywords = if (selection.searchKeywords) {
+                database.searchKeywordDao().getAll()
+            } else {
+                emptyList()
+            }
+            val watchDaily = if (selection.watchDaily) database.watchDailyDao().all() else emptyList()
+            val manualActressMappings = if (selection.manualActressMappings) {
+                database.actressMappingDao().getManualBindings()
+            } else {
+                emptyList()
+            }
+            val json = encodeBackup(
+                BackupData(
+                    exportedAt = System.currentTimeMillis(),
+                    history = history,
+                    favorites = favorites,
+                    favoriteGroups = favoriteGroups,
+                    favoriteGroupItems = favoriteGroupItems,
+                    followedActresses = exportFollowed,
+                    followedActressGroups = followedActressGroups,
+                    followedActressGroupItems = followedActressGroupItems,
+                    searchKeywords = searchKeywords,
+                    watchDaily = watchDaily,
+                    actressOverrides = exportOverrides,
+                    manualActressMappings = manualActressMappings,
+                    localAvatarData = localAvatarData,
+                    appSettings = appSettingsBackup,
+                    secrets = secretsBackup
+                )
+            )
+            val sizeBytes = json.toByteArray(Charsets.UTF_8).size.toLong()
+            val counts = BackupCounts(
+                history = history.size,
+                favorites = favorites.size,
+                favoriteGroups = favoriteGroups.size,
+                favoriteGroupItems = favoriteGroupItems.size,
+                followedActresses = exportFollowed.size,
+                searchKeywords = searchKeywords.size,
+                watchDays = watchDaily.size,
+                followedActressGroups = followedActressGroups.size,
+                followedActressGroupItems = followedActressGroupItems.size,
+                actressOverrides = exportOverrides.size,
+                manualActressMappings = manualActressMappings.size,
+                localAvatars = localAvatarData.size,
+                includesSettings = appSettingsBackup != null,
+                settingsFieldCount = if (appSettingsBackup != null) {
+                    APP_SETTINGS_BACKUP_FIELD_COUNT
+                } else {
+                    0
+                },
+                includesSecrets = secretsBackup != null
+            )
+            BackupExportResult(
+                json = json,
+                sizeBytes = sizeBytes,
+                counts = counts,
+                selection = selection.copy(
+                    appSettings = appSettingsBackup != null,
+                    secrets = secretsBackup != null
+                )
+            )
+        }
+    }
+
+    private sealed interface ParsedBackup {
+        data class Success(val data: BackupData, val rawSizeBytes: Long) : ParsedBackup
+        data class Failure(val message: String) : ParsedBackup
+    }
+
+    private fun parseAndValidateBackup(raw: String): ParsedBackup {
+        if (raw.isBlank()) return ParsedBackup.Failure("备份内容为空")
+        if (raw.length > MAX_BACKUP_CHARS) {
+            return ParsedBackup.Failure("备份文件过大（上限 20 MB）")
+        }
+        val rawSizeBytes = raw.toByteArray(Charsets.UTF_8).size.toLong()
         val data = runCatching { decodeBackup(raw) }.getOrElse {
-            return BackupImportResult.Failure("JSON 解析失败: ${it.message ?: "未知错误"}")
+            return ParsedBackup.Failure("JSON 解析失败: ${it.message ?: "未知错误"}")
         }
         if (data.schemaVersion > BACKUP_SCHEMA_VERSION) {
-            return BackupImportResult.Failure("备份版本过新，请升级 App 后再导入")
+            return ParsedBackup.Failure("备份版本过新，请升级 App 后再导入")
         }
         val totalItems = data.history.size +
             data.favorites.size +
@@ -235,78 +527,150 @@ class BackupRepository(
             data.actressOverrides.size +
             data.manualActressMappings.size
         if (totalItems > MAX_BACKUP_ITEMS) {
-            return BackupImportResult.Failure("备份条目过多（上限 $MAX_BACKUP_ITEMS）")
+            return ParsedBackup.Failure("备份条目过多（上限 $MAX_BACKUP_ITEMS）")
+        }
+        return ParsedBackup.Success(data, rawSizeBytes)
+    }
+
+    suspend fun importJson(raw: String, selection: BackupSelection? = null): BackupImportResult {
+        val parsed = parseAndValidateBackup(raw)
+        if (parsed is ParsedBackup.Failure) return BackupImportResult.Failure(parsed.message)
+        val (data, rawSizeBytes) = parsed as ParsedBackup.Success
+
+        val effectiveSelection = selection ?: BackupSelection(
+            history = true,
+            favorites = true,
+            followedActresses = true,
+            searchKeywords = true,
+            watchDaily = true,
+            actressOverrides = true,
+            localAvatars = true,
+            manualActressMappings = true,
+            appSettings = data.appSettings != null,
+            secrets = !data.secrets?.tpdbApiToken.isNullOrBlank()
+        )
+        if (!effectiveSelection.hasAnySelected()) {
+            return BackupImportResult.Failure("未选择任何要导入的内容")
         }
 
-        val normalizedFavorites = data.favorites.map { entity ->
-            if (entity.siteId.isBlank()) entity.copy(siteId = DEFAULT_SITE_ID) else entity
+        val normalizedFavorites = if (effectiveSelection.favorites) {
+            data.favorites.map { entity ->
+                if (entity.siteId.isBlank()) entity.copy(siteId = DEFAULT_SITE_ID) else entity
+            }
+        } else {
+            emptyList()
         }
-        val normalizedHistory = data.history.map { entity ->
-            if (entity.siteId.isBlank()) entity.copy(siteId = DEFAULT_SITE_ID) else entity
+        val normalizedHistory = if (effectiveSelection.history) {
+            data.history.map { entity ->
+                if (entity.siteId.isBlank()) entity.copy(siteId = DEFAULT_SITE_ID) else entity
+            }
+        } else {
+            emptyList()
         }
-        val normalizedActresses = normalizeImportedFollowedActresses(data.followedActresses)
-        val normalizedManualMappings = data.manualActressMappings.map(::sanitizeImportedManualMapping)
+        val normalizedActresses = if (effectiveSelection.followedActresses) {
+            normalizeImportedFollowedActresses(data.followedActresses)
+        } else {
+            emptyList()
+        }
+        val normalizedManualMappings = if (effectiveSelection.manualActressMappings) {
+            data.manualActressMappings.map(::sanitizeImportedManualMapping)
+        } else {
+            emptyList()
+        }
         val newlyDecodedLocalFiles = mutableListOf<String>()
         val pendingOldLocalDeletes = mutableListOf<String>()
 
         return runCatching {
-            database.withTransaction {
-                val favoriteDao = database.favoriteDao()
-                favoriteDao.upsertAll(normalizedFavorites)
-                val validFavorites = favoriteDao.getAll().mapTo(HashSet()) {
-                    it.siteId.ifBlank { DEFAULT_SITE_ID } to it.videoId
+            val dbCounts = database.withTransaction {
+                var importedFavoriteGroups = 0
+                var importedFavoriteGroupItems = 0
+                if (effectiveSelection.favorites) {
+                    val favoriteDao = database.favoriteDao()
+                    favoriteDao.upsertAll(normalizedFavorites)
+                    val validFavorites = favoriteDao.getAll().mapTo(HashSet()) {
+                        it.siteId.ifBlank { DEFAULT_SITE_ID } to it.videoId
+                    }
+
+                    val groupDao = database.favoriteGroupDao()
+                    val groupIdMap = mutableMapOf<Long, Long>()
+                    data.favoriteGroups.forEach { group ->
+                        val newId = groupDao.findByName(group.name)?.groupId
+                            ?: groupDao.insert(group.copy(groupId = 0)).takeIf { it > 0 }
+                            ?: groupDao.findByName(group.name)?.groupId
+                        if (newId != null) groupIdMap[group.groupId] = newId
+                    }
+                    val items = data.favoriteGroupItems.mapNotNull { item ->
+                        val groupId = groupIdMap[item.groupId] ?: return@mapNotNull null
+                        val siteId = item.siteId.ifBlank { DEFAULT_SITE_ID }
+                        if ((siteId to item.videoId) !in validFavorites) return@mapNotNull null
+                        item.copy(groupId = groupId, siteId = siteId)
+                    }
+                    groupDao.upsertItems(items)
+                    importedFavoriteGroups = data.favoriteGroups.size
+                    importedFavoriteGroupItems = items.size
                 }
 
-                val groupDao = database.favoriteGroupDao()
-                val groupIdMap = mutableMapOf<Long, Long>()
-                data.favoriteGroups.forEach { group ->
-                    val newId = groupDao.findByName(group.name)?.groupId
-                        ?: groupDao.insert(group.copy(groupId = 0)).takeIf { it > 0 }
-                        ?: groupDao.findByName(group.name)?.groupId
-                    if (newId != null) groupIdMap[group.groupId] = newId
+                if (effectiveSelection.history) {
+                    database.historyDao().upsertAll(normalizedHistory)
                 }
-                val items = data.favoriteGroupItems.mapNotNull { item ->
-                    val groupId = groupIdMap[item.groupId] ?: return@mapNotNull null
-                    val siteId = item.siteId.ifBlank { DEFAULT_SITE_ID }
-                    if ((siteId to item.videoId) !in validFavorites) return@mapNotNull null
-                    item.copy(groupId = groupId, siteId = siteId)
-                }
-                groupDao.upsertItems(items)
 
-                database.historyDao().upsertAll(normalizedHistory)
                 val followedActressDao = database.followedActressDao()
-                followedActressDao.upsertAll(normalizedActresses)
-                val validActressPaths = followedActressDao.getAll().mapTo(HashSet()) { it.path }
+                var importedFollowGroups = 0
+                var importedFollowGroupItems = 0
+                if (effectiveSelection.followedActresses) {
+                    followedActressDao.upsertAll(normalizedActresses)
+                    val validActressPaths = followedActressDao.getAll().mapTo(HashSet()) { it.path }
 
-                val followGroupDao = database.followedActressGroupDao()
-                val followGroupIdMap = mutableMapOf<Long, Long>()
-                data.followedActressGroups.forEach { group ->
-                    val newId = followGroupDao.findByName(group.name)?.groupId
-                        ?: followGroupDao.insert(group.copy(groupId = 0)).takeIf { it > 0 }
-                        ?: followGroupDao.findByName(group.name)?.groupId
-                    if (newId != null) followGroupIdMap[group.groupId] = newId
+                    val followGroupDao = database.followedActressGroupDao()
+                    val followGroupIdMap = mutableMapOf<Long, Long>()
+                    data.followedActressGroups.forEach { group ->
+                        val newId = followGroupDao.findByName(group.name)?.groupId
+                            ?: followGroupDao.insert(group.copy(groupId = 0)).takeIf { it > 0 }
+                            ?: followGroupDao.findByName(group.name)?.groupId
+                        if (newId != null) followGroupIdMap[group.groupId] = newId
+                    }
+                    val followGroupItems = data.followedActressGroupItems.mapNotNull { item ->
+                        val groupId = followGroupIdMap[item.groupId] ?: return@mapNotNull null
+                        if (item.actressPath !in validActressPaths) return@mapNotNull null
+                        item.copy(groupId = groupId)
+                    }
+                    followGroupDao.upsertItems(followGroupItems)
+                    importedFollowGroups = data.followedActressGroups.size
+                    importedFollowGroupItems = followGroupItems.size
                 }
-                val followGroupItems = data.followedActressGroupItems.mapNotNull { item ->
-                    val groupId = followGroupIdMap[item.groupId] ?: return@mapNotNull null
-                    if (item.actressPath !in validActressPaths) return@mapNotNull null
-                    item.copy(groupId = groupId)
+
+                val importedSearchKeywords = if (effectiveSelection.searchKeywords) {
+                    database.searchKeywordDao().upsertAll(data.searchKeywords)
+                    data.searchKeywords.size
+                } else {
+                    0
                 }
-                followGroupDao.upsertItems(followGroupItems)
+                val importedWatchDays = if (effectiveSelection.watchDaily) {
+                    database.watchDailyDao().upsertAll(data.watchDaily)
+                    data.watchDaily.size
+                } else {
+                    0
+                }
 
-                database.searchKeywordDao().upsertAll(data.searchKeywords)
-                database.watchDailyDao().upsertAll(data.watchDaily)
-
-                if (data.actressOverrides.isNotEmpty()) {
+                var restoredOverrideCount = 0
+                if (effectiveSelection.actressOverrides && data.actressOverrides.isNotEmpty()) {
                     val overrideDao = database.actressOverrideDao()
                     val restoredOverrides = data.actressOverrides.mapNotNull { entity ->
-                        val base64 = data.localAvatarData[entity.overrideKey]
+                        val base64 = if (effectiveSelection.effectiveLocalAvatars) {
+                            data.localAvatarData[entity.overrideKey]
+                        } else {
+                            null
+                        }
                         val existingCustom = if (appContext != null) {
                             overrideDao.getByKey(entity.overrideKey)?.customAvatarUrl.orEmpty()
                         } else {
                             ""
                         }
                         val localAvatarDecoder: ((String, String) -> String?)? =
-                            if (appContext != null && !base64.isNullOrBlank()) {
+                            if (effectiveSelection.effectiveLocalAvatars &&
+                                appContext != null &&
+                                !base64.isNullOrBlank()
+                            ) {
                                 { keyHint, payload ->
                                     ActressAvatarStore.decodeBackupAvatarToLocalFile(
                                         context = appContext,
@@ -331,13 +695,29 @@ class BackupRepository(
                             existingCustom.isNotBlank() &&
                             existingCustom != nextEntity.customAvatarUrl
                         ) {
-                            pendingOldLocalDeletes += existingCustom
+                            // 若本次未勾选恢复头像且新记录无自定义头像，避免误删本机已有本地裁剪头像
+                            val keepExistingAvatar = !effectiveSelection.effectiveLocalAvatars &&
+                                nextEntity.customAvatarUrl.isBlank() &&
+                                ActressAvatarStore.isLocalFileAvatarUrl(existingCustom)
+                            if (!keepExistingAvatar) {
+                                pendingOldLocalDeletes += existingCustom
+                            }
                         }
-                        nextEntity
+                        val finalEntity = if (
+                            nextEntity != null &&
+                            !effectiveSelection.effectiveLocalAvatars &&
+                            nextEntity.customAvatarUrl.isBlank() &&
+                            ActressAvatarStore.isLocalFileAvatarUrl(existingCustom)
+                        ) {
+                            nextEntity.copy(customAvatarUrl = existingCustom)
+                        } else {
+                            nextEntity
+                        }
+                        finalEntity
                     }
+                    restoredOverrideCount = restoredOverrides.size
                     if (restoredOverrides.isNotEmpty()) {
                         overrideDao.upsertAll(restoredOverrides)
-                        // 若已关注列表中有对应创作者，回填还原后的本地裁剪头像路径
                         val restoredCustomByPath = buildMap<String, String> {
                             restoredOverrides.forEach { ov ->
                                 if (ov.customAvatarUrl.isNotBlank()) {
@@ -367,7 +747,7 @@ class BackupRepository(
                         }
                     }
                 }
-                if (normalizedManualMappings.isNotEmpty()) {
+                if (effectiveSelection.manualActressMappings && normalizedManualMappings.isNotEmpty()) {
                     val mappingDao = database.actressMappingDao()
                     normalizedManualMappings.forEach { manual ->
                         if (manual.site123avPath.isNotBlank()) {
@@ -387,17 +767,36 @@ class BackupRepository(
                 BackupCounts(
                     history = normalizedHistory.size,
                     favorites = normalizedFavorites.size,
-                    favoriteGroups = data.favoriteGroups.size,
-                    favoriteGroupItems = items.size,
+                    favoriteGroups = importedFavoriteGroups,
+                    favoriteGroupItems = importedFavoriteGroupItems,
                     followedActresses = normalizedActresses.size,
-                    searchKeywords = data.searchKeywords.size,
-                    watchDays = data.watchDaily.size,
-                    followedActressGroups = data.followedActressGroups.size,
-                    followedActressGroupItems = followGroupItems.size,
-                    actressOverrides = data.actressOverrides.size,
-                    manualActressMappings = normalizedManualMappings.size
+                    searchKeywords = importedSearchKeywords,
+                    watchDays = importedWatchDays,
+                    followedActressGroups = importedFollowGroups,
+                    followedActressGroupItems = importedFollowGroupItems,
+                    actressOverrides = restoredOverrideCount,
+                    manualActressMappings = normalizedManualMappings.size,
+                    localAvatars = newlyDecodedLocalFiles.size
                 )
             }
+
+            // Room 事务提交成功后再写入 DataStore 设置与密钥，避免数据库回滚时产生部分写入
+            val appliedSettings = if (effectiveSelection.appSettings && data.appSettings != null && settingsStore != null) {
+                settingsStore.applyBackup(data.appSettings)
+                true
+            } else {
+                false
+            }
+            val appliedSecrets = if (effectiveSelection.secrets && data.secrets != null && settingsStore != null) {
+                settingsStore.applySecrets(data.secrets)
+            } else {
+                false
+            }
+            dbCounts.copy(
+                includesSettings = appliedSettings,
+                settingsFieldCount = if (appliedSettings) APP_SETTINGS_BACKUP_FIELD_COUNT else 0,
+                includesSecrets = appliedSecrets
+            )
         }.fold(
             onSuccess = { counts ->
                 if (appContext != null) {
@@ -405,7 +804,11 @@ class BackupRepository(
                         ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, oldUrl)
                     }
                 }
-                BackupImportResult.Success(counts)
+                BackupImportResult.Success(
+                    counts = counts,
+                    fileSizeBytes = rawSizeBytes,
+                    appliedSelection = effectiveSelection
+                )
             },
             onFailure = { error ->
                 if (appContext != null) {

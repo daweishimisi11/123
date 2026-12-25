@@ -91,28 +91,6 @@ internal fun TpdbTokenDialog(
 }
 
 @Composable
-internal fun BackupImportConfirmDialog(
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    AppAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.profile_import_confirm_title)) },
-        text = { Text(stringResource(R.string.profile_import_confirm_msg)) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(stringResource(R.string.common_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        }
-    )
-}
-
-@Composable
 internal fun AboutDisclaimerDialog(onDismiss: () -> Unit) {
     AppAlertDialog(
         onDismissRequest = onDismiss,
