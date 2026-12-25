@@ -3,22 +3,19 @@ package com.av123.video.ui.screens.settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,8 +39,14 @@ import com.av123.video.data.repository.BackupPreview
 import com.av123.video.data.repository.BackupPreviewResult
 import com.av123.video.data.repository.BackupSelection
 import com.av123.video.ui.components.AppSnackbarHost
+import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.FloatingHeaderTitle
+import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.showAppSnackbar
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.lock.AppLockToggleAction
 import com.av123.video.ui.lock.authenticateAppLock
@@ -198,43 +201,17 @@ fun SettingsCategoryScreen(
         SettingsCategory.ABOUT -> R.string.settings_cat_about
     }
 
-    Scaffold(
-        snackbarHost = {
-            AppSnackbarHost(
-                snackbarHostState,
-                modifier = Modifier.navigationBarsPadding()
-            )
-        },
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(titleRes)) },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onBack()
-                        }
-                    ) {
-                        Icon(
-                            AppIcons.ArrowBack,
-                            contentDescription = stringResource(R.string.common_back)
-                        )
-                    }
-                },
-                windowInsets = WindowInsets(0, 0, 0, 0)
-            )
-        },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { padding ->
+    val pageHazeState = rememberHazeState()
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
-                .padding(padding)
                 .fillMaxSize()
+                .hazeSource(state = pageHazeState, zIndex = 0f)
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 8.dp,
+                top = FLOATING_HEADER_BAR_HEIGHT + 8.dp,
                 bottom = 28.dp
             ),
             verticalArrangement = Arrangement.spacedBy(20.dp)
@@ -387,6 +364,35 @@ fun SettingsCategoryScreen(
                 )
             }
         }
+
+        FloatingGlassHeader(
+            hazeState = pageHazeState,
+            modifier = Modifier.align(Alignment.TopCenter),
+            navigationIcon = {
+                GlassIconButton(
+                    onClick = {
+                        haptics.tick()
+                        onBack()
+                    },
+                    hazeState = pageHazeState
+                ) {
+                    Icon(
+                        AppIcons.ArrowBack,
+                        contentDescription = stringResource(R.string.common_back)
+                    )
+                }
+            },
+            title = {
+                FloatingHeaderTitle(text = stringResource(titleRes))
+            }
+        )
+
+        AppSnackbarHost(
+            snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+        )
     }
 
     if (showDarkModeSheet) {

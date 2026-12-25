@@ -66,6 +66,7 @@ import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
 import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.FloatingHeaderTitle
 import com.av123.video.ui.components.GlassButtonGroup
 import com.av123.video.ui.components.GlassGroupIconButton
 import com.av123.video.ui.components.GlassIconButton
@@ -369,10 +370,8 @@ fun FollowedScreen(
             }
         }
 
-        val isRootTabBar = contentFilter == null && onBack == null
         FloatingGlassHeader(
             hazeState = pageHazeState,
-            fadeStart = 0.44f,
             contentHorizontalPadding = if (destination is FollowedDestination.Content || onBack != null) 12.dp else 16.dp,
             modifier = Modifier.align(Alignment.TopCenter),
             navigationIcon = if (destination is FollowedDestination.Content || onBack != null) {
@@ -398,21 +397,7 @@ fun FollowedScreen(
                 null
             },
             title = {
-                Text(
-                    text = topTitle,
-                    style = if (isRootTabBar) {
-                        MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                    } else {
-                        MaterialTheme.typography.titleLarge
-                    },
-                    color = if (isRootTabBar) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                FloatingHeaderTitle(text = topTitle)
             },
             actions = {
                 if (contentFilter != null) {

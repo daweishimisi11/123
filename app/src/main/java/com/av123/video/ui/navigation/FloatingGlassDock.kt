@@ -78,6 +78,8 @@ import com.av123.video.ui.util.rememberAppHaptics
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.hazeGlass
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -117,7 +119,7 @@ internal fun FloatingGlassDock(
 
     val pillCorner = barHeight / 2
     val pillShape = RoundedCornerShape(pillCorner)
-    val baseVerticalPadPx = with(density) { 6.dp.toPx() }
+    val baseVerticalPadPx = with(density) { 4.dp.toPx() }
     val maxOutsetPx = with(density) { DockPhysicsDefaults.LENS_OUTSET_DP.dp.toPx() }
     val insetPx = with(density) { DockPhysicsDefaults.INDICATOR_HORIZONTAL_INSET_DP.dp.toPx() }
     val minIndWidthPx = with(density) { DockPhysicsDefaults.INDICATOR_MIN_WIDTH_DP.dp.toPx() }
@@ -170,6 +172,29 @@ internal fun FloatingGlassDock(
     var fingerPosition by remember { mutableStateOf(Offset.Zero) }
     var lastHapticSlot by remember { mutableIntStateOf(selectedIndex) }
     var prevLayoutWidth by remember { mutableFloatStateOf(widthPx) }
+    var liftJob by remember { mutableStateOf<Job?>(null) }
+
+    // 触发一次“抬升外扩 → 停留滑移 → 平滑落回”的液态透镜脉冲（点击切页 / 外部路由切换复用）
+    fun triggerLiftPulse(peakLift: Float = 1f, holdMs: Long = 130L) {
+        liftJob?.cancel()
+        liftJob = scope.launch {
+            lift.animateTo(
+                targetValue = peakLift,
+                animationSpec = tween(
+                    durationMillis = 150,
+                    easing = FastOutSlowInEasing
+                )
+            )
+            if (holdMs > 0L) delay(holdMs)
+            lift.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = 240,
+                    easing = FastOutSlowInEasing
+                )
+            )
+        }
+    }
 
     // 外部路由变化或槽位宽度变化时平滑驱动指示器到目标槽位
     LaunchedEffect(selectedIndex, layout.widthPx, layout.slotCount) {
@@ -177,8 +202,13 @@ internal fun FloatingGlassDock(
         if (!isDragging) {
             if (prevLayoutWidth == 0f || abs(prevLayoutWidth - layout.widthPx) > 1f) {
                 lensCenterX.snapTo(targetX)
-            } else {
+            } else if (abs(lensCenterX.value - targetX) > 2f) {
+                if (!isPressed) {
+                    triggerLiftPulse(peakLift = 1f, holdMs = 130L)
+                }
                 lensCenterX.animateTo(targetX, travelSpring)
+            } else {
+                lensCenterX.snapTo(targetX)
             }
         }
         prevLayoutWidth = layout.widthPx
@@ -249,7 +279,8 @@ internal fun FloatingGlassDock(
             scope.launch {
                 pillScale.animateTo(DockPhysicsDefaults.PILL_PRESSED_SCALE, pressSpring)
             }
-            scope.launch {
+            liftJob?.cancel()
+            liftJob = scope.launch {
                 lift.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(
@@ -328,8 +359,8 @@ internal fun FloatingGlassDock(
                 isDragging = false
 
                 val dest = currentDestinations.getOrNull(targetSlot)
+                val isReselect = targetSlot == currentSelectedIndex
                 if (dest != null) {
-                    val isReselect = targetSlot == currentSelectedIndex
                     if (!dragged || isReselect) {
                         haptics.tick()
                     }
@@ -338,14 +369,22 @@ internal fun FloatingGlassDock(
 
                 val targetX = layout.slotCenterX(targetSlot)
                 scope.launch { lensCenterX.animateTo(targetX, travelSpring) }
-                scope.launch {
-                    lift.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(
-                            durationMillis = DockPhysicsDefaults.LIFT_DURATION_MS,
-                            easing = FastOutSlowInEasing
+                if (!dragged && !isReselect) {
+                    // 短按切换 Tab：保持一次完整的液态透镜外扩→滑移→落回动效，对齐 FlClash 手感
+                    triggerLiftPulse(peakLift = 1f, holdMs = 150L)
+                } else if (!dragged && isReselect) {
+                    triggerLiftPulse(peakLift = 0.6f, holdMs = 60L)
+                } else {
+                    liftJob?.cancel()
+                    liftJob = scope.launch {
+                        lift.animateTo(
+                            targetValue = 0f,
+                            animationSpec = tween(
+                                durationMillis = DockPhysicsDefaults.LIFT_DURATION_MS,
+                                easing = FastOutSlowInEasing
+                            )
                         )
-                    )
+                    }
                 }
                 scope.launch { pillScale.animateTo(1f, pressSpring) }
                 scope.launch { jellyScaleX.animateTo(1f, jellySpring) }
@@ -369,11 +408,11 @@ internal fun FloatingGlassDock(
         contentAlignment = Alignment.Center
     ) {
         // 1. 外层悬浮胶囊本体（ULTRA/STANDARD 使用 hazeGlass，NONE 回退实色 Surface）
-        val capsuleShadowAlpha = if (isDark) 0.42f else 0.16f
+        val capsuleShadowAlpha = if (isDark) 0.34f else 0.06f
         val glassCapsuleModifier = Modifier
             .fillMaxSize()
             .shadow(
-                elevation = if (isDark) 12.dp else 14.dp,
+                elevation = if (isDark) 10.dp else 8.dp,
                 shape = pillShape,
                 ambientColor = Color.Black.copy(alpha = capsuleShadowAlpha),
                 spotColor = Color.Black.copy(alpha = capsuleShadowAlpha)
@@ -392,13 +431,13 @@ internal fun FloatingGlassDock(
                 modifier = Modifier
                     .fillMaxSize()
                     .border(
-                        width = 0.75.dp,
-                        color = scheme.outlineVariant.copy(alpha = if (isDark) 0.36f else 0.32f),
+                        width = 0.5.dp,
+                        color = scheme.outlineVariant.copy(alpha = if (isDark) 0.18f else 0.22f),
                         shape = pillShape
                     ),
                 shape = pillShape,
                 color = scheme.surfaceContainerHigh,
-                shadowElevation = if (isDark) 8.dp else 10.dp
+                shadowElevation = if (isDark) 6.dp else 8.dp
             ) {}
         }
 
@@ -428,17 +467,16 @@ internal fun FloatingGlassDock(
             )
         }
 
-        // 2. 选中项指示器 / 抬升透明液态透镜（四边外扩 8dp + 柔阴影）
+        // 2. 选中项指示器 / 抬升透明液态透镜：
+        //    - 静止态渲染为圆润丝滑的半透明主题色胶囊，避免 hazeGlass 描边在宽胶囊上产生棱角切面；
+        //    - 抬升/点击切页/拖拽期间平滑淡入透明液态折射透镜（四边外扩 8dp + 柔阴影）。
         val visualLensWidthDp = with(density) { visualLensWidthPx.toDp() }
         val visualLensHeightDp = with(density) { visualLensHeightPx.toDp() }
         val lensShape = RoundedCornerShape(percent = 50)
         val lensLiftFraction = lift.value
-        val lensShadowElevation = lerp(0f, if (isDark) 14f else 12f, lensLiftFraction).dp
+        val lensShadowElevation = lerp(0f, if (isDark) 12f else 10f, lensLiftFraction).dp
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             val lensBoxModifier = Modifier
                 .offset {
                     IntOffset(
@@ -451,37 +489,32 @@ internal fun FloatingGlassDock(
                 .shadow(
                     elevation = lensShadowElevation,
                     shape = lensShape,
-                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.18f),
-                    spotColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.22f)
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.36f else 0.14f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.44f else 0.18f)
                 )
                 .clip(lensShape)
 
-            if (glassMode != LiquidGlassMode.NONE && hazeState != null) {
+            // 静止态丝滑圆润底色胶囊，抬升时柔和退去化为通透透镜
+            Box(
+                modifier = lensBoxModifier.background(
+                    scheme.primaryContainer.copy(
+                        alpha = lerp(
+                            if (isDark) 0.62f else 0.78f,
+                            if (glassMode == LiquidGlassMode.NONE) 0.72f else 0.08f,
+                            lensLiftFraction
+                        )
+                    )
+                )
+            )
+
+            // 仅抬升/滑动期间叠入液态玻璃折射透镜层
+            if (glassMode != LiquidGlassMode.NONE && hazeState != null && lensLiftFraction > 0.02f) {
                 Box(
                     modifier = lensBoxModifier
+                        .graphicsLayer { alpha = lensLiftFraction }
                         .hazeGlass(
                             input = HazeInput.Sources(hazeState),
                             style = lensGlassStyle
-                        )
-                        // 未抬升时叠加柔淡品牌选中底色，抬升时逐渐化为通透液态透镜
-                        .background(
-                            scheme.primaryContainer.copy(
-                                alpha = lerp(if (isDark) 0.72f else 0.80f, 0.08f, lensLiftFraction)
-                            )
-                        )
-                )
-            } else {
-                Box(
-                    modifier = lensBoxModifier
-                        .background(
-                            scheme.primaryContainer.copy(
-                                alpha = lerp(0.95f, 0.78f, lensLiftFraction)
-                            )
-                        )
-                        .border(
-                            width = 0.7.dp,
-                            color = scheme.primary.copy(alpha = 0.22f * lensLiftFraction),
-                            shape = lensShape
                         )
                 )
             }

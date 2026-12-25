@@ -35,6 +35,7 @@ import com.av123.video.data.repository.formatCacheSize
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
 import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.FloatingHeaderTitle
 import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.screens.settings.SettingsDivider
@@ -298,17 +299,10 @@ fun ProfileScreen(
 
         FloatingGlassHeader(
             hazeState = pageHazeState,
-            fadeStart = 0.44f,
             contentHorizontalPadding = 16.dp,
             modifier = Modifier.align(Alignment.TopCenter),
             title = {
-                Text(
-                    text = stringResource(R.string.profile_title),
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = colorScheme.primary
-                )
+                FloatingHeaderTitle(text = stringResource(R.string.profile_title))
             },
             actions = {
                 GlassIconButton(
@@ -317,7 +311,7 @@ fun ProfileScreen(
                         onOpenSettings()
                     },
                     hazeState = pageHazeState,
-                    contentColor = colorScheme.onSurfaceVariant
+                    contentColor = colorScheme.onSurface
                 ) {
                     Icon(
                         imageVector = AppIcons.Settings,

@@ -441,8 +441,8 @@ private fun NewFollowGroupCard(enabled: Boolean, onClick: () -> Unit) {
             .heightIn(min = 160.dp)
             .clip(AppShapes.Large)
             .border(
-                width = 1.5.dp,
-                color = tint.copy(alpha = 0.35f),
+                width = 1.dp,
+                color = tint.copy(alpha = 0.20f),
                 shape = AppShapes.Large
             )
             .then(

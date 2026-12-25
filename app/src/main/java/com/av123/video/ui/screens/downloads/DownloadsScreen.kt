@@ -42,6 +42,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.FloatingHeaderTitle
+import com.av123.video.ui.components.GlassIconButton
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -306,50 +312,8 @@ fun DownloadsScreen(
         }
     }
 
-    Scaffold(
-        snackbarHost = {
-            AppSnackbarHost(
-                snackbarHostState,
-                modifier = Modifier.navigationBarsPadding()
-            )
-        },
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.downloads_title)) },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onBack()
-                        }
-                    ) {
-                        Icon(
-                            AppIcons.ArrowBack,
-                            contentDescription = stringResource(R.string.downloads_back)
-                        )
-                    }
-                },
-                actions = {
-                    TextButton(
-                        onClick = {
-                            haptics.tick()
-                            onOpenStorage()
-                        }
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.CleaningServices,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text("手动下载 · 存储空间")
-                    }
-                },
-                windowInsets = WindowInsets(0, 0, 0, 0)
-            )
-        },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { padding ->
+    val pageHazeState = rememberHazeState()
+    Box(modifier = Modifier.fillMaxSize()) {
         DownloadsPagerContent(
             activeTasks = activeTasks,
             offlineVideos = offlineVideos,
@@ -429,8 +393,52 @@ fun DownloadsScreen(
                 pendingDeleteVideo = item
             },
             modifier = Modifier
-                .padding(padding)
                 .fillMaxSize()
+                .hazeSource(state = pageHazeState, zIndex = 0f)
+                .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+        )
+
+        FloatingGlassHeader(
+            hazeState = pageHazeState,
+            modifier = Modifier.align(Alignment.TopCenter),
+            navigationIcon = {
+                GlassIconButton(
+                    onClick = {
+                        haptics.tick()
+                        onBack()
+                    },
+                    hazeState = pageHazeState
+                ) {
+                    Icon(
+                        AppIcons.ArrowBack,
+                        contentDescription = stringResource(R.string.downloads_back)
+                    )
+                }
+            },
+            title = {
+                FloatingHeaderTitle(text = stringResource(R.string.downloads_title))
+            },
+            actions = {
+                GlassIconButton(
+                    onClick = {
+                        haptics.tick()
+                        onOpenStorage()
+                    },
+                    hazeState = pageHazeState
+                ) {
+                    Icon(
+                        imageVector = AppIcons.CleaningServices,
+                        contentDescription = "存储空间"
+                    )
+                }
+            }
+        )
+
+        AppSnackbarHost(
+            snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
         )
     }
 

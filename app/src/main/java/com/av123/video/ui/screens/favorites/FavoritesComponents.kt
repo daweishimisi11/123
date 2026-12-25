@@ -43,7 +43,6 @@ internal fun FavoritesTopBar(
     val hasBack = destination !is FavoritesDestination.Overview || onBack != null
     FloatingGlassHeader(
         hazeState = hazeState,
-        fadeStart = 0.44f,
         contentHorizontalPadding = if (hasBack) 12.dp else 16.dp,
         modifier = modifier,
         navigationIcon = if (hasBack) {
@@ -67,40 +66,27 @@ internal fun FavoritesTopBar(
         title = {
             when (destination) {
                 FavoritesDestination.Overview ->
-                    Text(
+                    com.av123.video.ui.components.FloatingHeaderTitle(
                         text = if (totalCount > 0) {
                             stringResource(R.string.favorites_title_count, totalCount)
                         } else {
                             stringResource(R.string.favorites_title)
-                        },
-                        style = if (isTopLevelOverview) {
-                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                        } else {
-                            MaterialTheme.typography.titleLarge
-                        },
-                        color = if (isTopLevelOverview) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
                         }
                     )
 
                 is FavoritesDestination.Content ->
                     when (val filter = destination.filter) {
                         FavoritesFilter.All ->
-                            Text(
-                                text = stringResource(R.string.favorites_all_videos),
-                                style = MaterialTheme.typography.titleLarge
+                            com.av123.video.ui.components.FloatingHeaderTitle(
+                                text = stringResource(R.string.favorites_all_videos)
                             )
                         FavoritesFilter.Ungrouped ->
-                            Text(
-                                text = stringResource(R.string.favorites_ungrouped_label),
-                                style = MaterialTheme.typography.titleLarge
+                            com.av123.video.ui.components.FloatingHeaderTitle(
+                                text = stringResource(R.string.favorites_ungrouped_label)
                             )
                         is FavoritesFilter.Group ->
-                            Text(
-                                text = resolveGroup(filter.groupId)?.name.orEmpty(),
-                                style = MaterialTheme.typography.titleLarge
+                            com.av123.video.ui.components.FloatingHeaderTitle(
+                                text = resolveGroup(filter.groupId)?.name.orEmpty()
                             )
                     }
             }
@@ -109,7 +95,7 @@ internal fun FavoritesTopBar(
             if (destination is FavoritesDestination.Content) {
                 GlassButtonGroup(
                     hazeState = hazeState,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    contentColor = MaterialTheme.colorScheme.onSurface
                 ) {
                     if (onSearchClick != null) {
                         GlassGroupIconButton(

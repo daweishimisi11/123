@@ -281,7 +281,6 @@ fun HomeScreen(
 
         FloatingGlassHeader(
             hazeState = pageHazeState,
-            fadeStart = 0.42f,
             modifier = Modifier.align(Alignment.TopCenter),
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -299,7 +298,7 @@ fun HomeScreen(
             actions = {
                 GlassButtonGroup(
                     hazeState = pageHazeState,
-                    contentColor = MaterialTheme.colorScheme.primary
+                    contentColor = MaterialTheme.colorScheme.onSurface
                 ) {
                     GlassGroupIconButton(
                         onClick = {

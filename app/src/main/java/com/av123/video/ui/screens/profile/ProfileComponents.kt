@@ -121,15 +121,15 @@ private fun profileGlassRimBrush(
 ): Brush = Brush.verticalGradient(
     colors = if (isDark) {
         listOf(
-            Color.White.copy(alpha = 0.24f),
-            outlineVariant.copy(alpha = 0.26f),
-            Color.White.copy(alpha = 0.06f)
+            Color.White.copy(alpha = 0.08f),
+            outlineVariant.copy(alpha = 0.14f),
+            Color.White.copy(alpha = 0.02f)
         )
     } else {
         listOf(
-            Color.White.copy(alpha = 0.88f),
-            outlineVariant.copy(alpha = 0.34f),
-            outlineVariant.copy(alpha = 0.18f)
+            Color.White.copy(alpha = 0.56f),
+            outlineVariant.copy(alpha = 0.22f),
+            outlineVariant.copy(alpha = 0.12f)
         )
     }
 )
@@ -189,7 +189,7 @@ internal fun WorkspaceOverviewCard(
     } else {
         lerp(scheme.surfaceContainerLow, scheme.surfaceContainer, 0.65f)
     }
-    val outerBorder = scheme.primary.copy(alpha = if (isDark) 0.14f else 0.12f)
+    val outerBorder = scheme.outlineVariant.copy(alpha = if (isDark) 0.14f else 0.20f)
 
     // 弥散光晕色全部跟随主题动态取色，浅深色均保持低饱和柔和层次
     val orbPrimary = if (isDark) {
@@ -965,8 +965,8 @@ private fun StackedFolderFrame(
                 .clip(AppShapes.Medium)
                 .background(scheme.surfaceContainerHigh)
                 .border(
-                    width = 0.6.dp,
-                    color = scheme.outlineVariant.copy(alpha = 0.32f),
+                    width = 0.5.dp,
+                    color = scheme.outlineVariant.copy(alpha = 0.18f),
                     shape = AppShapes.Medium
                 )
         ) {
@@ -1051,8 +1051,8 @@ private fun StackedFolderFrame(
                             }
                         )
                         .border(
-                            width = 0.6.dp,
-                            color = Color.White.copy(alpha = 0.24f),
+                            width = 0.5.dp,
+                            color = Color.White.copy(alpha = 0.10f),
                             shape = AppShapes.Small
                         )
                         .padding(horizontal = 6.dp, vertical = 2.dp)

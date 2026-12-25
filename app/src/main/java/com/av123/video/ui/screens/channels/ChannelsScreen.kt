@@ -260,7 +260,6 @@ fun ChannelsScreen(
 
         FloatingGlassHeader(
             hazeState = pageHazeState,
-            fadeStart = 0.44f,
             contentHorizontalPadding = if (onBack != null) 12.dp else 16.dp,
             modifier = Modifier.align(Alignment.TopCenter),
             navigationIcon = if (onBack != null) {
@@ -282,18 +281,8 @@ fun ChannelsScreen(
                 null
             },
             title = {
-                Text(
-                    text = stringResource(R.string.channels_title),
-                    style = if (onBack == null) {
-                        MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                    } else {
-                        MaterialTheme.typography.titleLarge
-                    },
-                    color = if (onBack == null) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    }
+                com.av123.video.ui.components.FloatingHeaderTitle(
+                    text = stringResource(R.string.channels_title)
                 )
             },
             actions = {

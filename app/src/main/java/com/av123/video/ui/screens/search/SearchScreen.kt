@@ -270,7 +270,6 @@ fun SearchScreen(
 
         FloatingGlassHeader(
             hazeState = pageHazeState,
-            fadeStart = 0.44f,
             modifier = Modifier.align(Alignment.TopCenter),
             navigationIcon = {
                 GlassIconButton(

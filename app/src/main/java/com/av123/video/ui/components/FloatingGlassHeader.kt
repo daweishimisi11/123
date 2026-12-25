@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -32,8 +33,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.ui.theme.GlassStyles
 import com.av123.video.ui.theme.LocalLiquidGlassMode
@@ -49,8 +53,11 @@ import dev.chrisbanes.haze.glass.hazeGlassContainer
 /** 悬浮玻璃顶栏主内容区标准高度 */
 val FLOATING_HEADER_BAR_HEIGHT: Dp = 56.dp
 
-/** 悬浮玻璃顶栏底部渐变透明溢出高度（无硬边平滑过渡） */
-val FLOATING_HEADER_OVERFLOW_HEIGHT: Dp = 16.dp
+/** 悬浮玻璃顶栏底部渐变透明溢出高度（拉长羽化区间，避免滚动瞬间急剧糊字） */
+val FLOATING_HEADER_OVERFLOW_HEIGHT: Dp = 24.dp
+
+/** 顶栏默认渐变起始比例（低起始点配合长羽化，呈现轻盈渐进玻璃感） */
+const val FLOATING_HEADER_DEFAULT_FADE_START: Float = 0.18f
 
 /** 圆形玻璃操作按钮标准直径（FlClash 风格 44dp） */
 val GLASS_ICON_BUTTON_SIZE: Dp = 44.dp
@@ -59,6 +66,32 @@ val GLASS_ICON_BUTTON_SIZE: Dp = 44.dp
 val GLASS_GROUP_MERGE_DISTANCE: Dp = 16.dp
 
 private val HeaderEaseInOut = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
+
+/**
+ * 统一的悬浮顶栏标题组件：全应用一级 Tab 与二级页面共用同一字号、字重与中性主题色，
+ * 保持克制耐看、比例统一的视觉秩序。
+ */
+@Composable
+fun FloatingHeaderTitle(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    maxLines: Int = 1
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleLarge.copy(
+            fontSize = 21.sp,
+            lineHeight = 28.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.2).sp
+        ),
+        color = color,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+    )
+}
 
 /**
  * 构建 8 阶 easeInOut 垂直渐隐色彩数组：
@@ -93,9 +126,8 @@ internal fun buildHeaderFadeBrush(
 }
 
 /**
- * 透明悬浮液态玻璃顶栏（FlClash 风格）：
- * - 背景采用 8 阶 `easeInOut` 渐变透明遮罩 + 默认 `16dp` 底部溢出，无硬边模糊、无底部分割线；
- * - [fadeStart] 可按页面标题密度微调顶部稳固不透明比例，兼顾通透感与滚动可读性；
+ * 透明悬浮液态玻璃顶栏（全应用统一参数）：
+ * - 背景采用 8 阶 `easeInOut` 轻盈渐变遮罩 + 默认 `24dp` 底部羽化溢出，无硬边模糊、无骤然糊字；
  * - 切记：[hazeState] 必须采样本页内容滚动层独立的 [HazeState]，严禁传入 `LocalOverlayHazeState.current`。
  */
 @Composable
@@ -104,7 +136,7 @@ fun FloatingGlassHeader(
     modifier: Modifier = Modifier,
     barHeight: Dp = FLOATING_HEADER_BAR_HEIGHT,
     overflowHeight: Dp = FLOATING_HEADER_OVERFLOW_HEIGHT,
-    fadeStart: Float = 0.42f,
+    fadeStart: Float = FLOATING_HEADER_DEFAULT_FADE_START,
     tintColor: Color = MaterialTheme.colorScheme.surface,
     showBlurBackdrop: Boolean = true,
     contentHorizontalPadding: Dp = 12.dp,
@@ -115,9 +147,9 @@ fun FloatingGlassHeader(
     val glassMode = LocalLiquidGlassMode.current
     val isDark = tintColor.luminance() < 0.5f
     val topAlpha = when (glassMode) {
-        LiquidGlassMode.NONE -> 0.96f
-        LiquidGlassMode.STANDARD -> if (isDark) 0.90f else 0.92f
-        LiquidGlassMode.ULTRA -> if (isDark) 0.84f else 0.88f
+        LiquidGlassMode.NONE -> 0.94f
+        LiquidGlassMode.STANDARD -> if (isDark) 0.72f else 0.78f
+        LiquidGlassMode.ULTRA -> if (isDark) 0.58f else 0.66f
     }
     val fadeBrush = remember(tintColor, topAlpha, fadeStart) {
         buildHeaderFadeBrush(
@@ -126,10 +158,10 @@ fun FloatingGlassHeader(
             fadeStart = fadeStart
         )
     }
-    val progressiveBlurStyle = remember(tintColor, isDark, glassMode, fadeStart) {
+    val progressiveBlurStyle = remember(tintColor, isDark, glassMode) {
         val radius = when (glassMode) {
-            LiquidGlassMode.ULTRA -> 16.dp
-            LiquidGlassMode.STANDARD -> 10.dp
+            LiquidGlassMode.ULTRA -> 10.dp
+            LiquidGlassMode.STANDARD -> 7.dp
             LiquidGlassMode.NONE -> 0.dp
         }
         HazeBlurStyle {
@@ -137,12 +169,12 @@ fun FloatingGlassHeader(
             colorEffects(
                 listOf(
                     HazeColorEffect.tint(
-                        tintColor.copy(alpha = if (isDark) 0.24f else 0.28f)
+                        tintColor.copy(alpha = if (isDark) 0.12f else 0.14f)
                     )
                 )
             )
             blurRadius(radius)
-            noiseFactor(if (glassMode == LiquidGlassMode.ULTRA) 0.018f else 0f)
+            noiseFactor(if (glassMode == LiquidGlassMode.ULTRA) 0.008f else 0f)
             progressive(
                 HazeProgressive.verticalGradient(
                     easing = HeaderEaseInOut,
@@ -156,7 +188,7 @@ fun FloatingGlassHeader(
     Box(
         modifier = modifier.fillMaxWidth()
     ) {
-        // 渐变透明遮罩 + 渐进模糊层，向下多溢出 overflowHeight（默认 16dp），无硬边
+        // 渐变透明遮罩 + 渐进模糊层，向下多溢出 overflowHeight（默认 24dp），轻盈柔和无硬边
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -222,13 +254,13 @@ fun GlassIconButton(
     val buttonStyle = GlassStyles.buttonStyle(mode = glassMode)
     val interactionSource = remember { MutableInteractionSource() }
     val shape = CircleShape
-    val shadowAlpha = if (isDark) 0.30f else 0.12f
+    val shadowAlpha = if (isDark) 0.24f else 0.10f
 
     val containerModifier = modifier
         .size(size)
         .elasticPress(enabled = enabled)
         .shadow(
-            elevation = if (isDark) 6.dp else 5.dp,
+            elevation = if (isDark) 5.dp else 4.dp,
             shape = shape,
             ambientColor = Color.Black.copy(alpha = shadowAlpha),
             spotColor = Color.Black.copy(alpha = shadowAlpha)
@@ -260,12 +292,12 @@ fun GlassIconButton(
             Surface(
                 modifier = containerModifier
                     .border(
-                        width = 0.6.dp,
-                        color = scheme.outlineVariant.copy(alpha = if (isDark) 0.36f else 0.32f),
+                        width = 0.5.dp,
+                        color = scheme.outlineVariant.copy(alpha = if (isDark) 0.16f else 0.20f),
                         shape = shape
                     ),
                 shape = shape,
-                color = if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLow
+                color = if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest
             ) {
                 Box(
                     modifier = clickableModifier,
@@ -297,7 +329,7 @@ fun GlassButtonGroup(
     val glassMode = LocalLiquidGlassMode.current
     val buttonStyle = GlassStyles.buttonStyle(mode = glassMode)
     val capsuleShape = RoundedCornerShape(height / 2)
-    val shadowAlpha = if (isDark) 0.30f else 0.12f
+    val shadowAlpha = if (isDark) 0.24f else 0.10f
 
     CompositionLocalProvider(LocalContentColor provides contentColor) {
         if (glassMode != LiquidGlassMode.NONE && hazeState != null) {
@@ -305,7 +337,7 @@ fun GlassButtonGroup(
                 modifier = modifier
                     .hazeGlassContainer(mergeDistance = mergeDistance)
                     .shadow(
-                        elevation = if (isDark) 6.dp else 5.dp,
+                        elevation = if (isDark) 5.dp else 4.dp,
                         shape = capsuleShape,
                         ambientColor = Color.Black.copy(alpha = shadowAlpha),
                         spotColor = Color.Black.copy(alpha = shadowAlpha)
@@ -325,13 +357,13 @@ fun GlassButtonGroup(
                 modifier = modifier
                     .height(height)
                     .border(
-                        width = 0.6.dp,
-                        color = scheme.outlineVariant.copy(alpha = if (isDark) 0.36f else 0.32f),
+                        width = 0.5.dp,
+                        color = scheme.outlineVariant.copy(alpha = if (isDark) 0.16f else 0.20f),
                         shape = capsuleShape
                     ),
                 shape = capsuleShape,
-                color = if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLow,
-                shadowElevation = if (isDark) 4.dp else 3.dp
+                color = if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest,
+                shadowElevation = if (isDark) 3.dp else 2.dp
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 4.dp),

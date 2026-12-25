@@ -54,8 +54,8 @@ internal fun SettingsSection(
                 containerColor = appCardContainerColor()
             ),
             border = BorderStroke(
-                width = 0.6.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                width = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f)
             ),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
         ) {

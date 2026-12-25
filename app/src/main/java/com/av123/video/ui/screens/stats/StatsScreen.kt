@@ -1,5 +1,11 @@
 package com.av123.video.ui.screens.stats
 
+import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.FloatingHeaderTitle
+import com.av123.video.ui.components.GlassIconButton
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.util.rememberAppHaptics
 
@@ -83,52 +89,18 @@ fun StatsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val haptics = rememberAppHaptics()
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.stats_title),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onBack()
-                        }
-                    ) {
-                        Icon(
-                            AppIcons.ArrowBack,
-                            contentDescription = stringResource(R.string.stats_back)
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            haptics.confirm()
-                            viewModel.refresh()
-                        },
-                        enabled = !uiState.loading
-                    ) {
-                        Icon(
-                            AppIcons.Refresh,
-                            contentDescription = stringResource(R.string.stats_refresh)
-                        )
-                    }
-                },
-                windowInsets = WindowInsets(0, 0, 0, 0)
-            )
-        },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { padding ->
+    val pageHazeState = rememberHazeState()
+    Box(modifier = Modifier.fillMaxSize()) {
         val stats = uiState.stats
         when {
             // 首屏加载中：骨架卡，避免整页转圈
             uiState.loading && stats == null ->
-                StatsSkeleton(Modifier.padding(padding))
+                StatsSkeleton(
+                    Modifier
+                        .fillMaxSize()
+                        .hazeSource(state = pageHazeState, zIndex = 0f)
+                        .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+                )
 
             // 完全没有观看历史：空态只留标题
             stats != null && stats.totalVideos == 0 ->
@@ -136,16 +108,56 @@ fun StatsScreen(
                     icon = AppIcons.QueryStatsOutline,
                     title = stringResource(R.string.stats_empty_title),
                     modifier = Modifier
-                        .padding(padding)
                         .fillMaxSize()
+                        .hazeSource(state = pageHazeState, zIndex = 0f)
+                        .padding(top = FLOATING_HEADER_BAR_HEIGHT)
                 )
 
             stats != null ->
                 StatsContent(
                     stats = stats,
-                    modifier = Modifier.padding(padding)
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .hazeSource(state = pageHazeState, zIndex = 0f)
                 )
         }
+
+        FloatingGlassHeader(
+            hazeState = pageHazeState,
+            modifier = Modifier.align(Alignment.TopCenter),
+            navigationIcon = {
+                GlassIconButton(
+                    onClick = {
+                        haptics.tick()
+                        onBack()
+                    },
+                    hazeState = pageHazeState
+                ) {
+                    Icon(
+                        AppIcons.ArrowBack,
+                        contentDescription = stringResource(R.string.stats_back)
+                    )
+                }
+            },
+            title = {
+                FloatingHeaderTitle(text = stringResource(R.string.stats_title))
+            },
+            actions = {
+                GlassIconButton(
+                    onClick = {
+                        haptics.confirm()
+                        viewModel.refresh()
+                    },
+                    hazeState = pageHazeState,
+                    enabled = !uiState.loading
+                ) {
+                    Icon(
+                        AppIcons.Refresh,
+                        contentDescription = stringResource(R.string.stats_refresh)
+                    )
+                }
+            }
+        )
     }
 }
 
@@ -156,7 +168,12 @@ private fun StatsContent(
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = FLOATING_HEADER_BAR_HEIGHT + 8.dp,
+            bottom = 32.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item { HeroCard(stats = stats) }

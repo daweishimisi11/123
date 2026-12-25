@@ -89,8 +89,8 @@ internal fun LiquidGlassPreviewCard(
             shape = AppShapes.Large,
             colors = CardDefaults.cardColors(containerColor = appCardContainerColor()),
             border = BorderStroke(
-                width = 0.6.dp,
-                color = scheme.outlineVariant.copy(alpha = 0.35f)
+                width = 0.5.dp,
+                color = scheme.outlineVariant.copy(alpha = 0.20f)
             ),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
         ) {
@@ -244,8 +244,8 @@ private fun MiniPhoneGlassPreview(
             .clip(frameShape)
             .background(if (isDark) scheme.surfaceContainerLowest else scheme.surfaceContainerLow)
             .border(
-                width = 1.dp,
-                color = scheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.48f),
+                width = 0.6.dp,
+                color = scheme.outlineVariant.copy(alpha = if (isDark) 0.22f else 0.34f),
                 shape = frameShape
             )
             .clickable {
@@ -358,7 +358,7 @@ private fun MiniPhoneGlassPreview(
             } else {
                 dockModifier
                     .background(scheme.surfaceContainerHigh)
-                    .border(0.6.dp, scheme.outlineVariant.copy(alpha = 0.4f), dockShape)
+                    .border(0.5.dp, scheme.outlineVariant.copy(alpha = 0.20f), dockShape)
             }
         ) {
             Row(
@@ -492,8 +492,8 @@ private fun GlassModeOption(
         label = "glassOptionBg"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (selected) scheme.primary
-        else scheme.outlineVariant.copy(alpha = 0.35f),
+        targetValue = if (selected) scheme.primary.copy(alpha = 0.52f)
+        else scheme.outlineVariant.copy(alpha = 0.20f),
         label = "glassOptionBorder"
     )
     val textColor by animateColorAsState(
@@ -508,7 +508,7 @@ private fun GlassModeOption(
             .clip(AppShapes.Medium)
             .background(container)
             .border(
-                width = if (selected) 1.5.dp else 0.7.dp,
+                width = if (selected) 1.dp else 0.5.dp,
                 color = borderColor,
                 shape = AppShapes.Medium
             )

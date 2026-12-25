@@ -53,9 +53,9 @@ object DockPhysicsDefaults {
     const val MAX_PILL_STRETCH_X = 0.06f
 
     /** 指示器胶囊最小/最大宽度（dp） */
-    const val INDICATOR_MIN_WIDTH_DP = 48f
-    const val INDICATOR_MAX_WIDTH_DP = 80f
-    const val INDICATOR_HORIZONTAL_INSET_DP = 10f
+    const val INDICATOR_MIN_WIDTH_DP = 56f
+    const val INDICATOR_MAX_WIDTH_DP = 104f
+    const val INDICATOR_HORIZONTAL_INSET_DP = 8f
 }
 
 /** 速度/制动驱动的果冻形变比例 */

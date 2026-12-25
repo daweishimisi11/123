@@ -4,8 +4,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -15,11 +17,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import com.av123.video.LocalTabActive
 import com.av123.video.data.prefs.TabAnimationMode
 import com.av123.video.ui.components.LocalInWindowOverlayController
@@ -140,7 +139,9 @@ private val TabSlideEasing = CubicBezierEasing(0f, 0f, 0.2f, 1f)
  * - 禁止内容区左右滑手势切底栏（保留首页 `SiteHorizontalPager` 横滑切站）；
  * - 二级页仍留在 `NavHost` 中，继续享受 Navigation Compose 2.9.8 预测性返回；
  * - 支持 `SLIDE`（300ms easeOut，默认，顶栏随页滑、底栏固定折射两页）与 `FADE`（220ms easeInOut）；
- * - 跨页跳转跳过中间 Tab；切换期优先复用 [rememberGraphicsLayer] 快照合成，结束后切回实时树；
+ * - 跨页跳转跳过中间 Tab；直接基于 Compose 原生硬件合成层过渡，避免手动 `layer.record`
+ *   缓存与 Haze 嵌套导致首帧/切换期白屏闪烁；
+ * - `FADE` 模式下退场页保持 `alpha = 1f` 置于底层、进场页覆盖其上从 `0f → 1f` 渐显，杜绝亮度凹陷；
  * - 非活跃页通过 [LocalTabActive] 暂停轮播与非必要动画，保留滚动位置与 ViewModel 状态。
  */
 @Composable
@@ -155,9 +156,8 @@ internal fun TopLevelTabHost(
     val saveableHolder = rememberSaveableStateHolder()
     val overlayController = LocalInWindowOverlayController.current
     val hasOverlay = overlayController?.hasOverlays == true
+    val pageBackground = MaterialTheme.colorScheme.background
 
-    // 记录已捕获过至少一帧的离屏快照层（普通集合，避免 draw 阶段写入 SnapshotState 触发额外重组）
-    val recordedRoutes = remember { mutableSetOf<String>() }
     val progress = remember { Animatable(1f) }
     var currentSpec by remember {
         mutableStateOf(
@@ -217,6 +217,7 @@ internal fun TopLevelTabHost(
     val isTransitioning = effectiveSpec.direction != TabSlideDirection.NONE && effectiveProgress < 0.999f
     val routesToMount = if (isTransitioning) {
         if (animationMode == TabAnimationMode.FADE) {
+            // 退场页始终垫底，进场页绘制在上层并从 0 → 1 淡入，零透底、零白屏
             listOf(effectiveSpec.fromRoute, effectiveSpec.toRoute)
         } else {
             effectiveSpec.visibleRoutes
@@ -225,29 +226,11 @@ internal fun TopLevelTabHost(
         listOf(activeRoute)
     }
 
-    // 为当前活跃目的地集合预分配固定数量 GraphicsLayer（最多 4–5 个一级 Tab）
-    val homeLayer = rememberGraphicsLayer()
-    val followedLayer = rememberGraphicsLayer()
-    val historyLayer = rememberGraphicsLayer()
-    val favoritesLayer = rememberGraphicsLayer()
-    val profileLayer = rememberGraphicsLayer()
-    val layerForRoute: (String) -> GraphicsLayer = { route ->
-        when (route) {
-            Routes.HOME -> homeLayer
-            Routes.FOLLOWED -> followedLayer
-            Routes.TAB_HISTORY -> historyLayer
-            Routes.TAB_FAVORITES -> favoritesLayer
-            else -> profileLayer
-        }
-    }
-
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize().background(pageBackground)) {
         routesToMount.forEach { route ->
             androidx.compose.runtime.key(route) {
                 val isEntering = route == effectiveSpec.toRoute
                 val role = if (isEntering) TabLayerRole.ENTERING else TabLayerRole.EXITING
-                val layer = layerForRoute(route)
-                val useSnapshot = isTransitioning && route in recordedRoutes
                 val isTabActive = route == activeRoute && !hasOverlay
 
                 val motionModifier = Modifier.graphicsLayer {
@@ -256,6 +239,7 @@ internal fun TopLevelTabHost(
                         !isTransitioning -> {
                             translationX = 0f
                             alpha = 1f
+                            compositingStrategy = CompositingStrategy.Auto
                         }
                         animationMode == TabAnimationMode.SLIDE -> {
                             translationX = computeTabSlideOffsetPx(
@@ -265,10 +249,17 @@ internal fun TopLevelTabHost(
                                 widthPx = size.width
                             )
                             alpha = 1f
+                            compositingStrategy = CompositingStrategy.Auto
                         }
                         else -> {
                             translationX = 0f
-                            alpha = computeTabFadeAlpha(role = role, progress = p)
+                            // 退场页保持不透明垫底，进场页柔和淡入覆盖，消除白屏/黑屏凹陷
+                            alpha = if (isEntering) p.coerceIn(0f, 1f) else 1f
+                            compositingStrategy = if (isEntering) {
+                                CompositingStrategy.Offscreen
+                            } else {
+                                CompositingStrategy.Auto
+                            }
                         }
                     }
                 }
@@ -277,18 +268,7 @@ internal fun TopLevelTabHost(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(motionModifier)
-                        .drawWithContent {
-                            if (useSnapshot) {
-                                // 切换期：直接绘制已录制的离屏快照层，避免实时树重绘掉帧
-                                drawLayer(layer)
-                            } else {
-                                layer.record {
-                                    this@drawWithContent.drawContent()
-                                }
-                                recordedRoutes.add(route)
-                                drawLayer(layer)
-                            }
-                        }
+                        .background(pageBackground)
                 ) {
                     saveableHolder.SaveableStateProvider(key = route) {
                         CompositionLocalProvider(LocalTabActive provides isTabActive) {

@@ -105,7 +105,7 @@ private val DIALOG_MAX_WIDTH = 560.dp
 private val DIALOG_HORIZONTAL_MARGIN = 24.dp
 private val DIALOG_VERTICAL_MARGIN = 16.dp
 private val MENU_VERTICAL_PADDING = 8.dp
-private val MENU_EDGE_MARGIN = 8.dp
+private val MENU_EDGE_MARGIN = 12.dp
 private val SHEET_DISMISS_MAX_DISTANCE = 120.dp
 private val SHEET_DISMISS_VELOCITY_DP = 900.dp
 
@@ -655,12 +655,13 @@ fun AppDropdownMenu(
     content: @Composable ColumnScope.() -> Unit
 ) {
     var anchorBoundsInRoot by remember { mutableStateOf(IntRect.Zero) }
-    // 零尺寸锚点测量节点始终挂载，确保 expanded 翻转首帧即可获取精确锚点坐标
+    // 零尺寸锚点测量节点始终挂载：测量父容器（包裹触发按钮的 Box）边界，与原生 Popup 行为一致
     Spacer(
         modifier = Modifier
             .size(0.dp)
             .onGloballyPositioned { coords ->
-                val bounds = coords.boundsInRoot()
+                val anchorCoords = coords.parentLayoutCoordinates ?: coords
+                val bounds = anchorCoords.boundsInRoot()
                 anchorBoundsInRoot = IntRect(
                     left = bounds.left.roundToInt(),
                     top = bounds.top.roundToInt(),
@@ -801,7 +802,8 @@ fun AppPopup(
         modifier = Modifier
             .size(0.dp)
             .onGloballyPositioned { coords ->
-                val bounds = coords.boundsInRoot()
+                val anchorCoords = coords.parentLayoutCoordinates ?: coords
+                val bounds = anchorCoords.boundsInRoot()
                 anchorBoundsInRoot = IntRect(
                     left = bounds.left.roundToInt(),
                     top = bounds.top.roundToInt(),

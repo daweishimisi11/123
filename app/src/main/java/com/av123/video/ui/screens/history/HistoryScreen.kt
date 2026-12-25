@@ -267,7 +267,6 @@ fun HistoryScreen(
             } else {
                 FloatingGlassHeader(
                     hazeState = pageHazeState,
-                    fadeStart = 0.44f,
                     contentHorizontalPadding = if (onBack != null) 12.dp else 16.dp,
                     navigationIcon = if (onBack != null) {
                         {
@@ -288,20 +287,8 @@ fun HistoryScreen(
                         null
                     },
                     title = {
-                        Text(
-                            text = stringResource(R.string.history_title),
-                            style = if (onBack == null) {
-                                MaterialTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.Bold
-                                )
-                            } else {
-                                MaterialTheme.typography.titleLarge
-                            },
-                            color = if (onBack == null) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
+                        com.av123.video.ui.components.FloatingHeaderTitle(
+                            text = stringResource(R.string.history_title)
                         )
                     },
                     actions = {
@@ -312,7 +299,7 @@ fun HistoryScreen(
                                     showClearDialog = true
                                 },
                                 hazeState = pageHazeState,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                contentColor = MaterialTheme.colorScheme.onSurface
                             ) {
                                 Icon(
                                     AppIcons.DeleteSweep,

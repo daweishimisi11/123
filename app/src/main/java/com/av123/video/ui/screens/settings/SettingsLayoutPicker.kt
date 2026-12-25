@@ -106,8 +106,8 @@ private fun LayoutOptionTile(
         label = "layoutTileBg"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (selected) scheme.primary
-        else scheme.outlineVariant.copy(alpha = 0.35f),
+        targetValue = if (selected) scheme.primary.copy(alpha = 0.52f)
+        else scheme.outlineVariant.copy(alpha = 0.20f),
         label = "layoutTileBorder"
     )
     val barColor = if (selected) scheme.primary.copy(alpha = 0.65f)
@@ -120,7 +120,7 @@ private fun LayoutOptionTile(
             .clip(AppShapes.Medium)
             .background(container)
             .border(
-                width = if (selected) 1.5.dp else 0.8.dp,
+                width = if (selected) 1.dp else 0.5.dp,
                 color = borderColor,
                 shape = AppShapes.Medium
             )

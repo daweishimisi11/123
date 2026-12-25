@@ -39,6 +39,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.FloatingHeaderTitle
+import com.av123.video.ui.components.GlassIconButton
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -359,39 +365,19 @@ fun StorageDetailScreen(
     }
 
     val haptics = rememberAppHaptics()
-    Scaffold(
-        snackbarHost = {
-            AppSnackbarHost(
-                snackbarHostState,
-                modifier = Modifier.navigationBarsPadding()
-            )
-        },
-        topBar = {
-            TopAppBar(
-                title = { Text(kind.title()) },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onBack()
-                        }
-                    ) {
-                        Icon(
-                            AppIcons.ArrowBack,
-                            contentDescription = stringResource(R.string.storage_back)
-                        )
-                    }
-                },
-                windowInsets = WindowInsets(0, 0, 0, 0)
-            )
-        },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { padding ->
+    val pageHazeState = rememberHazeState()
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
-                .padding(padding)
-                .fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+                .fillMaxSize()
+                .hazeSource(state = pageHazeState, zIndex = 0f)
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = FLOATING_HEADER_BAR_HEIGHT + 8.dp,
+                bottom = 28.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item { StorageDetailSummaryCard(kind = kind, breakdown = breakdown) }
@@ -511,6 +497,35 @@ fun StorageDetailScreen(
                 )
             }
         }
+
+        FloatingGlassHeader(
+            hazeState = pageHazeState,
+            modifier = Modifier.align(Alignment.TopCenter),
+            navigationIcon = {
+                GlassIconButton(
+                    onClick = {
+                        haptics.tick()
+                        onBack()
+                    },
+                    hazeState = pageHazeState
+                ) {
+                    Icon(
+                        AppIcons.ArrowBack,
+                        contentDescription = stringResource(R.string.storage_back)
+                    )
+                }
+            },
+            title = {
+                FloatingHeaderTitle(text = kind.title())
+            }
+        )
+
+        AppSnackbarHost(
+            snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+        )
     }
 
     if (showCleanFinishedConfirm && completedClearable.isNotEmpty()) {

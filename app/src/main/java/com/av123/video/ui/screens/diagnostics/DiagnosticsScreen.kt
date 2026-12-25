@@ -1,26 +1,31 @@
 package com.av123.video.ui.screens.diagnostics
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.FloatingHeaderTitle
+import com.av123.video.ui.components.GlassButtonGroup
+import com.av123.video.ui.components.GlassGroupIconButton
+import com.av123.video.ui.components.GlassIconButton
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -112,61 +117,15 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     }
 
     val haptics = rememberAppHaptics()
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.diagnostics_title)) },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onBack()
-                        }
-                    ) {
-                        Icon(
-                            AppIcons.ArrowBack,
-                            contentDescription = stringResource(R.string.diagnostics_back)
-                        )
-                    }
-                },
-                actions = {
-                    if (data != null) {
-                        TextButton(
-                            onClick = {
-                                haptics.tick()
-                                val report = buildDiagnosticsReport(data!!, configState.bundle.sites.joinToString(" · ") { "${it.id}@${it.version}" })
-                                copyDiagnosticText(context, report, "网络诊断报告")
-                                scope.launch { snackbarHostState.showAppSnackbar(copiedToastText) }
-                            }
-                        ) {
-                            Text(stringResource(R.string.diagnostics_logs_copy_report))
-                        }
-                    }
-                    IconButton(
-                        onClick = {
-                            haptics.confirm()
-                            epoch += 1
-                        },
-                        enabled = !loading
-                    ) {
-                        Icon(
-                            AppIcons.Refresh,
-                            contentDescription = stringResource(R.string.diagnostics_refresh)
-                        )
-                    }
-                },
-                windowInsets = WindowInsets(0, 0, 0, 0)
-            )
-        },
-        snackbarHost = { AppSnackbarHost(snackbarHostState) },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { padding ->
+    val pageHazeState = rememberHazeState()
+    Box(modifier = Modifier.fillMaxSize()) {
         val snapshot = data
         if (loading && snapshot == null) {
             Column(
                 modifier = Modifier
-                    .padding(padding)
-                    .fillMaxSize(),
+                    .fillMaxSize()
+                    .hazeSource(state = pageHazeState, zIndex = 0f)
+                    .padding(top = FLOATING_HEADER_BAR_HEIGHT),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -178,71 +137,152 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            return@Scaffold
+        } else if (snapshot != null) {
+            val checkedAtText = diagnosticStamp(snapshot.result.checkedAt)
+
+            val configVersionText = configState.bundle.sites
+                .takeIf { it.isNotEmpty() }
+                ?.joinToString(" · ") { "${it.id}@${it.version}" }
+                ?: "${configState.config.id}@${configState.config.version}"
+            val configUpdatedText = configState.cachedAt
+                ?.let { diagnosticStamp(it) }
+                ?: stringResource(R.string.diagnostics_dash)
+            val configCheckedText = configState.lastCheckedAt
+                ?.let { diagnosticStamp(it) }
+                ?: stringResource(R.string.diagnostics_config_never)
+            val configRemoteText = if (configState.config.remoteEnabled) {
+                stringResource(
+                    R.string.diagnostics_config_remote_on,
+                    configState.config.remoteRefreshHours
+                )
+            } else {
+                stringResource(R.string.diagnostics_config_remote_off)
+            }
+            val runtimeText = runtimeMetricText(snapshot)
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hazeSource(state = pageHazeState, zIndex = 0f)
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = FLOATING_HEADER_BAR_HEIGHT + 8.dp,
+                    bottom = 28.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(snapshot.siteResults, key = { it.siteUrl }) { siteResult ->
+                    SiteDiagnosticsCard(result = siteResult)
+                }
+                item {
+                    SiteConfigCard(
+                        source = configState.source,
+                        version = configVersionText,
+                        updatedText = configUpdatedText,
+                        checkedText = configCheckedText,
+                        remoteText = configRemoteText,
+                        error = configState.lastError
+                    )
+                }
+                item { RuntimeDiagnosticsCard(runtimeText) }
+                item {
+                    RecentLogsDiagnosticsCard(
+                        entries = logEntries,
+                        onCopyAll = {
+                            copyDiagnosticText(context, DiagnosticLogStore.formatAllForCopy())
+                            scope.launch { snackbarHostState.showAppSnackbar(copiedToastText) }
+                        },
+                        onCopyEntry = { entry ->
+                            copyDiagnosticText(context, entry.formatForCopy())
+                            scope.launch { snackbarHostState.showAppSnackbar(copiedToastText) }
+                        },
+                        onInspectEntry = { entry -> inspectedEntry = entry },
+                        onClear = DiagnosticLogStore::clear
+                    )
+                }
+                item { NetworkDiagnosticsCard(result = snapshot.result, env = snapshot.env) }
+                item { DeviceEnvironmentCard(env = snapshot.env, checkedAtText = checkedAtText) }
+            }
         }
-        if (snapshot == null) return@Scaffold
 
-        val checkedAtText = diagnosticStamp(snapshot.result.checkedAt)
+        FloatingGlassHeader(
+            hazeState = pageHazeState,
+            modifier = Modifier.align(Alignment.TopCenter),
+            navigationIcon = {
+                GlassIconButton(
+                    onClick = {
+                        haptics.tick()
+                        onBack()
+                    },
+                    hazeState = pageHazeState
+                ) {
+                    Icon(
+                        AppIcons.ArrowBack,
+                        contentDescription = stringResource(R.string.diagnostics_back)
+                    )
+                }
+            },
+            title = {
+                FloatingHeaderTitle(text = stringResource(R.string.diagnostics_title))
+            },
+            actions = {
+                if (data != null) {
+                    GlassButtonGroup(hazeState = pageHazeState) {
+                        GlassGroupIconButton(
+                            onClick = {
+                                haptics.tick()
+                                val report = buildDiagnosticsReport(
+                                    data!!,
+                                    configState.bundle.sites.joinToString(" · ") { "${it.id}@${it.version}" }
+                                )
+                                copyDiagnosticText(context, report, "网络诊断报告")
+                                scope.launch { snackbarHostState.showAppSnackbar(copiedToastText) }
+                            }
+                        ) {
+                            Icon(
+                                AppIcons.DescriptionOutline,
+                                contentDescription = stringResource(R.string.diagnostics_logs_copy_report)
+                            )
+                        }
+                        GlassGroupIconButton(
+                            onClick = {
+                                haptics.confirm()
+                                epoch += 1
+                            },
+                            enabled = !loading
+                        ) {
+                            Icon(
+                                AppIcons.Refresh,
+                                contentDescription = stringResource(R.string.diagnostics_refresh)
+                            )
+                        }
+                    }
+                } else {
+                    GlassIconButton(
+                        onClick = {
+                            haptics.confirm()
+                            epoch += 1
+                        },
+                        hazeState = pageHazeState,
+                        enabled = !loading
+                    ) {
+                        Icon(
+                            AppIcons.Refresh,
+                            contentDescription = stringResource(R.string.diagnostics_refresh)
+                        )
+                    }
+                }
+            }
+        )
 
-        val configVersionText = configState.bundle.sites
-            .takeIf { it.isNotEmpty() }
-            ?.joinToString(" · ") { "${it.id}@${it.version}" }
-            ?: "${configState.config.id}@${configState.config.version}"
-        val configUpdatedText = configState.cachedAt
-            ?.let { diagnosticStamp(it) }
-            ?: stringResource(R.string.diagnostics_dash)
-        val configCheckedText = configState.lastCheckedAt
-            ?.let { diagnosticStamp(it) }
-            ?: stringResource(R.string.diagnostics_config_never)
-        val configRemoteText = if (configState.config.remoteEnabled) {
-            stringResource(
-                R.string.diagnostics_config_remote_on,
-                configState.config.remoteRefreshHours
-            )
-        } else {
-            stringResource(R.string.diagnostics_config_remote_off)
-        }
-        val runtimeText = runtimeMetricText(snapshot)
-
-        LazyColumn(
+        AppSnackbarHost(
+            snackbarHostState,
             modifier = Modifier
-                .padding(padding)
-                .fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(snapshot.siteResults, key = { it.siteUrl }) { siteResult ->
-                SiteDiagnosticsCard(result = siteResult)
-            }
-            item {
-                SiteConfigCard(
-                    source = configState.source,
-                    version = configVersionText,
-                    updatedText = configUpdatedText,
-                    checkedText = configCheckedText,
-                    remoteText = configRemoteText,
-                    error = configState.lastError
-                )
-            }
-            item { RuntimeDiagnosticsCard(runtimeText) }
-            item {
-                RecentLogsDiagnosticsCard(
-                    entries = logEntries,
-                    onCopyAll = {
-                        copyDiagnosticText(context, DiagnosticLogStore.formatAllForCopy())
-                        scope.launch { snackbarHostState.showAppSnackbar(copiedToastText) }
-                    },
-                    onCopyEntry = { entry ->
-                        copyDiagnosticText(context, entry.formatForCopy())
-                        scope.launch { snackbarHostState.showAppSnackbar(copiedToastText) }
-                    },
-                    onInspectEntry = { entry -> inspectedEntry = entry },
-                    onClear = DiagnosticLogStore::clear
-                )
-            }
-            item { NetworkDiagnosticsCard(result = snapshot.result, env = snapshot.env) }
-            item { DeviceEnvironmentCard(env = snapshot.env, checkedAtText = checkedAtText) }
-        }
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+        )
     }
 
     inspectedEntry?.let { entry ->

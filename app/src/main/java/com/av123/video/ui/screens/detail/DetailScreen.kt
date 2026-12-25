@@ -790,44 +790,46 @@ fun DetailScreen(
                 },
                 actions = {
                     var menuExpanded by remember(video?.siteId, video?.id) { mutableStateOf(false) }
-                    IconButton(onClick = {
-                        haptics.tick()
-                        menuExpanded = true
-                    }) {
-                        Icon(
-                            imageVector = AppIcons.MoreVert,
-                            contentDescription = stringResource(R.string.detail_more_actions)
-                        )
-                    }
-                    AppDropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        detailPageUrl?.let { url ->
+                    Box {
+                        IconButton(onClick = {
+                            haptics.tick()
+                            menuExpanded = true
+                        }) {
+                            Icon(
+                                imageVector = AppIcons.MoreVert,
+                                contentDescription = stringResource(R.string.detail_more_actions)
+                            )
+                        }
+                        AppDropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            detailPageUrl?.let { url ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.detail_menu_open_in_browser)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        haptics.tick()
+                                        openInBrowser(url)
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.detail_menu_open_in_browser)) },
+                                text = {
+                                    Text(
+                                        stringResource(
+                                            if (video?.isManualCover == true) R.string.detail_menu_restore_cover
+                                            else R.string.detail_menu_replace_cover
+                                        )
+                                    )
+                                },
                                 onClick = {
                                     menuExpanded = false
                                     haptics.tick()
-                                    openInBrowser(url)
+                                    detailViewModel.toggleManualCover()
                                 }
                             )
                         }
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    stringResource(
-                                        if (video?.isManualCover == true) R.string.detail_menu_restore_cover
-                                        else R.string.detail_menu_replace_cover
-                                    )
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                haptics.tick()
-                                detailViewModel.toggleManualCover()
-                            }
-                        )
                     }
                 },
                 windowInsets = WindowInsets(0, 0, 0, 0)

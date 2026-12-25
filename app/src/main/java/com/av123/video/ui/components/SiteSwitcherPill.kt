@@ -125,38 +125,49 @@ fun SiteSwitcherPill(
     val currentSelectedIndex by rememberUpdatedState(selectedIndex)
     val currentOnSelectSite by rememberUpdatedState(onSelectSite)
 
-    // 温和折射样式：保留边缘晶体高光与微折射，控制模糊半径避免小字发虚
-    val containerGlassBase = GlassStyle.regular.material3(
-        containerColor = if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLow
-    )
-    val containerGlassStyle = remember(glassMode, scheme, isDark, containerGlassBase) {
+    // 温和折射样式：浅色清透奶白、深色细腻暗玻，消除刺眼白边与灰蒙感
+    val containerBase = if (isDark) {
+        lerp(scheme.surfaceContainer, scheme.surfaceContainerHigh, 0.5f)
+    } else {
+        Color.White
+    }
+    val containerGlassBase = GlassStyle.regular.material3(containerColor = containerBase)
+    val containerGlassStyle = remember(glassMode, scheme, isDark, containerBase, containerGlassBase) {
         containerGlassBase.then {
             backgroundColor(
-                (if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLow)
-                    .copy(alpha = if (glassMode == LiquidGlassMode.ULTRA) 0.54f else 0.76f)
+                containerBase.copy(
+                    alpha = if (glassMode == LiquidGlassMode.ULTRA) {
+                        if (isDark) 0.50f else 0.72f
+                    } else {
+                        if (isDark) 0.64f else 0.82f
+                    }
+                )
             )
-            fallbackColor(scheme.surfaceContainerHigh)
+            fallbackColor(containerBase)
             tint(
-                if (isDark) lerp(scheme.surfaceContainerHigh, scheme.primary, 0.05f).copy(alpha = 0.20f)
-                else lerp(Color.White, scheme.surfaceContainerLow, 0.3f).copy(alpha = 0.26f)
+                if (isDark) lerp(containerBase, scheme.primary, 0.04f).copy(alpha = 0.20f)
+                else Color.White.copy(alpha = 0.40f)
             )
             optics {
                 copy(
-                    refractionStrength = if (glassMode == LiquidGlassMode.ULTRA) 0.34f else 0.20f,
-                    refractionHeightFraction = 0.22f,
-                    blurRadius = OpticalSizeValue.Fixed(if (glassMode == LiquidGlassMode.ULTRA) 10.dp else 8.dp)
+                    refractionStrength = if (glassMode == LiquidGlassMode.ULTRA) 0.22f else 0.14f,
+                    refractionHeightFraction = 0.18f,
+                    blurRadius = OpticalSizeValue.Fixed(if (glassMode == LiquidGlassMode.ULTRA) 12.dp else 9.dp)
                 )
             }
-            chromaticAberrationStrength(if (glassMode == LiquidGlassMode.ULTRA) 0.08f else 0f)
+            chromaticAberrationStrength(if (glassMode == LiquidGlassMode.ULTRA) 0.05f else 0f)
             chromaticAberrationMode(ChromaticAberrationMode.Simple)
             surfaceProfile(SurfaceProfile.Squircle)
-            rimHighlight(intensity = if (isDark) 0.48f else 0.65f, width = 0.85.dp, sides = 0.6f)
+            specularIntensity(if (isDark) 0.18f else 0.24f)
+            rimHighlight(intensity = if (isDark) 0.14f else 0.22f, width = 0.7.dp, sides = 0.45f)
             edgeOutline(
-                color = if (isDark) Color.White.copy(alpha = 0.16f)
-                else scheme.outlineVariant.copy(alpha = 0.30f),
-                width = 0.55.dp
+                color = if (isDark) Color.White.copy(alpha = 0.06f)
+                else Color.Black.copy(alpha = 0.04f),
+                width = 0.5.dp,
+                topAndBottomStrength = 0.3f
             )
-            edgeShadow(Color.Black.copy(alpha = if (isDark) 0.28f else 0.10f))
+            edgeShadow(if (isDark) Color.Black.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.02f))
+            whitePoint(if (isDark) 0f else 0.08f)
             alpha(1f)
         }
     }
@@ -164,32 +175,34 @@ fun SiteSwitcherPill(
     val liftedLensBase = GlassStyle.clear.material3(containerColor = scheme.primaryContainer)
     val liftedLensStyle = remember(glassMode, scheme, isDark, liftedLensBase) {
         val tintBase = if (isDark) {
-            lerp(scheme.surfaceContainerHighest, scheme.primaryContainer, 0.25f)
+            lerp(scheme.surfaceContainerHighest, scheme.primaryContainer, 0.28f)
         } else {
             lerp(Color.White, scheme.primaryContainer, 0.22f)
         }
         liftedLensBase.then {
-            backgroundColor(tintBase.copy(alpha = if (glassMode == LiquidGlassMode.ULTRA) 0.18f else 0.28f))
+            backgroundColor(tintBase.copy(alpha = if (glassMode == LiquidGlassMode.ULTRA) 0.14f else 0.22f))
             fallbackColor(scheme.primaryContainer)
-            tint(scheme.primary.copy(alpha = if (isDark) 0.14f else 0.08f))
+            tint(scheme.primary.copy(alpha = if (isDark) 0.12f else 0.08f))
             optics {
                 copy(
-                    refractionStrength = if (glassMode == LiquidGlassMode.ULTRA) 0.44f else 0.26f,
-                    refractionHeightFraction = 0.28f,
+                    refractionStrength = if (glassMode == LiquidGlassMode.ULTRA) 0.38f else 0.24f,
+                    refractionHeightFraction = 0.26f,
                     blurRadius = OpticalSizeValue.Fixed(if (glassMode == LiquidGlassMode.ULTRA) 1.5.dp else 0.dp)
                 )
             }
-            chromaticAberrationStrength(if (glassMode == LiquidGlassMode.ULTRA) 0.14f else 0f)
+            chromaticAberrationStrength(if (glassMode == LiquidGlassMode.ULTRA) 0.10f else 0f)
             chromaticAberrationMode(ChromaticAberrationMode.Simple)
             surfaceProfile(SurfaceProfile.Squircle)
-            specularIntensity(if (isDark) 0.72f else 0.68f)
-            rimHighlight(intensity = if (isDark) 0.72f else 0.82f, width = 1.dp, sides = 0.8f)
+            specularIntensity(if (isDark) 0.36f else 0.46f)
+            rimHighlight(intensity = if (isDark) 0.28f else 0.46f, width = 0.85.dp, sides = 0.6f)
             edgeOutline(
-                color = Color.White.copy(alpha = if (isDark) 0.34f else 0.72f),
-                width = 0.7.dp
+                color = if (isDark) Color.White.copy(alpha = 0.12f)
+                else Color.White.copy(alpha = 0.38f),
+                width = 0.55.dp,
+                topAndBottomStrength = 0.4f
             )
-            edgeShadow(Color.Black.copy(alpha = if (isDark) 0.40f else 0.16f))
-            whitePoint(if (isDark) 0.24f else 0.04f)
+            edgeShadow(Color.Black.copy(alpha = if (isDark) 0.34f else 0.14f))
+            whitePoint(if (isDark) 0.10f else 0.03f)
             alpha(1f)
         }
     }

@@ -206,7 +206,6 @@ fun SettingsScreen(
 
         FloatingGlassHeader(
             hazeState = pageHazeState,
-            fadeStart = 0.44f,
             modifier = Modifier.align(Alignment.TopCenter),
             navigationIcon = {
                 GlassIconButton(
@@ -223,9 +222,8 @@ fun SettingsScreen(
                 }
             },
             title = {
-                Text(
-                    text = stringResource(R.string.settings_title),
-                    style = MaterialTheme.typography.titleLarge
+                com.av123.video.ui.components.FloatingHeaderTitle(
+                    text = stringResource(R.string.settings_title)
                 )
             }
         )
