@@ -1117,4 +1117,14 @@
     <string name="settings_summary_tpdb_on_no_token">TPDB 已开 · 未填 Token</string>
     <string name="settings_summary_tpdb_off">TPDB 未开启</string>
     <string name="settings_summary_about">v%1$s · 免责声明</string>
+    <string name="settings_liquid_glass_title">液态玻璃强度</string>
+    <string name="settings_liquid_glass_desc">调节顶栏、底栏与浮层的实时折射与模糊层次</string>
+    <string name="settings_liquid_glass_none">关闭</string>
+    <string name="settings_liquid_glass_standard">标准</string>
+    <string name="settings_liquid_glass_ultra">极致</string>
+    <string name="settings_tab_animation_title">选项卡动画</string>
+    <string name="settings_tab_animation_desc">控制底部一级页面切换时的过渡效果</string>
+    <string name="settings_tab_animation_slide">滑动</string>
+    <string name="settings_tab_animation_fade">淡入淡出</string>
+    <string name="settings_glass_preview_hint">点击预览底栏切换动效</string>
 </resources>

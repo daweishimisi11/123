@@ -111,8 +111,19 @@ private fun CompactShell() {
     val activeTopLevelRoutes = remember(bottomBarDestinations) {
         bottomBarDestinations.map { it.route }.toSet()
     }
+    var activeTabRoute by rememberSaveable { mutableStateOf(Routes.HOME) }
+    LaunchedEffect(activeTopLevelRoutes) {
+        if (activeTabRoute !in activeTopLevelRoutes) {
+            activeTabRoute = Routes.HOME
+        }
+    }
 
-    val showBottomBar = currentRoute in activeTopLevelRoutes
+    val showBottomBar = currentRoute == Routes.TOP_LEVEL_HOST || currentRoute == null
+
+    // 非首页一级 Tab 按系统返回键回到首页
+    BackHandler(enabled = currentRoute == Routes.TOP_LEVEL_HOST && activeTabRoute != Routes.HOME) {
+        activeTabRoute = Routes.HOME
+    }
 
     // Scaffold 的 innerPadding 取的是 systemBarsForVisualComponents，系统栏隐藏后不会归零；
     // 全屏播放时主动撤掉外壳内边距，播放器才能铺到状态栏/导航栏区域。
@@ -167,7 +178,7 @@ private fun CompactShell() {
             CompositionLocalProvider(LocalBottomBarInset provides listBottomInset) {
                 NavHost(
                     navController = navController,
-                    startDestination = Routes.HOME,
+                    startDestination = Routes.TOP_LEVEL_HOST,
                     modifier = Modifier
                         .padding(if (detailFullscreen) PaddingValues(0.dp) else innerPadding)
                         // 悬浮底栏开启时，把内容层作为 Haze 的采样源（显式有限 zIndex）
@@ -175,7 +186,7 @@ private fun CompactShell() {
                             if (floatingNavBar) Modifier.hazeSource(state = hazeState, zIndex = 0f)
                             else Modifier
                         ),
-                    // Tab 之间：原地换内容，统一走 fadeThrough
+                    // Tab 之间由 TopLevelTabHost 承担；二级页各自带 horizontalEnter / horizontalPopExit
                     enterTransition = { fadeIn(Motion.FadeThrough) },
                     exitTransition = { fadeOut(Motion.FadeThrough) },
                     popEnterTransition = { fadeIn(Motion.FadeThrough) },
@@ -184,6 +195,9 @@ private fun CompactShell() {
                     listDestinations(
                         navController = navController,
                         scrollToTopTicks = scrollToTopTicks,
+                        bottomBarDestinations = bottomBarDestinations,
+                        activeTabRoute = activeTabRoute,
+                        tabAnimationMode = settingsState.settings.tabAnimationMode,
                         onVideoClick = { siteId, videoId ->
                             navController.navigate(Routes.detail(videoId = videoId, siteId = siteId))
                         },
@@ -218,11 +232,19 @@ private fun CompactShell() {
         ) {
             MorphingAppBottomBar(
                 navController = navController,
-                currentRoute = currentRoute,
+                currentRoute = activeTabRoute,
                 scrollToTopTicks = scrollToTopTicks,
                 destinations = bottomBarDestinations,
                 hazeState = hazeState,
-                morph = morph
+                morph = morph,
+                onDestinationSelect = { destination, isReselect ->
+                    if (isReselect) {
+                        scrollToTopTicks[destination.route] =
+                            (scrollToTopTicks[destination.route] ?: 0) + 1
+                    } else {
+                        activeTabRoute = destination.route
+                    }
+                }
             )
         }
     }
@@ -246,6 +268,12 @@ private fun ExpandedShell() {
     val activeTopLevelRoutes = remember(bottomBarDestinations) {
         bottomBarDestinations.map { it.route }.toSet()
     }
+    var activeTabRoute by rememberSaveable { mutableStateOf(Routes.HOME) }
+    LaunchedEffect(activeTopLevelRoutes) {
+        if (activeTabRoute !in activeTopLevelRoutes) {
+            activeTabRoute = Routes.HOME
+        }
+    }
 
     val listEntry by listNav.currentBackStackEntryAsState()
     val detailEntry by detailNav.currentBackStackEntryAsState()
@@ -256,7 +284,7 @@ private fun ExpandedShell() {
     var paneNavOrder by remember { mutableStateOf<List<PaneBackEntry>>(emptyList()) }
     LaunchedEffect(listEntry?.id, listRoute) {
         val secondaryListId = listEntry?.id?.takeIf {
-            listRoute != null && listRoute !in activeTopLevelRoutes
+            listRoute != null && listRoute != Routes.TOP_LEVEL_HOST && listRoute !in activeTopLevelRoutes
         }
         paneNavOrder = syncExpandedPaneEntry(
             currentOrder = paneNavOrder,
@@ -288,6 +316,13 @@ private fun ExpandedShell() {
     BackHandler(enabled = topPane == ExpandedPane.LIST) {
         listNav.popBackStack()
     }
+    BackHandler(
+        enabled = topPane == null &&
+            listRoute == Routes.TOP_LEVEL_HOST &&
+            activeTabRoute != Routes.HOME
+    ) {
+        activeTabRoute = Routes.HOME
+    }
 
     val listPaneWidth by animateDpAsState(
         targetValue = if (detailFullscreen) 0.dp else EXPANDED_LIST_PANE_WIDTH_DP.dp,
@@ -308,24 +343,31 @@ private fun ExpandedShell() {
                 snackbarHost = { AppSnackbarHost(snackbarHostState) },
                 bottomBar = {
                     BottomBarWithAnimation(
-                        visible = !detailFullscreen && listRoute in activeTopLevelRoutes
+                        visible = !detailFullscreen && (listRoute == Routes.TOP_LEVEL_HOST || listRoute == null)
                     ) {
                         MorphingAppBottomBar(
                             navController = listNav,
-                            currentRoute = listRoute,
+                            currentRoute = activeTabRoute,
                             scrollToTopTicks = scrollToTopTicks,
                             destinations = bottomBarDestinations,
                             hazeState = null,
-                            morph = 0f
+                            morph = 0f,
+                            onDestinationSelect = { destination, isReselect ->
+                                if (isReselect) {
+                                    scrollToTopTicks[destination.route] =
+                                        (scrollToTopTicks[destination.route] ?: 0) + 1
+                                } else {
+                                    activeTabRoute = destination.route
+                                }
+                            }
                         )
                     }
                 }
             ) { innerPadding ->
                 NavHost(
                     navController = listNav,
-                    startDestination = Routes.HOME,
+                    startDestination = Routes.TOP_LEVEL_HOST,
                     modifier = Modifier.padding(innerPadding),
-                    // Tab 之间：原地换内容，统一走 fadeThrough
                     enterTransition = { fadeIn(Motion.FadeThrough) },
                     exitTransition = { fadeOut(Motion.FadeThrough) },
                     popEnterTransition = { fadeIn(Motion.FadeThrough) },
@@ -334,6 +376,9 @@ private fun ExpandedShell() {
                     listDestinations(
                         navController = listNav,
                         scrollToTopTicks = scrollToTopTicks,
+                        bottomBarDestinations = bottomBarDestinations,
+                        activeTabRoute = activeTabRoute,
+                        tabAnimationMode = settingsState.settings.tabAnimationMode,
                         // 列表点视频：展开态一律在右栏打开
                         onVideoClick = { siteId, videoId ->
                             detailNav.navigate(Routes.detail(videoId = videoId, siteId = siteId))

@@ -252,6 +252,12 @@ fun SettingsCategoryScreen(
                             scope.launch { container.settingsStore.setVideoLayout(next) }
                         }
                     },
+                    onSelectLiquidGlassMode = { next ->
+                        scope.launch { container.settingsStore.setLiquidGlassMode(next) }
+                    },
+                    onSelectTabAnimationMode = { next ->
+                        scope.launch { container.settingsStore.setTabAnimationMode(next) }
+                    },
                     onOpenDarkModeSheet = { showDarkModeSheet = true },
                     onSetDynamicColor = { enabled ->
                         scope.launch { container.settingsStore.setDynamicColor(enabled) }

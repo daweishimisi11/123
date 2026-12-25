@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import com.av123.video.R
 import com.av123.video.data.prefs.AppSettings
+import com.av123.video.data.prefs.LiquidGlassMode
+import com.av123.video.data.prefs.TabAnimationMode
 import com.av123.video.data.prefs.VideoLayout
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.util.LauncherIconStyle
@@ -17,6 +19,8 @@ internal fun LazyListScope.appearanceSettingsItems(
     iconBg: Color,
     iconTint: Color,
     onSelectVideoLayout: (VideoLayout) -> Unit,
+    onSelectLiquidGlassMode: (LiquidGlassMode) -> Unit,
+    onSelectTabAnimationMode: (TabAnimationMode) -> Unit,
     onOpenDarkModeSheet: () -> Unit,
     onSetDynamicColor: (Boolean) -> Unit,
     onSetFloatingNavBar: (Boolean) -> Unit,
@@ -24,6 +28,14 @@ internal fun LazyListScope.appearanceSettingsItems(
     onSetHapticsEnabled: (Boolean) -> Unit,
     onOpenLauncherIconSheet: () -> Unit
 ) {
+    item {
+        LiquidGlassPreviewCard(
+            glassMode = settings.liquidGlassMode,
+            animationMode = settings.tabAnimationMode,
+            onSelectGlassMode = onSelectLiquidGlassMode,
+            onSelectTabAnimationMode = onSelectTabAnimationMode
+        )
+    }
     item {
         VideoLayoutPickerCard(
             current = settings.videoLayout,

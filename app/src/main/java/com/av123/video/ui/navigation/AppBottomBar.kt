@@ -114,7 +114,8 @@ internal fun MorphingAppBottomBar(
     scrollToTopTicks: MutableMap<String, Int>,
     destinations: List<TopLevelDestination> = resolveBottomBarDestinations(DEFAULT_BOTTOM_BAR_CONFIG),
     hazeState: HazeState? = null,
-    morph: Float
+    morph: Float,
+    onDestinationSelect: ((destination: TopLevelDestination, isReselect: Boolean) -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val clampedMorph = morph.coerceIn(0f, 1f)
@@ -134,7 +135,9 @@ internal fun MorphingAppBottomBar(
     val shape = RoundedCornerShape(cornerRadius)
 
     val handleDestinationClick: (TopLevelDestination, Boolean) -> Unit = { destination, isReselect ->
-        if (isReselect) {
+        if (onDestinationSelect != null) {
+            onDestinationSelect(destination, isReselect)
+        } else if (isReselect) {
             scrollToTopTicks[destination.route] = (scrollToTopTicks[destination.route] ?: 0) + 1
         } else {
             navController.navigate(destination.route) {

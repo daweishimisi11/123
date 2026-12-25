@@ -15,6 +15,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.prefs.TabAnimationMode
 import com.av123.video.data.repository.CacheKind
 import com.av123.video.ui.screens.channels.ChannelScreen
 import com.av123.video.ui.screens.channels.ChannelsScreen
@@ -38,6 +39,7 @@ import com.av123.video.ui.theme.Motion
 
 /** 路由常量 */
 object Routes {
+    const val TOP_LEVEL_HOST = "top_level_host"
     const val HOME = "home"
     const val FOLLOWED = "followed"
     const val FOLLOWED_SUB = "followed_sub"
@@ -112,58 +114,61 @@ internal fun AnimatedContentTransitionScope<*>.horizontalPopExit(): ExitTransiti
 internal fun NavGraphBuilder.listDestinations(
     navController: NavHostController,
     scrollToTopTicks: Map<String, Int>,
+    bottomBarDestinations: List<TopLevelDestination>,
+    activeTabRoute: String,
+    tabAnimationMode: TabAnimationMode,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
     onPlayVideoClick: (siteId: String, videoId: String) -> Unit = onVideoClick
 ) {
-    composable(Routes.HOME) {
-        HomeScreen(
-            onVideoClick = onVideoClick,
-            onSearchClick = { navController.navigate(Routes.SEARCH) },
-            onSectionMore = { siteId, title, path ->
-                navController.navigate(Routes.channel(title, path, siteId, autoRefresh = true))
-            },
-            onOpenChannels = { navController.navigate(Routes.CHANNELS) },
-            scrollToTopTick = scrollToTopTicks[Routes.HOME] ?: 0
-        )
-    }
-    composable(Routes.FOLLOWED) {
-        FollowedScreen(
-            onVideoClick = onVideoClick,
-            onOpenChannel = { siteId, title, channelPath ->
-                navController.navigate(Routes.channel(title, channelPath, siteId))
-            },
-            onBack = null,
-            scrollToTopTick = scrollToTopTicks[Routes.FOLLOWED] ?: 0
-        )
-    }
-    composable(Routes.TAB_HISTORY) {
-        HistoryScreen(
-            onVideoClick = onVideoClick,
-            scrollToTopTick = scrollToTopTicks[Routes.TAB_HISTORY] ?: 0,
-            onBack = null
-        )
-    }
-    composable(Routes.TAB_FAVORITES) {
-        FavoritesScreen(
-            onVideoClick = onVideoClick,
-            onBack = null,
-            scrollToTopTick = scrollToTopTicks[Routes.TAB_FAVORITES] ?: 0
-        )
-    }
-    composable(Routes.PROFILE) {
-        ProfileScreen(
-            onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-            onOpenFollowed = { navController.navigate(Routes.FOLLOWED_SUB) },
-            onOpenFavorites = { filter, groupId ->
-                navController.navigate(Routes.favorites(filter, groupId))
-            },
-            onOpenHistory = { navController.navigate(Routes.HISTORY) },
-            onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
-            onOpenStats = { navController.navigate(Routes.STATS) },
-            onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
-            onOpenStorage = { navController.navigate(Routes.STORAGE) },
-            scrollToTopTick = scrollToTopTicks[Routes.PROFILE] ?: 0
-        )
+    composable(Routes.TOP_LEVEL_HOST) {
+        TopLevelTabHost(
+            destinations = bottomBarDestinations,
+            activeRoute = activeTabRoute,
+            animationMode = tabAnimationMode
+        ) { tabRoute ->
+            when (tabRoute) {
+                Routes.HOME -> HomeScreen(
+                    onVideoClick = onVideoClick,
+                    onSearchClick = { navController.navigate(Routes.SEARCH) },
+                    onSectionMore = { siteId, title, path ->
+                        navController.navigate(Routes.channel(title, path, siteId, autoRefresh = true))
+                    },
+                    onOpenChannels = { navController.navigate(Routes.CHANNELS) },
+                    scrollToTopTick = scrollToTopTicks[Routes.HOME] ?: 0
+                )
+                Routes.FOLLOWED -> FollowedScreen(
+                    onVideoClick = onVideoClick,
+                    onOpenChannel = { siteId, title, channelPath ->
+                        navController.navigate(Routes.channel(title, channelPath, siteId))
+                    },
+                    onBack = null,
+                    scrollToTopTick = scrollToTopTicks[Routes.FOLLOWED] ?: 0
+                )
+                Routes.TAB_HISTORY -> HistoryScreen(
+                    onVideoClick = onVideoClick,
+                    scrollToTopTick = scrollToTopTicks[Routes.TAB_HISTORY] ?: 0,
+                    onBack = null
+                )
+                Routes.TAB_FAVORITES -> FavoritesScreen(
+                    onVideoClick = onVideoClick,
+                    onBack = null,
+                    scrollToTopTick = scrollToTopTicks[Routes.TAB_FAVORITES] ?: 0
+                )
+                Routes.PROFILE -> ProfileScreen(
+                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    onOpenFollowed = { navController.navigate(Routes.FOLLOWED_SUB) },
+                    onOpenFavorites = { filter, groupId ->
+                        navController.navigate(Routes.favorites(filter, groupId))
+                    },
+                    onOpenHistory = { navController.navigate(Routes.HISTORY) },
+                    onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
+                    onOpenStats = { navController.navigate(Routes.STATS) },
+                    onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
+                    onOpenStorage = { navController.navigate(Routes.STORAGE) },
+                    scrollToTopTick = scrollToTopTicks[Routes.PROFILE] ?: 0
+                )
+            }
+        }
     }
     composable(
         route = Routes.FOLLOWED_SUB,

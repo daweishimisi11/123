@@ -9,9 +9,9 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Compose%20BOM-2026.09.00-4285F4?logo=jetpackcompose&logoColor=white)
 ![AGP](https://img.shields.io/badge/AGP-9.4.1-3DDC84?logo=androidstudio&logoColor=white)
-![minSdk](https://img.shields.io/badge/minSdk-26-555555)
+![minSdk](https://img.shields.io/badge/minSdk-33-555555)
 ![targetSdk](https://img.shields.io/badge/targetSdk-36-555555)
-![Version](https://img.shields.io/badge/release-v2.3.1-FF5B79)
+![Version](https://img.shields.io/badge/release-v2.4.0-FF5B79)
 
 </div>
 
@@ -29,7 +29,7 @@
 | ▶️ | 视频播放 | Media3 · ExoPlayer 播放 m3u8；LTX 令牌取流直解与播放源持久化缓存直出；画中画控制、仅内存分片模式、5 秒门槛续播、同页保活与单槽播放器协调自动续播、切版本进度同步落盘快速恢复；全屏旋转与画中画过渡跟随窗口方向落地，画面不拉伸且进出无黑边 |
 | 👆 | 手势操作 | 长按 2 倍速、双击左右半屏 ±10 秒、横滑拖进度、双击中间播放/暂停、左右半区竖滑调亮度/音量 |
 | 💾 | 离线与缓存 | 视频分片 / 图片 / 页面三类独立缓存上限 + 仅内存不写闪存模式 + 整集/区间离线下载（LTX 轮换分片令牌按归一化缓存键跨次复用）；手动下载独立入口、多选删除与剩余空间预警，与自动缓存彻底隔离，不受容量上限与一键清理影响；「离线与下载」双页管理，断网离线播放 |
-| 🎨 | 外观与导航 | Material You 动态取色与主题色分组标题；可自定义 3/4 栏底部导航及中间槽位（关注/历史/收藏，支持调序），悬浮毛玻璃底栏按栏数自适应宽度并带高光描边；桌面图标风格切换；网格 / 单列与平板双栏（≥ 840dp） |
+| 🎨 | 外观与导航 | Material You 动态取色与主题色分组标题；Haze 2.3.0 液态玻璃三档强度（关闭 / 标准 / 极致）与实时微缩预览；悬浮液态玻璃底栏（默认开启，支持按压抬起透明透镜、拖拽切页、果冻形变与双层裁剪放大）及 3/4 栏自定义槽位；透明悬浮顶栏与融合玻璃按钮组；一级 Tab 滑动 / 淡入淡出双模式快照切换；桌面图标风格切换；网格 / 单列与平板双栏（≥ 840dp） |
 | 📚 | 本地数据 | Room v16 跨站隔离观看历史、收藏夹（支持自建收藏夹手动拖拽排序）、创作者关注分组（二级页左栏独立滚动与右栏视频流分栏、条件式「全部更新」汇总与一键已读、单选上拉分页加载、单列横卡/大图切换、同站多主页聚合去重、手动合并与移除别名、失效路径自愈、新片置顶红点与优先站源偏好）、手动固定封面、观看统计与全局 JSON 导入导出备份 |
 | 🛡️ | 隐私 | 生物识别应用锁（独立全屏窗覆盖所有弹窗/浮层与横屏直返、联动画中画暂停与锁屏自动收起小窗）、防截屏最近任务遮罩、全屏翻转退出 |
 | 🛰️ | 网络诊断 | DNS / TCP / TLS / TTFB 分段测速，多站并发探针与全链路排查日志导出；共享 OkHttp 连接池 |
@@ -71,7 +71,7 @@
 - ✅ **缓存与备份**：支持视频分片（GB）/ 图片缓存（MB）/ 页面缓存（条数）三类独立上限与按需勾选清理；JSON 数据导出 / 导入合并备份支持勾选导出范围、导入前预览与完成后明细汇总，并支持自动序列化应用设置（排除敏感键）与单独勾选个人密钥备份（含自定义创作者头像、跨站映射与手动关联，导入严格清洗外部头像链接并在事务提交后安全还原本地头像，兼容旧版无 `siteId` 备份）
 
 #### 外观、隐私与工程化
-- ✅ **Material You 外观**：动态取色（Android 12+）、浅色 / 深色 / 跟随系统切换、桌面图标风格切换（莓果酒红 / 淡樱柔粉）、悬浮胶囊底栏开关、单双列切换、平板双栏适配（≥ 840dp）与可关闭的全局触感反馈
+- ✅ **Material You 与液态玻璃外观**：动态取色（Android 13+）、浅色 / 深色 / 跟随系统切换、桌面图标风格切换（莓果酒红 / 淡樱柔粉）、Haze 2.3.0 三档液态玻璃强度（关闭 / 标准 / 极致，附带实时微缩预览）、悬浮液态玻璃底栏（默认开启，支持按压抬起透镜、拖拽惯性切换、果冻拉伸与双层裁剪变色放大）、8 阶渐隐透明悬浮顶栏与 `hazeGlassContainer` 融合按钮组、主窗口内嵌浮层实时折射、一级 Tab 滑动 / 淡入淡出双模式快照切换、单双列切换、平板双栏适配（≥ 840dp）与可关闭的全局触感反馈
 - ✅ **隐私与安全**：生物识别应用锁（自动重锁超时、关闭前鉴权、系统凭据移除后安全兜底、独立全屏窗同步覆盖所有弹窗/底部抽屉/菜单并同步 `FLAG_SECURE`、息屏即时加固、真实系统方向锁屏直返播放及锁定期间自动暂停画中画）、禁用备份与设备迁移私有数据域、最近任务隐私遮罩、全屏翻转退出
 - ✅ **网络诊断与排查日志**：多站 DNS / TCP / TLS / TTFB 分段测速、公网 IP 与运行指标统计、媒体白名单防非规范 IPv4 绕过，以及页面/解析/播放/预览失败时的全链路排查日志查看与敏感字段脱敏导出
 - ✅ **版本与发布流水线**：应用内 GitHub Release 检查更新与更新日志弹窗；GitHub Actions 自动校验、Macrobenchmark 基线、签名发布及 Telegram 发布/失败通知
@@ -90,7 +90,7 @@
 
 | 层 | 选型 |
 | :--- | :--- |
-| UI | Jetpack Compose（BOM 2026.09.00）· Material 3 · Material Symbols · Haze 1.7.3 模糊底栏 |
+| UI | Jetpack Compose（BOM 2026.09.00）· Material 3 · Material Symbols · Haze 2.3.0 液态玻璃（`haze` / `haze-blur` / `haze-glass` / `haze-glass-material3`） |
 | 架构 | 单 Activity + MVVM（ViewModel + StateFlow）· Navigation Compose 2.9.8 |
 | 存储 | Room 2.8.5（v16 跨站 Schema）· DataStore Preferences 1.2.1 · kotlinx.serialization 1.11.0 |
 | 网络 | OkHttp 5.5 · Jsoup 1.23 · 无头 WebView 媒体流解析 |
@@ -120,7 +120,7 @@ powershell -File scripts\release-smoke.ps1 -Apk app-release.apk -Serial <serial>
 | :--- | :--- |
 | JDK | **17** |
 | Gradle | **9.8.1**（内置 SHA-256 Wrapper 校验） |
-| SDK | compileSdk 37 · targetSdk 36 · minSdk 26（Android 8.0，由 `gradle/libs.versions.toml` 统一管理） |
+| SDK | compileSdk 37.1 · targetSdk 36 · minSdk 33（Android 13，由 `gradle/libs.versions.toml` 统一管理） |
 
 > 💡 发布前请按 [发布检查清单](docs/release/p5-release-checklist.md) 完成真机冒烟（`scripts/release-smoke.ps1` 支持传 `-Apk` 安装验证，或配合 `-SkipInstall` 直接对已安装应用冒烟）与回滚验证。
 
@@ -145,8 +145,8 @@ app/src/main/java/com/av123/video/
 └── ui/
     ├── LocalBottomBarInset.kt
     ├── screens/       # 首页 / 栏目 / 搜索 / 详情 / 历史 / 收藏 / 关注 / 统计 / 离线下载 / 存储 / 诊断 / 我的 / 关于
-    ├── components/    # 卡片、播放器、受锁屏保护浮层、站点切换与通用组件
-    ├── navigation/    # 导航图与底栏
+    ├── components/    # 卡片、播放器、主窗口内嵌浮层、悬浮玻璃顶栏、弹性按压、站点切换与通用组件
+    ├── navigation/    # 导航图、一级 Tab 常驻宿主、悬浮玻璃底栏与物理引擎
     ├── icons/         # Material Symbols 图标集
     ├── lock/          # 生物识别应用锁
     ├── theme/         # 配色、字体、形状、动效
