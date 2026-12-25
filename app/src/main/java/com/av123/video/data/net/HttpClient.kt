@@ -85,23 +85,65 @@ object HttpClient {
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
+    private const val UA_PREFS_NAME = "http_client_prefs"
+    private const val KEY_CACHED_USER_AGENT = "cached_user_agent"
+    private const val KEY_CACHED_USER_AGENT_AT_MS = "cached_user_agent_at_ms"
+    internal const val USER_AGENT_CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000
+
     @Volatile
     private var runtimeUserAgent: String? = null
 
     /**
-     * 当前生效的默认 User-Agent：优先使用启动时从系统 WebView 读取的真实 UA，
+     * 当前生效的默认 User-Agent：优先使用启动时从系统 WebView 读取并缓存的真实 UA，
      * 使 OkHttp 与 WebView 保持完全一致（避免硬编码过时版本号及 Cookie/UA 不匹配）；
-     * 未初始化或读取失败时回退 [DEFAULT_USER_AGENT]。
+     * 未初始化或读取失败且无历史缓存时回退 [DEFAULT_USER_AGENT]。
      */
     val defaultUserAgent: String
         get() = runtimeUserAgent?.takeIf { it.isNotBlank() } ?: DEFAULT_USER_AGENT
 
-    /** 在 Application 启动时读取本机系统 WebView 的真实默认 UA（失败时静默回退 [DEFAULT_USER_AGENT]） */
+    /**
+     * 初始化本机默认 UA：优先复用 7 天内有效的本地缓存（跳过 WebView 调用，减少冷启动开销）；
+     * 缓存缺失或过期时再调用 `WebSettings.getDefaultUserAgent(context)` 刷新并落盘；
+     * 若刷新失败则保留此前缓存的真实 UA，无历史缓存时回退 [DEFAULT_USER_AGENT]。
+     */
     fun initUserAgent(context: Context) {
-        val ua = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()?.trim()
-        if (!ua.isNullOrEmpty()) {
-            runtimeUserAgent = ua
+        val prefs = runCatching {
+            context.applicationContext.getSharedPreferences(UA_PREFS_NAME, Context.MODE_PRIVATE)
+        }.getOrNull()
+        val cachedUa = prefs?.getString(KEY_CACHED_USER_AGENT, null)?.trim()?.takeIf { it.isNotEmpty() }
+        val cachedAtMs = prefs?.getLong(KEY_CACHED_USER_AGENT_AT_MS, 0L) ?: 0L
+        if (cachedUa != null) {
+            runtimeUserAgent = cachedUa
         }
+
+        val nowMs = System.currentTimeMillis()
+        if (!shouldRefreshCachedUserAgent(cachedUa, cachedAtMs, nowMs)) {
+            return
+        }
+
+        val freshUa = runCatching { WebSettings.getDefaultUserAgent(context) }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        if (freshUa != null) {
+            runtimeUserAgent = freshUa
+            prefs?.edit()
+                ?.putString(KEY_CACHED_USER_AGENT, freshUa)
+                ?.putLong(KEY_CACHED_USER_AGENT_AT_MS, nowMs)
+                ?.apply()
+        }
+    }
+
+    /** 判断本地缓存的系统 UA 是否需要重新读取（无缓存、超期或系统时间回拨时刷新） */
+    internal fun shouldRefreshCachedUserAgent(
+        cachedUa: String?,
+        cachedAtMs: Long,
+        nowMs: Long,
+        ttlMs: Long = USER_AGENT_CACHE_TTL_MS
+    ): Boolean {
+        if (cachedUa.isNullOrBlank()) return true
+        val elapsedMs = nowMs - cachedAtMs
+        return elapsedMs < 0L || elapsedMs >= ttlMs
     }
 
     /** 网络错误最大尝试次数（首请求 + 2 次重试） */

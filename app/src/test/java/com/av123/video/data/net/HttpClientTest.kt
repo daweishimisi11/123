@@ -166,4 +166,18 @@ class HttpClientTest {
         assertEquals(404, (error as HttpStatusException).code)
         assertEquals("missing", error.responseSnippet)
     }
+
+    @Test
+    fun shouldRefreshCachedUserAgent_respectsTtlAndClockRollback() {
+        val ttl = HttpClient.USER_AGENT_CACHE_TTL_MS
+        val ua = "Mozilla/5.0 (Linux; Android 15) Chrome/159.0.0.0 Mobile Safari/537.36"
+        val base = 1_700_000_000_000L
+
+        assertTrue(HttpClient.shouldRefreshCachedUserAgent(null, base, base, ttl))
+        assertTrue(HttpClient.shouldRefreshCachedUserAgent("   ", base, base, ttl))
+        assertEquals(false, HttpClient.shouldRefreshCachedUserAgent(ua, base, base, ttl))
+        assertEquals(false, HttpClient.shouldRefreshCachedUserAgent(ua, base, base + ttl - 1L, ttl))
+        assertTrue(HttpClient.shouldRefreshCachedUserAgent(ua, base, base + ttl, ttl))
+        assertTrue(HttpClient.shouldRefreshCachedUserAgent(ua, base, base - 1L, ttl))
+    }
 }
