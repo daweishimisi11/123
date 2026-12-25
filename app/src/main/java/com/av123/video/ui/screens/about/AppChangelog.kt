@@ -9,6 +9,16 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v2.2.2-exp.g",
+        date = "2026-12-25 16:50",
+        highlights = listOf(
+            "升级备份与恢复体验：导出与导入改为可选勾选弹层（支持全选/清空、按数据类型分别包含），导出完成后展示明细汇总（文件大小与各类条数/组数），导入前可预览文件大小、备份时间与内容清单，并支持按需包含应用设置及默认关闭的个人密钥（TPDB Token，明文写入提示）",
+            "重构设置备份机制：改为直接自动序列化 DataStore 偏好映射并排除敏感/遗留键，后续新增普通设置项可自动随备份生效，无需再手动维护字段映射",
+            "升级「我的」页视觉质感：默认空间卡片接入弥散光晕、光学毛玻璃与滚动微视差效果；顶栏滚动平滑淡入并同步为轻毛玻璃，收藏夹封面角标同步增加磨砂质感",
+            "优化双站搜索匹配：LTX 搜索按语种自动路由（含假名/汉字直走 /ja/search/list，其余走 /search/list，并移除空结果时的日文索引兜底）；123 搜索识别无连字符紧凑编号（排除 FC 前缀）并按标准编号过滤多版本结果；补充日文括号「LTX ...」标题前缀归一化解析"
+        )
+    ),
+    ChangelogEntry(
         version = "v2.2.1-exp.g",
         date = "2026-12-25 11:55",
         highlights = listOf(
