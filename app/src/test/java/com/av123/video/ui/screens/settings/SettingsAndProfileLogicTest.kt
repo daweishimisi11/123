@@ -4,6 +4,7 @@ import com.av123.video.data.prefs.AppSettings
 import com.av123.video.data.prefs.BottomBarConfig
 import com.av123.video.data.prefs.BottomBarMiddleItem
 import com.av123.video.data.prefs.VideoLayout
+import com.av123.video.data.repository.BackupCounts
 import com.av123.video.ui.navigation.FLOATING_BOTTOM_BAR_3_TAB_MAX_WIDTH
 import com.av123.video.ui.navigation.FLOATING_BOTTOM_BAR_4_TAB_MAX_WIDTH
 import com.av123.video.ui.navigation.TopLevelDestination
@@ -170,6 +171,68 @@ class SettingsAndProfileLogicTest {
     }
 
     @Test
+    fun `buildBackupSummaryRows formats file size, units, groups, avatars and settings status`() {
+        val labels = BackupSummaryLabels(
+            fileSize = "文件大小",
+            history = "观看历史",
+            favorites = "收藏视频",
+            favoriteGroups = "收藏分组",
+            followedActresses = "关注创作者",
+            followedGroups = "关注分组",
+            searchKeywords = "搜索记录",
+            watchDays = "观看时长记录",
+            actressOverrides = "创作者资料覆盖",
+            manualMappings = "手动跨站关联",
+            localAvatars = "本地裁剪头像",
+            settings = "应用设置",
+            settingsIncluded = "已包含",
+            settingsExcluded = "未包含",
+            formatItems = { "$it 条" },
+            formatPeople = { "$it 位" },
+            formatDays = { "$it 天" },
+            formatImages = { "$it 张" },
+            formatGroups = { "$it 个" },
+            formatGroupsWithItems = { groups, items -> "$groups 个（$items 条关联）" }
+        )
+        val rows = buildBackupSummaryRows(
+            counts = BackupCounts(
+                history = 12,
+                favorites = 8,
+                favoriteGroups = 2,
+                favoriteGroupItems = 5,
+                followedActresses = 6,
+                searchKeywords = 10,
+                watchDays = 4,
+                followedActressGroups = 1,
+                followedActressGroupItems = 0,
+                actressOverrides = 3,
+                manualActressMappings = 2,
+                localAvatars = 7,
+                includesSettings = false
+            ),
+            fileSizeBytes = 2048L,
+            labels = labels
+        )
+        assertEquals(
+            listOf(
+                BackupSummaryRow("文件大小", "2.0 KB"),
+                BackupSummaryRow("观看历史", "12 条"),
+                BackupSummaryRow("收藏视频", "8 条"),
+                BackupSummaryRow("收藏分组", "2 个（5 条关联）"),
+                BackupSummaryRow("关注创作者", "6 位"),
+                BackupSummaryRow("关注分组", "1 个"),
+                BackupSummaryRow("搜索记录", "10 条"),
+                BackupSummaryRow("观看时长记录", "4 天"),
+                BackupSummaryRow("创作者资料覆盖", "3 条"),
+                BackupSummaryRow("手动跨站关联", "2 条"),
+                BackupSummaryRow("本地裁剪头像", "7 张"),
+                BackupSummaryRow("应用设置", "未包含")
+            ),
+            rows
+        )
+    }
+
+    @Test
     fun `resolveFavoritesShelfMode handles 0, all only, 1 group with or without ungrouped, and multiple groups`() {
         assertEquals(FavoritesShelfMode.EMPTY, resolveFavoritesShelfMode(0, 0, 0))
         assertEquals(FavoritesShelfMode.ALL_ONLY, resolveFavoritesShelfMode(5, 0, 5))
@@ -210,11 +273,11 @@ class SettingsAndProfileLogicTest {
 
     @Test
     fun `resolveHeroMetricNumberSizeSp adapts uniformly by max digit count`() {
-        assertEquals(20, resolveHeroMetricNumberSizeSp(0, 7, 42, 126))
-        assertEquals(20, resolveHeroMetricNumberSizeSp(999, 12, 0, 5))
-        assertEquals(18, resolveHeroMetricNumberSizeSp(1000, 12, 8, 99))
-        assertEquals(18, resolveHeroMetricNumberSizeSp(42, 18, 9999, 7))
-        assertEquals(15, resolveHeroMetricNumberSizeSp(10000, 18, 126, 7))
+        assertEquals(19, resolveHeroMetricNumberSizeSp(0, 7, 42, 126))
+        assertEquals(19, resolveHeroMetricNumberSizeSp(999, 12, 0, 5))
+        assertEquals(17, resolveHeroMetricNumberSizeSp(1000, 12, 8, 99))
+        assertEquals(17, resolveHeroMetricNumberSizeSp(42, 18, 9999, 7))
+        assertEquals(14, resolveHeroMetricNumberSizeSp(10000, 18, 126, 7))
     }
 
     @Test

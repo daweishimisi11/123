@@ -1,26 +1,36 @@
 package com.av123.video.ui.screens.profile
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -39,6 +49,11 @@ import com.av123.video.ui.screens.settings.SettingsSection
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.rememberResumeTick
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
@@ -49,7 +64,8 @@ import kotlinx.coroutines.flow.map
 /**
  * 「我的」页（精简分层版）：
  * - 顶栏右上角仅保留设置图标（无深色模式快捷按钮、无社区元素）；
- * - 空间概览融合卡片（含 123 / LTX 浅灰标签、今日观看时长与内嵌 4 项数据入口） → 我的收藏夹横向封面区 → 数据与状态轻量分组。
+ * - 空间概览融合卡片（B-3 弥散光晕 + 光学毛玻璃 + 滚动微视差） → 我的收藏夹横向封面区 → 数据与状态轻量分组；
+ * - 顶栏与收藏夹封面角标同步接入轻毛玻璃效果，滚动时顶栏平滑淡入。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -167,57 +183,104 @@ fun ProfileScreen(
     val cacheSummary = cacheSizeBytes?.let { formatCacheSize(it) }
 
     val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.surface.luminance() < 0.5f
     val iconBg = colorScheme.surfaceContainerHigh
     val iconTint = colorScheme.primary
+    val listState = rememberLazyListState()
+    val pageHazeState = rememberHazeState()
+    val density = LocalDensity.current
+    val topBarFadeRangePx = with(density) { 36.dp.toPx() }.coerceAtLeast(1f)
+    val topBarGlassAlpha by remember(listState, topBarFadeRangePx) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / topBarFadeRangePx).coerceIn(0f, 1f)
+        }
+    }
+    val heroParallaxRangePx = with(density) { 180.dp.toPx() }.coerceAtLeast(1f)
+    val heroParallaxProgress = remember(listState, heroParallaxRangePx) {
+        {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / heroParallaxRangePx).coerceIn(0f, 1f)
+        }
+    }
+    val topBarHazeStyle = remember(colorScheme.surface, isDark) {
+        HazeStyle(
+            backgroundColor = colorScheme.surface,
+            tints = listOf(
+                HazeTint(colorScheme.surface.copy(alpha = if (isDark) 0.66f else 0.72f))
+            ),
+            blurRadius = 22.dp,
+            noiseFactor = 0.025f
+        )
+    }
+
+    ScrollToTopOnTickEffect(
+        scrollToTopTick = scrollToTopTick,
+        onScrollToTop = { listState.scrollToItem(0) }
+    )
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.profile_title),
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = colorScheme.primary
+            Box(modifier = Modifier.fillMaxWidth()) {
+                // 随滚动淡入的毛玻璃底栏，静止时完全透明融入页面底色
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer { alpha = topBarGlassAlpha }
+                        .hazeEffect(state = pageHazeState, style = topBarHazeStyle)
+                ) {
+                    HorizontalDivider(
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        thickness = 0.6.dp,
+                        color = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.28f else 0.36f)
                     )
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onOpenSettings()
-                        }
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Settings,
-                            contentDescription = stringResource(R.string.profile_settings),
-                            tint = colorScheme.onSurfaceVariant
+                }
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(R.string.profile_title),
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = colorScheme.primary
                         )
-                    }
-                },
-                windowInsets = WindowInsets(0, 0, 0, 0)
-            )
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
+                                onOpenSettings()
+                            }
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Settings,
+                                contentDescription = stringResource(R.string.profile_settings),
+                                tint = colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent
+                    ),
+                    windowInsets = WindowInsets(0, 0, 0, 0)
+                )
+            }
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { padding ->
-        val listState = rememberLazyListState()
-        ScrollToTopOnTickEffect(
-            scrollToTopTick = scrollToTopTick,
-            onScrollToTop = { listState.scrollToItem(0) }
-        )
         LazyColumn(
             state = listState,
             modifier = Modifier
-                .padding(padding)
-                .fillMaxSize(),
+                .fillMaxSize()
+                .hazeSource(state = pageHazeState),
             contentPadding = PaddingValues(
-                top = 8.dp,
+                top = padding.calculateTopPadding() + 6.dp,
                 bottom = 28.dp + LocalBottomBarInset.current
             ),
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            // 1. 空间概览融合卡片（含 123 / LTX 浅灰站点标签、今日观看时长与内嵌 1×4 数据入口）
+            // 1. 空间概览融合卡片（B-3 弥散光晕 + 光学毛玻璃 + 滚动微视差）
             item {
                 WorkspaceOverviewCard(
                     workspaceId = "default",
@@ -236,6 +299,7 @@ fun ProfileScreen(
                     onOpenFollowed = onOpenFollowed,
                     onOpenFavorites = { onOpenFavorites(null, null) },
                     onOpenDownloads = onOpenDownloads,
+                    scrollProgressProvider = heroParallaxProgress,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }

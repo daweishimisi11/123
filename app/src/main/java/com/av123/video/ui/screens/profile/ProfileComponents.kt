@@ -2,6 +2,7 @@ package com.av123.video.ui.screens.profile
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -63,6 +65,11 @@ import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.formatWatchDurationMs
 import com.av123.video.ui.util.relativeTime
 import com.av123.video.ui.util.rememberAppHaptics
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
 /** 「我的收藏夹」横向区渲染形态（纯函数输出，便于单测验证边界态） */
 internal enum class FavoritesShelfMode {
@@ -100,11 +107,31 @@ internal data class ProfileFolderTileModel(
 internal fun resolveHeroMetricNumberSizeSp(vararg counts: Int): Int {
     val maxDigits = counts.maxOfOrNull { abs(it).toString().length } ?: 1
     return when {
-        maxDigits <= 3 -> 20
-        maxDigits == 4 -> 18
-        else -> 15
+        maxDigits <= 3 -> 19
+        maxDigits == 4 -> 17
+        else -> 14
     }
 }
+
+/** 光学玻璃高光描边：顶部亮高光、底部柔和收边，与悬浮底栏保持同一视觉语言 */
+private fun profileGlassRimBrush(
+    isDark: Boolean,
+    outlineVariant: Color
+): Brush = Brush.verticalGradient(
+    colors = if (isDark) {
+        listOf(
+            Color.White.copy(alpha = 0.24f),
+            outlineVariant.copy(alpha = 0.26f),
+            Color.White.copy(alpha = 0.06f)
+        )
+    } else {
+        listOf(
+            Color.White.copy(alpha = 0.88f),
+            outlineVariant.copy(alpha = 0.34f),
+            outlineVariant.copy(alpha = 0.18f)
+        )
+    }
+)
 
 /** 融合卡片内的单个数据快捷入口模型 */
 private data class HeroQuickMetricItem(
@@ -117,11 +144,12 @@ private data class HeroQuickMetricItem(
 )
 
 /**
- * 空间概览融合卡片（B-1 内嵌柔光托盘版）：
- * - 顶部：本地空间身份、浅灰站点标签（123 / LTX）与今日观看时长入口；
- * - 底部：内嵌低对比微色调托盘，收敛观看历史 / 关注 / 收藏 / 离线 4 项数据快捷入口，
- *   三层底色递进（页面底 → 外卡柔粉渐变 → 内层微 tint 托盘/今日观看），避免纯白突兀。
- * - 不露出空切换按钮或占位文案，仅通过可选 [workspaceActionSlot] 为未来多空间预留挂点。
+ * 空间概览融合卡片（B-3 弥散光晕 + 光学毛玻璃 + 滚动微视差）：
+ * - 底层 Canvas 绘制主题色驱动的三团低饱和弥散光晕，并仅在绘制阶段读取 [scrollProgressProvider]
+ *   实现滑动微视差（静止 0 开销，滑动不触发重组）；
+ * - 顶层「今日观看」胶囊与内嵌 1×4 快捷托盘通过 [hazeEffect] 模糊底层光晕并配顶部高光光学描边，
+ *   静止与滑动均呈现通透细腻的三层质感；
+ * - 站点标签（123 / LTX）采用低透明暖调中性色，自然融入卡片底色并跟随动态取色。
  */
 @Composable
 internal fun WorkspaceOverviewCard(
@@ -142,33 +170,64 @@ internal fun WorkspaceOverviewCard(
     modifier: Modifier = Modifier,
     workspaceId: String = "default",
     siteBadges: List<String> = emptyList(),
+    scrollProgressProvider: () -> Float = { 0f },
     workspaceActionSlot: (@Composable () -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.5f
     val haptics = rememberAppHaptics()
+    val cardHazeState = rememberHazeState()
 
-    // 三层层次：页面底色(surface) → 外层默认空间渐变(更饱满) → 内层托盘/今日观看(带淡色，介于页面底与外卡之间)
     val outerStart = if (isDark) {
-        lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.34f)
+        lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.30f)
     } else {
-        lerp(scheme.primaryContainer, scheme.surfaceContainerHigh, 0.22f)
+        lerp(scheme.primaryContainer, scheme.surfaceContainerHigh, 0.28f)
     }
     val outerEnd = if (isDark) {
-        scheme.surfaceContainerHigh
+        scheme.surfaceContainer
     } else {
-        lerp(scheme.surfaceContainer, scheme.surfaceContainerHigh, 0.55f)
+        lerp(scheme.surfaceContainerLow, scheme.surfaceContainer, 0.65f)
     }
-    val outerBorder = scheme.primary.copy(alpha = if (isDark) 0.16f else 0.14f)
-    val innerSurface = if (isDark) {
-        lerp(scheme.surface, scheme.surfaceContainerLow, 0.72f)
+    val outerBorder = scheme.primary.copy(alpha = if (isDark) 0.14f else 0.12f)
+
+    // 弥散光晕色全部跟随主题动态取色，浅深色均保持低饱和柔和层次
+    val orbPrimary = if (isDark) {
+        lerp(scheme.primary, scheme.primaryContainer, 0.35f).copy(alpha = 0.42f)
+    } else {
+        lerp(scheme.primary, scheme.primaryContainer, 0.55f).copy(alpha = 0.38f)
+    }
+    val orbWarm = if (isDark) {
+        lerp(scheme.tertiary, scheme.secondaryContainer, 0.35f).copy(alpha = 0.34f)
+    } else {
+        lerp(scheme.tertiaryContainer, Color(0xFFFFD6C4), 0.48f).copy(alpha = 0.56f)
+    }
+    val orbAccent = if (isDark) {
+        scheme.secondary.copy(alpha = 0.24f)
+    } else {
+        lerp(scheme.secondaryContainer, scheme.tertiaryContainer, 0.4f).copy(alpha = 0.42f)
+    }
+
+    // 内层磨砂色调：微带暖粉/深玫底色，避免纯白突兀，同时保留明暗透光层次
+    val innerBase = if (isDark) {
+        lerp(scheme.surface, scheme.surfaceContainerLow, 0.85f)
     } else {
         lerp(scheme.surface, scheme.surfaceContainerLow, 0.65f)
     }
-    val innerBorder = scheme.primary.copy(alpha = if (isDark) 0.12f else 0.08f)
-    val dividerColor = scheme.primary.copy(alpha = if (isDark) 0.10f else 0.08f)
-    val siteBadgeBg = if (isDark) Color(0xFF3A3A3F) else Color(0xFFECECEE)
-    val siteBadgeBorder = if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFFD9DADF)
+    val innerHazeStyle = remember(innerBase, isDark) {
+        HazeStyle(
+            backgroundColor = innerBase,
+            tints = listOf(HazeTint(innerBase.copy(alpha = if (isDark) 0.48f else 0.54f))),
+            blurRadius = 22.dp,
+            noiseFactor = 0.03f
+        )
+    }
+    val rimBrush = remember(isDark, scheme.outlineVariant) {
+        profileGlassRimBrush(isDark, scheme.outlineVariant)
+    }
+    val dividerColor = scheme.onSurface.copy(alpha = if (isDark) 0.09f else 0.07f)
+    // 半透明暖调中性标签，自然吸收底卡色温而不发冷灰突兀
+    val siteBadgeBg = scheme.onSurface.copy(alpha = if (isDark) 0.11f else 0.07f)
+    val siteBadgeBorder = scheme.onSurface.copy(alpha = if (isDark) 0.10f else 0.09f)
 
     val metricNumberSizeSp = remember(historyCount, followedCount, favoriteCount, offlineCount) {
         resolveHeroMetricNumberSizeSp(historyCount, followedCount, favoriteCount, offlineCount)
@@ -207,183 +266,243 @@ internal fun WorkspaceOverviewCard(
         )
     )
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(AppShapes.ExtraLarge)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(outerStart, outerEnd)
-                )
-            )
             .border(
                 width = 0.75.dp,
                 color = outerBorder,
                 shape = AppShapes.ExtraLarge
             )
-            .padding(bottom = 9.dp)
     ) {
-        Row(
+        // 底层背景 + 弥散光晕（仅此层作为 cardHazeState 光源，绘制阶段读取滚动进度做视差）
+        Canvas(
+            modifier = Modifier
+                .matchParentSize()
+                .hazeSource(state = cardHazeState)
+        ) {
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(outerStart, outerEnd),
+                    start = Offset.Zero,
+                    end = Offset(size.width, size.height)
+                )
+            )
+            val progress = scrollProgressProvider().coerceIn(0f, 1f)
+            val w = size.width
+            val h = size.height
+
+            val c1 = Offset(
+                x = w * 0.14f + 48.dp.toPx() * progress,
+                y = h * 0.16f + 22.dp.toPx() * progress
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(orbPrimary, Color.Transparent),
+                    center = c1,
+                    radius = w * 0.48f
+                ),
+                radius = w * 0.48f,
+                center = c1
+            )
+
+            val c2 = Offset(
+                x = w * 0.88f - 44.dp.toPx() * progress,
+                y = h * 0.86f - 20.dp.toPx() * progress
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(orbWarm, Color.Transparent),
+                    center = c2,
+                    radius = w * 0.50f
+                ),
+                radius = w * 0.50f,
+                center = c2
+            )
+
+            val c3 = Offset(
+                x = w * 0.52f - 26.dp.toPx() * progress,
+                y = h * 0.56f + 18.dp.toPx() * progress
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(orbAccent, Color.Transparent),
+                    center = c3,
+                    radius = w * 0.38f
+                ),
+                radius = w * 0.38f,
+                center = c3
+            )
+        }
+
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 11.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(bottom = 9.dp)
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(scheme.primary.copy(alpha = if (isDark) 0.20f else 0.13f))
-                    .border(
-                        width = 0.8.dp,
-                        color = scheme.primary.copy(alpha = if (isDark) 0.26f else 0.22f),
-                        shape = CircleShape
-                    ),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = AppIcons.Person,
-                    contentDescription = workspaceId,
-                    tint = scheme.primary,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Spacer(Modifier.width(11.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = workspaceName,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(scheme.primary.copy(alpha = if (isDark) 0.18f else 0.12f))
+                        .border(
+                            width = 0.8.dp,
+                            color = scheme.primary.copy(alpha = if (isDark) 0.24f else 0.18f),
+                            shape = CircleShape
                         ),
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Person,
+                        contentDescription = workspaceId,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(21.dp)
                     )
-                    if (siteBadges.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            siteBadges.forEach { badge ->
-                                Box(
-                                    modifier = Modifier
-                                        .clip(AppShapes.Small)
-                                        .background(siteBadgeBg)
-                                        .border(
-                                            width = 0.5.dp,
-                                            color = siteBadgeBorder,
-                                            shape = AppShapes.Small
+                }
+                Spacer(Modifier.width(11.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = workspaceName,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (siteBadges.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                siteBadges.forEach { badge ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(AppShapes.Small)
+                                            .background(siteBadgeBg)
+                                            .border(
+                                                width = 0.5.dp,
+                                                color = siteBadgeBorder,
+                                                shape = AppShapes.Small
+                                            )
+                                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                    ) {
+                                        Text(
+                                            text = badge,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                            ),
+                                            color = scheme.onSurfaceVariant,
+                                            maxLines = 1
                                         )
-                                        .padding(horizontal = 5.dp, vertical = 1.5.dp)
-                                ) {
-                                    Text(
-                                        text = badge,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                        ),
-                                        color = scheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
+                                    }
                                 }
                             }
                         }
                     }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = workspaceSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.88f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = workspaceSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Spacer(Modifier.width(8.dp))
+                if (workspaceActionSlot != null) {
+                    workspaceActionSlot()
+                    Spacer(Modifier.width(6.dp))
+                }
+                // 今日观看时长入口（毛玻璃 + 光学描边）
+                Row(
+                    modifier = Modifier
+                        .clip(AppShapes.Medium)
+                        .hazeEffect(state = cardHazeState, style = innerHazeStyle)
+                        .border(
+                            width = 0.8.dp,
+                            brush = rimBrush,
+                            shape = AppShapes.Medium
+                        )
+                        .clickable {
+                            haptics.tick()
+                            onOpenStats()
+                        }
+                        .padding(start = 10.dp, end = 7.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = formatWatchDurationMs(todayWatchMs),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = AppTypeScale.Title,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = scheme.primary,
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.height(1.dp))
+                        Text(
+                            text = stringResource(R.string.workspace_today_watch),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        imageVector = AppIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
-            Spacer(Modifier.width(8.dp))
-            if (workspaceActionSlot != null) {
-                workspaceActionSlot()
-                Spacer(Modifier.width(6.dp))
-            }
-            // 今日观看时长入口（与内层托盘采用同色系微色调底，避免纯白突兀）
+
+            // 内嵌 1×4 光学毛玻璃数据托盘
             Row(
                 modifier = Modifier
-                    .clip(AppShapes.Medium)
-                    .background(innerSurface)
+                    .padding(horizontal = 9.dp)
+                    .fillMaxWidth()
+                    .clip(AppShapes.Large)
+                    .hazeEffect(state = cardHazeState, style = innerHazeStyle)
                     .border(
-                        width = 0.6.dp,
-                        color = innerBorder,
-                        shape = AppShapes.Medium
-                    )
-                    .clickable {
-                        haptics.tick()
-                        onOpenStats()
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                        width = 0.8.dp,
+                        brush = rimBrush,
+                        shape = AppShapes.Large
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = formatWatchDurationMs(todayWatchMs),
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = AppTypeScale.Title,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFeatureSettings = "tnum",
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                        ),
-                        color = scheme.primary,
-                        maxLines = 1
-                    )
-                    Spacer(Modifier.height(1.dp))
-                    Text(
-                        text = stringResource(R.string.workspace_today_watch),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                        ),
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1
+                metrics.forEachIndexed { index, item ->
+                    if (index > 0) {
+                        Box(
+                            modifier = Modifier
+                                .width(0.6.dp)
+                                .height(42.dp)
+                                .background(dividerColor)
+                        )
+                    }
+                    HeroQuickMetricCell(
+                        item = item,
+                        numberSizeSp = metricNumberSizeSp,
+                        badgeRingColor = innerBase,
+                        modifier = Modifier.weight(1f)
                     )
                 }
-                Spacer(Modifier.width(2.dp))
-                Icon(
-                    imageVector = AppIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-
-        // 内嵌 1×4 柔光数据托盘
-        Row(
-            modifier = Modifier
-                .padding(horizontal = 9.dp)
-                .fillMaxWidth()
-                .clip(AppShapes.Large)
-                .background(innerSurface)
-                .border(
-                    width = 0.6.dp,
-                    color = innerBorder,
-                    shape = AppShapes.Large
-                ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            metrics.forEachIndexed { index, item ->
-                if (index > 0) {
-                    Box(
-                        modifier = Modifier
-                            .width(0.6.dp)
-                            .height(50.dp)
-                            .background(dividerColor)
-                    )
-                }
-                HeroQuickMetricCell(
-                    item = item,
-                    numberSizeSp = metricNumberSizeSp,
-                    badgeRingColor = innerSurface,
-                    modifier = Modifier.weight(1f)
-                )
             }
         }
     }
@@ -422,34 +541,29 @@ private fun HeroQuickMetricCell(
                     item.onClick()
                 }
             )
-            .padding(horizontal = 2.dp, vertical = 8.dp),
+            .padding(horizontal = 2.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(contentAlignment = Alignment.TopEnd) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
-                    .background(scheme.primary.copy(alpha = if (isDark) 0.18f else 0.11f))
-                    .border(
-                        width = 0.5.dp,
-                        color = scheme.primary.copy(alpha = if (isDark) 0.18f else 0.12f),
-                        shape = CircleShape
-                    ),
+                    .background(scheme.primary.copy(alpha = if (isDark) 0.16f else 0.11f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = item.icon,
                     contentDescription = null,
                     tint = scheme.primary,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
             if (item.badgeCount > 0) {
                 Box(
                     modifier = Modifier
-                        .widthIn(min = 17.dp)
-                        .height(17.dp)
+                        .widthIn(min = 16.dp)
+                        .height(16.dp)
                         .clip(CircleShape)
                         .background(if (item.badgeIsError) scheme.error else scheme.primary)
                         .border(
@@ -463,7 +577,7 @@ private fun HeroQuickMetricCell(
                     Text(
                         text = if (item.badgeCount > 99) "99+" else item.badgeCount.toString(),
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
+                            fontSize = 9.5.sp,
                             lineHeight = 11.sp,
                             fontWeight = FontWeight.Bold,
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -474,25 +588,26 @@ private fun HeroQuickMetricCell(
                 }
             }
         }
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(5.dp))
         Text(
             text = item.count.toString(),
-            style = MaterialTheme.typography.titleLarge.copy(
+            style = MaterialTheme.typography.titleMedium.copy(
                 fontSize = numberSizeSp.sp,
-                lineHeight = (numberSizeSp + 2).sp,
+                lineHeight = (numberSizeSp + 3).sp,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.3).sp,
+                letterSpacing = (-0.2).sp,
                 fontFeatureSettings = "tnum",
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
             color = scheme.onSurface,
             maxLines = 1
         )
+        Spacer(Modifier.height(2.dp))
         Text(
             text = item.label,
             style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 13.5.sp,
-                lineHeight = 16.sp,
+                fontSize = 12.5.sp,
+                lineHeight = 15.sp,
                 fontWeight = FontWeight.Medium,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
@@ -831,6 +946,7 @@ private fun StackedFolderFrame(
                 .background(scheme.outlineVariant.copy(alpha = if (isDark) 0.58f else 0.56f))
         )
         Spacer(Modifier.height(1.5.dp))
+        val coverHazeState = rememberHazeState()
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -843,57 +959,63 @@ private fun StackedFolderFrame(
                     shape = AppShapes.Medium
                 )
         ) {
-            when {
-                previews.isEmpty() -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Folder,
-                            contentDescription = null,
-                            tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier.size(26.dp)
-                        )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hazeSource(state = coverHazeState)
+            ) {
+                when {
+                    previews.isEmpty() -> {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Folder,
+                                contentDescription = null,
+                                tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
                     }
-                }
-                previews.size == 1 -> {
-                    FavoriteCoverThumb(
-                        record = previews[0],
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                previews.size == 2 -> {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.spacedBy(1.5.dp)
-                    ) {
+                    previews.size == 1 -> {
                         FavoriteCoverThumb(
                             record = previews[0],
-                            modifier = Modifier.weight(1f).fillMaxHeight()
-                        )
-                        FavoriteCoverThumb(
-                            record = previews[1],
-                            modifier = Modifier.weight(1f).fillMaxHeight()
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
-                }
-                else -> {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(1.5.dp)
-                    ) {
-                        repeat(2) { row ->
-                            Row(
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(1.5.dp)
-                            ) {
-                                repeat(2) { col ->
-                                    val rec = previews.getOrNull(row * 2 + col)
-                                    FavoriteCoverThumb(
-                                        record = rec,
-                                        modifier = Modifier.weight(1f).fillMaxHeight()
-                                    )
+                    previews.size == 2 -> {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(1.5.dp)
+                        ) {
+                            FavoriteCoverThumb(
+                                record = previews[0],
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                            )
+                            FavoriteCoverThumb(
+                                record = previews[1],
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                            )
+                        }
+                    }
+                    else -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(1.5.dp)
+                        ) {
+                            repeat(2) { row ->
+                                Row(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(1.5.dp)
+                                ) {
+                                    repeat(2) { col ->
+                                        val rec = previews.getOrNull(row * 2 + col)
+                                        FavoriteCoverThumb(
+                                            record = rec,
+                                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -906,14 +1028,28 @@ private fun StackedFolderFrame(
                         .align(Alignment.BottomEnd)
                         .padding(6.dp)
                         .clip(AppShapes.Small)
-                        .background(Color.Black.copy(alpha = 0.58f))
+                        .hazeEffect(
+                            state = coverHazeState,
+                            style = HazeStyle(
+                                backgroundColor = Color.Black.copy(alpha = 0.44f),
+                                tints = listOf(HazeTint(Color.Black.copy(alpha = 0.34f))),
+                                blurRadius = 12.dp,
+                                noiseFactor = 0.02f
+                            )
+                        )
+                        .border(
+                            width = 0.6.dp,
+                            color = Color.White.copy(alpha = 0.24f),
+                            shape = AppShapes.Small
+                        )
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = count.toString(),
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = AppTypeScale.Caption,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            fontFeatureSettings = "tnum"
                         ),
                         color = Color.White,
                         maxLines = 1
