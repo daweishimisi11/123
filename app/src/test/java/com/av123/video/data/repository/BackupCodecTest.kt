@@ -6,7 +6,8 @@ import com.av123.video.data.db.FollowedActressGroupEntity
 import com.av123.video.data.db.FollowedActressGroupItemEntity
 import com.av123.video.data.db.HistoryEntity
 import com.av123.video.data.db.SearchKeywordEntity
-import com.av123.video.data.prefs.AppSettingsBackup
+import com.av123.video.data.prefs.BackupPrefType
+import com.av123.video.data.prefs.BackupPrefValue
 import com.av123.video.data.prefs.BackupSecrets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -72,7 +73,10 @@ class BackupCodecTest {
                 )
             ),
             localAvatarData = mapOf("path:/cn/actresses/a1" to "AAECAw=="),
-            appSettings = AppSettingsBackup(dynamicColor = true, activeSiteId = "ltxjav"),
+            appSettings = mapOf(
+                "dynamic_color" to BackupPrefValue(BackupPrefType.BOOLEAN, "true"),
+                "active_site_id" to BackupPrefValue(BackupPrefType.STRING, "ltxjav")
+            ),
             secrets = BackupSecrets(tpdbApiToken = "tok_123")
         )
 

@@ -1,53 +1,38 @@
 package com.av123.video.data.prefs
 
-import com.av123.video.data.model.DEFAULT_SITE_ID
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import kotlinx.serialization.Serializable
 
-/** 非密钥应用设置备份中包含的字段总数（用于预览与结果汇总展示） */
-const val APP_SETTINGS_BACKUP_FIELD_COUNT = 35
-
 /**
- * 可随 JSON 备份导出/导入的应用设置快照（不含 TPDB Token 等敏感密钥）。
+ * DataStore 偏好值的类型安全序列化表示。
  *
- * 枚举与复合偏好均使用字符串序列化，避免未来版本新增枚举值时旧版解析失败。
+ * 直接从 `Preferences.asMap()` 自动导出/合并导入，后续新增任意普通设置项（`KEY_*`）
+ * 均会自动随备份生效，无需再手动维护字段映射清单或字段计数。
  */
 @Serializable
-data class AppSettingsBackup(
-    val dynamicColor: Boolean = false,
-    val floatingNavBar: Boolean = false,
-    val bottomBarConfig: String = serializeBottomBarConfig(DEFAULT_BOTTOM_BAR_CONFIG),
-    val hapticsEnabled: Boolean = true,
-    val darkMode: String = DarkMode.SYSTEM.name,
-    val pipEnabled: Boolean = true,
-    val autoPlayNext: Boolean = true,
-    val flipToExitEnabled: Boolean = false,
-    val videoLayout: String = VideoLayout.GRID.name,
-    val appLockEnabled: Boolean = false,
-    val appLockTimeout: String = AppLockTimeout.THIRTY_SECONDS.name,
-    val secureScreenEnabled: Boolean = true,
-    val seekGestureSensitivity: String = SeekGestureSensitivity.STANDARD.name,
-    val showBufferHealth: Boolean = false,
-    val showNetworkSpeed: Boolean = true,
-    val showFullscreenNetworkSpeed: Boolean = false,
-    val wifiBufferSize: String = VideoBufferSize.DEFAULT_WIFI.name,
-    val cellularBufferSize: String = VideoBufferSize.DEFAULT_CELLULAR.name,
-    val backBufferSize: String = VideoBackBufferSize.DEFAULT.name,
-    val showSpeedButton: Boolean = true,
-    val showEpisodeButton: Boolean = true,
-    val showTrackButton: Boolean = true,
-    val speedOptions: String = serializePlaybackSpeedOptions(DEFAULT_PLAYBACK_SPEEDS),
-    val progressBarActressAvatarEnabled: Boolean = true,
-    val progressBarActressAvatarSizeDp: Int = DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP,
-    val progressBarActressAvatarDragZoomEnabled: Boolean = true,
-    val progressBarActressAvatarBorderDp: Float = DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP,
-    val mediaCacheLimitBytes: Long = DEFAULT_MEDIA_CACHE_BYTES,
-    val imageCacheLimitMb: Int = DEFAULT_IMAGE_CACHE_MB,
-    val pageCacheMaxEntries: Int = DEFAULT_PAGE_CACHE_ENTRIES,
-    val wifiOnlyOfflineDownload: Boolean = true,
-    val memoryOnlySegmentCache: Boolean = false,
-    val activeSiteId: String = DEFAULT_SITE_ID,
-    val tpdbEnrichmentEnabled: Boolean = false,
-    val followedViewSitePreferences: String = ""
+enum class BackupPrefType {
+    BOOLEAN,
+    INT,
+    LONG,
+    FLOAT,
+    DOUBLE,
+    STRING,
+    STRING_SET
+}
+
+@Serializable
+data class BackupPrefValue(
+    val type: BackupPrefType,
+    val value: String = "",
+    val values: List<String> = emptyList()
 )
 
 /**
@@ -58,82 +43,102 @@ data class BackupSecrets(
     val tpdbApiToken: String = ""
 )
 
-fun AppSettings.toBackup(): AppSettingsBackup = AppSettingsBackup(
-    dynamicColor = dynamicColor,
-    floatingNavBar = floatingNavBar,
-    bottomBarConfig = serializeBottomBarConfig(bottomBarConfig),
-    hapticsEnabled = hapticsEnabled,
-    darkMode = darkMode.name,
-    pipEnabled = pipEnabled,
-    autoPlayNext = autoPlayNext,
-    flipToExitEnabled = flipToExitEnabled,
-    videoLayout = videoLayout.name,
-    appLockEnabled = appLockEnabled,
-    appLockTimeout = appLockTimeout.name,
-    secureScreenEnabled = secureScreenEnabled,
-    seekGestureSensitivity = seekGestureSensitivity.name,
-    showBufferHealth = showBufferHealth,
-    showNetworkSpeed = showNetworkSpeed,
-    showFullscreenNetworkSpeed = showFullscreenNetworkSpeed,
-    wifiBufferSize = wifiBufferSize.name,
-    cellularBufferSize = cellularBufferSize.name,
-    backBufferSize = backBufferSize.name,
-    showSpeedButton = showSpeedButton,
-    showEpisodeButton = showEpisodeButton,
-    showTrackButton = showTrackButton,
-    speedOptions = serializePlaybackSpeedOptions(speedOptions),
-    progressBarActressAvatarEnabled = progressBarActressAvatarEnabled,
-    progressBarActressAvatarSizeDp = clampProgressBarActressAvatarSizeDp(progressBarActressAvatarSizeDp),
-    progressBarActressAvatarDragZoomEnabled = progressBarActressAvatarDragZoomEnabled,
-    progressBarActressAvatarBorderDp = normalizeProgressBarAvatarBorderDp(progressBarActressAvatarBorderDp),
-    mediaCacheLimitBytes = clampMediaCacheLimitBytes(mediaCacheLimitBytes),
-    imageCacheLimitMb = clampImageCacheLimitMb(imageCacheLimitMb),
-    pageCacheMaxEntries = clampPageCacheMaxEntries(pageCacheMaxEntries),
-    wifiOnlyOfflineDownload = wifiOnlyOfflineDownload,
-    memoryOnlySegmentCache = memoryOnlySegmentCache,
-    activeSiteId = activeSiteId.trim().ifBlank { DEFAULT_SITE_ID },
-    tpdbEnrichmentEnabled = tpdbEnrichmentEnabled,
-    followedViewSitePreferences = serializeFollowedViewSitePreferences(followedViewSitePreferences)
-)
+/** 将 DataStore 原始偏好映射编码为可序列化备份 Map，自动跳过受排除键（密钥/历史遗留键）。 */
+fun encodePreferencesBackup(
+    prefs: Preferences,
+    excludedKeyNames: Set<String>
+): Map<String, BackupPrefValue> = buildMap {
+    prefs.asMap().forEach { (key, rawValue) ->
+        if (key.name in excludedKeyNames) return@forEach
+        val encoded = encodePrefValue(rawValue) ?: return@forEach
+        put(key.name, encoded)
+    }
+}
 
-fun AppSettingsBackup.toAppSettings(existingToken: String = ""): AppSettings = AppSettings(
-    dynamicColor = dynamicColor,
-    floatingNavBar = floatingNavBar,
-    bottomBarConfig = parseBottomBarConfig(bottomBarConfig),
-    hapticsEnabled = hapticsEnabled,
-    darkMode = parseEnumOrDefault(darkMode, DarkMode.SYSTEM),
-    pipEnabled = pipEnabled,
-    autoPlayNext = autoPlayNext,
-    flipToExitEnabled = flipToExitEnabled,
-    videoLayout = parseEnumOrDefault(videoLayout, VideoLayout.GRID),
-    appLockEnabled = appLockEnabled,
-    appLockTimeout = parseEnumOrDefault(appLockTimeout, AppLockTimeout.THIRTY_SECONDS),
-    secureScreenEnabled = secureScreenEnabled,
-    seekGestureSensitivity = parseEnumOrDefault(seekGestureSensitivity, SeekGestureSensitivity.STANDARD),
-    showBufferHealth = showBufferHealth,
-    showNetworkSpeed = showNetworkSpeed,
-    showFullscreenNetworkSpeed = showFullscreenNetworkSpeed,
-    wifiBufferSize = parseEnumOrDefault(wifiBufferSize, VideoBufferSize.DEFAULT_WIFI),
-    cellularBufferSize = parseEnumOrDefault(cellularBufferSize, VideoBufferSize.DEFAULT_CELLULAR),
-    backBufferSize = parseEnumOrDefault(backBufferSize, VideoBackBufferSize.DEFAULT),
-    showSpeedButton = showSpeedButton,
-    showEpisodeButton = showEpisodeButton,
-    showTrackButton = showTrackButton,
-    speedOptions = parsePlaybackSpeedOptions(speedOptions),
-    progressBarActressAvatarEnabled = progressBarActressAvatarEnabled,
-    progressBarActressAvatarSizeDp = clampProgressBarActressAvatarSizeDp(progressBarActressAvatarSizeDp),
-    progressBarActressAvatarDragZoomEnabled = progressBarActressAvatarDragZoomEnabled,
-    progressBarActressAvatarBorderDp = normalizeProgressBarAvatarBorderDp(progressBarActressAvatarBorderDp),
-    mediaCacheLimitBytes = clampMediaCacheLimitBytes(mediaCacheLimitBytes),
-    imageCacheLimitMb = clampImageCacheLimitMb(imageCacheLimitMb),
-    pageCacheMaxEntries = clampPageCacheMaxEntries(pageCacheMaxEntries),
-    wifiOnlyOfflineDownload = wifiOnlyOfflineDownload,
-    memoryOnlySegmentCache = memoryOnlySegmentCache,
-    activeSiteId = activeSiteId.trim().ifBlank { DEFAULT_SITE_ID },
-    tpdbEnrichmentEnabled = tpdbEnrichmentEnabled,
-    tpdbApiToken = existingToken.trim(),
-    followedViewSitePreferences = parseFollowedViewSitePreferences(followedViewSitePreferences)
-)
+/** 仅按排除集合统计可随非密钥设置备份导出的 DataStore 条目数量。 */
+fun countExportablePreferences(
+    prefs: Preferences,
+    excludedKeyNames: Set<String>
+): Int = prefs.asMap().count { (key, rawValue) ->
+    key.name !in excludedKeyNames && encodePrefValue(rawValue) != null
+}
 
-private inline fun <reified T : Enum<T>> parseEnumOrDefault(raw: String, fallback: T): T =
-    runCatching { enumValueOf<T>(raw.trim()) }.getOrDefault(fallback)
+/**
+ * 将备份中的原始偏好 Map 合并写入 [MutablePreferences]：
+ * - 始终跳过 [excludedKeyNames]（防止手工篡改 JSON 绕过密钥隔离）；
+ * - 跳过无法解析的非法数值/布尔值，保持本机原值不受影响；
+ * - 未出现在备份中的新版本设置项保持本机当前值不变（合并语义）。
+ */
+fun applyPreferencesBackup(
+    target: MutablePreferences,
+    entries: Map<String, BackupPrefValue>,
+    excludedKeyNames: Set<String>
+): Int {
+    var applied = 0
+    entries.forEach { (name, entry) ->
+        val cleanName = name.trim()
+        if (cleanName.isBlank() || cleanName in excludedKeyNames) return@forEach
+        if (applyPrefEntry(target, cleanName, entry)) {
+            applied++
+        }
+    }
+    return applied
+}
+
+private fun encodePrefValue(value: Any?): BackupPrefValue? = when (value) {
+    is Boolean -> BackupPrefValue(BackupPrefType.BOOLEAN, value.toString())
+    is Int -> BackupPrefValue(BackupPrefType.INT, value.toString())
+    is Long -> BackupPrefValue(BackupPrefType.LONG, value.toString())
+    is Float -> if (value.isFinite()) BackupPrefValue(BackupPrefType.FLOAT, value.toString()) else null
+    is Double -> if (value.isFinite()) BackupPrefValue(BackupPrefType.DOUBLE, value.toString()) else null
+    is String -> BackupPrefValue(BackupPrefType.STRING, value)
+    is Set<*> -> {
+        val strings = value.filterIsInstance<String>()
+        if (strings.size == value.size) {
+            BackupPrefValue(BackupPrefType.STRING_SET, values = strings.sorted())
+        } else {
+            null
+        }
+    }
+    else -> null
+}
+
+private fun applyPrefEntry(
+    target: MutablePreferences,
+    name: String,
+    entry: BackupPrefValue
+): Boolean = when (entry.type) {
+    BackupPrefType.BOOLEAN -> {
+        val parsed = entry.value.trim().lowercase().toBooleanStrictOrNull() ?: return false
+        target[booleanPreferencesKey(name)] = parsed
+        true
+    }
+    BackupPrefType.INT -> {
+        val parsed = entry.value.trim().toIntOrNull() ?: return false
+        target[intPreferencesKey(name)] = parsed
+        true
+    }
+    BackupPrefType.LONG -> {
+        val parsed = entry.value.trim().toLongOrNull() ?: return false
+        target[longPreferencesKey(name)] = parsed
+        true
+    }
+    BackupPrefType.FLOAT -> {
+        val parsed = entry.value.trim().toFloatOrNull()?.takeIf { it.isFinite() } ?: return false
+        target[floatPreferencesKey(name)] = parsed
+        true
+    }
+    BackupPrefType.DOUBLE -> {
+        val parsed = entry.value.trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: return false
+        target[doublePreferencesKey(name)] = parsed
+        true
+    }
+    BackupPrefType.STRING -> {
+        target[stringPreferencesKey(name)] = entry.value
+        true
+    }
+    BackupPrefType.STRING_SET -> {
+        target[stringSetPreferencesKey(name)] = entry.values.toSet()
+        true
+    }
+}

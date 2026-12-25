@@ -15,11 +15,9 @@ import com.av123.video.data.db.SearchKeywordEntity
 import com.av123.video.data.db.VideoHubDatabase
 import com.av123.video.data.db.WatchDailyEntity
 import com.av123.video.data.model.DEFAULT_SITE_ID
-import com.av123.video.data.prefs.APP_SETTINGS_BACKUP_FIELD_COUNT
-import com.av123.video.data.prefs.AppSettingsBackup
+import com.av123.video.data.prefs.BackupPrefValue
 import com.av123.video.data.prefs.BackupSecrets
 import com.av123.video.data.prefs.SettingsStore
-import com.av123.video.data.prefs.toBackup
 import com.av123.video.data.source.extractJapaneseActressKeys
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -45,8 +43,8 @@ internal data class BackupData(
     val manualActressMappings: List<ActressMappingEntity> = emptyList(),
     /** 仅导出备份时按需生成的本地裁剪头像 Base64（key = overrideKey），日常不落盘 */
     val localAvatarData: Map<String, String> = emptyMap(),
-    /** 非密钥应用设置快照；null 表示本次备份未包含设置项 */
-    val appSettings: AppSettingsBackup? = null,
+    /** 非密钥应用设置快照（自动采集 DataStore 键值）；null 表示本次备份未包含设置项 */
+    val appSettings: Map<String, BackupPrefValue>? = null,
     /** 独立隔离的密钥快照；仅当用户主动勾选导出密钥时写入 */
     val secrets: BackupSecrets? = null
 )
@@ -311,9 +309,10 @@ class BackupRepository(
             )
         }
         val currentSettings = settingsStore?.readSettings()
+        val settingsCount = settingsStore?.countBackupSettings() ?: 0
         return counts.copy(
             includesSettings = settingsStore != null,
-            settingsFieldCount = if (settingsStore != null) APP_SETTINGS_BACKUP_FIELD_COUNT else 0,
+            settingsFieldCount = settingsCount,
             includesSecrets = !currentSettings?.tpdbApiToken.isNullOrBlank()
         )
     }
@@ -349,11 +348,7 @@ class BackupRepository(
                             manualActressMappings = data.manualActressMappings.size,
                             localAvatars = matchedLocalAvatarCount,
                             includesSettings = data.appSettings != null,
-                            settingsFieldCount = if (data.appSettings != null) {
-                                APP_SETTINGS_BACKUP_FIELD_COUNT
-                            } else {
-                                0
-                            },
+                            settingsFieldCount = data.appSettings?.size ?: 0,
                             includesSecrets = !data.secrets?.tpdbApiToken.isNullOrBlank()
                         )
                     )
@@ -365,18 +360,13 @@ class BackupRepository(
     suspend fun exportJson(): String = exportBackup().json
 
     suspend fun exportBackup(selection: BackupSelection = BackupSelection()): BackupExportResult {
-        val currentSettings = if (settingsStore != null && (selection.appSettings || selection.secrets)) {
-            settingsStore.readSettings()
+        val appSettingsBackup = if (selection.appSettings && settingsStore != null) {
+            settingsStore.exportPreferencesBackup()
         } else {
             null
         }
-        val appSettingsBackup = if (selection.appSettings && currentSettings != null) {
-            currentSettings.toBackup()
-        } else {
-            null
-        }
-        val token = if (selection.secrets && currentSettings != null) {
-            currentSettings.tpdbApiToken.trim()
+        val token = if (selection.secrets && settingsStore != null) {
+            settingsStore.readSettings().tpdbApiToken.trim()
         } else {
             ""
         }
@@ -479,11 +469,7 @@ class BackupRepository(
                 manualActressMappings = manualActressMappings.size,
                 localAvatars = localAvatarData.size,
                 includesSettings = appSettingsBackup != null,
-                settingsFieldCount = if (appSettingsBackup != null) {
-                    APP_SETTINGS_BACKUP_FIELD_COUNT
-                } else {
-                    0
-                },
+                settingsFieldCount = appSettingsBackup?.size ?: 0,
                 includesSecrets = secretsBackup != null
             )
             BackupExportResult(
@@ -781,12 +767,14 @@ class BackupRepository(
             }
 
             // Room 事务提交成功后再写入 DataStore 设置与密钥，避免数据库回滚时产生部分写入
-            val appliedSettings = if (effectiveSelection.appSettings && data.appSettings != null && settingsStore != null) {
+            val appliedSettingsCount = if (
+                effectiveSelection.appSettings && data.appSettings != null && settingsStore != null
+            ) {
                 settingsStore.applyBackup(data.appSettings)
-                true
             } else {
-                false
+                0
             }
+            val appliedSettings = effectiveSelection.appSettings && data.appSettings != null && settingsStore != null
             val appliedSecrets = if (effectiveSelection.secrets && data.secrets != null && settingsStore != null) {
                 settingsStore.applySecrets(data.secrets)
             } else {
@@ -794,7 +782,7 @@ class BackupRepository(
             }
             dbCounts.copy(
                 includesSettings = appliedSettings,
-                settingsFieldCount = if (appliedSettings) APP_SETTINGS_BACKUP_FIELD_COUNT else 0,
+                settingsFieldCount = appliedSettingsCount,
                 includesSecrets = appliedSecrets
             )
         }.fold(

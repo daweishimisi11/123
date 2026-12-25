@@ -445,8 +445,10 @@ class SettingsStore(context: Context) {
      * 避免每个页面各自订阅、重复读盘。
      * 每次设置变化顺带刷新启动镜像，供下次冷启动同步读取。
      */
-    val settings: Flow<AppSettings> = store.data.map { prefs ->
-        AppSettings(
+    val settings: Flow<AppSettings> = store.data.map(::mapPreferencesToSettings)
+        .onEach { writeStartupMirror(it) }
+
+    private fun mapPreferencesToSettings(prefs: Preferences): AppSettings = AppSettings(
             dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
             floatingNavBar = prefs[KEY_FLOATING_NAV_BAR] ?: false,
             bottomBarConfig = parseBottomBarConfig(prefs[KEY_BOTTOM_BAR_CONFIG]),
@@ -518,8 +520,7 @@ class SettingsStore(context: Context) {
             tpdbEnrichmentEnabled = prefs[KEY_TPDB_ENRICHMENT_ENABLED] ?: false,
             tpdbApiToken = prefs[KEY_TPDB_API_TOKEN]?.trim().orEmpty(),
             followedViewSitePreferences = parseFollowedViewSitePreferences(prefs[KEY_FOLLOWED_VIEW_SITE_PREFS])
-        )
-    }.onEach { writeStartupMirror(it) }
+    )
 
     private fun resolveMediaCacheLimitBytes(prefs: Preferences): Long {
         prefs[KEY_MEDIA_CACHE_LIMIT_BYTES]?.let { return clampMediaCacheLimitBytes(it) }
@@ -710,55 +711,27 @@ class SettingsStore(context: Context) {
 
     suspend fun readSettings(): AppSettings = settings.first()
 
+    /** 统计当前 DataStore 中可随非密钥设置备份导出的条目数（自动排除密钥与遗留键）。 */
+    suspend fun countBackupSettings(): Int =
+        countExportablePreferences(store.data.first(), BACKUP_EXCLUDED_PREF_KEY_NAMES)
+
+    /** 自动导出 DataStore 中所有非密钥、非遗留设置项；新增 `KEY_*` 无需再改此处。 */
+    suspend fun exportPreferencesBackup(): Map<String, BackupPrefValue> =
+        encodePreferencesBackup(store.data.first(), BACKUP_EXCLUDED_PREF_KEY_NAMES)
+
     /**
-     * 应用从备份还原的非密钥设置快照，不触碰 [KEY_TPDB_API_TOKEN]。
+     * 合并导入非密钥设置项到 DataStore，并立即刷新启动镜像。
+     * 始终忽略 [BACKUP_EXCLUDED_PREF_KEY_NAMES]（防止误覆盖密钥或导入遗留键）。
      */
-    suspend fun applyBackup(backup: AppSettingsBackup) {
-        val next = backup.toAppSettings()
-        store.edit { prefs ->
-            prefs[KEY_DYNAMIC_COLOR] = next.dynamicColor
-            prefs[KEY_FLOATING_NAV_BAR] = next.floatingNavBar
-            prefs[KEY_BOTTOM_BAR_CONFIG] = serializeBottomBarConfig(next.bottomBarConfig)
-            prefs[KEY_HAPTICS_ENABLED] = next.hapticsEnabled
-            prefs[KEY_DARK_MODE] = next.darkMode.name
-            prefs[KEY_PIP_ENABLED] = next.pipEnabled
-            prefs[KEY_AUTO_PLAY_NEXT] = next.autoPlayNext
-            prefs[KEY_FLIP_TO_EXIT] = next.flipToExitEnabled
-            prefs[KEY_VIDEO_LAYOUT] = next.videoLayout.name
-            prefs[KEY_APP_LOCK_ENABLED] = next.appLockEnabled
-            prefs[KEY_APP_LOCK_TIMEOUT] = next.appLockTimeout.name
-            prefs[KEY_SECURE_SCREEN] = next.secureScreenEnabled
-            prefs[KEY_SEEK_GESTURE_SENSITIVITY] = next.seekGestureSensitivity.name
-            prefs[KEY_SHOW_BUFFER_HEALTH] = next.showBufferHealth
-            prefs[KEY_SHOW_NETWORK_SPEED] = next.showNetworkSpeed
-            prefs[KEY_SHOW_FULLSCREEN_NETWORK_SPEED] = next.showFullscreenNetworkSpeed
-            prefs[KEY_WIFI_BUFFER_SIZE] = next.wifiBufferSize.name
-            prefs[KEY_CELLULAR_BUFFER_SIZE] = next.cellularBufferSize.name
-            prefs[KEY_BACK_BUFFER_SIZE] = next.backBufferSize.name
-            prefs[KEY_SHOW_SPEED_BUTTON] = next.showSpeedButton
-            prefs[KEY_SHOW_EPISODE_BUTTON] = next.showEpisodeButton
-            prefs[KEY_SHOW_TRACK_BUTTON] = next.showTrackButton
-            prefs[KEY_SPEED_OPTIONS] = serializePlaybackSpeedOptions(next.speedOptions)
-            prefs[KEY_PROGRESS_BAR_ACTRESS_AVATAR_ENABLED] = next.progressBarActressAvatarEnabled
-            prefs[KEY_PROGRESS_BAR_ACTRESS_AVATAR_SIZE_DP] = next.progressBarActressAvatarSizeDp
-            prefs[KEY_PROGRESS_BAR_ACTRESS_AVATAR_DRAG_ZOOM_ENABLED] =
-                next.progressBarActressAvatarDragZoomEnabled
-            prefs[KEY_PROGRESS_BAR_ACTRESS_AVATAR_BORDER_DP] = next.progressBarActressAvatarBorderDp
-            prefs[KEY_MEDIA_CACHE_LIMIT_BYTES] = next.mediaCacheLimitBytes
-            prefs[KEY_IMAGE_CACHE_LIMIT_MB] = next.imageCacheLimitMb
-            prefs[KEY_PAGE_CACHE_MAX_ENTRIES] = next.pageCacheMaxEntries
-            prefs[KEY_WIFI_ONLY_OFFLINE_DOWNLOAD] = next.wifiOnlyOfflineDownload
-            prefs[KEY_MEMORY_ONLY_SEGMENT_CACHE] = next.memoryOnlySegmentCache
-            prefs[KEY_ACTIVE_SITE_ID] = next.activeSiteId
-            prefs[KEY_TPDB_ENRICHMENT_ENABLED] = next.tpdbEnrichmentEnabled
-            val serializedPrefs = serializeFollowedViewSitePreferences(next.followedViewSitePreferences)
-            if (serializedPrefs.isBlank()) {
-                prefs.remove(KEY_FOLLOWED_VIEW_SITE_PREFS)
-            } else {
-                prefs[KEY_FOLLOWED_VIEW_SITE_PREFS] = serializedPrefs
-            }
+    suspend fun applyBackup(entries: Map<String, BackupPrefValue>): Int {
+        var applied = 0
+        val updated = store.edit { prefs ->
+            applied = applyPreferencesBackup(prefs, entries, BACKUP_EXCLUDED_PREF_KEY_NAMES)
         }
-        writeStartupMirror(next)
+        if (applied > 0) {
+            writeStartupMirror(mapPreferencesToSettings(updated))
+        }
+        return applied
     }
 
     /**
@@ -775,7 +748,7 @@ class SettingsStore(context: Context) {
         setFollowedViewSitePreference(viewKey, FollowedSitePreference.FOLLOW_CURRENT)
     }
 
-    private companion object {
+    internal companion object {
         const val STARTUP_PREFS = "startup_settings"
         const val STARTUP_KEY_DARK_MODE = "dark_mode"
         const val STARTUP_KEY_SECURE_SCREEN = "secure_screen"
@@ -825,5 +798,14 @@ class SettingsStore(context: Context) {
         val KEY_TPDB_ENRICHMENT_ENABLED = booleanPreferencesKey("tpdb_enrichment_enabled")
         val KEY_TPDB_API_TOKEN = stringPreferencesKey("tpdb_api_token")
         val KEY_FOLLOWED_VIEW_SITE_PREFS = stringPreferencesKey("followed_view_site_prefs")
+
+        /** 密钥类键：绝不进入非密钥设置备份，仅走独立的 `BackupSecrets`。 */
+        val SECRET_PREF_KEY_NAMES: Set<String> = setOf(KEY_TPDB_API_TOKEN.name)
+
+        /** 历史遗留键：不纳入设置备份。 */
+        val LEGACY_PREF_KEY_NAMES: Set<String> = setOf(KEY_CACHE_BUDGET_PRESET.name)
+
+        val BACKUP_EXCLUDED_PREF_KEY_NAMES: Set<String> =
+            SECRET_PREF_KEY_NAMES + LEGACY_PREF_KEY_NAMES
     }
 }
