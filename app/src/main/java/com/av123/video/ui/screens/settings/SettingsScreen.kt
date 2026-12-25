@@ -1,22 +1,24 @@
 package com.av123.video.ui.screens.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.GlassIconButton
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -95,38 +97,18 @@ fun SettingsScreen(
     val iconBg = colorScheme.surfaceContainerHigh
     val iconTint = colorScheme.primary
     val neutralIconTint = colorScheme.onSurfaceVariant
+    val pageHazeState = rememberHazeState()
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.settings_title)) },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onBack()
-                        }
-                    ) {
-                        Icon(
-                            AppIcons.ArrowBack,
-                            contentDescription = stringResource(R.string.common_back)
-                        )
-                    }
-                },
-                windowInsets = WindowInsets(0, 0, 0, 0)
-            )
-        },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { padding ->
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
-                .padding(padding)
                 .fillMaxSize()
+                .hazeSource(state = pageHazeState, zIndex = 0f)
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 8.dp,
+                top = FLOATING_HEADER_BAR_HEIGHT + 8.dp,
                 bottom = 28.dp
             ),
             verticalArrangement = Arrangement.spacedBy(20.dp)
@@ -221,6 +203,32 @@ fun SettingsScreen(
                 }
             }
         }
+
+        FloatingGlassHeader(
+            hazeState = pageHazeState,
+            fadeStart = 0.44f,
+            modifier = Modifier.align(Alignment.TopCenter),
+            navigationIcon = {
+                GlassIconButton(
+                    onClick = {
+                        haptics.tick()
+                        onBack()
+                    },
+                    hazeState = pageHazeState
+                ) {
+                    Icon(
+                        AppIcons.ArrowBack,
+                        contentDescription = stringResource(R.string.common_back)
+                    )
+                }
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.settings_title),
+                    style = MaterialTheme.typography.titleLarge
+                )
+            }
+        )
     }
 }
 

@@ -10,26 +10,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +33,9 @@ import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.repository.formatCacheSize
 import com.av123.video.data.runCatchingCancellable
+import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.screens.settings.SettingsDivider
 import com.av123.video.ui.screens.settings.SettingsItem
@@ -49,10 +43,6 @@ import com.av123.video.ui.screens.settings.SettingsSection
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.rememberResumeTick
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.HazeColorEffect
-import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
@@ -184,38 +174,16 @@ fun ProfileScreen(
     val cacheSummary = cacheSizeBytes?.let { formatCacheSize(it) }
 
     val colorScheme = MaterialTheme.colorScheme
-    val isDark = colorScheme.surface.luminance() < 0.5f
     val iconBg = colorScheme.surfaceContainerHigh
     val iconTint = colorScheme.primary
     val listState = rememberLazyListState()
     val pageHazeState = rememberHazeState()
     val density = LocalDensity.current
-    val topBarFadeRangePx = with(density) { 36.dp.toPx() }.coerceAtLeast(1f)
-    val topBarGlassAlpha by remember(listState, topBarFadeRangePx) {
-        derivedStateOf {
-            if (listState.firstVisibleItemIndex > 0) 1f
-            else (listState.firstVisibleItemScrollOffset / topBarFadeRangePx).coerceIn(0f, 1f)
-        }
-    }
     val heroParallaxRangePx = with(density) { 180.dp.toPx() }.coerceAtLeast(1f)
     val heroParallaxProgress = remember(listState, heroParallaxRangePx) {
         {
             if (listState.firstVisibleItemIndex > 0) 1f
             else (listState.firstVisibleItemScrollOffset / heroParallaxRangePx).coerceIn(0f, 1f)
-        }
-    }
-    val topBarHazeStyle = remember(colorScheme.surface, isDark) {
-        HazeBlurStyle {
-            backgroundColor(colorScheme.surface)
-            colorEffects(
-                listOf(
-                    HazeColorEffect.tint(
-                        colorScheme.surface.copy(alpha = if (isDark) 0.66f else 0.72f)
-                    )
-                )
-            )
-            blurRadius(22.dp)
-            noiseFactor(0.025f)
         }
     }
 
@@ -224,66 +192,14 @@ fun ProfileScreen(
         onScrollToTop = { listState.scrollToItem(0) }
     )
 
-    Scaffold(
-        topBar = {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                // 随滚动淡入的毛玻璃底栏，静止时完全透明融入页面底色
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .graphicsLayer { alpha = topBarGlassAlpha }
-                        .hazeBlur(
-                            input = HazeInput.Sources(pageHazeState),
-                            style = topBarHazeStyle
-                        )
-                ) {
-                    HorizontalDivider(
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                        thickness = 0.6.dp,
-                        color = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.28f else 0.36f)
-                    )
-                }
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = stringResource(R.string.profile_title),
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = colorScheme.primary
-                        )
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = {
-                                haptics.tick()
-                                onOpenSettings()
-                            }
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Settings,
-                                contentDescription = stringResource(R.string.profile_settings),
-                                tint = colorScheme.onSurfaceVariant
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                        scrolledContainerColor = Color.Transparent
-                    ),
-                    windowInsets = WindowInsets(0, 0, 0, 0)
-                )
-            }
-        },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { padding ->
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .hazeSource(state = pageHazeState, zIndex = 0f),
             contentPadding = PaddingValues(
-                top = padding.calculateTopPadding() + 6.dp,
+                top = FLOATING_HEADER_BAR_HEIGHT + 6.dp,
                 bottom = 28.dp + LocalBottomBarInset.current
             ),
             verticalArrangement = Arrangement.spacedBy(22.dp)
@@ -379,5 +295,36 @@ fun ProfileScreen(
                 }
             }
         }
+
+        FloatingGlassHeader(
+            hazeState = pageHazeState,
+            fadeStart = 0.44f,
+            contentHorizontalPadding = 16.dp,
+            modifier = Modifier.align(Alignment.TopCenter),
+            title = {
+                Text(
+                    text = stringResource(R.string.profile_title),
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = colorScheme.primary
+                )
+            },
+            actions = {
+                GlassIconButton(
+                    onClick = {
+                        haptics.tick()
+                        onOpenSettings()
+                    },
+                    hazeState = pageHazeState,
+                    contentColor = colorScheme.onSurfaceVariant
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Settings,
+                        contentDescription = stringResource(R.string.profile_settings)
+                    )
+                }
+            }
+        )
     }
 }

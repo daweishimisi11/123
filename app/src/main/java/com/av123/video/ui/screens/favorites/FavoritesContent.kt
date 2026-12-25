@@ -27,6 +27,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.av123.video.R
 import com.av123.video.data.model.FavoriteRecord
@@ -58,7 +59,8 @@ internal fun FavoritesContent(
     onEnterSelection: (String) -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
     onSwipeDelete: (FavoriteRecord) -> Unit,
-    listLayout: Boolean
+    listLayout: Boolean,
+    topInset: Dp = 0.dp
 ) {
     val searchFocus = remember { FocusRequester() }
     LaunchedEffect(searchActive) {
@@ -87,7 +89,9 @@ internal fun FavoritesContent(
             icon = icon,
             title = stringResource(titleRes),
             subtitle = stringResource(subtitleRes),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = topInset)
         )
         return
     }
@@ -95,7 +99,7 @@ internal fun FavoritesContent(
     LazyVerticalGrid(
         columns = GridCells.Fixed(if (listLayout) 1 else 2),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topInset + 4.dp, bottom = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(if (listLayout) 8.dp else 12.dp)
     ) {

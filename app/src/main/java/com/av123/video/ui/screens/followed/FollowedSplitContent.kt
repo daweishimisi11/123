@@ -52,6 +52,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.av123.video.LocalBottomBarInset
@@ -176,6 +177,7 @@ internal fun FollowedSplitContent(
     onLoadMore: (FollowedActress) -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
     contentAlpha: Float,
+    topInset: Dp = 0.dp,
     scrollToTopTick: Int = 0
 ) {
     if (actresses.isEmpty()) {
@@ -183,7 +185,9 @@ internal fun FollowedSplitContent(
             icon = AppIcons.PersonAddAltOutline,
             title = emptyTitle,
             subtitle = emptySubtitle,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = topInset)
         )
         return
     }
@@ -231,7 +235,7 @@ internal fun FollowedSplitContent(
             LazyColumn(
                 state = railListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 6.dp, bottom = bottomInset),
+                contentPadding = PaddingValues(top = topInset + 6.dp, bottom = bottomInset),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -300,6 +304,7 @@ internal fun FollowedSplitContent(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
+                .padding(top = topInset)
                 .graphicsLayer { alpha = contentAlpha }
         ) {
             when {

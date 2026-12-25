@@ -64,11 +64,18 @@ import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.repository.FollowedActressGroup
 import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.AppSnackbarHost
+import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.GlassButtonGroup
+import com.av123.video.ui.components.GlassGroupIconButton
+import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 
 internal sealed interface FollowedDestination {
@@ -171,6 +178,7 @@ fun FollowedScreen(
     val followedCardLayout = appSettings.settings.followedCardLayout
     val haptics = rememberAppHaptics()
     val snackbarHostState = remember { SnackbarHostState() }
+    val pageHazeState = rememberHazeState()
     val scope = rememberCoroutineScope()
     val resources = LocalResources.current
 
@@ -251,138 +259,12 @@ fun FollowedScreen(
         is FollowedFilter.Group -> activeGroup?.name ?: stringResource(R.string.followed_title)
     }
 
-    Scaffold(
-        snackbarHost = {
-            AppSnackbarHost(
-                snackbarHostState,
-                modifier = if (onBack == null) {
-                    Modifier.padding(
-                        bottom = LocalBottomBarInset.current + if (floatingNavBar) navBarBottom else 0.dp
-                    )
-                } else {
-                    Modifier.navigationBarsPadding()
-                }
-            )
-        },
-        topBar = {
-            val isRootTabBar = contentFilter == null && onBack == null
-            TopAppBar(
-                title = {
-                    Text(
-                        text = topTitle,
-                        style = if (isRootTabBar) {
-                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                        } else {
-                            MaterialTheme.typography.titleLarge
-                        },
-                        color = if (isRootTabBar) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    if (destination is FollowedDestination.Content || onBack != null) {
-                        IconButton(
-                            onClick = {
-                                haptics.tick()
-                                if (destination is FollowedDestination.Content) {
-                                    destination = FollowedDestination.Overview
-                                } else {
-                                    onBack?.invoke()
-                                }
-                            }
-                        ) {
-                            Icon(
-                                AppIcons.ArrowBack,
-                                contentDescription = stringResource(R.string.followed_back)
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    if (contentFilter != null) {
-                        val activePref = viewSitePreferences[followedFilterViewKey(contentFilter)]
-                            ?: FollowedSitePreference.FOLLOW_CURRENT
-                        FollowedSitePreferenceToggle(
-                            current = activePref,
-                            activeSiteBadge = container.siteRegistry.shortBadge(activeSiteId),
-                            onSelect = { pref ->
-                                haptics.tick()
-                                viewModel.setSitePreference(contentFilter, pref)
-                            }
-                        )
-                        IconButton(
-                            onClick = {
-                                haptics.tick()
-                                val next = if (followedCardLayout == FollowedCardLayout.COMPACT_ROW) {
-                                    FollowedCardLayout.LARGE_CARD
-                                } else {
-                                    FollowedCardLayout.COMPACT_ROW
-                                }
-                                container.setFollowedCardLayout(next)
-                            }
-                        ) {
-                            Icon(
-                                imageVector = if (followedCardLayout == FollowedCardLayout.COMPACT_ROW) {
-                                    AppIcons.ViewAgendaOutlined
-                                } else {
-                                    AppIcons.ViewListCompact
-                                },
-                                contentDescription = stringResource(
-                                    if (followedCardLayout == FollowedCardLayout.COMPACT_ROW) {
-                                        R.string.followed_card_layout_to_large
-                                    } else {
-                                        R.string.followed_card_layout_to_compact
-                                    }
-                                ),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (visibleActresses.isNotEmpty()) {
-                            IconButton(
-                                onClick = {
-                                    haptics.confirm()
-                                    viewModel.refresh(
-                                        targets = visibleActresses,
-                                        filter = contentFilter,
-                                        notifyNewFound = true
-                                    )
-                                }
-                            ) {
-                                Icon(
-                                    AppIcons.Refresh,
-                                    contentDescription = stringResource(R.string.followed_refresh)
-                                )
-                            }
-                        }
-                    } else if (actresses.isNotEmpty()) {
-                        IconButton(
-                            onClick = {
-                                haptics.confirm()
-                                viewModel.refresh(actresses, filter = FollowedFilter.All)
-                            }
-                        ) {
-                            Icon(
-                                AppIcons.Refresh,
-                                contentDescription = stringResource(R.string.followed_refresh)
-                            )
-                        }
-                    }
-                },
-                windowInsets = WindowInsets(0, 0, 0, 0)
-            )
-        },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { padding ->
+    Box(modifier = Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = destination,
             modifier = Modifier
-                .padding(padding)
-                .fillMaxSize(),
+                .fillMaxSize()
+                .hazeSource(state = pageHazeState, zIndex = 0f),
             transitionSpec = {
                 val forward = targetState is FollowedDestination.Content &&
                     initialState is FollowedDestination.Overview
@@ -413,6 +295,7 @@ fun FollowedScreen(
                     onToggleAllExpanded = {
                         viewModel.setAllActressesExpanded(!allActressesExpanded)
                     },
+                    topInset = FLOATING_HEADER_BAR_HEIGHT,
                     scrollToTopTick = scrollToTopTick
                 )
 
@@ -479,11 +362,150 @@ fun FollowedScreen(
                         onLoadMore = { actress -> viewModel.loadMore(actress, filter = currentDest.filter) },
                         onVideoClick = onVideoClick,
                         contentAlpha = refreshAlpha.value,
+                        topInset = FLOATING_HEADER_BAR_HEIGHT,
                         scrollToTopTick = scrollToTopTick
                     )
                 }
             }
         }
+
+        val isRootTabBar = contentFilter == null && onBack == null
+        FloatingGlassHeader(
+            hazeState = pageHazeState,
+            fadeStart = 0.44f,
+            contentHorizontalPadding = if (destination is FollowedDestination.Content || onBack != null) 12.dp else 16.dp,
+            modifier = Modifier.align(Alignment.TopCenter),
+            navigationIcon = if (destination is FollowedDestination.Content || onBack != null) {
+                {
+                    GlassIconButton(
+                        onClick = {
+                            haptics.tick()
+                            if (destination is FollowedDestination.Content) {
+                                destination = FollowedDestination.Overview
+                            } else {
+                                onBack?.invoke()
+                            }
+                        },
+                        hazeState = pageHazeState
+                    ) {
+                        Icon(
+                            AppIcons.ArrowBack,
+                            contentDescription = stringResource(R.string.followed_back)
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+            title = {
+                Text(
+                    text = topTitle,
+                    style = if (isRootTabBar) {
+                        MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    } else {
+                        MaterialTheme.typography.titleLarge
+                    },
+                    color = if (isRootTabBar) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            actions = {
+                if (contentFilter != null) {
+                    val activePref = viewSitePreferences[followedFilterViewKey(contentFilter)]
+                        ?: FollowedSitePreference.FOLLOW_CURRENT
+                    FollowedSitePreferenceToggle(
+                        current = activePref,
+                        activeSiteBadge = container.siteRegistry.shortBadge(activeSiteId),
+                        onSelect = { pref ->
+                            haptics.tick()
+                            viewModel.setSitePreference(contentFilter, pref)
+                        }
+                    )
+                    GlassButtonGroup(
+                        hazeState = pageHazeState,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ) {
+                        GlassGroupIconButton(
+                            onClick = {
+                                haptics.tick()
+                                val next = if (followedCardLayout == FollowedCardLayout.COMPACT_ROW) {
+                                    FollowedCardLayout.LARGE_CARD
+                                } else {
+                                    FollowedCardLayout.COMPACT_ROW
+                                }
+                                container.setFollowedCardLayout(next)
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (followedCardLayout == FollowedCardLayout.COMPACT_ROW) {
+                                    AppIcons.ViewAgendaOutlined
+                                } else {
+                                    AppIcons.ViewListCompact
+                                },
+                                contentDescription = stringResource(
+                                    if (followedCardLayout == FollowedCardLayout.COMPACT_ROW) {
+                                        R.string.followed_card_layout_to_large
+                                    } else {
+                                        R.string.followed_card_layout_to_compact
+                                    }
+                                )
+                            )
+                        }
+                        if (visibleActresses.isNotEmpty()) {
+                            GlassGroupIconButton(
+                                onClick = {
+                                    haptics.confirm()
+                                    viewModel.refresh(
+                                        targets = visibleActresses,
+                                        filter = contentFilter,
+                                        notifyNewFound = true
+                                    )
+                                }
+                            ) {
+                                Icon(
+                                    AppIcons.Refresh,
+                                    contentDescription = stringResource(R.string.followed_refresh)
+                                )
+                            }
+                        }
+                    }
+                } else if (actresses.isNotEmpty()) {
+                    GlassIconButton(
+                        onClick = {
+                            haptics.confirm()
+                            viewModel.refresh(actresses, filter = FollowedFilter.All)
+                        },
+                        hazeState = pageHazeState,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ) {
+                        Icon(
+                            AppIcons.Refresh,
+                            contentDescription = stringResource(R.string.followed_refresh)
+                        )
+                    }
+                }
+            }
+        )
+
+        AppSnackbarHost(
+            snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .then(
+                    if (onBack == null) {
+                        Modifier.padding(
+                            bottom = LocalBottomBarInset.current + if (floatingNavBar) navBarBottom else 0.dp
+                        )
+                    } else {
+                        Modifier.navigationBarsPadding()
+                    }
+                )
+        )
     }
 
     if (groupSortEditor) {

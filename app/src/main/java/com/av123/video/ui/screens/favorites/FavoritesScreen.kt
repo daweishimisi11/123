@@ -8,11 +8,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
+import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -145,6 +151,7 @@ fun FavoritesScreen(
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val pageHazeState = rememberHazeState()
 
     val directContentEntry = initialDestination is FavoritesDestination.Content
     var destination by rememberSaveable(stateSaver = FavoritesDestinationSaver) {
@@ -220,112 +227,7 @@ fun FavoritesScreen(
     }
     val visibleKeys = remember(visibleRecords) { visibleRecords.map(::favoriteStorageKey) }
 
-    Scaffold(
-        topBar = {
-            // 内容页多选 → 多选操作栏；其余 → 当前位置的普通顶栏
-            Crossfade(
-                targetState = Triple(destination, selectionMode, selectedGroup),
-                animationSpec = Motion.FadeThrough,
-                label = "favoritesTopBar"
-            ) { (dest, selecting, groupFilter) ->
-                if (selecting && dest is FavoritesDestination.Content) {
-                    SelectionTopBar(
-                        count = selectedIds.size,
-                        allSelected = allVisibleFavoritesSelected(visibleKeys, selectedIds),
-                        onClose = { exitSelection() },
-                        onToggleAll = {
-                            selectedIds = toggleSelectAllVisible(visibleKeys, selectedIds)
-                        },
-                        onDelete = {
-                            val deletedIds = selectedIds
-                            exitSelection()
-                            if (groupFilter != null) {
-                                viewModel.removeFromGroup(groupFilter.groupId, deletedIds)
-                                scope.launch {
-                                    val result = snackbarHostState.showAppSnackbar(
-                                        message = resources.getString(
-                                            R.string.favorites_removed_from_group_multi,
-                                            deletedIds.size
-                                        ),
-                                        tone = SnackbarTone.Removal,
-                                        actionLabel = resources.getString(R.string.favorites_undo),
-                                        withDismissAction = true,
-                                        duration = SnackbarDuration.Short
-                                    )
-                                    if (result == SnackbarResult.ActionPerformed) {
-                                        viewModel.addToGroup(groupFilter.groupId, deletedIds)
-                                    }
-                                }
-                            } else {
-                                // 已选集合可能包含被搜索框过滤隐藏的条目，撤销恢复必须覆盖整个筛选范围
-                                val deleted = selectedFavoriteRecordsInScope(scopedRecords, deletedIds)
-                                val deletedMemberships = state.groupItems.filter {
-                                    MediaStorageKeys.storageKey(it.siteId, it.videoId) in deletedIds
-                                }
-                                viewModel.delete(deletedIds)
-                                scope.launch {
-                                    val result = snackbarHostState.showAppSnackbar(
-                                        message = resources.getString(
-                                            R.string.favorites_deleted_multi, deleted.size
-                                        ),
-                                        tone = SnackbarTone.Removal,
-                                        actionLabel = resources.getString(R.string.favorites_undo),
-                                        withDismissAction = true,
-                                        duration = SnackbarDuration.Short
-                                    )
-                                    if (result == SnackbarResult.ActionPerformed) {
-                                        viewModel.restore(deleted, deletedMemberships)
-                                    }
-                                }
-                            }
-                        },
-                        onManageGroups = { showPicker = true }
-                    )
-                } else {
-                    FavoritesTopBar(
-                        destination = dest,
-                        totalCount = state.records.size,
-                        ungroupedCount = state.ungroupedCount,
-                        onBack = if (dest is FavoritesDestination.Overview && onBack == null) {
-                            null
-                        } else {
-                            {
-                                if (shouldPopOnBackFromFavorites(directContentEntry, onBack != null, dest)) {
-                                    onBack?.invoke()
-                                } else {
-                                    switchDestination(FavoritesDestination.Overview)
-                                }
-                            }
-                        },
-                        onClear = { clearScope = FavoritesClearScope.ALL },
-                        onClearUngrouped = { clearScope = FavoritesClearScope.UNGROUPED },
-                        onGroupMenu = { group ->
-                            folderActionsFor = group
-                        },
-                        resolveGroup = { id -> state.groups.firstOrNull { it.id == id } },
-                        onSearchClick = if (dest is FavoritesDestination.Content) {
-                            {
-                                searchActive = !searchActive
-                                if (!searchActive) searchQuery = ""
-                            }
-                        } else {
-                            null
-                        }
-                    )
-                }
-            }
-        },
-        snackbarHost = {
-            AppSnackbarHost(
-                snackbarHostState,
-                // 悬浮底栏时让出胶囊与手势条，撤销提示才点得到
-                modifier = Modifier.padding(
-                    bottom = LocalBottomBarInset.current + if (floatingNavBar) navBarBottom else 0.dp
-                )
-            )
-        },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { padding ->
+    Box(modifier = Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = destination,
             transitionSpec = {
@@ -336,7 +238,9 @@ fun FavoritesScreen(
                         fadeOut(Motion.PageExit))
             },
             label = "favoritesDestination",
-            modifier = Modifier.padding(padding)
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = pageHazeState, zIndex = 0f)
         ) { dest ->
             when (dest) {
                 FavoritesDestination.Overview ->
@@ -349,7 +253,8 @@ fun FavoritesScreen(
                             groupEditor = GroupEditorState(renaming = null, initialName = "")
                         },
                         onFolderActions = { group -> folderActionsFor = group },
-                        onEditGroups = { groupSortEditor = true }
+                        onEditGroups = { groupSortEditor = true },
+                        topInset = FLOATING_HEADER_BAR_HEIGHT
                     )
 
                 is FavoritesDestination.Content -> {
@@ -381,6 +286,7 @@ fun FavoritesScreen(
                         },
                         onVideoClick = onVideoClick,
                         listLayout = listLayout,
+                        topInset = FLOATING_HEADER_BAR_HEIGHT,
                         onSwipeDelete = { record ->
                             val recordKey = MediaStorageKeys.storageKey(record.video.siteId, record.video.id)
                             val groupFilter = dest.filter as? FavoritesFilter.Group
@@ -431,6 +337,109 @@ fun FavoritesScreen(
                 }
             }
         }
+
+        // 内容页多选 → 多选操作栏；其余 → 当前位置的悬浮玻璃顶栏
+        Crossfade(
+            targetState = Triple(destination, selectionMode, selectedGroup),
+            animationSpec = Motion.FadeThrough,
+            modifier = Modifier.align(Alignment.TopCenter),
+            label = "favoritesTopBar"
+        ) { (dest, selecting, groupFilter) ->
+            if (selecting && dest is FavoritesDestination.Content) {
+                SelectionTopBar(
+                    count = selectedIds.size,
+                    allSelected = allVisibleFavoritesSelected(visibleKeys, selectedIds),
+                    onClose = { exitSelection() },
+                    onToggleAll = {
+                        selectedIds = toggleSelectAllVisible(visibleKeys, selectedIds)
+                    },
+                    onDelete = {
+                        val deletedIds = selectedIds
+                        exitSelection()
+                        if (groupFilter != null) {
+                            viewModel.removeFromGroup(groupFilter.groupId, deletedIds)
+                            scope.launch {
+                                val result = snackbarHostState.showAppSnackbar(
+                                    message = resources.getString(
+                                        R.string.favorites_removed_from_group_multi,
+                                        deletedIds.size
+                                    ),
+                                    tone = SnackbarTone.Removal,
+                                    actionLabel = resources.getString(R.string.favorites_undo),
+                                    withDismissAction = true,
+                                    duration = SnackbarDuration.Short
+                                )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    viewModel.addToGroup(groupFilter.groupId, deletedIds)
+                                }
+                            }
+                        } else {
+                            val deleted = selectedFavoriteRecordsInScope(scopedRecords, deletedIds)
+                            val deletedMemberships = state.groupItems.filter {
+                                MediaStorageKeys.storageKey(it.siteId, it.videoId) in deletedIds
+                            }
+                            viewModel.delete(deletedIds)
+                            scope.launch {
+                                val result = snackbarHostState.showAppSnackbar(
+                                    message = resources.getString(
+                                        R.string.favorites_deleted_multi, deleted.size
+                                    ),
+                                    tone = SnackbarTone.Removal,
+                                    actionLabel = resources.getString(R.string.favorites_undo),
+                                    withDismissAction = true,
+                                    duration = SnackbarDuration.Short
+                                )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    viewModel.restore(deleted, deletedMemberships)
+                                }
+                            }
+                        }
+                    },
+                    onManageGroups = { showPicker = true }
+                )
+            } else {
+                FavoritesTopBar(
+                    destination = dest,
+                    totalCount = state.records.size,
+                    ungroupedCount = state.ungroupedCount,
+                    onBack = if (dest is FavoritesDestination.Overview && onBack == null) {
+                        null
+                    } else {
+                        {
+                            if (shouldPopOnBackFromFavorites(directContentEntry, onBack != null, dest)) {
+                                onBack?.invoke()
+                            } else {
+                                switchDestination(FavoritesDestination.Overview)
+                            }
+                        }
+                    },
+                    onClear = { clearScope = FavoritesClearScope.ALL },
+                    onClearUngrouped = { clearScope = FavoritesClearScope.UNGROUPED },
+                    onGroupMenu = { group ->
+                        folderActionsFor = group
+                    },
+                    resolveGroup = { id -> state.groups.firstOrNull { it.id == id } },
+                    onSearchClick = if (dest is FavoritesDestination.Content) {
+                        {
+                            searchActive = !searchActive
+                            if (!searchActive) searchQuery = ""
+                        }
+                    } else {
+                        null
+                    },
+                    hazeState = pageHazeState
+                )
+            }
+        }
+
+        AppSnackbarHost(
+            snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(
+                    bottom = LocalBottomBarInset.current + if (floatingNavBar) navBarBottom else 0.dp
+                )
+        )
     }
 
     clearScope?.let { scopeToClear ->

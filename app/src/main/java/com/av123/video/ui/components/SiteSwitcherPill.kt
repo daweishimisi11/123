@@ -1,33 +1,85 @@
 package com.av123.video.ui.components
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.data.source.JsoupSiteConfig
+import com.av123.video.ui.navigation.DockLayout
+import com.av123.video.ui.navigation.DockPhysicsDefaults
+import com.av123.video.ui.navigation.computeJellyScale
+import com.av123.video.ui.navigation.computePillStretch
+import com.av123.video.ui.navigation.projectFlingIndex
 import com.av123.video.ui.theme.AppTypeScale
-import com.av123.video.ui.theme.Motion
+import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.util.rememberAppHaptics
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.glass.ChromaticAberrationMode
+import dev.chrisbanes.haze.glass.GlassStyle
+import dev.chrisbanes.haze.glass.OpticalSizeValue
+import dev.chrisbanes.haze.glass.SurfaceProfile
+import dev.chrisbanes.haze.glass.hazeGlass
+import dev.chrisbanes.haze.glass.material3.material3
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -43,7 +95,9 @@ internal fun siteSwitcherLabel(site: JsoupSiteConfig): String {
 
 /**
  * 紧凑双站切换胶囊 `[123 | LTX]`，用于首页顶栏、分栏页与搜索页就地切站。
- * 选项等宽排布，选中背景使用滑块平滑位移动画；传入 [selectionFraction] 时与页面滑动进度实时联动。
+ * - 保持与 `SiteHorizontalPager` 的 [selectionFraction] 双向实时联动；
+ * - 增强液态玻璃交互：按压微膨并抬起透明透镜、拖拽切站、速度驱动果冻拉伸/压扁、两端橡皮筋回弹；
+ * - 双层裁剪逐像素变色与字重变化；`ULTRA` 档采用温和折射参数确保小字清晰锐利。
  */
 @Composable
 fun SiteSwitcherPill(
@@ -51,127 +105,516 @@ fun SiteSwitcherPill(
     activeSiteId: String,
     onSelectSite: (String) -> Unit,
     modifier: Modifier = Modifier,
-    selectionFraction: Float? = null
+    selectionFraction: Float? = null,
+    hazeState: HazeState? = null
 ) {
     if (sites.size <= 1) return
-    val haptics = rememberAppHaptics()
-    val selectedIndex = sites.indexOfFirst { it.id == activeSiteId }.coerceAtLeast(0)
-    val clampedFraction = selectionFraction?.coerceIn(0f, (sites.size - 1).coerceAtLeast(0).toFloat())
-    val animatedIndex by animateFloatAsState(
-        targetValue = selectedIndex.toFloat(),
-        animationSpec = Motion.morphSpring(),
-        label = "siteSwitcherIndicatorIndex"
-    )
-    val indicatorIndex = clampedFraction ?: animatedIndex
 
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
-    ) {
-        Layout(
-            modifier = Modifier.padding(3.dp),
-            content = {
-                // 第 0 个子节点：选中项滑动背景胶囊
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.primary)
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    val glassMode = LocalLiquidGlassMode.current
+    val haptics = rememberAppHaptics()
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+
+    val count = sites.size
+    val selectedIndex = sites.indexOfFirst { it.id == activeSiteId }.coerceAtLeast(0)
+    val clampedFraction = selectionFraction?.coerceIn(0f, (count - 1).coerceAtLeast(0).toFloat())
+
+    val currentSites by rememberUpdatedState(sites)
+    val currentSelectedIndex by rememberUpdatedState(selectedIndex)
+    val currentOnSelectSite by rememberUpdatedState(onSelectSite)
+
+    // 温和折射样式：保留边缘晶体高光与微折射，控制模糊半径避免小字发虚
+    val containerGlassBase = GlassStyle.regular.material3(
+        containerColor = if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLow
+    )
+    val containerGlassStyle = remember(glassMode, scheme, isDark, containerGlassBase) {
+        containerGlassBase.then {
+            backgroundColor(
+                (if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLow)
+                    .copy(alpha = if (glassMode == LiquidGlassMode.ULTRA) 0.54f else 0.76f)
+            )
+            fallbackColor(scheme.surfaceContainerHigh)
+            tint(
+                if (isDark) lerp(scheme.surfaceContainerHigh, scheme.primary, 0.05f).copy(alpha = 0.20f)
+                else lerp(Color.White, scheme.surfaceContainerLow, 0.3f).copy(alpha = 0.26f)
+            )
+            optics {
+                copy(
+                    refractionStrength = if (glassMode == LiquidGlassMode.ULTRA) 0.34f else 0.20f,
+                    refractionHeightFraction = 0.22f,
+                    blurRadius = OpticalSizeValue.Fixed(if (glassMode == LiquidGlassMode.ULTRA) 10.dp else 8.dp)
                 )
-                sites.forEachIndexed { index, site ->
-                    val isSelected = site.id == activeSiteId
-                    val fg = if (clampedFraction != null) {
-                        val activeWeight = (1f - abs(clampedFraction - index)).coerceIn(0f, 1f)
-                        lerp(
-                            MaterialTheme.colorScheme.onSurfaceVariant,
-                            MaterialTheme.colorScheme.onPrimary,
-                            activeWeight
-                        )
-                    } else {
-                        val animatedFg by animateColorAsState(
-                            targetValue = if (isSelected) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            animationSpec = Motion.MorphColorSpring,
-                            label = "siteSwitcherTextColor"
-                        )
-                        animatedFg
+            }
+            chromaticAberrationStrength(if (glassMode == LiquidGlassMode.ULTRA) 0.08f else 0f)
+            chromaticAberrationMode(ChromaticAberrationMode.Simple)
+            surfaceProfile(SurfaceProfile.Squircle)
+            rimHighlight(intensity = if (isDark) 0.48f else 0.65f, width = 0.85.dp, sides = 0.6f)
+            edgeOutline(
+                color = if (isDark) Color.White.copy(alpha = 0.16f)
+                else scheme.outlineVariant.copy(alpha = 0.30f),
+                width = 0.55.dp
+            )
+            edgeShadow(Color.Black.copy(alpha = if (isDark) 0.28f else 0.10f))
+            alpha(1f)
+        }
+    }
+
+    val liftedLensBase = GlassStyle.clear.material3(containerColor = scheme.primaryContainer)
+    val liftedLensStyle = remember(glassMode, scheme, isDark, liftedLensBase) {
+        val tintBase = if (isDark) {
+            lerp(scheme.surfaceContainerHighest, scheme.primaryContainer, 0.25f)
+        } else {
+            lerp(Color.White, scheme.primaryContainer, 0.22f)
+        }
+        liftedLensBase.then {
+            backgroundColor(tintBase.copy(alpha = if (glassMode == LiquidGlassMode.ULTRA) 0.18f else 0.28f))
+            fallbackColor(scheme.primaryContainer)
+            tint(scheme.primary.copy(alpha = if (isDark) 0.14f else 0.08f))
+            optics {
+                copy(
+                    refractionStrength = if (glassMode == LiquidGlassMode.ULTRA) 0.44f else 0.26f,
+                    refractionHeightFraction = 0.28f,
+                    blurRadius = OpticalSizeValue.Fixed(if (glassMode == LiquidGlassMode.ULTRA) 1.5.dp else 0.dp)
+                )
+            }
+            chromaticAberrationStrength(if (glassMode == LiquidGlassMode.ULTRA) 0.14f else 0f)
+            chromaticAberrationMode(ChromaticAberrationMode.Simple)
+            surfaceProfile(SurfaceProfile.Squircle)
+            specularIntensity(if (isDark) 0.72f else 0.68f)
+            rimHighlight(intensity = if (isDark) 0.72f else 0.82f, width = 1.dp, sides = 0.8f)
+            edgeOutline(
+                color = Color.White.copy(alpha = if (isDark) 0.34f else 0.72f),
+                width = 0.7.dp
+            )
+            edgeShadow(Color.Black.copy(alpha = if (isDark) 0.40f else 0.16f))
+            whitePoint(if (isDark) 0.24f else 0.04f)
+            alpha(1f)
+        }
+    }
+
+    val pressSpring = remember {
+        spring<Float>(
+            dampingRatio = DockPhysicsDefaults.PRESS_DAMPING_RATIO,
+            stiffness = DockPhysicsDefaults.PRESS_STIFFNESS
+        )
+    }
+    val followSpring = remember {
+        spring<Float>(
+            dampingRatio = DockPhysicsDefaults.FOLLOW_DAMPING_RATIO,
+            stiffness = DockPhysicsDefaults.FOLLOW_STIFFNESS
+        )
+    }
+    val jellySpring = remember {
+        spring<Float>(
+            dampingRatio = DockPhysicsDefaults.JELLY_DAMPING_RATIO,
+            stiffness = DockPhysicsDefaults.JELLY_STIFFNESS
+        )
+    }
+    val travelSpring = remember {
+        spring<Float>(
+            dampingRatio = 0.88f,
+            stiffness = Spring.StiffnessMedium
+        )
+    }
+
+    val padPx = with(density) { 3.dp.toPx() }
+    val slotWidthEstimatePx = with(density) { 48.dp.toPx() }
+    val pillHeightPx = with(density) { 34.dp.toPx() }
+    val maxOutsetPx = with(density) { 4.dp.toPx() }
+    val rubberLimitPx = with(density) { 14.dp.toPx() }
+
+    var measuredSize by remember { mutableStateOf(IntSize.Zero) }
+    val effectiveWidthPx = if (measuredSize.width > 0) measuredSize.width.toFloat() else slotWidthEstimatePx * count + padPx * 2f
+    val effectiveHeightPx = if (measuredSize.height > 0) measuredSize.height.toFloat() else pillHeightPx
+    val layout = remember(count, effectiveWidthPx, effectiveHeightPx, padPx) {
+        DockLayout(
+            slotCount = count,
+            widthPx = effectiveWidthPx,
+            heightPx = effectiveHeightPx,
+            horizontalPaddingPx = padPx
+        )
+    }
+
+    val lensCenterX = remember { Animatable(layout.slotCenterX(selectedIndex)) }
+    val lift = remember { Animatable(0f) }
+    val pillScale = remember { Animatable(1f) }
+    val jellyScaleX = remember { Animatable(1f) }
+    val jellyScaleY = remember { Animatable(1f) }
+    val pillOvershootPx = remember { Animatable(0f) }
+
+    var isDragging by remember { mutableStateOf(false) }
+    var lastHapticSlot by remember { mutableIntStateOf(selectedIndex) }
+
+    // 非拖拽态：优先跟随外部 SiteHorizontalPager 的连续 selectionFraction，否则平滑动画至 activeSiteId
+    LaunchedEffect(selectedIndex, clampedFraction, isDragging, layout.widthPx) {
+        if (isDragging) return@LaunchedEffect
+        val targetCenterX = if (clampedFraction != null) {
+            val baseX = layout.slotCenterX(0)
+            baseX + clampedFraction * layout.slotWidthPx
+        } else {
+            layout.slotCenterX(selectedIndex)
+        }
+        if (clampedFraction != null) {
+            lensCenterX.snapTo(targetCenterX)
+        } else {
+            lensCenterX.animateTo(targetCenterX, travelSpring)
+        }
+        lastHapticSlot = selectedIndex
+    }
+
+    val pointerModifier = Modifier.pointerInput(layout.slotCount, layout.widthPx) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val tracker = VelocityTracker()
+            tracker.addPosition(down.uptimeMillis, down.position)
+            val slop = viewConfiguration.touchSlop
+            val downX = down.position.x
+            var lastX = downX
+            var dragged = false
+            var lastVelocityX = 0f
+            var lastTimeMs = down.uptimeMillis
+            lastHapticSlot = currentSelectedIndex
+
+            scope.launch { pillScale.animateTo(1.05f, pressSpring) }
+            scope.launch {
+                lift.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = 200,
+                        easing = FastOutSlowInEasing
+                    )
+                )
+            }
+
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val pointer = event.changes.firstOrNull { it.id == down.id }
+                    if (pointer == null || !pointer.pressed) break
+                    pointer.consume()
+                    lastX = pointer.position.x
+                    tracker.addPosition(pointer.uptimeMillis, pointer.position)
+
+                    if (!dragged && abs(pointer.position.x - downX) > slop) {
+                        dragged = true
+                        isDragging = true
                     }
-                    val visuallySelected = if (clampedFraction != null) {
-                        (1f - abs(clampedFraction - index)) >= 0.5f
-                    } else {
-                        isSelected
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .semantics { selected = isSelected }
-                            .clickable(enabled = !isSelected) {
-                                haptics.tick()
-                                onSelectSite(site.id)
-                            }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = siteSwitcherLabel(site),
-                            color = fg,
-                            fontSize = AppTypeScale.Caption,
-                            fontWeight = if (visuallySelected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+
+                    if (dragged) {
+                        val rawX = pointer.position.x
+                        val clampedX = rawX.coerceIn(layout.minCenterX, layout.maxCenterX)
+                        val overshoot = when {
+                            rawX < layout.minCenterX -> rawX - layout.minCenterX
+                            rawX > layout.maxCenterX -> rawX - layout.maxCenterX
+                            else -> 0f
+                        }
+
+                        val velocity = tracker.calculateVelocity()
+                        val dtSec = ((pointer.uptimeMillis - lastTimeMs).coerceAtLeast(1L)) / 1000f
+                        val accelX = (velocity.x - lastVelocityX) / dtSec
+                        lastVelocityX = velocity.x
+                        lastTimeMs = pointer.uptimeMillis
+
+                        val jelly = computeJellyScale(
+                            velocityX = velocity.x,
+                            accelerationX = accelX,
+                            maxStretchX = 0.14f,
+                            velocityReferencePxS = 1400f
                         )
+                        scope.launch { lensCenterX.animateTo(clampedX, followSpring) }
+                        scope.launch { jellyScaleX.animateTo(jelly.scaleX, followSpring) }
+                        scope.launch { jellyScaleY.animateTo(jelly.scaleY, followSpring) }
+                        scope.launch { pillOvershootPx.snapTo(overshoot) }
+
+                        val hoverSlot = layout.indexAtX(clampedX)
+                        if (hoverSlot != lastHapticSlot) {
+                            lastHapticSlot = hoverSlot
+                            haptics.tick()
+                        }
                     }
                 }
-            }
-        ) { measurables, constraints ->
-            val gapPx = 2.dp.roundToPx()
-            val minSlotWidthPx = 44.dp.roundToPx()
-            val indicatorMeasurable = measurables.first()
-            val optionMeasurables = measurables.drop(1)
-            val count = optionMeasurables.size
-            val totalGapPx = gapPx * (count - 1).coerceAtLeast(0)
+            } finally {
+                val releaseVelX = tracker.calculateVelocity().x
+                val targetSlot = if (dragged) {
+                    projectFlingIndex(
+                        currentX = lastX.coerceIn(layout.minCenterX, layout.maxCenterX),
+                        velocityX = releaseVelX,
+                        layout = layout,
+                        predictionSeconds = 0.085f
+                    )
+                } else {
+                    layout.indexAtX(downX)
+                }
 
-            val maxOptionIntrinsicWidth = maxOf(
-                optionMeasurables.maxOf { it.maxIntrinsicWidth(constraints.maxHeight) },
-                minSlotWidthPx
-            )
-            val slotWidth = if (constraints.hasBoundedWidth) {
-                val maxAllowed = ((constraints.maxWidth - totalGapPx) / count).coerceAtLeast(0)
-                maxOptionIntrinsicWidth.coerceAtMost(maxAllowed)
-            } else {
-                maxOptionIntrinsicWidth
-            }
+                isDragging = false
+                val targetSite = currentSites.getOrNull(targetSlot)
+                if (targetSite != null && targetSlot != currentSelectedIndex) {
+                    if (!dragged) haptics.tick()
+                    currentOnSelectSite(targetSite.id)
+                }
 
-            val optionHeightHint = optionMeasurables.maxOf {
-                it.maxIntrinsicHeight(slotWidth)
-            }
-            val optionConstraints = Constraints(
-                minWidth = slotWidth,
-                maxWidth = slotWidth,
-                minHeight = optionHeightHint.coerceIn(constraints.minHeight, constraints.maxHeight),
-                maxHeight = constraints.maxHeight
-            )
-            val optionPlaceables = optionMeasurables.map { it.measure(optionConstraints) }
-            val slotHeight = optionPlaceables.maxOf { it.height }
-            val indicatorPlaceable = indicatorMeasurable.measure(
-                Constraints.fixed(slotWidth, slotHeight)
-            )
-            val totalWidth = (slotWidth * count + totalGapPx).coerceAtLeast(constraints.minWidth)
-
-            layout(totalWidth, slotHeight) {
-                val stepPx = slotWidth + gapPx
-                val indicatorX = (indicatorIndex * stepPx).roundToInt()
-                indicatorPlaceable.placeRelative(x = indicatorX, y = 0, zIndex = 0f)
-                optionPlaceables.forEachIndexed { index, placeable ->
-                    placeable.placeRelative(
-                        x = index * stepPx,
-                        y = (slotHeight - placeable.height) / 2,
-                        zIndex = 1f
+                val targetX = layout.slotCenterX(targetSlot)
+                scope.launch { lensCenterX.animateTo(targetX, travelSpring) }
+                scope.launch {
+                    lift.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(
+                            durationMillis = 220,
+                            easing = FastOutSlowInEasing
+                        )
                     )
                 }
+                scope.launch { pillScale.animateTo(1f, pressSpring) }
+                scope.launch { jellyScaleX.animateTo(1f, jellySpring) }
+                scope.launch { jellyScaleY.animateTo(1f, jellySpring) }
+                scope.launch { pillOvershootPx.animateTo(0f, jellySpring) }
+            }
+        }
+    }
+
+    val baseWidthPx = layout.slotWidthPx.coerceAtLeast(1f)
+    val bounds = layout.lensBounds(
+        centerX = lensCenterX.value.coerceIn(layout.minCenterX, layout.maxCenterX),
+        baseWidthPx = baseWidthPx,
+        baseVerticalPadPx = padPx,
+        lift = lift.value,
+        maxOutsetPx = maxOutsetPx
+    )
+    val halfW = (bounds.width * jellyScaleX.value) / 2f
+    val halfH = (bounds.height * jellyScaleY.value) / 2f
+    val visualLeft = bounds.centerX - halfW
+    val visualTop = bounds.centerY - halfH
+    val visualRight = bounds.centerX + halfW
+    val visualBottom = bounds.centerY + halfH
+    val visualWidthPx = (visualRight - visualLeft).coerceAtLeast(1f)
+    val visualHeightPx = (visualBottom - visualTop).coerceAtLeast(1f)
+    val lensCornerPx = visualHeightPx / 2f
+
+    val lensPath = remember(visualLeft, visualTop, visualRight, visualBottom, lensCornerPx) {
+        Path().apply {
+            addRoundRect(
+                RoundRect(
+                    left = visualLeft,
+                    top = visualTop,
+                    right = visualRight,
+                    bottom = visualBottom,
+                    cornerRadius = CornerRadius(lensCornerPx, lensCornerPx)
+                )
+            )
+        }
+    }
+
+    val pillStretch = computePillStretch(
+        rawOvershootPx = pillOvershootPx.value,
+        pillWidthPx = effectiveWidthPx,
+        maxOvershootPx = rubberLimitPx,
+        maxStretchX = 0.05f
+    )
+
+    val pillShape = RoundedCornerShape(50)
+    val slotWidthDp = with(density) { (layout.slotWidthPx.coerceAtLeast(with(density) { 44.dp.toPx() })).toDp() }
+    val fixedPillWidth = (slotWidthDp * count) + 6.dp
+    // 按压抬起时外扩 4dp，外层 Box 不做 clip
+    Box(
+        modifier = modifier
+            .height(34.dp)
+            .width(fixedPillWidth)
+            .onSizeChanged { measuredSize = it }
+            .graphicsLayer {
+                scaleX = pillScale.value * pillStretch.scaleX
+                scaleY = pillScale.value * pillStretch.scaleY
+                translationX = pillStretch.translationX
+            }
+            .then(pointerModifier),
+        contentAlignment = Alignment.Center
+    ) {
+        // 1. 底部胶囊轨道
+        if (glassMode != LiquidGlassMode.NONE && hazeState != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .shadow(
+                        elevation = if (isDark) 4.dp else 3.dp,
+                        shape = pillShape,
+                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.10f),
+                        spotColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.10f)
+                    )
+                    .clip(pillShape)
+                    .hazeGlass(
+                        input = HazeInput.Sources(hazeState),
+                        style = containerGlassStyle
+                    )
+            )
+        } else {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(
+                        width = 0.55.dp,
+                        color = scheme.outlineVariant.copy(alpha = if (isDark) 0.34f else 0.28f),
+                        shape = pillShape
+                    ),
+                shape = pillShape,
+                color = scheme.surfaceContainerHigh
+            ) {}
+        }
+
+        // 2. 选中滑块 / 抬起透明液态透镜
+        val lensWidthDp = with(density) { visualWidthPx.toDp() }
+        val lensHeightDp = with(density) { visualHeightPx.toDp() }
+        val liftFraction = lift.value
+        val lensModifier = Modifier
+            .align(Alignment.TopStart)
+            .offset { IntOffset(visualLeft.roundToInt(), visualTop.roundToInt()) }
+            .width(lensWidthDp)
+            .height(lensHeightDp)
+            .shadow(
+                elevation = lerp(1f, if (isDark) 10f else 8f, liftFraction).dp,
+                shape = pillShape,
+                ambientColor = Color.Black.copy(alpha = if (isDark) 0.38f else 0.16f),
+                spotColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.20f)
+            )
+            .clip(pillShape)
+
+        if (glassMode != LiquidGlassMode.NONE && hazeState != null) {
+            Box(
+                modifier = lensModifier
+                    .hazeGlass(
+                        input = HazeInput.Sources(hazeState),
+                        style = liftedLensStyle
+                    )
+                    // 静止态保留高辨识度主题主色胶囊；按压抬起时透亮化为液态玻璃透镜
+                    .background(
+                        scheme.primary.copy(alpha = lerp(0.95f, 0.14f, liftFraction))
+                    )
+            )
+        } else {
+            Box(
+                modifier = lensModifier
+                    .background(
+                        scheme.primary.copy(alpha = lerp(1f, if (isDark) 0.24f else 0.16f, liftFraction))
+                    )
+                    .then(
+                        if (liftFraction > 0.05f) {
+                            Modifier.border(
+                                width = 0.75.dp,
+                                color = scheme.primary.copy(alpha = 0.42f * liftFraction),
+                                shape = pillShape
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+            )
+        }
+
+        // 3. 双层裁剪文字：
+        //    - 外层（透镜外）：onSurfaceVariant Medium
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 3.dp)
+                .drawWithContent {
+                    clipPath(path = lensPath, clipOp = ClipOp.Difference) {
+                        this@drawWithContent.drawContent()
+                    }
+                }
+        ) {
+            SiteLabelsRow(
+                sites = sites,
+                activeSiteId = activeSiteId,
+                tint = scheme.onSurfaceVariant,
+                fontWeight = FontWeight.Medium,
+                exposeSemantics = true,
+                onAccessibleSelect = { id ->
+                    haptics.tick()
+                    onSelectSite(id)
+                }
+            )
+        }
+
+        //    - 内层（透镜内）：静止时 onPrimary Bold，抬起透明透镜时平滑过渡至 primary Bold 并微放大
+        val activeTextColor = lerp(scheme.onPrimary, scheme.primary, liftFraction)
+        val contentScale = lerp(1f, 1.08f, liftFraction)
+        val pivotX = if (effectiveWidthPx > 0f) (bounds.centerX / effectiveWidthPx).coerceIn(0f, 1f) else 0.5f
+        val pivotY = if (effectiveHeightPx > 0f) (bounds.centerY / effectiveHeightPx).coerceIn(0f, 1f) else 0.5f
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 3.dp)
+                .drawWithContent {
+                    clipPath(path = lensPath, clipOp = ClipOp.Intersect) {
+                        this@drawWithContent.drawContent()
+                    }
+                }
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        transformOrigin = TransformOrigin(pivotX, pivotY)
+                        scaleX = contentScale
+                        scaleY = contentScale
+                    }
+            ) {
+                SiteLabelsRow(
+                    sites = sites,
+                    activeSiteId = activeSiteId,
+                    tint = activeTextColor,
+                    fontWeight = FontWeight.Bold,
+                    exposeSemantics = false,
+                    onAccessibleSelect = null
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SiteLabelsRow(
+    sites: List<JsoupSiteConfig>,
+    activeSiteId: String,
+    tint: Color,
+    fontWeight: FontWeight,
+    exposeSemantics: Boolean,
+    onAccessibleSelect: ((String) -> Unit)?
+) {
+    Row(modifier = Modifier.fillMaxSize()) {
+        sites.forEach { site ->
+            val isSelected = site.id == activeSiteId
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .then(
+                        if (exposeSemantics) {
+                            Modifier.semantics {
+                                role = Role.Tab
+                                selected = isSelected
+                                if (onAccessibleSelect != null && !isSelected) {
+                                    onClick {
+                                        onAccessibleSelect(site.id)
+                                        true
+                                    }
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = siteSwitcherLabel(site),
+                    color = tint,
+                    fontSize = AppTypeScale.Caption,
+                    fontWeight = fontWeight,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

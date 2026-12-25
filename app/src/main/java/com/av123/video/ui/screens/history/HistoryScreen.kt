@@ -68,7 +68,12 @@ import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.ui.components.EmptyState
+import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.SwipeRevealRow
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import com.av123.video.ui.components.shimmerPlaceholder
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.Motion
@@ -107,6 +112,7 @@ fun HistoryScreen(
     val totalPlayMs by viewModel.totalPlayMs.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val haptics = rememberAppHaptics()
+    val pageHazeState = rememberHazeState()
 
     var showClearDialog by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
@@ -142,105 +148,26 @@ fun HistoryScreen(
         listState.scrollToItem(0)
     }
 
-    Scaffold(
-        topBar = {
-            Crossfade(
-                targetState = selectionMode,
-                animationSpec = Motion.FadeThrough,
-                label = "historyTopBar"
-            ) { selecting ->
-                if (selecting) {
-                    SelectionTopBar(
-                        count = selectedIds.size,
-                        allSelected = allSelected,
-                        onClose = { exitSelection() },
-                        onToggleAll = {
-                            selectedIds = if (allSelected) {
-                                emptySet()
-                            } else {
-                                visible.map { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }.toSet()
-                            }
-                        },
-                        onDelete = {
-                            viewModel.delete(selectedIds)
-                            exitSelection()
-                        }
-                    )
-                } else {
-                    TopAppBar(
-                        title = {
-                            Text(
-                                text = stringResource(R.string.history_title),
-                                style = if (onBack == null) {
-                                    MaterialTheme.typography.titleLarge.copy(
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                } else {
-                                    MaterialTheme.typography.titleLarge
-                                },
-                                color = if (onBack == null) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
-                            )
-                        },
-                        navigationIcon = {
-                            if (onBack != null) {
-                                IconButton(
-                                    onClick = {
-                                        haptics.tick()
-                                        onBack()
-                                    }
-                                ) {
-                                    Icon(
-                                        AppIcons.ArrowBack,
-                                        contentDescription = stringResource(R.string.common_back)
-                                    )
-                                }
-                            }
-                        },
-                        actions = {
-                            if (records.isNotEmpty()) {
-                                IconButton(
-                                    onClick = {
-                                        haptics.tick()
-                                        showClearDialog = true
-                                    }
-                                ) {
-                                    Icon(
-                                        AppIcons.DeleteSweep,
-                                        contentDescription = stringResource(R.string.history_clear)
-                                    )
-                                }
-                            }
-                        },
-                        windowInsets = WindowInsets(0, 0, 0, 0)
-                    )
-                }
-            }
-        },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { padding ->
+    Box(modifier = Modifier.fillMaxSize()) {
         if (records.isEmpty()) {
             EmptyState(
                 icon = AppIcons.HistoryOutline,
                 title = stringResource(R.string.history_empty_title),
                 subtitle = stringResource(R.string.history_empty_subtitle),
                 modifier = Modifier
-                    .padding(padding)
                     .fillMaxSize()
+                    .padding(top = FLOATING_HEADER_BAR_HEIGHT)
             )
         } else {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
-                    .padding(padding)
-                    .fillMaxSize(),
+                    .fillMaxSize()
+                    .hazeSource(state = pageHazeState, zIndex = 0f),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 8.dp,
+                    top = FLOATING_HEADER_BAR_HEIGHT + 8.dp,
                     bottom = 16.dp + LocalBottomBarInset.current
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -311,6 +238,90 @@ fun HistoryScreen(
                         }
                     }
                 }
+            }
+        }
+
+        Crossfade(
+            targetState = selectionMode,
+            animationSpec = Motion.FadeThrough,
+            modifier = Modifier.align(Alignment.TopCenter),
+            label = "historyTopBar"
+        ) { selecting ->
+            if (selecting) {
+                SelectionTopBar(
+                    count = selectedIds.size,
+                    allSelected = allSelected,
+                    onClose = { exitSelection() },
+                    onToggleAll = {
+                        selectedIds = if (allSelected) {
+                            emptySet()
+                        } else {
+                            visible.map { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }.toSet()
+                        }
+                    },
+                    onDelete = {
+                        viewModel.delete(selectedIds)
+                        exitSelection()
+                    }
+                )
+            } else {
+                FloatingGlassHeader(
+                    hazeState = pageHazeState,
+                    fadeStart = 0.44f,
+                    contentHorizontalPadding = if (onBack != null) 12.dp else 16.dp,
+                    navigationIcon = if (onBack != null) {
+                        {
+                            GlassIconButton(
+                                onClick = {
+                                    haptics.tick()
+                                    onBack()
+                                },
+                                hazeState = pageHazeState
+                            ) {
+                                Icon(
+                                    AppIcons.ArrowBack,
+                                    contentDescription = stringResource(R.string.common_back)
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    title = {
+                        Text(
+                            text = stringResource(R.string.history_title),
+                            style = if (onBack == null) {
+                                MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.Bold
+                                )
+                            } else {
+                                MaterialTheme.typography.titleLarge
+                            },
+                            color = if (onBack == null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    },
+                    actions = {
+                        if (records.isNotEmpty()) {
+                            GlassIconButton(
+                                onClick = {
+                                    haptics.tick()
+                                    showClearDialog = true
+                                },
+                                hazeState = pageHazeState,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ) {
+                                Icon(
+                                    AppIcons.DeleteSweep,
+                                    contentDescription = stringResource(R.string.history_clear)
+                                )
+                            }
+                        }
+                    }
+                )
             }
         }
     }

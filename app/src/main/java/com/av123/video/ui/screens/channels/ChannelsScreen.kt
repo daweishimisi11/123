@@ -64,7 +64,12 @@ import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.LoadingState
 import com.av123.video.ui.components.SiteHorizontalPager
+import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.SiteSwitcherPill
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import com.av123.video.ui.components.appErrorText
 import com.av123.video.ui.components.rememberSitePagerState
 import com.av123.video.ui.components.sitePagerSelectionFraction
@@ -165,61 +170,16 @@ fun ChannelsScreen(
     val pagerState = rememberSitePagerState(sites = sites, activeSiteId = activeSiteId)
     val haptics = rememberAppHaptics()
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.channels_title),
-                        style = if (onBack == null) {
-                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                        } else {
-                            MaterialTheme.typography.titleLarge
-                        },
-                        color = if (onBack == null) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
-                    )
-                },
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(
-                            onClick = {
-                                haptics.tick()
-                                onBack()
-                            }
-                        ) {
-                            Icon(
-                                AppIcons.ArrowBack,
-                                contentDescription = stringResource(R.string.common_back)
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    SiteSwitcherPill(
-                        sites = sites,
-                        activeSiteId = activeSiteId,
-                        onSelectSite = container::switchActiveSite,
-                        selectionFraction = sitePagerSelectionFraction(pagerState, sites.size),
-                        modifier = Modifier.padding(end = 12.dp)
-                    )
-                },
-                windowInsets = WindowInsets(0, 0, 0, 0)
-            )
-        },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { padding ->
+    val pageHazeState = rememberHazeState()
+    Box(modifier = Modifier.fillMaxSize()) {
         SiteHorizontalPager(
             sites = sites,
             activeSiteId = activeSiteId,
             onSwitchSite = container::switchActiveSite,
             pagerState = pagerState,
             modifier = Modifier
-                .padding(padding)
                 .fillMaxSize()
+                .hazeSource(state = pageHazeState, zIndex = 0f)
         ) { site, _ ->
             val pageUi = siteUiStates[site.id]
                 ?: ChannelsUiState(activeSiteId = site.id, isLoading = true)
@@ -235,12 +195,18 @@ fun ChannelsScreen(
                 label = "channelsSurface_${site.id}"
             ) { state ->
                 when (state) {
-                    ChannelsSurface.Loading -> LoadingState(Modifier.fillMaxSize())
+                    ChannelsSurface.Loading -> LoadingState(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+                    )
                     ChannelsSurface.Error ->
                         ErrorState(
                             message = pageUi.error?.let { appErrorText(it) }.orEmpty(),
                             onRetry = { viewModel.refresh(site.id) },
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = FLOATING_HEADER_BAR_HEIGHT),
                             error = pageUi.error
                         )
                     ChannelsSurface.Empty -> EmptyState(
@@ -249,7 +215,9 @@ fun ChannelsScreen(
                         subtitle = stringResource(R.string.channels_empty_subtitle),
                         actionText = stringResource(R.string.common_retry),
                         onAction = { viewModel.refresh(site.id) },
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = FLOATING_HEADER_BAR_HEIGHT)
                     )
                     ChannelsSurface.Content -> {
                         val listState = rememberLazyListState()
@@ -265,7 +233,7 @@ fun ChannelsScreen(
                             contentPadding = PaddingValues(
                                 start = 16.dp,
                                 end = 16.dp,
-                                top = 16.dp,
+                                top = FLOATING_HEADER_BAR_HEIGHT + 12.dp,
                                 bottom = 16.dp + LocalBottomBarInset.current
                             ),
                             verticalArrangement = Arrangement.spacedBy(20.dp)
@@ -289,6 +257,55 @@ fun ChannelsScreen(
                 }
             }
         }
+
+        FloatingGlassHeader(
+            hazeState = pageHazeState,
+            fadeStart = 0.44f,
+            contentHorizontalPadding = if (onBack != null) 12.dp else 16.dp,
+            modifier = Modifier.align(Alignment.TopCenter),
+            navigationIcon = if (onBack != null) {
+                {
+                    GlassIconButton(
+                        onClick = {
+                            haptics.tick()
+                            onBack()
+                        },
+                        hazeState = pageHazeState
+                    ) {
+                        Icon(
+                            AppIcons.ArrowBack,
+                            contentDescription = stringResource(R.string.common_back)
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.channels_title),
+                    style = if (onBack == null) {
+                        MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    } else {
+                        MaterialTheme.typography.titleLarge
+                    },
+                    color = if (onBack == null) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                )
+            },
+            actions = {
+                SiteSwitcherPill(
+                    sites = sites,
+                    activeSiteId = activeSiteId,
+                    onSelectSite = container::switchActiveSite,
+                    selectionFraction = sitePagerSelectionFraction(pagerState, sites.size),
+                    hazeState = pageHazeState
+                )
+            }
+        )
     }
 }
 

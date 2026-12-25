@@ -37,6 +37,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.av123.video.R
@@ -62,21 +63,24 @@ internal fun FavoritesOverview(
     onOpenFilter: (FavoritesFilter) -> Unit,
     onNewGroup: () -> Unit,
     onFolderActions: (FavoriteGroup) -> Unit,
-    onEditGroups: () -> Unit
+    onEditGroups: () -> Unit,
+    topInset: Dp = 0.dp
 ) {
     if (state.records.isEmpty() && state.groups.isEmpty()) {
         EmptyState(
             icon = AppIcons.VideoLibrary,
             title = stringResource(R.string.favorites_empty_title),
             subtitle = stringResource(R.string.favorites_empty_subtitle),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = topInset)
         )
         return
     }
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topInset + 8.dp, bottom = 28.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {

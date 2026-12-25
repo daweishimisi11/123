@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
@@ -100,6 +101,7 @@ internal fun FollowedOverview(
     allExpanded: Boolean,
     onToggleAllExpanded: () -> Unit,
     modifier: Modifier = Modifier,
+    topInset: Dp = 0.dp,
     scrollToTopTick: Int = 0
 ) {
     if (actresses.isEmpty() && groups.isEmpty()) {
@@ -107,7 +109,9 @@ internal fun FollowedOverview(
             icon = AppIcons.PersonAddAltOutline,
             title = stringResource(R.string.followed_empty_title),
             subtitle = stringResource(R.string.followed_empty_subtitle),
-            modifier = modifier.fillMaxSize()
+            modifier = modifier
+                .fillMaxSize()
+                .padding(top = topInset)
         )
         return
     }
@@ -136,7 +140,7 @@ internal fun FollowedOverview(
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = 8.dp,
+            top = topInset + 8.dp,
             bottom = 28.dp + LocalBottomBarInset.current
         ),
         horizontalArrangement = Arrangement.spacedBy(10.dp),

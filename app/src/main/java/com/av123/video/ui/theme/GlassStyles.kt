@@ -106,7 +106,7 @@ object GlassStyles {
                         topAndBottomStrength = 1f
                     )
                     edgeShadow(Color.Black.copy(alpha = if (isDark) 0.32f else 0.14f))
-                    contrast(if (isDark) 1.06f else 1.03f)
+                    contrast(if (isDark) 0.06f else 0.03f)
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
@@ -138,11 +138,11 @@ object GlassStyles {
                         color = if (isDark) Color.White.copy(alpha = 0.16f)
                         else colorScheme.outlineVariant.copy(alpha = 0.30f),
                         width = 0.55.dp,
-                        topAndBottomStrength = 1.15f
+                        topAndBottomStrength = 1f
                     )
                     edgeShadow(Color.Black.copy(alpha = if (isDark) 0.38f else 0.16f))
                     ambientResponse(0.65f)
-                    contrast(if (isDark) 1.10f else 1.04f)
+                    contrast(if (isDark) 0.10f else 0.04f)
                     chromaMultiplier(if (isDark) 1.12f else 1.06f)
                     alpha(1f)
                 }
@@ -214,7 +214,7 @@ object GlassStyles {
                     )
                     edgeShadow(Color.Black.copy(alpha = if (isDark) 0.32f else 0.14f))
                     ambientResponse(0.6f)
-                    contrast(if (isDark) 1.08f else 1.04f)
+                    contrast(if (isDark) 0.08f else 0.04f)
                     chromaMultiplier(if (isDark) 1.10f else 1.05f)
                     alpha(1f)
                 }
@@ -261,7 +261,9 @@ object GlassStyles {
                         width = 0.7.dp
                     )
                     edgeShadow(Color.Black.copy(alpha = if (isDark) 0.42f else 0.18f))
-                    whitePoint(if (isDark) GlassStyleTokens.DARK_LENS_BRIGHTNESS_MULTIPLIER else 1.04f)
+                    whitePoint(
+                        if (isDark) GlassStyleTokens.DARK_LENS_BRIGHTNESS_MULTIPLIER - 1f else 0.04f
+                    )
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
@@ -288,11 +290,13 @@ object GlassStyles {
                     edgeOutline(
                         color = Color.White.copy(alpha = if (isDark) 0.36f else 0.78f),
                         width = 0.75.dp,
-                        topAndBottomStrength = 1.2f
+                        topAndBottomStrength = 1f
                     )
                     edgeShadow(Color.Black.copy(alpha = if (isDark) 0.48f else 0.20f))
                     ambientResponse(0.85f)
-                    whitePoint(if (isDark) GlassStyleTokens.DARK_LENS_BRIGHTNESS_MULTIPLIER else 1.06f)
+                    whitePoint(
+                        if (isDark) GlassStyleTokens.DARK_LENS_BRIGHTNESS_MULTIPLIER - 1f else 0.06f
+                    )
                     chromaMultiplier(if (isDark) 1.18f else 1.08f)
                     alpha(1f)
                 }
@@ -340,7 +344,9 @@ object GlassStyles {
                     chromaticAberrationStrength(0.18f)
                     chromaticAberrationMode(ChromaticAberrationMode.Simple)
                     specularIntensity(if (isDark) 0.42f else 0.36f)
-                    whitePoint(if (isDark) GlassStyleTokens.DARK_LENS_BRIGHTNESS_MULTIPLIER else 1.02f)
+                    whitePoint(
+                        if (isDark) GlassStyleTokens.DARK_LENS_BRIGHTNESS_MULTIPLIER - 1f else 0.02f
+                    )
                     edgeShadow(Color.Transparent)
                     alpha(1f)
                 }
@@ -379,7 +385,7 @@ object GlassStyles {
                         width = 0.6.dp
                     )
                     edgeShadow(Color.Black.copy(alpha = if (isDark) 0.42f else 0.16f))
-                    contrast(if (isDark) 1.08f else 1.03f)
+                    contrast(if (isDark) 0.08f else 0.03f)
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
@@ -412,7 +418,7 @@ object GlassStyles {
                         width = 0.6.dp
                     )
                     edgeShadow(Color.Black.copy(alpha = if (isDark) 0.46f else 0.18f))
-                    contrast(if (isDark) 1.12f else 1.05f)
+                    contrast(if (isDark) 0.12f else 0.05f)
                     alpha(1f)
                 }
             }
@@ -448,10 +454,10 @@ object GlassStyles {
                     edgeOutline(
                         color = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.40f else 0.32f),
                         width = 0.65.dp,
-                        topAndBottomStrength = 1.2f
+                        topAndBottomStrength = 1f
                     )
                     edgeShadow(Color.Black.copy(alpha = if (isDark) 0.48f else 0.20f))
-                    whitePoint(if (isDark) 1.08f else 1f)
+                    whitePoint(if (isDark) 0.08f else 0f)
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
@@ -483,12 +489,12 @@ object GlassStyles {
                         color = if (isDark) Color.White.copy(alpha = 0.18f)
                         else colorScheme.outlineVariant.copy(alpha = 0.30f),
                         width = 0.65.dp,
-                        topAndBottomStrength = 1.3f
+                        topAndBottomStrength = 1f
                     )
                     edgeShadow(Color.Black.copy(alpha = if (isDark) 0.52f else 0.22f))
                     ambientResponse(0.55f)
-                    whitePoint(if (isDark) 1.14f else 1.02f)
-                    contrast(if (isDark) 1.10f else 1.04f)
+                    whitePoint(if (isDark) 0.14f else 0.02f)
+                    contrast(if (isDark) 0.10f else 0.04f)
                     alpha(1f)
                 }
             }

@@ -75,7 +75,14 @@ import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
+import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.GlassButtonGroup
+import com.av123.video.ui.components.GlassGroupIconButton
+import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.PaginationBar
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import com.av123.video.ui.components.SiteSwitcherPill
 import com.av123.video.ui.components.appErrorText
 import com.av123.video.ui.theme.Motion
@@ -152,117 +159,13 @@ fun SearchScreen(
         viewModel.search(kw)
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onBack()
-                        }
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.ArrowBack,
-                            contentDescription = stringResource(R.string.search_back)
-                        )
-                    }
-                },
-                title = {
-                    // 自排的紧凑搜索框：M3 TextField 最小高度固定 56dp，靠 Modifier 压不下去
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(42.dp)
-                            .clip(AppShapes.Pill)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(start = 14.dp, end = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        BasicTextField(
-                            value = input,
-                            onValueChange = { newText ->
-                                input = sanitizeSearchInput(newText)
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .focusRequester(focusRequester),
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            keyboardOptions = KeyboardOptions(
-                                imeAction = ImeAction.Search,
-                                // 搜索词不做首字母大写/自动纠错，避免站点搜索被改写
-                                capitalization = KeyboardCapitalization.None,
-                                autoCorrectEnabled = false
-                            ),
-                            keyboardActions = KeyboardActions(onSearch = { submitSearch() }),
-                            decorationBox = { innerTextField ->
-                                Box(contentAlignment = Alignment.CenterStart) {
-                                    if (input.isEmpty()) {
-                                        Text(
-                                            text = stringResource(R.string.search_hint),
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    innerTextField()
-                                }
-                            }
-                        )
-                        if (input.isNotEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        haptics.tick()
-                                        // 清空输入框的同时清空搜索结果，回到初始引导页
-                                        input = ""
-                                        viewModel.clear()
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Close,
-                                    contentDescription = stringResource(R.string.search_clear),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            haptics.confirm()
-                            submitSearch()
-                        },
-                        enabled = !ui.isLoading && input.isNotBlank()
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Search,
-                            contentDescription = stringResource(R.string.search_action),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    // 结果网格 / 单列切换（与首页、频道、收藏共用一份偏好）
-                    VideoLayoutToggle()
-                },
-                windowInsets = WindowInsets(0, 0, 0, 0)
-            )
-        },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { padding ->
+    val pageHazeState = rememberHazeState()
+    Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
-                .padding(padding)
                 .fillMaxSize()
+                .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+                .hazeSource(state = pageHazeState, zIndex = 0f)
         ) {
             Crossfade(
                 targetState = when {
@@ -364,6 +267,113 @@ fun SearchScreen(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
         }
+
+        FloatingGlassHeader(
+            hazeState = pageHazeState,
+            fadeStart = 0.44f,
+            modifier = Modifier.align(Alignment.TopCenter),
+            navigationIcon = {
+                GlassIconButton(
+                    onClick = {
+                        haptics.tick()
+                        onBack()
+                    },
+                    hazeState = pageHazeState
+                ) {
+                    Icon(
+                        imageVector = AppIcons.ArrowBack,
+                        contentDescription = stringResource(R.string.search_back)
+                    )
+                }
+            },
+            title = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 8.dp)
+                        .height(42.dp)
+                        .clip(AppShapes.Pill)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(start = 14.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BasicTextField(
+                        value = input,
+                        onValueChange = { newText ->
+                            input = sanitizeSearchInput(newText)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(focusRequester),
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = ImeAction.Search,
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false
+                        ),
+                        keyboardActions = KeyboardActions(onSearch = { submitSearch() }),
+                        decorationBox = { innerTextField ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (input.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.search_hint),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        }
+                    )
+                    if (input.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptics.tick()
+                                    input = ""
+                                    viewModel.clear()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Close,
+                                contentDescription = stringResource(R.string.search_clear),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            actions = {
+                GlassButtonGroup(
+                    hazeState = pageHazeState,
+                    contentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    GlassGroupIconButton(
+                        onClick = {
+                            haptics.confirm()
+                            submitSearch()
+                        },
+                        enabled = !ui.isLoading && input.isNotBlank()
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Search,
+                            contentDescription = stringResource(R.string.search_action)
+                        )
+                    }
+                    VideoLayoutToggle()
+                }
+            }
+        )
     }
 
     // 清空搜索历史确认弹窗（与收藏页清空同一套交互）

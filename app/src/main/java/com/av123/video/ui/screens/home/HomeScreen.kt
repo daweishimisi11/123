@@ -53,6 +53,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import com.av123.video.LocalTabActive
+import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.GlassButtonGroup
+import com.av123.video.ui.components.GlassGroupIconButton
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -167,62 +181,18 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     // 下拉刷新与顶栏按钮共用同一个触感入口
     val haptics = rememberAppHaptics()
+    // 本页内容层独立 HazeState（供顶栏 FloatingGlassHeader / GlassButtonGroup / SiteSwitcherPill 采样，不采样 LocalOverlayHazeState）
+    val pageHazeState = rememberHazeState()
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        BrandLogo()
-                        Spacer(Modifier.width(8.dp))
-                        SiteSwitcherPill(
-                            sites = sites,
-                            activeSiteId = activeSiteId,
-                            onSelectSite = container::switchActiveSite,
-                            selectionFraction = sitePagerSelectionFraction(pagerState, sites.size)
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onSearchClick()
-                        }
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Search,
-                            contentDescription = stringResource(R.string.home_search),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    // 分栏收束到首页顶栏，原列表布局切换迁入设置 → 外观与交互
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onOpenChannels()
-                        }
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.CategoryOutline,
-                            contentDescription = stringResource(R.string.channels_title),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                },
-                windowInsets = WindowInsets(0, 0, 0, 0)
-            )
-        },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { padding ->
+    Box(modifier = Modifier.fillMaxSize()) {
         SiteHorizontalPager(
             sites = sites,
             activeSiteId = activeSiteId,
             onSwitchSite = container::switchActiveSite,
             pagerState = pagerState,
             modifier = Modifier
-                .padding(padding)
                 .fillMaxSize()
+                .hazeSource(state = pageHazeState, zIndex = 0f)
         ) { site, swipeGuard ->
             val pageUi = siteUiStates[site.id] ?: HomeUiState(activeSiteId = site.id, isLoading = true)
             val pageRefreshTick = refreshTicksBySite[site.id] ?: 0L
@@ -248,46 +218,114 @@ fun HomeScreen(
                 label = "homeSurface_${site.id}"
             ) { state ->
                 when (state) {
-                    HomeSurface.Loading -> LoadingState(Modifier.fillMaxSize(), listLayout = listLayout)
+                    HomeSurface.Loading -> LoadingState(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(top = FLOATING_HEADER_BAR_HEIGHT),
+                        listLayout = listLayout
+                    )
                     HomeSurface.Error ->
                         ErrorState(
                             message = pageUi.error?.let { appErrorText(it) }.orEmpty(),
                             onRetry = { viewModel.refresh(site.id) },
-                            modifier = Modifier.fillMaxSize(),
-                            error = pageUi.error
-                        )
-                    HomeSurface.Content -> PullToRefreshBox(
-                        isRefreshing = pageUi.isRefreshing,
-                        onRefresh = {
-                            haptics.confirm()
-                            viewModel.refresh(site.id)
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        HomeContent(
-                            ui = pageUi,
-                            continueWatching = continueWatching,
-                            listLayout = listLayout,
-                            scrollToTopTick = scrollToTopTick,
-                            isActiveSite = site.id == activeSiteId,
-                            swipeGuard = swipeGuard,
-                            onSelectCategory = { viewModel.selectCategory(it, site.id) },
-                            onSelectPage = { viewModel.selectPage(it, site.id) },
-                            onVideoClick = onVideoClick,
-                            onVideoLongClick = { previewVideo = it },
-                            onContinueLongClick = { record ->
-                                haptics.tick()
-                                pendingDeleteHistory = record
-                            },
-                            onSectionMore = onSectionMore,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .graphicsLayer { alpha = refreshAlpha.value }
+                                .padding(top = FLOATING_HEADER_BAR_HEIGHT),
+                            error = pageUi.error
                         )
+                    HomeSurface.Content -> {
+                        val pullState = rememberPullToRefreshState()
+                        PullToRefreshBox(
+                            isRefreshing = pageUi.isRefreshing,
+                            onRefresh = {
+                                haptics.confirm()
+                                viewModel.refresh(site.id)
+                            },
+                            state = pullState,
+                            indicator = {
+                                PullToRefreshDefaults.Indicator(
+                                    state = pullState,
+                                    isRefreshing = pageUi.isRefreshing,
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+                                )
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            HomeContent(
+                                ui = pageUi,
+                                continueWatching = continueWatching,
+                                listLayout = listLayout,
+                                scrollToTopTick = scrollToTopTick,
+                                isActiveSite = site.id == activeSiteId,
+                                swipeGuard = swipeGuard,
+                                onSelectCategory = { viewModel.selectCategory(it, site.id) },
+                                onSelectPage = { viewModel.selectPage(it, site.id) },
+                                onVideoClick = onVideoClick,
+                                onVideoLongClick = { previewVideo = it },
+                                onContinueLongClick = { record ->
+                                    haptics.tick()
+                                    pendingDeleteHistory = record
+                                },
+                                onSectionMore = onSectionMore,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = refreshAlpha.value }
+                            )
+                        }
                     }
                 }
             }
         }
+
+        FloatingGlassHeader(
+            hazeState = pageHazeState,
+            fadeStart = 0.42f,
+            modifier = Modifier.align(Alignment.TopCenter),
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BrandLogo()
+                    Spacer(Modifier.width(8.dp))
+                    SiteSwitcherPill(
+                        sites = sites,
+                        activeSiteId = activeSiteId,
+                        onSelectSite = container::switchActiveSite,
+                        selectionFraction = sitePagerSelectionFraction(pagerState, sites.size),
+                        hazeState = pageHazeState
+                    )
+                }
+            },
+            actions = {
+                GlassButtonGroup(
+                    hazeState = pageHazeState,
+                    contentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    GlassGroupIconButton(
+                        onClick = {
+                            haptics.tick()
+                            onSearchClick()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Search,
+                            contentDescription = stringResource(R.string.home_search)
+                        )
+                    }
+                    GlassGroupIconButton(
+                        onClick = {
+                            haptics.tick()
+                            onOpenChannels()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.CategoryOutline,
+                            contentDescription = stringResource(R.string.channels_title)
+                        )
+                    }
+                }
+            }
+        )
     }
 
     // 长按封面预览：静音循环播放网页 data-preview 指向的预览视频
@@ -395,6 +433,7 @@ private fun HomeContent(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
+                top = FLOATING_HEADER_BAR_HEIGHT + 4.dp,
                 bottom = 24.dp + LocalBottomBarInset.current
             ),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -604,11 +643,26 @@ private fun CategoryChips(
 ) {
     // 用真实可滚动性判断（按下时求值）：胶囊不满一屏时不标记，横滑应当切站而不是卡死。
     val chipListState = rememberLazyListState()
+    val rightFadeBrush = remember {
+        Brush.horizontalGradient(
+            0.0f to Color.Black,
+            0.84f to Color.Black,
+            1.0f to Color.Transparent
+        )
+    }
     LazyRow(
         state = chipListState,
-        modifier = Modifier.excludeFromSiteSwipe(swipeGuard) {
-            chipListState.canScrollForward || chipListState.canScrollBackward
-        },
+        modifier = Modifier
+            .excludeFromSiteSwipe(swipeGuard) {
+                chipListState.canScrollForward || chipListState.canScrollBackward
+            }
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                if (chipListState.canScrollForward) {
+                    drawRect(brush = rightFadeBrush, blendMode = BlendMode.DstIn)
+                }
+            },
         contentPadding = PaddingValues(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -713,8 +767,9 @@ private fun FeaturedPager(
     // 用户手动拖动时跳过当拍
     val lifecycleOwner = LocalLifecycleOwner.current
     val overlayController = LocalInWindowOverlayController.current
-    LaunchedEffect(pagerState, lifecycleOwner, featured.size) {
-        if (featured.size < 2) return@LaunchedEffect
+    val isTabActive = LocalTabActive.current
+    LaunchedEffect(pagerState, lifecycleOwner, featured.size, isTabActive) {
+        if (featured.size < 2 || !isTabActive) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 delay(FEATURED_AUTO_SCROLL_MS)
