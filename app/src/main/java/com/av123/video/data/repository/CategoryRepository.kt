@@ -1585,6 +1585,36 @@ class CategoryRepository(
         return rawChannelActressProfiles[key] ?: _channelPagesBySite.value[key]?.actressProfile
     }
 
+    /** 备份导入覆盖/头像后刷新内存中所有已加载的创作者资料与索引头像（无需重新联网或冷启动）。 */
+    suspend fun reapplyAllLoadedActressOverrides() {
+        val repo = actressOverrideRepository ?: return
+        _channelPagesBySite.value.toList().forEach { (chKey, chState) ->
+            val chSite = chKey.substringBefore('|')
+            val chPath = chKey.substringAfter('|')
+            val baseProfile = rawChannelActressProfiles[chKey] ?: chState.actressProfile
+            val mergedProfile = if (baseProfile != null) {
+                runCatchingCancellable { repo.applyOverride(chSite, chPath, baseProfile) }.getOrNull()
+            } else {
+                null
+            }
+            val refreshedEntries = if (chState.entries.any { extractActressSlugFromPath(it.path) != null }) {
+                applyEntryOverridesAndLocalNames(chSite, chState.entries)
+            } else {
+                chState.entries
+            }
+            val profileChanged = mergedProfile != null && mergedProfile != chState.actressProfile
+            val entriesChanged = refreshedEntries != chState.entries
+            if (profileChanged || entriesChanged) {
+                updateChannelState(chSite, chPath) { prev ->
+                    prev?.copy(
+                        actressProfile = if (profileChanged) mergedProfile else prev.actressProfile,
+                        entries = refreshedEntries
+                    )
+                }
+            }
+        }
+    }
+
     /** 重新将本地 ActressOverrideEntity 合并到指定频道页，并同步刷新已加载索引页的创作者头像 */
     suspend fun reapplyChannelActressOverride(siteId: String, path: String) {
         val targetSite = normalizeSiteId(siteId)

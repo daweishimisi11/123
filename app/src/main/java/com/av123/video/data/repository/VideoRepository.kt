@@ -212,6 +212,11 @@ class VideoRepository(
         feedRepository.reapplyTopIdolOverrides()
     }
 
+    suspend fun reapplyAllActressOverridesAfterImport() {
+        categoryRepository.reapplyAllLoadedActressOverrides()
+        feedRepository.reapplyTopIdolOverrides()
+    }
+
     fun loadChannelPage(
         path: String,
         label: String,

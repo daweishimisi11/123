@@ -1,6 +1,7 @@
 package com.av123.video.data.repository
 
 import android.content.Context
+import android.util.Log
 import androidx.room.withTransaction
 import com.av123.video.data.db.ActressMappingEntity
 import com.av123.video.data.db.ActressOverrideEntity
@@ -18,10 +19,16 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.prefs.BackupPrefValue
 import com.av123.video.data.prefs.BackupSecrets
 import com.av123.video.data.prefs.SettingsStore
+import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.extractJapaneseActressKeys
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
+private const val TAG = "BackupRepository"
 internal const val BACKUP_SCHEMA_VERSION = 1
 internal const val MAX_BACKUP_CHARS = 20 * 1024 * 1024
 internal const val MAX_BACKUP_ITEMS = 50_000
@@ -198,7 +205,7 @@ internal fun restoreImportedOverrideAvatarUrl(
     decodeLocalAvatar: ((keyHint: String, base64: String) -> String?)?
 ): String {
     if (!localAvatarBase64.isNullOrBlank() && decodeLocalAvatar != null) {
-        val restored = runCatching { decodeLocalAvatar(overrideKey, localAvatarBase64) }.getOrNull()
+        val restored = runCatchingCancellable { decodeLocalAvatar(overrideKey, localAvatarBase64) }.getOrNull()
         if (!restored.isNullOrBlank()) return restored
     }
     return sanitizeImportedOverrideCustomAvatarUrl(importedCustomAvatarUrl)
@@ -221,6 +228,35 @@ internal fun restoreImportedActressOverride(
         tpdbAvatarUrl = sanitizedTpdbAvatar
     )
     return if (nextEntity.isEmptyOverride()) null else nextEntity
+}
+
+/**
+ * 导入失败清理本地新解码头像：仅当 Room 事务未提交（已回滚）时才删除新解出的文件。
+ * 一旦 Room 事务已提交，数据库已引用这些文件，绝不能因后续设置/密钥写入失败而删除。
+ */
+internal fun cleanupUncommittedDecodedAvatars(
+    roomCommitted: Boolean,
+    newlyDecodedLocalFiles: List<String>,
+    deleteLocalAvatar: (String) -> Unit
+) {
+    if (roomCommitted) return
+    newlyDecodedLocalFiles.forEach { url ->
+        runCatching { deleteLocalAvatar(url) }
+    }
+}
+
+/** Room 事务提交成功后清理已被替换的旧本地头像（排除仍被本次新头像引用的路径）。 */
+internal fun cleanupReplacedOldAvatars(
+    pendingOldLocalDeletes: List<String>,
+    newlyDecodedLocalFiles: List<String>,
+    deleteLocalAvatar: (String) -> Unit
+) {
+    val keepUrls = newlyDecodedLocalFiles.toHashSet()
+    pendingOldLocalDeletes.distinct().forEach { oldUrl ->
+        if (oldUrl !in keepUrls) {
+            runCatching { deleteLocalAvatar(oldUrl) }
+        }
+    }
 }
 
 internal fun sanitizeImportedManualMapping(entity: ActressMappingEntity): ActressMappingEntity =
@@ -565,9 +601,13 @@ class BackupRepository(
         }
         val newlyDecodedLocalFiles = mutableListOf<String>()
         val pendingOldLocalDeletes = mutableListOf<String>()
+        var roomCommitted = false
 
-        return runCatching {
-            val dbCounts = database.withTransaction {
+        val dbCountsOrError: Result<BackupCounts> = runCatchingCancellable {
+            // 头像文件落盘与 Room 事务提交构成原子边界：一旦进入提交阶段不被外部作用域取消打断，
+            // 避免协程取消发生在“事务已提交、收尾未完成”之间导致文件与数据库引用错位。
+            val committedCounts = withContext(Dispatchers.IO + NonCancellable) {
+                database.withTransaction {
                 var importedFavoriteGroups = 0
                 var importedFavoriteGroupItems = 0
                 if (effectiveSelection.favorites) {
@@ -764,48 +804,57 @@ class BackupRepository(
                     manualActressMappings = normalizedManualMappings.size,
                     localAvatars = newlyDecodedLocalFiles.size
                 )
-            }
-
-            // Room 事务提交成功后再写入 DataStore 设置与密钥，避免数据库回滚时产生部分写入
-            val appliedSettingsCount = if (
-                effectiveSelection.appSettings && data.appSettings != null && settingsStore != null
-            ) {
-                settingsStore.applyBackup(data.appSettings)
-            } else {
-                0
-            }
-            val appliedSettings = effectiveSelection.appSettings && data.appSettings != null && settingsStore != null
-            val appliedSecrets = if (effectiveSelection.secrets && data.secrets != null && settingsStore != null) {
-                settingsStore.applySecrets(data.secrets)
-            } else {
-                false
-            }
-            dbCounts.copy(
-                includesSettings = appliedSettings,
-                settingsFieldCount = appliedSettingsCount,
-                includesSecrets = appliedSecrets
-            )
-        }.fold(
-            onSuccess = { counts ->
-                if (appContext != null) {
-                    pendingOldLocalDeletes.forEach { oldUrl ->
-                        ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, oldUrl)
-                    }
                 }
-                BackupImportResult.Success(
-                    counts = counts,
-                    fileSizeBytes = rawSizeBytes,
-                    appliedSelection = effectiveSelection
-                )
-            },
-            onFailure = { error ->
+            }
+            roomCommitted = true
+            committedCounts
+        }
+
+        val dbCounts = dbCountsOrError.getOrElse { error ->
+            withContext(NonCancellable) {
                 if (appContext != null) {
-                    newlyDecodedLocalFiles.forEach { newUrl ->
+                    cleanupUncommittedDecodedAvatars(roomCommitted, newlyDecodedLocalFiles) { newUrl ->
                         ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, newUrl)
                     }
                 }
-                BackupImportResult.Failure("导入失败: ${error.message ?: "未知错误"}")
             }
-        )
+            if (error is CancellationException) throw error
+            return BackupImportResult.Failure("导入失败: ${error.message ?: "未知错误"}")
+        }
+
+        // Room 事务已提交：清理旧头像并写入 DataStore 设置与密钥；此处任何异常都不能回删新头像文件或误报整体导入失败
+        return withContext(Dispatchers.IO + NonCancellable) {
+            if (appContext != null) {
+                cleanupReplacedOldAvatars(pendingOldLocalDeletes, newlyDecodedLocalFiles) { oldUrl ->
+                    ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, oldUrl)
+                }
+            }
+
+            val settingsResult = if (
+                effectiveSelection.appSettings && data.appSettings != null && settingsStore != null
+            ) {
+                runCatching { settingsStore.applyBackup(data.appSettings) }
+                    .onFailure { Log.w(TAG, "数据库与头像已提交，但导入设置项失败", it) }
+            } else {
+                null
+            }
+            val secretsResult = if (
+                effectiveSelection.secrets && data.secrets != null && settingsStore != null
+            ) {
+                runCatching { settingsStore.applySecrets(data.secrets) }
+                    .onFailure { Log.w(TAG, "数据库与头像已提交，但导入密钥失败", it) }
+            } else {
+                null
+            }
+            BackupImportResult.Success(
+                counts = dbCounts.copy(
+                    includesSettings = settingsResult?.isSuccess ?: false,
+                    settingsFieldCount = settingsResult?.getOrNull() ?: 0,
+                    includesSecrets = secretsResult?.getOrNull() ?: false
+                ),
+                fileSizeBytes = rawSizeBytes,
+                appliedSelection = effectiveSelection
+            )
+        }
     }
 }

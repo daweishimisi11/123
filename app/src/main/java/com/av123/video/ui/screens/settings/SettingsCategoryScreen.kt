@@ -33,6 +33,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
+import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.repository.BackupCounts
 import com.av123.video.data.repository.BackupImportResult
 import com.av123.video.data.repository.BackupPreview
@@ -129,7 +130,8 @@ fun SettingsCategoryScreen(
                 val exported = container.backupRepository.exportBackup(selection)
                 val bytes = exported.json.toByteArray(Charsets.UTF_8)
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use {
+                    // 使用 "wt" 模式确保覆盖同名旧备份文件时截断尾部，避免残留旧 JSON 导致导入解析失败
+                    context.contentResolver.openOutputStream(uri, "wt")?.use {
                         it.write(bytes)
                     } ?: error("无法写入文件")
                 }
@@ -557,9 +559,13 @@ fun SettingsCategoryScreen(
             onDismiss = { pendingImport = null },
             onConfirm = { selection ->
                 pendingImport = null
-                scope.launch {
+                // 放在进程级 appScope 中执行：离开设置页不会取消导入并打断头像落盘与数据库事务的原子性
+                container.appScope.launch {
                     when (val result = container.backupRepository.importJson(state.rawJson, selection)) {
                         is BackupImportResult.Success -> {
+                            runCatchingCancellable {
+                                container.videoRepository.reapplyAllActressOverridesAfterImport()
+                            }
                             backupSummary = BackupSummaryUiState(
                                 mode = BackupSummaryMode.IMPORT,
                                 counts = result.counts,

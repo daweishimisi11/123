@@ -243,7 +243,7 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext.also {
         com.av123.video.data.diagnostics.DiagnosticLogStore.init(it)
     }
-    private val appScope = CoroutineScope(
+    val appScope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO + startupExceptionHandler()
     )
 

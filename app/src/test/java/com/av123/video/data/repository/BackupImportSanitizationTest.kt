@@ -5,8 +5,10 @@ import com.av123.video.data.db.ActressOverrideEntity
 import com.av123.video.data.db.FollowedActressEntity
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -256,5 +258,70 @@ class BackupImportSanitizationTest {
             restoredCustomByPath = mapOf("/idol/b" to restored)
         ).single()
         assertEquals(restored, normalized.avatarUrl)
+    }
+
+    @Test
+    fun `cleanupUncommittedDecodedAvatars never deletes committed files even on post-commit failure`() {
+        val decoded = listOf(
+            "file:///data/user/0/pkg/files/actress-avatars/avatar_a_100.jpg",
+            "file:///data/user/0/pkg/files/actress-avatars/avatar_b_101.jpg"
+        )
+        val deleted = mutableListOf<String>()
+
+        cleanupUncommittedDecodedAvatars(
+            roomCommitted = true,
+            newlyDecodedLocalFiles = decoded,
+            deleteLocalAvatar = { deleted += it }
+        )
+
+        assertTrue("已提交事务引用的头像文件绝不能被回删", deleted.isEmpty())
+    }
+
+    @Test
+    fun `cleanupUncommittedDecodedAvatars removes all new files when room transaction rolled back`() {
+        val decoded = listOf(
+            "file:///data/user/0/pkg/files/actress-avatars/avatar_a_100.jpg",
+            "file:///data/user/0/pkg/files/actress-avatars/avatar_b_101.jpg"
+        )
+        val deleted = mutableListOf<String>()
+
+        cleanupUncommittedDecodedAvatars(
+            roomCommitted = false,
+            newlyDecodedLocalFiles = decoded,
+            deleteLocalAvatar = { url ->
+                if (url == decoded.first()) error("模拟首个文件删除失败")
+                deleted += url
+            }
+        )
+
+        assertEquals(listOf(decoded.last()), deleted)
+    }
+
+    @Test
+    fun `cleanupReplacedOldAvatars deletes old files without touching reused new paths`() {
+        val old1 = "file:///data/user/0/pkg/files/actress-avatars/avatar_old1.jpg"
+        val old2 = "file:///data/user/0/pkg/files/actress-avatars/avatar_old2.jpg"
+        val new1 = "file:///data/user/0/pkg/files/actress-avatars/avatar_new1.jpg"
+        val deleted = mutableListOf<String>()
+
+        cleanupReplacedOldAvatars(
+            pendingOldLocalDeletes = listOf(old1, old2, old1),
+            newlyDecodedLocalFiles = listOf(old2, new1),
+            deleteLocalAvatar = { deleted += it }
+        )
+
+        assertEquals(listOf(old1), deleted)
+    }
+
+    @Test
+    fun `restoreImportedOverrideAvatarUrl propagates CancellationException instead of dropping avatar`() {
+        assertThrows(CancellationException::class.java) {
+            restoreImportedOverrideAvatarUrl(
+                overrideKey = "ja:test",
+                importedCustomAvatarUrl = "",
+                localAvatarBase64 = "AAECAw==",
+                decodeLocalAvatar = { _, _ -> throw CancellationException("模拟导入协程取消") }
+            )
+        }
     }
 }
