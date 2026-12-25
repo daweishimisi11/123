@@ -352,7 +352,7 @@ class PlayerViewModel : ViewModel() {
             DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
                 .setTransferListener(meter)
-                .setUserAgent(currentHeaders["User-Agent"] ?: HttpClient.DEFAULT_USER_AGENT)
+                .setUserAgent(currentHeaders["User-Agent"] ?: HttpClient.defaultUserAgent)
                 .setDefaultRequestProperties(currentHeaders)
                 .createDataSource()
         }

@@ -150,7 +150,7 @@ class LtxJavVideoDataSource(
                 if (playInfo.binaryEncrypted) "application/octet-stream, application/json" else "application/json"
             )
             put("Content-Type", "application/json; charset=utf-8")
-            put("User-Agent", config.userAgent.ifBlank { HttpClient.DEFAULT_USER_AGENT })
+            put("User-Agent", config.userAgent.ifBlank { HttpClient.defaultUserAgent })
             if (config.sendSiteReferer) {
                 if (embedUrl.isNotBlank()) put("Referer", embedUrl)
                 if (origin.isNotBlank()) put("Origin", origin)
@@ -281,7 +281,7 @@ class LtxJavVideoDataSource(
             if (referer.isNotBlank()) put("Referer", referer)
             if (origin.isNotBlank()) put("Origin", origin)
         }
-        val ua = config.userAgent.ifBlank { HttpClient.DEFAULT_USER_AGENT }
+        val ua = config.userAgent.ifBlank { HttpClient.defaultUserAgent }
         put("User-Agent", ua)
     }
 
@@ -293,7 +293,7 @@ class LtxJavVideoDataSource(
             if (referer.isNotBlank()) put("Referer", referer)
             if (origin.isNotBlank()) put("Origin", origin)
         }
-        val ua = config.userAgent.ifBlank { HttpClient.DEFAULT_USER_AGENT }
+        val ua = config.userAgent.ifBlank { HttpClient.defaultUserAgent }
         put("User-Agent", ua)
     }
 

@@ -1,5 +1,7 @@
 package com.av123.video.data.net
 
+import android.content.Context
+import android.webkit.WebSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -83,6 +85,25 @@ object HttpClient {
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
+    @Volatile
+    private var runtimeUserAgent: String? = null
+
+    /**
+     * 当前生效的默认 User-Agent：优先使用启动时从系统 WebView 读取的真实 UA，
+     * 使 OkHttp 与 WebView 保持完全一致（避免硬编码过时版本号及 Cookie/UA 不匹配）；
+     * 未初始化或读取失败时回退 [DEFAULT_USER_AGENT]。
+     */
+    val defaultUserAgent: String
+        get() = runtimeUserAgent?.takeIf { it.isNotBlank() } ?: DEFAULT_USER_AGENT
+
+    /** 在 Application 启动时读取本机系统 WebView 的真实默认 UA（失败时静默回退 [DEFAULT_USER_AGENT]） */
+    fun initUserAgent(context: Context) {
+        val ua = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()?.trim()
+        if (!ua.isNullOrEmpty()) {
+            runtimeUserAgent = ua
+        }
+    }
+
     /** 网络错误最大尝试次数（首请求 + 2 次重试） */
     const val MAX_ATTEMPTS = 3
 
@@ -120,7 +141,7 @@ object HttpClient {
             val builder = original.newBuilder()
             val routed = siteHeaderRouter?.invoke(original.url.toString()).orEmpty()
             if (original.header("User-Agent") == null) {
-                builder.header("User-Agent", routed["User-Agent"] ?: DEFAULT_USER_AGENT)
+                builder.header("User-Agent", routed["User-Agent"] ?: defaultUserAgent)
             }
             if (original.header("Accept-Language") == null) {
                 builder.header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")

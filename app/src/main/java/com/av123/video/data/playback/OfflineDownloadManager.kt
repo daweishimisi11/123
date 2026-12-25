@@ -280,7 +280,7 @@ class OfflineDownloadManager(
                         .setReadTimeoutMs(TIMEOUT_MS)
                         .setUserAgent(
                             effectiveHeaders["User-Agent"]
-                                ?: com.av123.video.data.net.HttpClient.DEFAULT_USER_AGENT
+                                ?: com.av123.video.data.net.HttpClient.defaultUserAgent
                         )
                         .setDefaultRequestProperties(effectiveHeaders)
                     val dataSourceFactory = MediaCache.offlineWriteDataSourceFactory(

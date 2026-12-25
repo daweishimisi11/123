@@ -92,6 +92,7 @@ class VideoHubApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        HttpClient.initUserAgent(this)
         CoverUrlPolicy.initFromContext(this)
         container = AppContainer(this)
     }

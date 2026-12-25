@@ -62,7 +62,7 @@ data class DataSourceProbeResult(
  */
 class DataSourceProbe(
     private val siteUrl: String,
-    private val userAgent: String = DEFAULT_USER_AGENT,
+    private val userAgent: String = HttpClient.defaultUserAgent,
     private val timeoutMs: Int = 10_000
 ) {
 
@@ -184,10 +184,6 @@ class DataSourceProbe(
         }
 
     private companion object {
-        const val DEFAULT_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
-
         // 全部 HTTPS：ipwho.is / ipapi.co 带归属地与运营商，ipify 仅 IP，作为兜底
         const val IPWHOIS_BASE = "https://ipwho.is/"
         const val IPAPI_BASE = "https://ipapi.co/json/"

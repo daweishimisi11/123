@@ -1721,7 +1721,7 @@ object MediaCache {
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(PREFETCH_TIMEOUT_MS)
             .setReadTimeoutMs(PREFETCH_TIMEOUT_MS)
-            .setUserAgent(headers["User-Agent"] ?: HttpClient.DEFAULT_USER_AGENT)
+            .setUserAgent(headers["User-Agent"] ?: HttpClient.defaultUserAgent)
             .setDefaultRequestProperties(headers)
         val parser = HlsPlaylistParser()
         val rootUri = url.toUri()
@@ -1794,7 +1794,7 @@ object MediaCache {
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(PREFETCH_TIMEOUT_MS)
             .setReadTimeoutMs(PREFETCH_TIMEOUT_MS)
-            .setUserAgent(headers["User-Agent"] ?: HttpClient.DEFAULT_USER_AGENT)
+            .setUserAgent(headers["User-Agent"] ?: HttpClient.defaultUserAgent)
             .setDefaultRequestProperties(headers)
 
         val meta = videoMeta ?: MediaCacheVideoMeta(videoId = "", title = "")
