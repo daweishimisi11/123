@@ -59,3 +59,17 @@
 
 - 设计与修改界面时应重视整体美感、层次与比例协调，合适的位置优先考虑毛玻璃等通透质感（结合实际视觉效果自由发挥，不拘泥于固定做法）。
 - 同时注意控制渲染开销，避免无意义的持续重绘或大面积叠加高成本模糊效果，确保 120Hz 流畅体验。
+
+## Debug 默认配置与真机调试经验
+
+- **Debug 默认安全策略**：`debug` 构建包（`com.av123.video.debug`，可与正式版共存安装）默认关闭防截屏（`DEFAULT_SECURE_SCREEN_ENABLED = !BuildConfig.DEBUG`）且默认关闭应用锁（`DEFAULT_APP_LOCK_ENABLED = false`），方便真机调试与自动化截图；**严禁**同步关闭或弱化 `release` 包的防截屏默认值。若设备上的旧 debug 包曾在 DataStore 持久化过 `secure_screen = true`，需在「设置 → 隐私与安全」中关闭或清数据后生效。
+- **Windows PowerShell 5.1 + ADB 常用技巧**：
+  - `adb` 守护进程偶发重连时，命令前先执行 `adb start-server; adb wait-for-device`。
+  - 截屏请使用 `adb shell screencap -p /sdcard/x.png` 后 `adb pull`，**禁止**使用 PowerShell `>` 重定向（会损坏 PNG 二进制字节）。
+  - 异常排查优先同时查看 `dumpsys window | Select-String mCurrentFocus` 与 `logcat -b crash -d -t 50`。
+- **Compose / Haze 2.3.0 常见踩坑备忘**：
+  - `GlassStyleScope` 运行时校验范围：`whitePoint` 与 `contrast` 为 **`-1f..1f`** 有符号偏移（0f 为中性），`edgeOutline.topAndBottomStrength` 为 **`0f..1f`**；`HazeProgressive.verticalGradient` 在 2.3.0 已无 `preferPerformance` 参数。
+  - 深色 OLED 模式下 `edgeOutline` 若使用较高透明度的纯白（如 0.14f+）叠加 `topAndBottomStrength = 1f` 与高强度 `rimHighlight`，会产生刺眼白边与棱角切面；应保持极低透明度细描边与温和的 `rimHighlight` / `specularIntensity`。
+  - `NavHost` 的 `composable { ... }` 构建闭包仅执行一次：向其传入会变化的导航状态时须用 `rememberUpdatedState` 传递 `State<T>` 并在闭包内读取 `.value`，避免状态过期。
+  - 主窗口内嵌 `AppDropdownMenu` / `AppPopup` 必须通过 `parentLayoutCoordinates?.boundsInRoot()` 测量父容器边界，且调用处须将触发按钮与菜单包在同一 `Box` 中（禁止裸放在 `Row` / `TopAppBar.actions` 内）。
+  - 切换期不要对含 `hazeSource` / `hazeGlass` 的页面手写 `layer.record` 缓存跳过 `drawContent()`，易导致首帧/过渡白屏；淡入淡出切换时应保持退场页 `alpha = 1f` 置于底层、进场页覆盖其上从 `0f → 1f` 渐显，避免亮度凹陷透出底色。

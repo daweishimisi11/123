@@ -1,6 +1,7 @@
 package com.av123.video.data.prefs
 
 import android.content.Context
+import com.av123.video.BuildConfig
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -334,6 +335,12 @@ internal fun resolveLegacyMediaLimitBytes(legacyPresetName: String?): Long? {
     return bytes?.let(::clampMediaCacheLimitBytes)
 }
 
+/** 阻止截屏默认值：release 默认开启，debug 默认关闭以便真机调试与截图 */
+internal val DEFAULT_SECURE_SCREEN_ENABLED: Boolean = !BuildConfig.DEBUG
+
+/** 应用锁默认值：debug 与 release 均默认关闭 */
+internal const val DEFAULT_APP_LOCK_ENABLED: Boolean = false
+
 /** 全局外观与播放设置 */
 data class AppSettings(
     val dynamicColor: Boolean = false,
@@ -356,12 +363,12 @@ data class AppSettings(
     val flipToExitEnabled: Boolean = false,
     /** 视频列表布局：双列网格 / 单列；一处切换，四个网格页同步 */
     val videoLayout: VideoLayout = VideoLayout.GRID,
-    /** 冷启动是否需要生物识别/设备凭据解锁 */
-    val appLockEnabled: Boolean = false,
+    /** 冷启动是否需要生物识别/设备凭据解锁（debug/release 均默认关闭） */
+    val appLockEnabled: Boolean = DEFAULT_APP_LOCK_ENABLED,
     /** 离开应用超过该时长后重新上锁 */
     val appLockTimeout: AppLockTimeout = AppLockTimeout.THIRTY_SECONDS,
-    /** 阻止截屏/录屏，并在最近任务中隐藏预览 */
-    val secureScreenEnabled: Boolean = true,
+    /** 阻止截屏/录屏，并在最近任务中隐藏预览（release 默认开启，debug 默认关闭以便调试截图） */
+    val secureScreenEnabled: Boolean = DEFAULT_SECURE_SCREEN_ENABLED,
     /** 横滑快进/快退手势灵敏度，默认适中（适合几秒到几十秒微调） */
     val seekGestureSensitivity: SeekGestureSensitivity = SeekGestureSensitivity.STANDARD,
     /** 全屏播放时是否在左上角常驻显示缓冲健康秒数 */
@@ -423,7 +430,7 @@ data class AppSettings(
  */
 data class StartupSettings(
     val darkMode: DarkMode = DarkMode.SYSTEM,
-    val secureScreenEnabled: Boolean = true,
+    val secureScreenEnabled: Boolean = DEFAULT_SECURE_SCREEN_ENABLED,
     val activeSiteId: String = DEFAULT_SITE_ID,
     val imageCacheLimitBytes: Long = DEFAULT_IMAGE_CACHE_BYTES,
     val pageCacheMaxEntries: Int = DEFAULT_PAGE_CACHE_ENTRIES,
@@ -457,7 +464,7 @@ class SettingsStore(context: Context) {
         )
         return StartupSettings(
             darkMode = darkMode,
-            secureScreenEnabled = startupPrefs.getBoolean(STARTUP_KEY_SECURE_SCREEN, true),
+            secureScreenEnabled = startupPrefs.getBoolean(STARTUP_KEY_SECURE_SCREEN, DEFAULT_SECURE_SCREEN_ENABLED),
             activeSiteId = startupPrefs.getString(STARTUP_KEY_ACTIVE_SITE_ID, DEFAULT_SITE_ID)
                 ?.trim()?.ifBlank { DEFAULT_SITE_ID } ?: DEFAULT_SITE_ID,
             imageCacheLimitBytes = imageMbToBytes(imageLimitMb),
@@ -490,13 +497,13 @@ class SettingsStore(context: Context) {
             videoLayout = runCatching {
                 VideoLayout.valueOf(prefs[KEY_VIDEO_LAYOUT] ?: VideoLayout.GRID.name)
             }.getOrDefault(VideoLayout.GRID),
-            appLockEnabled = prefs[KEY_APP_LOCK_ENABLED] ?: false,
+            appLockEnabled = prefs[KEY_APP_LOCK_ENABLED] ?: DEFAULT_APP_LOCK_ENABLED,
             appLockTimeout = runCatching {
                 AppLockTimeout.valueOf(
                     prefs[KEY_APP_LOCK_TIMEOUT] ?: AppLockTimeout.THIRTY_SECONDS.name
                 )
             }.getOrDefault(AppLockTimeout.THIRTY_SECONDS),
-            secureScreenEnabled = prefs[KEY_SECURE_SCREEN] ?: true,
+            secureScreenEnabled = prefs[KEY_SECURE_SCREEN] ?: DEFAULT_SECURE_SCREEN_ENABLED,
             seekGestureSensitivity = runCatching {
                 SeekGestureSensitivity.valueOf(
                     prefs[KEY_SEEK_GESTURE_SENSITIVITY] ?: SeekGestureSensitivity.STANDARD.name
