@@ -111,6 +111,101 @@ class LtxJavParsersTest {
         val singleVideoPage = LtxJavParsers.parseSearchHtml(videoSearchHtml, baseUrl)
         assertNull(singleVideoPage.pagination)
         assertEquals("snos-461", singleVideoPage.videos.single().id)
+
+        val jaSearchJson = """
+            {
+              "idols": [],
+              "videos": [
+                {
+                  "slug": "avsa-334",
+                  "title": "「LTX AVSA-334」つるてかサテンを身に纏い男を狂わす長身プリ尻痴女",
+                  "thumbnail": "/thumbnail/avsa-334/cover.webp",
+                  "dur": "2:00:00",
+                  "views_label": "100 views",
+                  "ago": "1 day ago"
+                }
+              ]
+            }
+        """.trimIndent()
+        val jaPage = LtxJavParsers.parseSearchListJson(jaSearchJson, baseUrl)
+        assertNull(jaPage.pagination)
+        assertEquals("AVSA-334-L", jaPage.videos.single().code)
+        assertEquals("LTX Restored", jaPage.videos.single().category)
+        assertTrue(jaPage.videos.single().title.startsWith("AVSA-334-L "))
+    }
+
+    @Test
+    fun search_routesJapaneseToJaEndpoint_withoutFallbackForNonJapanese() = runBlocking {
+        val requestedUrls = mutableListOf<String>()
+        val emptyJson = """{"idols":[],"videos":[]}"""
+        val jaVideoJson = """
+            {
+              "idols": [],
+              "videos": [
+                {
+                  "slug": "avsa-334",
+                  "title": "「LTX AVSA-334」テストタイトル",
+                  "thumbnail": "/thumbnail/avsa-334/cover.webp"
+                }
+              ]
+            }
+        """.trimIndent()
+        val enVideoJson = """
+            {
+              "idols": [],
+              "videos": [
+                {
+                  "slug": "rctd-647",
+                  "title": "[LTX RCTD-647] English Title",
+                  "thumbnail": "/thumbnail/rctd-647/cover.webp"
+                }
+              ]
+            }
+        """.trimIndent()
+        val cfg = JsoupSiteConfig(
+            id = LTXJAV_SITE_ID,
+            displayName = "LtxJav",
+            parserKind = "ltxjav",
+            baseUrl = baseUrl,
+            localePath = ""
+        )
+        val ds = LtxJavVideoDataSource(
+            configProvider = { cfg },
+            httpGet = { url, _ ->
+                requestedUrls += url
+                when {
+                    url.contains("/ja/search/list?q=") -> jaVideoJson
+                    url.contains("/search/list?q=asami") -> enVideoJson
+                    else -> emptyJson
+                }
+            }
+        )
+
+        // 日文/通用汉字词：直走 /ja/search/list，仅 1 次请求
+        val jaResult = ds.search("巨乳", 1)
+        assertEquals(1, requestedUrls.size)
+        assertTrue(requestedUrls.single().startsWith("https://ltxjav.com/ja/search/list?q="))
+        assertEquals("AVSA-334-L", jaResult.videos.single().code)
+
+        // 英文词命中：仅走 /search/list，1 次请求
+        requestedUrls.clear()
+        val enResult = ds.search("asami", 1)
+        assertEquals(1, requestedUrls.size)
+        assertTrue(requestedUrls.single().startsWith("https://ltxjav.com/search/list?q=asami"))
+        assertEquals("RCTD-647-L", enResult.videos.single().code)
+
+        // 非日文词在英文索引为空：不再兜底请求 /ja/search/list
+        requestedUrls.clear()
+        val emptyResult = ds.search("unknown-token", 1)
+        assertEquals(1, requestedUrls.size)
+        assertTrue(requestedUrls.single().startsWith("https://ltxjav.com/search/list?q=unknown-token"))
+        assertTrue(emptyResult.videos.isEmpty())
+
+        // searchIdols 保持原路径不变，不接入 /ja 路由
+        requestedUrls.clear()
+        ds.searchIdols("水端あさみ")
+        assertEquals(1, requestedUrls.size)
+        assertTrue(requestedUrls.single().startsWith("https://ltxjav.com/search/list?q="))
     }
 
     @Test

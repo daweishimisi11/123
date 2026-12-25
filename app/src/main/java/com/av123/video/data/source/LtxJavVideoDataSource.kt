@@ -466,7 +466,13 @@ class LtxJavVideoDataSource(
         }
         val baseUrl = config.baseUrl
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
-        val url = SiteUrls.resolve(baseUrl, "/search/list?q=$encoded")
+        // LTX 默认英文索引对日文/通用汉字词返回 0 条或少于日文站，含假名/汉字时直走 /ja/search/list，其余走 /search/list
+        val relativePath = if (hasJapaneseScript(trimmed)) {
+            "/ja/search/list?q=$encoded"
+        } else {
+            "/search/list?q=$encoded"
+        }
+        val url = SiteUrls.resolve(baseUrl, relativePath)
         val body = httpGet(url, JSON_HEADERS)
         if (body.trimStart().startsWith("<")) {
             LtxJavParsers.parseSearchHtml(body, baseUrl)

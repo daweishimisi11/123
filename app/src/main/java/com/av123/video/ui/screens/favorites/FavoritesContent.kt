@@ -66,19 +66,27 @@ internal fun FavoritesContent(
     }
 
     if (records.isEmpty() && query.isBlank()) {
-        val isAll = filter == FavoritesFilter.All
-        // 空收藏夹只留一句标题；全部收藏为空才给副标题与「去首页」
+        val (icon, titleRes, subtitleRes) = when (filter) {
+            FavoritesFilter.All -> Triple(
+                AppIcons.VideoLibrary,
+                R.string.favorites_empty_title,
+                R.string.favorites_empty_subtitle
+            )
+            FavoritesFilter.Ungrouped -> Triple(
+                AppIcons.Inbox,
+                R.string.favorites_empty_ungrouped_title,
+                R.string.favorites_empty_ungrouped_subtitle
+            )
+            is FavoritesFilter.Group -> Triple(
+                AppIcons.Folder,
+                R.string.favorites_empty_group_title,
+                R.string.favorites_empty_group_subtitle
+            )
+        }
         EmptyState(
-            icon = if (isAll) AppIcons.VideoLibrary else AppIcons.Folder,
-            title = stringResource(
-                if (isAll) R.string.favorites_empty_title
-                else R.string.favorites_empty_group_title
-            ),
-            subtitle = if (isAll) {
-                stringResource(R.string.favorites_empty_subtitle)
-            } else {
-                null
-            },
+            icon = icon,
+            title = stringResource(titleRes),
+            subtitle = stringResource(subtitleRes),
             modifier = Modifier.fillMaxSize()
         )
         return
@@ -150,7 +158,10 @@ internal fun FavoritesContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SortChip(
-                        label = stringResource(R.string.favorites_sort_recent),
+                        label = stringResource(
+                            if (filter is FavoritesFilter.Group) R.string.favorites_sort_recent_added
+                            else R.string.favorites_sort_recent
+                        ),
                         selected = sort == FavoritesSort.RECENT,
                         onClick = { onSortChange(FavoritesSort.RECENT) }
                     )

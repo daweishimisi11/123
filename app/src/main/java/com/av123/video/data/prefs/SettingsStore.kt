@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.av123.video.data.db.AppJson
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.serialization.builtins.MapSerializer
@@ -316,7 +317,10 @@ internal fun resolveLegacyMediaLimitBytes(legacyPresetName: String?): Long? {
 data class AppSettings(
     val dynamicColor: Boolean = false,
     /** 底部导航改为悬浮胶囊样式；默认保持贴底 NavigationBar */
+    /** 是否启用悬浮毛玻璃底栏 */
     val floatingNavBar: Boolean = false,
+    /** 底栏槽位配置（3 或 4 个 Tab，中间项支持在关注/历史/收藏中自选与调序） */
+    val bottomBarConfig: BottomBarConfig = DEFAULT_BOTTOM_BAR_CONFIG,
     /** 全局触感反馈开关；关闭后全 App 不再震动（默认开启，保持既有手感） */
     val hapticsEnabled: Boolean = true,
     val darkMode: DarkMode = DarkMode.SYSTEM,
@@ -378,7 +382,7 @@ data class AppSettings(
     val activeSiteId: String = DEFAULT_SITE_ID,
     /** 是否启用 TPDB 创作者资料补全高级功能（默认关闭） */
     val tpdbEnrichmentEnabled: Boolean = false,
-    /** 用户自备的 TPDB Bearer API Token（仅存本地 DataStore，不随备份导出） */
+    /** 用户自备的 TPDB Bearer API Token（仅在用户主动勾选「导出密钥」时以明文写入备份） */
     val tpdbApiToken: String = "",
     /** 「我的关注」各筛选视图独立的优先显示站源（key = "all" / "ungrouped" / "group:<id>"） */
     val followedViewSitePreferences: Map<String, FollowedSitePreference> = emptyMap()
@@ -441,10 +445,13 @@ class SettingsStore(context: Context) {
      * 避免每个页面各自订阅、重复读盘。
      * 每次设置变化顺带刷新启动镜像，供下次冷启动同步读取。
      */
-    val settings: Flow<AppSettings> = store.data.map { prefs ->
-        AppSettings(
+    val settings: Flow<AppSettings> = store.data.map(::mapPreferencesToSettings)
+        .onEach { writeStartupMirror(it) }
+
+    private fun mapPreferencesToSettings(prefs: Preferences): AppSettings = AppSettings(
             dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
             floatingNavBar = prefs[KEY_FLOATING_NAV_BAR] ?: false,
+            bottomBarConfig = parseBottomBarConfig(prefs[KEY_BOTTOM_BAR_CONFIG]),
             hapticsEnabled = prefs[KEY_HAPTICS_ENABLED] ?: true,
             darkMode = runCatching {
                 DarkMode.valueOf(prefs[KEY_DARK_MODE] ?: DarkMode.SYSTEM.name)
@@ -513,8 +520,7 @@ class SettingsStore(context: Context) {
             tpdbEnrichmentEnabled = prefs[KEY_TPDB_ENRICHMENT_ENABLED] ?: false,
             tpdbApiToken = prefs[KEY_TPDB_API_TOKEN]?.trim().orEmpty(),
             followedViewSitePreferences = parseFollowedViewSitePreferences(prefs[KEY_FOLLOWED_VIEW_SITE_PREFS])
-        )
-    }.onEach { writeStartupMirror(it) }
+    )
 
     private fun resolveMediaCacheLimitBytes(prefs: Preferences): Long {
         prefs[KEY_MEDIA_CACHE_LIMIT_BYTES]?.let { return clampMediaCacheLimitBytes(it) }
@@ -540,6 +546,10 @@ class SettingsStore(context: Context) {
 
     suspend fun setFloatingNavBar(enabled: Boolean) {
         store.edit { it[KEY_FLOATING_NAV_BAR] = enabled }
+    }
+
+    suspend fun setBottomBarConfig(config: BottomBarConfig) {
+        store.edit { it[KEY_BOTTOM_BAR_CONFIG] = serializeBottomBarConfig(config) }
     }
 
     suspend fun setHapticsEnabled(enabled: Boolean) {
@@ -699,11 +709,46 @@ class SettingsStore(context: Context) {
         }
     }
 
+    suspend fun readSettings(): AppSettings = settings.first()
+
+    /** 统计当前 DataStore 中可随非密钥设置备份导出的条目数（自动排除密钥与遗留键）。 */
+    suspend fun countBackupSettings(): Int =
+        countExportablePreferences(store.data.first(), BACKUP_EXCLUDED_PREF_KEY_NAMES)
+
+    /** 自动导出 DataStore 中所有非密钥、非遗留设置项；新增 `KEY_*` 无需再改此处。 */
+    suspend fun exportPreferencesBackup(): Map<String, BackupPrefValue> =
+        encodePreferencesBackup(store.data.first(), BACKUP_EXCLUDED_PREF_KEY_NAMES)
+
+    /**
+     * 合并导入非密钥设置项到 DataStore，并立即刷新启动镜像。
+     * 始终忽略 [BACKUP_EXCLUDED_PREF_KEY_NAMES]（防止误覆盖密钥或导入遗留键）。
+     */
+    suspend fun applyBackup(entries: Map<String, BackupPrefValue>): Int {
+        var applied = 0
+        val updated = store.edit { prefs ->
+            applied = applyPreferencesBackup(prefs, entries, BACKUP_EXCLUDED_PREF_KEY_NAMES)
+        }
+        if (applied > 0) {
+            writeStartupMirror(mapPreferencesToSettings(updated))
+        }
+        return applied
+    }
+
+    /**
+     * 应用从备份还原的个人密钥；空值会被忽略，避免误清空本机已保存的 Token。
+     */
+    suspend fun applySecrets(secrets: BackupSecrets): Boolean {
+        val cleaned = secrets.tpdbApiToken.trim()
+        if (cleaned.isBlank()) return false
+        store.edit { it[KEY_TPDB_API_TOKEN] = cleaned }
+        return true
+    }
+
     suspend fun removeFollowedViewSitePreference(viewKey: String) {
         setFollowedViewSitePreference(viewKey, FollowedSitePreference.FOLLOW_CURRENT)
     }
 
-    private companion object {
+    internal companion object {
         const val STARTUP_PREFS = "startup_settings"
         const val STARTUP_KEY_DARK_MODE = "dark_mode"
         const val STARTUP_KEY_SECURE_SCREEN = "secure_screen"
@@ -714,6 +759,7 @@ class SettingsStore(context: Context) {
 
         val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val KEY_FLOATING_NAV_BAR = booleanPreferencesKey("floating_nav_bar")
+        val KEY_BOTTOM_BAR_CONFIG = stringPreferencesKey("bottom_bar_config")
         val KEY_HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val KEY_DARK_MODE = stringPreferencesKey("dark_mode")
         val KEY_PIP_ENABLED = booleanPreferencesKey("pip_enabled")
@@ -752,5 +798,14 @@ class SettingsStore(context: Context) {
         val KEY_TPDB_ENRICHMENT_ENABLED = booleanPreferencesKey("tpdb_enrichment_enabled")
         val KEY_TPDB_API_TOKEN = stringPreferencesKey("tpdb_api_token")
         val KEY_FOLLOWED_VIEW_SITE_PREFS = stringPreferencesKey("followed_view_site_prefs")
+
+        /** 密钥类键：绝不进入非密钥设置备份，仅走独立的 `BackupSecrets`。 */
+        val SECRET_PREF_KEY_NAMES: Set<String> = setOf(KEY_TPDB_API_TOKEN.name)
+
+        /** 历史遗留键：不纳入设置备份。 */
+        val LEGACY_PREF_KEY_NAMES: Set<String> = setOf(KEY_CACHE_BUDGET_PRESET.name)
+
+        val BACKUP_EXCLUDED_PREF_KEY_NAMES: Set<String> =
+            SECRET_PREF_KEY_NAMES + LEGACY_PREF_KEY_NAMES
     }
 }

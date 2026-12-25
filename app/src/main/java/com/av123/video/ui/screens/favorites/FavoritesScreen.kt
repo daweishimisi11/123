@@ -50,6 +50,7 @@ import com.av123.video.ui.components.GroupSortItem
 import com.av123.video.ui.components.GroupSortSheet
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.showAppSnackbar
+import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.launch
 
@@ -60,10 +61,40 @@ internal data class GroupEditorState(
 )
 
 /** 收藏页内部导航位置：文件夹总览 / 某个范围（全部·未分组·指定收藏夹）的内容 */
-internal sealed interface FavoritesDestination {
+sealed interface FavoritesDestination {
     data object Overview : FavoritesDestination
     data class Content(val filter: FavoritesFilter) : FavoritesDestination
 }
+
+/** 收藏页清弹窗范围：清空全部收藏 / 清空未分组 */
+private enum class FavoritesClearScope {
+    ALL,
+    UNGROUPED
+}
+
+/**
+ * 判断点击返回时是否应直接退出收藏页回到上一级页面（遵循「从哪来回哪去」原则）：
+ * - 从外部（如「我的」页）直接点进某个具体视图时，返回直接回上一页；
+ * - 从总览进入子视图时，返回先回到总览。
+ */
+internal fun shouldPopOnBackFromFavorites(
+    directContentEntry: Boolean,
+    hasBackCallback: Boolean,
+    destination: FavoritesDestination
+): Boolean = hasBackCallback && (destination is FavoritesDestination.Overview || directContentEntry)
+
+/** 解析收藏路由参数为初始子位置；无效或缺失参数回退到总览 */
+internal fun parseFavoritesRouteFilter(filter: String?, groupId: Long?): FavoritesDestination =
+    when (filter?.trim()?.lowercase()) {
+        "all" -> FavoritesDestination.Content(FavoritesFilter.All)
+        "ungrouped" -> FavoritesDestination.Content(FavoritesFilter.Ungrouped)
+        "group" -> if (groupId != null && groupId > 0L) {
+            FavoritesDestination.Content(FavoritesFilter.Group(groupId))
+        } else {
+            FavoritesDestination.Overview
+        }
+        else -> FavoritesDestination.Overview
+    }
 
 /** 序列化收藏页当前子位置，确保从视频详情页返回时保留在原收藏夹/全部视频视图 */
 private val FavoritesDestinationSaver = Saver<FavoritesDestination, String>(
@@ -92,8 +123,10 @@ private val FavoritesDestinationSaver = Saver<FavoritesDestination, String>(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FavoritesScreen(
-    onBack: () -> Unit,
-    onVideoClick: (siteId: String, videoId: String) -> Unit
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
+    onBack: (() -> Unit)? = null,
+    initialDestination: FavoritesDestination = FavoritesDestination.Overview,
+    scrollToTopTick: Int = 0
 ) {
     val container = LocalAppContainer.current
     val viewModel: FavoritesViewModel = viewModel {
@@ -113,10 +146,11 @@ fun FavoritesScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val directContentEntry = initialDestination is FavoritesDestination.Content
     var destination by rememberSaveable(stateSaver = FavoritesDestinationSaver) {
-        mutableStateOf<FavoritesDestination>(FavoritesDestination.Overview)
+        mutableStateOf<FavoritesDestination>(initialDestination)
     }
-    var showClearDialog by remember { mutableStateOf(false) }
+    var clearScope by remember { mutableStateOf<FavoritesClearScope?>(null) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(emptySet<String>()) }
     var sort by rememberSaveable { mutableStateOf(FavoritesSort.RECENT) }
@@ -151,23 +185,38 @@ fun FavoritesScreen(
         destination = next
     }
 
-    // 当前查看的收藏夹被删除：返回总览（仅在数据库首帧快照已到达后检查）
+    // 当前查看的收藏夹被删除：直达进入时直接返回来源页，否则回总览（仅首帧快照到达后检查）
     LaunchedEffect(state.loaded, state.groups, destination) {
         if (state.loaded && selectedGroup != null && state.groups.none { it.id == selectedGroup.groupId }) {
-            switchDestination(FavoritesDestination.Overview)
+            if (directContentEntry && onBack != null) onBack()
+            else switchDestination(FavoritesDestination.Overview)
         }
     }
 
-    // 返回键优先级：多选 → 退出多选；内容页 → 回总览；总览不拦截（离开本页）
-    BackHandler(enabled = selectionMode || destination !is FavoritesDestination.Overview) {
+    // 返回键优先级：多选 → 退出多选；直达子视图且有上一页 → 不拦截（交由系统/NavHost 回上一页）；否则回总览
+    val shouldReturnToOverview = !directContentEntry && destination !is FavoritesDestination.Overview
+    BackHandler(enabled = selectionMode || shouldReturnToOverview) {
         if (selectionMode) exitSelection() else switchDestination(FavoritesDestination.Overview)
+    }
+
+    // 重复点击底栏「收藏」Tab：退出多选并回到总览
+    ScrollToTopOnTickEffect(scrollToTopTick = scrollToTopTick) {
+        exitSelection()
+        if (destination !is FavoritesDestination.Overview) {
+            switchDestination(FavoritesDestination.Overview)
+        }
     }
 
     val scopedRecords = remember(state, contentFilter) {
         contentFilter?.let { state.filtered(it) } ?: emptyList()
     }
-    val visibleRecords = remember(scopedRecords, searchQuery, sort) {
-        sortFavorites(searchFavorites(scopedRecords, searchQuery), sort)
+    val visibleRecords = remember(scopedRecords, searchQuery, sort, contentFilter, state) {
+        val recentTimestampOf: (com.av123.video.data.model.FavoriteRecord) -> Long =
+            when (contentFilter) {
+                is FavoritesFilter.Group -> { record -> state.recentTimestampInGroup(contentFilter.groupId, record) }
+                else -> { record -> record.favoritedAt }
+            }
+        sortFavorites(searchFavorites(scopedRecords, searchQuery), sort, recentTimestampOf)
     }
     val visibleKeys = remember(visibleRecords) { visibleRecords.map(::favoriteStorageKey) }
 
@@ -236,11 +285,20 @@ fun FavoritesScreen(
                     FavoritesTopBar(
                         destination = dest,
                         totalCount = state.records.size,
-                        onBack = {
-                            if (dest is FavoritesDestination.Overview) onBack()
-                            else switchDestination(FavoritesDestination.Overview)
+                        ungroupedCount = state.ungroupedCount,
+                        onBack = if (dest is FavoritesDestination.Overview && onBack == null) {
+                            null
+                        } else {
+                            {
+                                if (shouldPopOnBackFromFavorites(directContentEntry, onBack != null, dest)) {
+                                    onBack?.invoke()
+                                } else {
+                                    switchDestination(FavoritesDestination.Overview)
+                                }
+                            }
                         },
-                        onClear = { showClearDialog = true },
+                        onClear = { clearScope = FavoritesClearScope.ALL },
+                        onClearUngrouped = { clearScope = FavoritesClearScope.UNGROUPED },
                         onGroupMenu = { group ->
                             folderActionsFor = group
                         },
@@ -375,19 +433,40 @@ fun FavoritesScreen(
         }
     }
 
-    if (showClearDialog) {
+    clearScope?.let { scopeToClear ->
+        val isUngroupedClear = scopeToClear == FavoritesClearScope.UNGROUPED
+        val targetRecords = if (isUngroupedClear) state.ungroupedRecords else state.records
         AppAlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            title = { Text(stringResource(R.string.favorites_clear)) },
-            text = { Text(stringResource(R.string.favorites_clear_confirm)) },
+            onDismissRequest = { clearScope = null },
+            title = {
+                Text(
+                    stringResource(
+                        if (isUngroupedClear) R.string.favorites_clear_ungrouped
+                        else R.string.favorites_clear
+                    )
+                )
+            },
+            text = {
+                Text(
+                    if (isUngroupedClear) {
+                        stringResource(R.string.favorites_clear_ungrouped_confirm, targetRecords.size)
+                    } else {
+                        stringResource(R.string.favorites_clear_confirm)
+                    }
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     haptics.confirm()
                     // 清空先快照全部记录与分组归属：撤销可按原收藏时间与收藏夹完整恢复
-                    val cleared = state.records
-                    val clearedMemberships = state.groupItems
-                    viewModel.clear()
-                    showClearDialog = false
+                    val cleared = targetRecords
+                    val clearedMemberships = if (isUngroupedClear) emptyList() else state.groupItems
+                    if (isUngroupedClear) {
+                        viewModel.delete(cleared.map(::favoriteStorageKey))
+                    } else {
+                        viewModel.clear()
+                    }
+                    clearScope = null
                     scope.launch {
                         val result = snackbarHostState.showAppSnackbar(
                             message = resources.getString(
@@ -405,7 +484,7 @@ fun FavoritesScreen(
                 }) { Text(stringResource(R.string.favorites_clear_confirm_yes)) }
             },
             dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) {
+                TextButton(onClick = { clearScope = null }) {
                     Text(stringResource(R.string.favorites_clear_confirm_no))
                 }
             }
@@ -453,7 +532,7 @@ fun FavoritesScreen(
         )
     }
 
-    // 多选：单选文件夹选择器
+    // 多选：多对多三态文件夹选择器
     if (showPicker) {
         FolderPickerSheet(
             groups = state.groups,
@@ -461,20 +540,42 @@ fun FavoritesScreen(
             selectedVideoIds = selectedIds,
             createGroup = { viewModel.createGroupAndWait(it) },
             onDismiss = { showPicker = false },
-            onConfirm = { group, toAdd ->
+            onConfirm = { diff ->
+                val targetKeys = selectedIds
+                val previousMemberships = state.groupItems.filter {
+                    MediaStorageKeys.storageKey(it.siteId, it.videoId) in targetKeys
+                }
                 showPicker = false
-                if (toAdd.isNotEmpty()) {
-                    viewModel.addToGroup(group.id, toAdd)
+                if (diff.toAddGroupIds.isNotEmpty() || diff.toRemoveGroupIds.isNotEmpty()) {
+                    viewModel.applyGroupMembershipChanges(
+                        storageKeys = targetKeys,
+                        toAddGroupIds = diff.toAddGroupIds,
+                        toRemoveGroupIds = diff.toRemoveGroupIds
+                    )
+                    val allRemovedToUngrouped = diff.toAddGroupIds.isEmpty() &&
+                        targetKeys.all { key ->
+                            (state.memberships[key].orEmpty() - diff.toRemoveGroupIds).isEmpty()
+                        }
+                    val message = when {
+                        allRemovedToUngrouped -> resources.getString(R.string.favorites_moved_to_ungrouped)
+                        diff.toRemoveGroupIds.isEmpty() && diff.toAddGroupIds.size == 1 -> {
+                            val groupName = state.groups.firstOrNull {
+                                it.id == diff.toAddGroupIds.single()
+                            }?.name.orEmpty()
+                            resources.getString(R.string.favorites_added_group, groupName)
+                        }
+                        else -> resources.getString(R.string.favorites_groups_updated)
+                    }
                     scope.launch {
                         val result = snackbarHostState.showAppSnackbar(
-                            message = resources.getString(R.string.favorites_added_group, group.name),
+                            message = message,
                             tone = SnackbarTone.Success,
                             actionLabel = resources.getString(R.string.favorites_undo),
                             withDismissAction = true,
                             duration = SnackbarDuration.Short
                         )
                         if (result == SnackbarResult.ActionPerformed) {
-                            viewModel.removeFromGroup(group.id, toAdd)
+                            viewModel.restoreGroupMemberships(targetKeys, previousMemberships)
                         }
                     }
                 }

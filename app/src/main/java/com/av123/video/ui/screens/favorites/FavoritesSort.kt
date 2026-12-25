@@ -15,10 +15,15 @@ private val chinaCollator = object : ThreadLocal<Collator>() {
 /**
  * 排序纯函数，便于单测。
  * 标题用中文 Collator（拼音序），避免按 Unicode 码点把「阿」排在「白」后面。
+ * [recentTimestampOf] 用于区分「全部/未分组（按收藏时间 favoritedAt）」与「收藏夹内（按加入时间 addedAt）」。
  */
-fun sortFavorites(records: List<FavoriteRecord>, sort: FavoritesSort): List<FavoriteRecord> =
+fun sortFavorites(
+    records: List<FavoriteRecord>,
+    sort: FavoritesSort,
+    recentTimestampOf: (FavoriteRecord) -> Long = { it.favoritedAt }
+): List<FavoriteRecord> =
     when (sort) {
-        FavoritesSort.RECENT -> records.sortedByDescending { it.favoritedAt }
+        FavoritesSort.RECENT -> records.sortedByDescending { recentTimestampOf(it) }
         FavoritesSort.TITLE -> {
             val collator = chinaCollator.get() ?: Collator.getInstance(Locale.CHINA)
             records.sortedWith { a, b -> collator.compare(a.video.title, b.video.title) }

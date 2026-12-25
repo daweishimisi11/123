@@ -229,11 +229,26 @@ private fun UngroupedRow(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = stringResource(R.string.favorites_ungrouped_label),
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.weight(1f)
+            Icon(
+                imageVector = AppIcons.Inbox,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .size(18.dp)
+                    .padding(end = 0.dp)
             )
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.favorites_ungrouped_label),
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    text = stringResource(R.string.favorites_ungrouped_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Text(
                 text = stringResource(R.string.favorites_group_count, count),
                 style = MaterialTheme.typography.bodySmall,
@@ -415,7 +430,7 @@ private fun CoverCollage(records: List<FavoriteRecord>, modifier: Modifier = Mod
 
 /** 单个视频封面缩略图：有封面时加载缓存请求，缺失时显示浅主题底 */
 @Composable
-private fun FavoriteCoverThumb(record: FavoriteRecord?, modifier: Modifier = Modifier) {
+internal fun FavoriteCoverThumb(record: FavoriteRecord?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     Box(modifier = modifier) {
         if (record != null && record.video.coverUrl.isNotBlank()) {

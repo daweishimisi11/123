@@ -17,7 +17,7 @@ object VideoCodeNormalizer {
     private val FC2_PPV_REGEX = Regex("""^fc2-ppv-(\d+)$""", RegexOption.IGNORE_CASE)
     private val NON_ALNUM_SEP = Regex("""[\s_]+""")
     private val LTX_RESTORED_PREFIX_REGEX = Regex(
-        """^\[LTX\s+([^\]]+)\]""",
+        """^[\[\u300C]LTX\s+([^\]\u300D]+)[\]\u300D]""",
         RegexOption.IGNORE_CASE
     )
     private val LTX_NORMALIZED_CODE_PREFIX_REGEX = Regex(

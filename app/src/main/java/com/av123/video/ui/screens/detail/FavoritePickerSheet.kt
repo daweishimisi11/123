@@ -1,7 +1,10 @@
 package com.av123.video.ui.screens.detail
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,9 +53,11 @@ import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.launch
 
 /**
- * 详情页「收藏到」弹层：
- * - 支持未收藏时选择收藏夹收藏，也支持已收藏时原地切换所属收藏夹或取消收藏；
- * - 未分组与多收藏夹自由切换，点「完成」统一落库。
+ * 详情页「收藏到」弹层（即时保存 + 多对多）：
+ * - 点击任意收藏夹或「未分组」立即落库，无需点「完成」才生效，下滑/点空白收起同样保留结果；
+ * - 收藏夹支持多选（勾选框语义），点击「未分组」则保留收藏并清空所属收藏夹；
+ * - 新建收藏夹创建成功后自动勾选并立即落库；
+ * - 未收藏状态下直接点「完成」会按当前状态（未分组）加入收藏。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,13 +66,17 @@ internal fun FavoritePickerSheet(
     initialGroupIds: Set<Long>,
     isFavorite: Boolean,
     createGroup: suspend (String) -> GroupEditResult,
-    onConfirm: (Set<Long>) -> Unit,
+    onApplyGroups: (Set<Long>) -> Unit,
     onRemoveFavorite: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: (changed: Boolean, finalGroupIds: Set<Long>) -> Unit
 ) {
     val haptics = rememberAppHaptics()
     val scope = rememberCoroutineScope()
-    var selectedGroupIds by remember(initialGroupIds) { mutableStateOf(initialGroupIds) }
+    val openingFavorite = remember { isFavorite }
+    val openingGroupIds = remember { initialGroupIds }
+    var selectedGroupIds by remember { mutableStateOf(initialGroupIds) }
+    var hasAppliedChange by remember { mutableStateOf(false) }
+    var currentIsFavorite by remember { mutableStateOf(isFavorite) }
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
@@ -77,10 +87,23 @@ internal fun FavoritePickerSheet(
         MAX_FAVORITE_GROUPS
     )
 
+    fun applyImmediate(nextGroupIds: Set<Long>) {
+        selectedGroupIds = nextGroupIds
+        currentIsFavorite = true
+        hasAppliedChange = true
+        onApplyGroups(nextGroupIds)
+    }
+
+    fun closeWithResult() {
+        val effectiveChanged = hasAppliedChange &&
+            (!openingFavorite || selectedGroupIds != openingGroupIds)
+        onDismiss(effectiveChanged, selectedGroupIds)
+    }
+
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     AppModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { closeWithResult() },
         sheetState = sheetState
     ) {
         Column(
@@ -93,25 +116,32 @@ internal fun FavoritePickerSheet(
                 text = stringResource(R.string.detail_favorite_picker_title),
                 style = MaterialTheme.typography.titleMedium
             )
+            Text(
+                text = stringResource(R.string.detail_favorite_instant_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
+            )
 
-            GroupOptionRow(
+            UngroupedOptionRow(
                 icon = AppIcons.Inbox,
                 label = stringResource(R.string.detail_favorite_only),
-                selected = selectedGroupIds.isEmpty(),
+                subtitle = stringResource(R.string.detail_favorite_only_hint),
+                selected = currentIsFavorite && selectedGroupIds.isEmpty(),
                 onClick = {
                     haptics.tick()
-                    selectedGroupIds = emptySet()
+                    applyImmediate(emptySet())
                 }
             )
 
-            // 分组多时在面板内部滚动，避免 ModalBottomSheet 被 20 行撑出屏幕
+            // 分组多时在面板内部滚动，避免 ModalBottomSheet 被长列表撑出屏幕
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 360.dp)
                     .verticalScroll(rememberScrollState())
             ) {
-                // 标题行：左侧说明，右侧「新建收藏夹」
+                // 标题行：左侧多选说明，右侧「新建收藏夹」
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -173,7 +203,7 @@ internal fun FavoritePickerSheet(
                                 scope.launch {
                                     when (val result = createGroup(newName.trim())) {
                                         is GroupEditResult.Success -> {
-                                            selectedGroupIds = selectedGroupIds + result.group.id
+                                            applyImmediate(selectedGroupIds + result.group.id)
                                             creating = false
                                             newName = ""
                                             errorText = null
@@ -207,17 +237,17 @@ internal fun FavoritePickerSheet(
 
                 groups.forEach { group ->
                     val inGroup = group.id in selectedGroupIds
-                    GroupOptionRow(
-                        icon = AppIcons.Bookmarks,
+                    GroupCheckboxRow(
                         label = group.name,
-                        selected = inGroup,
+                        checked = inGroup,
                         onClick = {
                             haptics.tick()
-                            selectedGroupIds = if (inGroup) {
+                            val next = if (inGroup) {
                                 selectedGroupIds - group.id
                             } else {
                                 selectedGroupIds + group.id
                             }
+                            applyImmediate(next)
                         }
                     )
                 }
@@ -228,12 +258,11 @@ internal fun FavoritePickerSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (isFavorite) {
+                if (currentIsFavorite) {
                     OutlinedButton(
                         onClick = {
                             haptics.confirm()
                             onRemoveFavorite()
-                            onDismiss()
                         },
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.error
@@ -246,8 +275,10 @@ internal fun FavoritePickerSheet(
                 Button(
                     onClick = {
                         haptics.confirm()
-                        onConfirm(selectedGroupIds)
-                        onDismiss()
+                        if (!currentIsFavorite) {
+                            applyImmediate(selectedGroupIds)
+                        }
+                        closeWithResult()
                     },
                     modifier = Modifier.weight(1f)
                 ) {
@@ -258,11 +289,12 @@ internal fun FavoritePickerSheet(
     }
 }
 
-/** 单选行：左侧语义图标常显，选中只由右侧一个 Check 表示 */
+/** 「未分组」快捷行：明确其作为临时暂存/待看与清空所属收藏夹的语义 */
 @Composable
-private fun GroupOptionRow(
+private fun UngroupedOptionRow(
     icon: ImageVector,
     label: String,
+    subtitle: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
@@ -270,8 +302,12 @@ private fun GroupOptionRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(AppShapes.Medium)
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                else MaterialTheme.colorScheme.surfaceContainerLow
+            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -284,15 +320,25 @@ private fun GroupOptionRow(
             },
             modifier = Modifier.size(20.dp)
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Column(
             modifier = Modifier
                 .weight(1f)
                 .padding(start = 10.dp)
-        )
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         if (selected) {
             Icon(
                 imageVector = AppIcons.Check,
@@ -301,5 +347,55 @@ private fun GroupOptionRow(
                 modifier = Modifier.size(18.dp)
             )
         }
+    }
+}
+
+/** 多选收藏夹行：左侧圆角方形勾选框，表达可同时加入多个收藏夹 */
+@Composable
+private fun GroupCheckboxRow(
+    label: String,
+    checked: Boolean,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AppShapes.Medium)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .then(
+                    if (checked) {
+                        Modifier.background(scheme.primary)
+                    } else {
+                        Modifier.border(1.5.dp, scheme.outline, RoundedCornerShape(6.dp))
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = AppIcons.Check,
+                    contentDescription = null,
+                    tint = scheme.onPrimary,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp)
+        )
     }
 }

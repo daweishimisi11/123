@@ -1,1335 +1,1061 @@
 package com.av123.video.ui.screens.profile
 
-import com.av123.video.ui.icons.AppIcons
-
-import com.av123.video.ui.theme.AppShapes
-
-import androidx.compose.foundation.Image
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import com.av123.video.R
-import com.av123.video.ui.components.AppModalBottomSheet
-import com.av123.video.data.playback.SegmentCacheState
+import com.av123.video.data.model.FavoriteRecord
+import com.av123.video.data.repository.FavoriteGroup
+import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.screens.favorites.FavoriteCoverThumb
+import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.AppTypeScale
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.theme.appCardContainerColor
-import com.av123.video.data.prefs.AppLockTimeout
-import com.av123.video.data.prefs.AVAILABLE_PLAYBACK_SPEEDS
-import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
-import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP
-import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP
-import com.av123.video.data.prefs.DarkMode
-import com.av123.video.data.prefs.MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP
-import com.av123.video.data.prefs.MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP
-import com.av123.video.data.prefs.PROGRESS_BAR_AVATAR_BORDER_OPTIONS_DP
-import com.av123.video.data.prefs.SeekGestureSensitivity
-import com.av123.video.data.prefs.VideoBackBufferSize
-import com.av123.video.data.prefs.VideoBufferSize
-import com.av123.video.data.prefs.formatPlaybackSpeed
-import com.av123.video.data.prefs.togglePlaybackSpeedOption
-import com.av123.video.ui.components.player.PlaybackProgressState
-import com.av123.video.ui.components.player.PlaybackTimeText
-import com.av123.video.ui.components.player.PlayerProgressSlider
-import com.av123.video.ui.components.player.resolvePortraitAvatarSizeDp
-import com.av123.video.ui.components.videoBackBufferSizeDesc
-import com.av123.video.ui.components.videoBackBufferSizeLabel
-import com.av123.video.ui.components.videoBackBufferSizeTierLabel
-import com.av123.video.ui.components.videoBufferSizeDesc
-import com.av123.video.ui.components.videoBufferSizeLabel
-import com.av123.video.ui.components.videoBufferSizeTierLabel
-import com.av123.video.ui.util.LauncherIconStyle
+import com.av123.video.ui.util.formatWatchDurationMs
+import com.av123.video.ui.util.relativeTime
 import com.av123.video.ui.util.rememberAppHaptics
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
-/** 头部用户卡片：头像 + 名称 + 数据统计（三格均可点） */
+/** 「我的收藏夹」横向区渲染形态（纯函数输出，便于单测验证边界态） */
+internal enum class FavoritesShelfMode {
+    EMPTY,
+    ALL_ONLY,
+    PAIR,
+    CAROUSEL
+}
+
+internal fun resolveFavoritesShelfMode(
+    totalCount: Int,
+    groupCount: Int,
+    ungroupedCount: Int = 0
+): FavoritesShelfMode = when {
+    totalCount <= 0 && groupCount <= 0 -> FavoritesShelfMode.EMPTY
+    groupCount <= 0 -> FavoritesShelfMode.ALL_ONLY
+    groupCount == 1 && ungroupedCount > 0 -> FavoritesShelfMode.PAIR
+    else -> FavoritesShelfMode.CAROUSEL
+}
+
+/** 收藏夹展示项模型：统一表达全部 / 指定收藏夹 / 未分组 */
+internal data class ProfileFolderTileModel(
+    val key: String,
+    val title: String,
+    val count: Int,
+    val previews: List<FavoriteRecord>,
+    val filter: String,
+    val groupId: Long? = null
+)
+
+/**
+ * 按四项核心数据中的最大位数统一计算字号（sp），
+ * 确保四个数字在任意量级下保持视觉字号一致且大位数不拥挤。
+ */
+internal fun resolveHeroMetricNumberSizeSp(vararg counts: Int): Int {
+    val maxDigits = counts.maxOfOrNull { abs(it).toString().length } ?: 1
+    return when {
+        maxDigits <= 3 -> 19
+        maxDigits == 4 -> 17
+        else -> 14
+    }
+}
+
+/** 光学玻璃高光描边：顶部亮高光、底部柔和收边，与悬浮底栏保持同一视觉语言 */
+private fun profileGlassRimBrush(
+    isDark: Boolean,
+    outlineVariant: Color
+): Brush = Brush.verticalGradient(
+    colors = if (isDark) {
+        listOf(
+            Color.White.copy(alpha = 0.24f),
+            outlineVariant.copy(alpha = 0.26f),
+            Color.White.copy(alpha = 0.06f)
+        )
+    } else {
+        listOf(
+            Color.White.copy(alpha = 0.88f),
+            outlineVariant.copy(alpha = 0.34f),
+            outlineVariant.copy(alpha = 0.18f)
+        )
+    }
+)
+
+/** 融合卡片内的单个数据快捷入口模型 */
+private data class HeroQuickMetricItem(
+    val icon: ImageVector,
+    val label: String,
+    val count: Int,
+    val onClick: () -> Unit,
+    val badgeCount: Int = 0,
+    val badgeIsError: Boolean = false
+)
+
+/**
+ * 空间概览融合卡片（B-3 弥散光晕 + 光学毛玻璃 + 滚动微视差）：
+ * - 底层 Canvas 绘制主题色驱动的三团低饱和弥散光晕，并仅在绘制阶段读取 [scrollProgressProvider]
+ *   实现滑动微视差（静止 0 开销，滑动不触发重组）；
+ * - 顶层「今日观看」胶囊与内嵌 1×4 快捷托盘通过 [hazeEffect] 模糊底层光晕并配顶部高光光学描边，
+ *   静止与滑动均呈现通透细腻的三层质感；
+ * - 站点标签（123 / LTX）采用低透明暖调中性色，自然融入卡片底色并跟随动态取色。
+ */
 @Composable
-internal fun ProfileHeader(
+internal fun WorkspaceOverviewCard(
+    workspaceName: String,
+    workspaceSubtitle: String,
+    todayWatchMs: Long,
     historyCount: Int,
-    favoriteCount: Int,
     followedCount: Int,
+    favoriteCount: Int,
+    offlineCount: Int,
+    activeDownloadCount: Int,
+    failedDownloadCount: Int,
+    onOpenStats: () -> Unit,
     onOpenHistory: () -> Unit,
-    onOpenFavorites: () -> Unit,
     onOpenFollowed: () -> Unit,
-    modifier: Modifier = Modifier
+    onOpenFavorites: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    modifier: Modifier = Modifier,
+    workspaceId: String = "default",
+    siteBadges: List<String> = emptyList(),
+    scrollProgressProvider: () -> Float = { 0f },
+    workspaceActionSlot: (@Composable () -> Unit)? = null
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = AppShapes.Hero,
-        colors = CardDefaults.cardColors(containerColor = colorScheme.primaryContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    val haptics = rememberAppHaptics()
+    val cardHazeState = rememberHazeState()
+
+    val outerStart = if (isDark) {
+        lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.30f)
+    } else {
+        lerp(scheme.primaryContainer, scheme.surfaceContainerHigh, 0.28f)
+    }
+    val outerEnd = if (isDark) {
+        scheme.surfaceContainer
+    } else {
+        lerp(scheme.surfaceContainerLow, scheme.surfaceContainer, 0.65f)
+    }
+    val outerBorder = scheme.primary.copy(alpha = if (isDark) 0.14f else 0.12f)
+
+    // 弥散光晕色全部跟随主题动态取色，浅深色均保持低饱和柔和层次
+    val orbPrimary = if (isDark) {
+        lerp(scheme.primary, scheme.primaryContainer, 0.35f).copy(alpha = 0.42f)
+    } else {
+        lerp(scheme.primary, scheme.primaryContainer, 0.55f).copy(alpha = 0.38f)
+    }
+    val orbWarm = if (isDark) {
+        lerp(scheme.tertiary, scheme.secondaryContainer, 0.35f).copy(alpha = 0.34f)
+    } else {
+        lerp(scheme.tertiaryContainer, Color(0xFFFFD6C4), 0.48f).copy(alpha = 0.56f)
+    }
+    val orbAccent = if (isDark) {
+        scheme.secondary.copy(alpha = 0.24f)
+    } else {
+        lerp(scheme.secondaryContainer, scheme.tertiaryContainer, 0.4f).copy(alpha = 0.42f)
+    }
+
+    // 内层磨砂色调：微带暖粉/深玫底色，避免纯白突兀，同时保留明暗透光层次
+    val innerBase = if (isDark) {
+        lerp(scheme.surface, scheme.surfaceContainerLow, 0.85f)
+    } else {
+        lerp(scheme.surface, scheme.surfaceContainerLow, 0.65f)
+    }
+    val innerHazeStyle = remember(innerBase, isDark) {
+        HazeStyle(
+            backgroundColor = innerBase,
+            tints = listOf(HazeTint(innerBase.copy(alpha = if (isDark) 0.48f else 0.54f))),
+            blurRadius = 22.dp,
+            noiseFactor = 0.03f
+        )
+    }
+    val rimBrush = remember(isDark, scheme.outlineVariant) {
+        profileGlassRimBrush(isDark, scheme.outlineVariant)
+    }
+    val dividerColor = scheme.onSurface.copy(alpha = if (isDark) 0.09f else 0.07f)
+    // 半透明暖调中性标签，自然吸收底卡色温而不发冷灰突兀
+    val siteBadgeBg = scheme.onSurface.copy(alpha = if (isDark) 0.11f else 0.07f)
+    val siteBadgeBorder = scheme.onSurface.copy(alpha = if (isDark) 0.10f else 0.09f)
+
+    val metricNumberSizeSp = remember(historyCount, followedCount, favoriteCount, offlineCount) {
+        resolveHeroMetricNumberSizeSp(historyCount, followedCount, favoriteCount, offlineCount)
+    }
+    val downloadBadgeCount = when {
+        failedDownloadCount > 0 -> failedDownloadCount
+        activeDownloadCount > 0 -> activeDownloadCount
+        else -> 0
+    }
+    val metrics = listOf(
+        HeroQuickMetricItem(
+            icon = AppIcons.History,
+            label = stringResource(R.string.profile_quick_short_history),
+            count = historyCount,
+            onClick = onOpenHistory
+        ),
+        HeroQuickMetricItem(
+            icon = AppIcons.Stars,
+            label = stringResource(R.string.profile_quick_short_followed),
+            count = followedCount,
+            onClick = onOpenFollowed
+        ),
+        HeroQuickMetricItem(
+            icon = AppIcons.FavoriteBorder,
+            label = stringResource(R.string.profile_quick_short_favorites),
+            count = favoriteCount,
+            onClick = onOpenFavorites
+        ),
+        HeroQuickMetricItem(
+            icon = AppIcons.FileDownload,
+            label = stringResource(R.string.profile_quick_short_downloads),
+            count = offlineCount,
+            badgeCount = downloadBadgeCount,
+            badgeIsError = failedDownloadCount > 0,
+            onClick = onOpenDownloads
+        )
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(AppShapes.ExtraLarge)
+            .border(
+                width = 0.75.dp,
+                color = outerBorder,
+                shape = AppShapes.ExtraLarge
+            )
     ) {
-        Column(Modifier.padding(22.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        // 底层背景 + 弥散光晕（仅此层作为 cardHazeState 光源，绘制阶段读取滚动进度做视差）
+        Canvas(
+            modifier = Modifier
+                .matchParentSize()
+                .hazeSource(state = cardHazeState)
+        ) {
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(outerStart, outerEnd),
+                    start = Offset.Zero,
+                    end = Offset(size.width, size.height)
+                )
+            )
+            val progress = scrollProgressProvider().coerceIn(0f, 1f)
+            val w = size.width
+            val h = size.height
+
+            val c1 = Offset(
+                x = w * 0.14f + 48.dp.toPx() * progress,
+                y = h * 0.16f + 22.dp.toPx() * progress
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(orbPrimary, Color.Transparent),
+                    center = c1,
+                    radius = w * 0.48f
+                ),
+                radius = w * 0.48f,
+                center = c1
+            )
+
+            val c2 = Offset(
+                x = w * 0.88f - 44.dp.toPx() * progress,
+                y = h * 0.86f - 20.dp.toPx() * progress
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(orbWarm, Color.Transparent),
+                    center = c2,
+                    radius = w * 0.50f
+                ),
+                radius = w * 0.50f,
+                center = c2
+            )
+
+            val c3 = Offset(
+                x = w * 0.52f - 26.dp.toPx() * progress,
+                y = h * 0.56f + 18.dp.toPx() * progress
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(orbAccent, Color.Transparent),
+                    center = c3,
+                    radius = w * 0.38f
+                ),
+                radius = w * 0.38f,
+                center = c3
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 9.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
-                        .background(colorScheme.primary),
+                        .background(scheme.primary.copy(alpha = if (isDark) 0.18f else 0.12f))
+                        .border(
+                            width = 0.8.dp,
+                            color = scheme.primary.copy(alpha = if (isDark) 0.24f else 0.18f),
+                            shape = CircleShape
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = AppIcons.Person,
-                        contentDescription = null,
-                        tint = colorScheme.onPrimary,
-                        modifier = Modifier.size(40.dp)
+                        contentDescription = workspaceId,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
-                Spacer(Modifier.width(18.dp))
-                Column(Modifier.weight(1f)) {
+                Spacer(Modifier.width(11.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = workspaceName,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (siteBadges.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                siteBadges.forEach { badge ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(AppShapes.Small)
+                                            .background(siteBadgeBg)
+                                            .border(
+                                                width = 0.5.dp,
+                                                color = siteBadgeBorder,
+                                                shape = AppShapes.Small
+                                            )
+                                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                    ) {
+                                        Text(
+                                            text = badge,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                            ),
+                                            color = scheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        text = stringResource(R.string.profile_user_name),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onPrimaryContainer
+                        text = workspaceSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.88f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.profile_user_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                }
+                Spacer(Modifier.width(8.dp))
+                if (workspaceActionSlot != null) {
+                    workspaceActionSlot()
+                    Spacer(Modifier.width(6.dp))
+                }
+                // 今日观看时长入口（毛玻璃 + 光学描边）
+                Row(
+                    modifier = Modifier
+                        .clip(AppShapes.Medium)
+                        .hazeEffect(state = cardHazeState, style = innerHazeStyle)
+                        .border(
+                            width = 0.8.dp,
+                            brush = rimBrush,
+                            shape = AppShapes.Medium
+                        )
+                        .clickable {
+                            haptics.tick()
+                            onOpenStats()
+                        }
+                        .padding(start = 10.dp, end = 7.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = formatWatchDurationMs(todayWatchMs),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = AppTypeScale.Title,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = scheme.primary,
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.height(1.dp))
+                        Text(
+                            text = stringResource(R.string.workspace_today_watch),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        imageVector = AppIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
-            Spacer(Modifier.height(22.dp))
+
+            // 内嵌 1×4 光学毛玻璃数据托盘
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .padding(horizontal = 9.dp)
+                    .fillMaxWidth()
+                    .clip(AppShapes.Large)
+                    .hazeEffect(state = cardHazeState, style = innerHazeStyle)
+                    .border(
+                        width = 0.8.dp,
+                        brush = rimBrush,
+                        shape = AppShapes.Large
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                HeaderStat(
-                    label = stringResource(R.string.profile_stats_history),
-                    value = stringResource(R.string.profile_stats_history_value, historyCount),
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenHistory
-                )
-                HeaderStatDivider()
-                HeaderStat(
-                    label = stringResource(R.string.profile_stats_favorites),
-                    value = stringResource(R.string.profile_stats_history_value, favoriteCount),
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenFavorites
-                )
-                HeaderStatDivider()
-                HeaderStat(
-                    label = stringResource(R.string.profile_stats_followed),
-                    value = stringResource(R.string.profile_stats_followed_value, followedCount),
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenFollowed
-                )
+                metrics.forEachIndexed { index, item ->
+                    if (index > 0) {
+                        Box(
+                            modifier = Modifier
+                                .width(0.6.dp)
+                                .height(42.dp)
+                                .background(dividerColor)
+                        )
+                    }
+                    HeroQuickMetricCell(
+                        item = item,
+                        numberSizeSp = metricNumberSizeSp,
+                        badgeRingColor = innerBase,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun HeaderStatDivider() {
-    Box(
-        modifier = Modifier
-            .width(1.dp)
-            .height(36.dp)
-            .background(MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f))
-    )
-}
-
-@Composable
-internal fun HeaderStat(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null
+private fun HeroQuickMetricCell(
+    item: HeroQuickMetricItem,
+    numberSizeSp: Int,
+    badgeRingColor: Color,
+    modifier: Modifier = Modifier
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
     val haptics = rememberAppHaptics()
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = Motion.PressSpring,
+        label = "heroMetricScale"
+    )
+
     Column(
         modifier = modifier
-            .then(
-                if (onClick != null) {
-                    Modifier
-                        .clip(AppShapes.Medium)
-                        .clickable {
-                            haptics.tick()
-                            onClick()
-                        }
-                } else {
-                    Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(AppShapes.Medium)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = {
+                    haptics.tick()
+                    item.onClick()
                 }
             )
-            .padding(vertical = 6.dp),
+            .padding(horizontal = 2.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Box(contentAlignment = Alignment.TopEnd) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(scheme.primary.copy(alpha = if (isDark) 0.16f else 0.11f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = item.icon,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            if (item.badgeCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .widthIn(min = 16.dp)
+                        .height(16.dp)
+                        .clip(CircleShape)
+                        .background(if (item.badgeIsError) scheme.error else scheme.primary)
+                        .border(
+                            width = 1.5.dp,
+                            color = badgeRingColor,
+                            shape = CircleShape
+                        )
+                        .padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (item.badgeCount > 99) "99+" else item.badgeCount.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        color = if (item.badgeIsError) scheme.onError else scheme.onPrimary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(5.dp))
         Text(
-            text = value,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onPrimaryContainer
+            text = item.count.toString(),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = numberSizeSp.sp,
+                lineHeight = (numberSizeSp + 3).sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.2).sp,
+                fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            color = scheme.onSurface,
+            maxLines = 1
         )
         Spacer(Modifier.height(2.dp))
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
-        )
-    }
-}
-
-/** 设置分组：小标题 + 圆角卡片 */
-@Composable
-internal fun SettingsSection(
-    title: String,
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Column(modifier) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
-        )
-        ElevatedCard(
-            shape = AppShapes.Large,
-            colors = CardDefaults.elevatedCardColors(
-                containerColor = appCardContainerColor()
+            text = item.label,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontSize = 12.5.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.Medium,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
-            elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
-        ) {
-            Column(content = content)
-        }
-    }
-}
-
-/** 设置项：彩色圆角图标容器 + 标题/副标题 + 尾部控件 */
-@Composable
-internal fun SettingsItem(
-    icon: ImageVector,
-    iconContainerColor: Color,
-    iconTint: Color,
-    title: String,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    trailing: @Composable (() -> Unit)? = null,
-    onClick: (() -> Unit)? = null,
-    enabled: Boolean = true
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (onClick != null && enabled) {
-                    Modifier.clickable(onClick = onClick)
-                } else {
-                    Modifier
-                }
-            )
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(AppShapes.Medium)
-                .background(iconContainerColor),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(22.dp)
-            )
-        }
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            if (subtitle != null) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        if (trailing != null) {
-            Spacer(Modifier.width(12.dp))
-            trailing()
-        }
-    }
-}
-
-/** 卡片内设置项之间的缩进分隔线 */
-@Composable
-internal fun SettingsDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(start = 72.dp, end = 16.dp),
-        thickness = 0.8.dp,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-    )
-}
-
-/** 深色模式选择底部弹窗 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun DarkModeSheet(
-    current: DarkMode,
-    onDismiss: () -> Unit,
-    onSelect: (DarkMode) -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState()
-    AppModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        Text(
-            text = stringResource(R.string.profile_dark_mode),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
-        DarkMode.entries.forEach { mode ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelect(mode) }
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RadioButton(
-                    selected = current == mode,
-                    onClick = { onSelect(mode) }
-                )
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = darkModeLabel(mode),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = darkModeDesc(mode),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(24.dp))
     }
 }
 
-/** 桌面图标风格选择底部弹窗（带渐变底板与 123 缩略预览） */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * 「我的收藏夹」横向封面区：
+ * 针对 0 收藏 / 有收藏无文件夹 / 1 个文件夹 / 多个文件夹四种数据量自适应排布，
+ * 封面采用顶部叠层文件夹轮廓 + 16:10 拼贴框，直观区分于单条视频。
+ */
 @Composable
-internal fun LauncherIconSheet(
-    current: LauncherIconStyle,
-    onDismiss: () -> Unit,
-    onSelect: (LauncherIconStyle) -> Unit
+internal fun ProfileFavoritesShelf(
+    records: List<FavoriteRecord>,
+    groups: List<FavoriteGroup>,
+    memberships: Map<String, Set<Long>>,
+    groupCountOf: (Long) -> Int,
+    groupPreviewOf: (Long, Int) -> List<FavoriteRecord>,
+    ungroupedCount: Int,
+    ungroupedPreviews: List<FavoriteRecord>,
+    onOpenOverview: () -> Unit,
+    onOpenAll: () -> Unit,
+    onOpenUngrouped: () -> Unit,
+    onOpenGroup: (Long) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val sheetState = rememberModalBottomSheetState()
+    val scheme = MaterialTheme.colorScheme
     val haptics = rememberAppHaptics()
-    AppModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        Text(
-            text = stringResource(R.string.profile_launcher_icon),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp)
-        )
-        Text(
-            text = stringResource(R.string.profile_launcher_icon_sheet_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp)
-        )
-        LauncherIconStyle.entries.forEach { style ->
-            val selected = current == style
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        haptics.tick()
-                        onSelect(style)
-                    }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RadioButton(
-                    selected = selected,
-                    onClick = {
-                        haptics.tick()
-                        onSelect(style)
-                    }
-                )
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(style.bgStartColor, style.bgEndColor)
-                            )
-                        )
-                        .border(
-                            width = 0.8.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(11.dp)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_launcher_foreground),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .graphicsLayer {
-                                scaleX = 1.45f
-                                scaleY = 1.45f
-                            }
-                    )
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(style.labelRes),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = stringResource(style.descRes),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-    }
-}
+    val mode = resolveFavoritesShelfMode(records.size, groups.size, ungroupedCount)
+    val allLabel = stringResource(R.string.profile_favorites_all_card)
+    val ungroupedLabel = stringResource(R.string.favorites_ungrouped_label)
 
-@Composable
-internal fun darkModeLabel(mode: DarkMode): String = when (mode) {
-    DarkMode.SYSTEM -> stringResource(R.string.profile_dark_mode_system)
-    DarkMode.LIGHT -> stringResource(R.string.profile_dark_mode_light)
-    DarkMode.DARK -> stringResource(R.string.profile_dark_mode_dark)
-}
-
-@Composable
-internal fun darkModeDesc(mode: DarkMode): String = when (mode) {
-    DarkMode.SYSTEM -> stringResource(R.string.profile_dark_mode_system_desc)
-    DarkMode.LIGHT -> stringResource(R.string.profile_dark_mode_light_desc)
-    DarkMode.DARK -> stringResource(R.string.profile_dark_mode_dark_desc)
-}
-
-@Composable
-internal fun appLockTimeoutLabel(timeout: AppLockTimeout): String = when (timeout) {
-    AppLockTimeout.IMMEDIATE -> stringResource(R.string.app_lock_timeout_immediate)
-    AppLockTimeout.THIRTY_SECONDS -> stringResource(R.string.app_lock_timeout_30s)
-    AppLockTimeout.ONE_MINUTE -> stringResource(R.string.app_lock_timeout_1m)
-    AppLockTimeout.FIVE_MINUTES -> stringResource(R.string.app_lock_timeout_5m)
-}
-
-/** 应用锁离开后重新验证的时长选择 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun AppLockTimeoutSheet(
-    current: AppLockTimeout,
-    onDismiss: () -> Unit,
-    onSelect: (AppLockTimeout) -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState()
-    AppModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        Text(
-            text = stringResource(R.string.profile_app_lock_relock),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)
-        )
-        AppLockTimeout.entries.forEach { timeout ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelect(timeout) }
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RadioButton(
-                    selected = current == timeout,
-                    onClick = { onSelect(timeout) }
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = appLockTimeoutLabel(timeout),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-    }
-}
-
-@Composable
-internal fun seekGestureSensitivityLabel(sensitivity: SeekGestureSensitivity): String = when (sensitivity) {
-    SeekGestureSensitivity.FINE -> stringResource(R.string.profile_seek_sensitivity_fine)
-    SeekGestureSensitivity.STANDARD -> stringResource(R.string.profile_seek_sensitivity_standard)
-    SeekGestureSensitivity.FAST -> stringResource(R.string.profile_seek_sensitivity_fast)
-}
-
-@Composable
-internal fun seekGestureSensitivityDesc(sensitivity: SeekGestureSensitivity): String = when (sensitivity) {
-    SeekGestureSensitivity.FINE -> stringResource(R.string.profile_seek_sensitivity_fine_desc)
-    SeekGestureSensitivity.STANDARD -> stringResource(R.string.profile_seek_sensitivity_standard_desc)
-    SeekGestureSensitivity.FAST -> stringResource(R.string.profile_seek_sensitivity_fast_desc)
-}
-
-/** 播放器横向滑动手势灵敏度选择底部弹窗 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun SeekSensitivitySheet(
-    current: SeekGestureSensitivity,
-    onDismiss: () -> Unit,
-    onSelect: (SeekGestureSensitivity) -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState()
-    AppModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        Text(
-            text = stringResource(R.string.profile_seek_sensitivity),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)
-        )
-        SeekGestureSensitivity.entries.forEach { sensitivity ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelect(sensitivity) }
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RadioButton(
-                    selected = current == sensitivity,
-                    onClick = { onSelect(sensitivity) }
-                )
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = seekGestureSensitivityLabel(sensitivity),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = seekGestureSensitivityDesc(sensitivity),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-    }
-}
-
-/** 视频缓冲大小设置底部弹窗：配置 Wi-Fi / 数据流量向前预缓冲与内存回退缓冲 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun VideoBufferSizeSheet(
-    wifiBufferSize: VideoBufferSize,
-    cellularBufferSize: VideoBufferSize,
-    backBufferSize: VideoBackBufferSize,
-    onWifiBufferSizeChange: (VideoBufferSize) -> Unit,
-    onCellularBufferSizeChange: (VideoBufferSize) -> Unit,
-    onBackBufferSizeChange: (VideoBackBufferSize) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    AppModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        Column(
+    Column(modifier = modifier.fillMaxWidth()) {
+        // 标题行直接落于页面背景，字色、字号、左缩进与「数据与状态」分组标题对齐
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 28.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.profile_buffer_size),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = stringResource(R.string.profile_buffer_size_sheet_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(18.dp))
-            BufferNetworkSection(
-                icon = AppIcons.Wifi,
-                title = stringResource(R.string.profile_buffer_network_wifi),
-                selected = wifiBufferSize,
-                onSelect = onWifiBufferSizeChange
-            )
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider(
-                thickness = 0.8.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-            )
-            Spacer(Modifier.height(16.dp))
-            BufferNetworkSection(
-                icon = AppIcons.SignalCellularAlt,
-                title = stringResource(R.string.profile_buffer_network_cellular),
-                selected = cellularBufferSize,
-                onSelect = onCellularBufferSizeChange
-            )
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider(
-                thickness = 0.8.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-            )
-            Spacer(Modifier.height(16.dp))
-            BackBufferSection(
-                selected = backBufferSize,
-                onSelect = onBackBufferSizeChange
-            )
-        }
-    }
-}
-
-@Composable
-private fun BackBufferSection(
-    selected: VideoBackBufferSize,
-    onSelect: (VideoBackBufferSize) -> Unit
-) {
-    BufferTierSection(
-        icon = AppIcons.Replay,
-        title = stringResource(R.string.profile_back_buffer_title),
-        options = VideoBackBufferSize.entries,
-        selected = selected,
-        labelOf = { videoBackBufferSizeLabel(it) },
-        tierOf = { videoBackBufferSizeTierLabel(it) },
-        descOf = { videoBackBufferSizeDesc(it) },
-        onSelect = onSelect
-    )
-}
-
-@Composable
-private fun BufferNetworkSection(
-    icon: ImageVector,
-    title: String,
-    selected: VideoBufferSize,
-    onSelect: (VideoBufferSize) -> Unit
-) {
-    BufferTierSection(
-        icon = icon,
-        title = title,
-        options = VideoBufferSize.entries,
-        selected = selected,
-        labelOf = { videoBufferSizeLabel(it) },
-        tierOf = { videoBufferSizeTierLabel(it) },
-        descOf = { videoBufferSizeDesc(it) },
-        onSelect = onSelect
-    )
-}
-
-@Composable
-private fun <T> BufferTierSection(
-    icon: ImageVector,
-    title: String,
-    options: List<T>,
-    selected: T,
-    labelOf: @Composable (T) -> String,
-    tierOf: @Composable (T) -> String,
-    descOf: @Composable (T) -> String,
-    onSelect: (T) -> Unit
-) {
-    val haptics = rememberAppHaptics()
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(8.dp))
             Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f)
+                text = stringResource(R.string.profile_section_favorites),
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = scheme.primary,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp)
             )
-            Text(
-                text = "${labelOf(selected)} · ${tierOf(selected)}",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        val rows = options.chunked(if (options.size <= 4) 4 else 3)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            rows.forEach { rowOptions ->
+            if (records.isNotEmpty() || groups.isNotEmpty()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .clip(AppShapes.Small)
+                        .clickable {
+                            haptics.tick()
+                            onOpenOverview()
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    rowOptions.forEach { option ->
-                        val isSelected = option == selected
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(AppShapes.Medium)
-                                .background(
-                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                                )
-                                .then(
-                                    if (isSelected) {
-                                        Modifier.border(
-                                            width = 1.dp,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            shape = AppShapes.Medium
-                                        )
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clickable {
-                                    haptics.tick()
-                                    onSelect(option)
-                                }
-                                .padding(vertical = 10.dp, horizontal = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = labelOf(option),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                    else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1
-                                )
+                    Text(
+                        text = stringResource(R.string.profile_favorites_manage_action),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant
+                    )
+                    Icon(
+                        imageVector = AppIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        when (mode) {
+            FavoritesShelfMode.EMPTY -> {
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .fillMaxWidth()
+                        .clip(AppShapes.Large)
+                        .border(
+                            width = 1.dp,
+                            color = scheme.outlineVariant.copy(alpha = 0.5f),
+                            shape = AppShapes.Large
+                        )
+                        .clickable {
+                            haptics.tick()
+                            onOpenAll()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(AppShapes.Medium)
+                            .background(scheme.surfaceContainerHigh),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.VideoLibraryOutline,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.profile_favorites_empty_title),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = scheme.onSurface
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.profile_favorites_empty_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            FavoritesShelfMode.ALL_ONLY -> {
+                val lastAt = records.firstOrNull()?.favoritedAt
+                Card(
+                    onClick = {
+                        haptics.tick()
+                        onOpenAll()
+                    },
+                    shape = AppShapes.Large,
+                    colors = CardDefaults.cardColors(containerColor = appCardContainerColor()),
+                    border = BorderStroke(0.6.dp, scheme.outlineVariant.copy(alpha = 0.35f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.width(116.dp)) {
+                            StackedFolderFrame(previews = records.take(4), count = records.size)
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = allLabel,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = AppTypeScale.BodyLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = scheme.onSurface
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.profile_favorites_item_count, records.size),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant
+                            )
+                            if (lastAt != null) {
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = tierOf(option),
+                                    text = stringResource(
+                                        R.string.favorites_total_meta,
+                                        relativeTime(lastAt)
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1
+                                    color = scheme.onSurfaceVariant.copy(alpha = 0.85f)
                                 )
                             }
                         }
+                        Icon(
+                            imageVector = AppIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant
+                        )
                     }
                 }
             }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = descOf(selected),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
 
-/** 播放器底栏控制按钮显示设置弹窗 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun PlayerButtonsSheet(
-    showSpeedButton: Boolean,
-    showEpisodeButton: Boolean,
-    showTrackButton: Boolean,
-    onShowSpeedButtonChange: (Boolean) -> Unit,
-    onShowEpisodeButtonChange: (Boolean) -> Unit,
-    onShowTrackButtonChange: (Boolean) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    AppModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 28.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.profile_player_buttons),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = stringResource(R.string.profile_player_buttons_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(14.dp))
-            PlayerButtonToggleRow(
-                title = stringResource(R.string.player_button_speed),
-                desc = stringResource(R.string.player_button_speed_desc),
-                checked = showSpeedButton,
-                onCheckedChange = onShowSpeedButtonChange
-            )
-            HorizontalDivider(
-                thickness = 0.8.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            )
-            PlayerButtonToggleRow(
-                title = stringResource(R.string.player_button_episode),
-                desc = stringResource(R.string.player_button_episode_desc),
-                checked = showEpisodeButton,
-                onCheckedChange = onShowEpisodeButtonChange
-            )
-            HorizontalDivider(
-                thickness = 0.8.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            )
-            PlayerButtonToggleRow(
-                title = stringResource(R.string.player_button_track),
-                desc = stringResource(R.string.player_button_track_desc),
-                checked = showTrackButton,
-                onCheckedChange = onShowTrackButtonChange
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlayerButtonToggleRow(
-    title: String,
-    desc: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean = true
-) {
-    val haptics = rememberAppHaptics()
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .alpha(if (enabled) 1f else 0.45f)
-            .clickable(enabled = enabled) {
-                haptics.tick()
-                onCheckedChange(!checked)
-            }
-            .padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = desc,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Switch(
-            checked = checked,
-            enabled = enabled,
-            onCheckedChange = {
-                haptics.tick()
-                onCheckedChange(it)
-            }
-        )
-    }
-}
-
-/** 播放器倍速菜单自定义选项弹窗 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun SpeedOptionsSheet(
-    selectedSpeeds: List<Float>,
-    onSpeedsChange: (List<Float>) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val haptics = rememberAppHaptics()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    AppModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 28.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = stringResource(R.string.profile_speed_options),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold
+            FavoritesShelfMode.PAIR -> {
+                val singleGroup = groups.first()
+                val firstTile = ProfileFolderTileModel(
+                    key = "group_${singleGroup.id}",
+                    title = singleGroup.name,
+                    count = groupCountOf(singleGroup.id),
+                    previews = groupPreviewOf(singleGroup.id, 4),
+                    filter = "group",
+                    groupId = singleGroup.id
                 )
-                if (selectedSpeeds != DEFAULT_PLAYBACK_SPEEDS) {
-                    TextButton(
-                        onClick = {
-                            haptics.tick()
-                            onSpeedsChange(DEFAULT_PLAYBACK_SPEEDS)
-                        }
-                    ) {
-                        Text(stringResource(R.string.player_settings_reset_default))
+                val secondTile = ProfileFolderTileModel(
+                    key = "ungrouped",
+                    title = ungroupedLabel,
+                    count = ungroupedCount,
+                    previews = ungroupedPreviews.take(4),
+                    filter = "ungrouped"
+                )
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    listOf(firstTile, secondTile).forEach { tile ->
+                        ProfileFolderTile(
+                            tile = tile,
+                            onClick = {
+                                haptics.tick()
+                                when {
+                                    tile.groupId != null -> onOpenGroup(tile.groupId)
+                                    else -> onOpenUngrouped()
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = stringResource(R.string.profile_speed_options_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(16.dp))
-            AVAILABLE_PLAYBACK_SPEEDS.chunked(3).forEach { row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    row.forEach { speed ->
-                        val isSelected = selectedSpeeds.any {
-                            kotlin.math.abs(it - speed) < 0.001f
+
+            FavoritesShelfMode.CAROUSEL -> {
+                val tiles = remember(groups, records, memberships, ungroupedCount, ungroupedLabel) {
+                    buildList {
+                        groups.forEach { group ->
+                            add(
+                                ProfileFolderTileModel(
+                                    key = "group_${group.id}",
+                                    title = group.name,
+                                    count = groupCountOf(group.id),
+                                    previews = groupPreviewOf(group.id, 4),
+                                    filter = "group",
+                                    groupId = group.id
+                                )
+                            )
                         }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(AppShapes.Medium)
-                                .background(
-                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        if (ungroupedCount > 0) {
+                            add(
+                                ProfileFolderTileModel(
+                                    key = "ungrouped",
+                                    title = ungroupedLabel,
+                                    count = ungroupedCount,
+                                    previews = ungroupedPreviews.take(4),
+                                    filter = "ungrouped"
                                 )
-                                .then(
-                                    if (isSelected) {
-                                        Modifier.border(
-                                            width = 1.dp,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            shape = AppShapes.Medium
-                                        )
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clickable {
-                                    haptics.tick()
-                                    onSpeedsChange(
-                                        togglePlaybackSpeedOption(selectedSpeeds, speed)
-                                    )
-                                }
-                                .padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "${formatPlaybackSpeed(speed)}x",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-            }
-        }
-    }
-}
-
-internal fun formatAvatarBorderDpLabel(borderDp: Float, noneLabel: String): String = when {
-    borderDp <= 0f -> noneLabel
-    borderDp % 1f == 0f -> "${borderDp.toInt()}dp"
-    else -> "${borderDp}dp"
-}
-
-/** 进度条女优头像圆点设置弹窗：支持开关、1dp 步进大小调节（16–42dp）、外框白边粗细、拖动放大开关与可交互暗色播放器实时预览 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun ProgressBarAvatarSheet(
-    enabled: Boolean,
-    avatarSizeDp: Int,
-    dragZoomEnabled: Boolean,
-    avatarBorderDp: Float,
-    onEnabledChange: (Boolean) -> Unit,
-    onAvatarSizeDpChange: (Int) -> Unit,
-    onDragZoomEnabledChange: (Boolean) -> Unit,
-    onAvatarBorderDpChange: (Float) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val haptics = rememberAppHaptics()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var localSizeDp by remember(avatarSizeDp) { mutableIntStateOf(avatarSizeDp) }
-    LaunchedEffect(avatarSizeDp) {
-        localSizeDp = avatarSizeDp
-    }
-    var previewPosMs by remember { mutableLongStateOf(1_134_000L) }
-    val previewDurationMs = 2_700_000L
-    val previewProgressState = remember {
-        PlaybackProgressState(
-            initialPositionMs = previewPosMs,
-            initialDurationMs = previewDurationMs,
-            initialBufferedPositionMs = 1_512_000L
-        )
-    }.apply {
-        positionMs = previewPosMs
-    }
-    val previewCachedSlots = remember {
-        List(24) { index ->
-            if (index <= 13 || index in 17..20) SegmentCacheState.AUTO_CACHED
-            else SegmentCacheState.UNCACHED
-        }
-    }
-    val portraitSizeDp = resolvePortraitAvatarSizeDp(localSizeDp)
-    val isDefault = enabled &&
-        localSizeDp == DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP &&
-        dragZoomEnabled &&
-        kotlin.math.abs(avatarBorderDp - DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP) < 0.01f
-
-    AppModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 28.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = stringResource(R.string.profile_progress_avatar_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                if (!isDefault) {
-                    TextButton(
-                        onClick = {
-                            haptics.tick()
-                            localSizeDp = DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP
-                            onEnabledChange(true)
-                            onAvatarSizeDpChange(DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP)
-                            onDragZoomEnabledChange(true)
-                            onAvatarBorderDpChange(DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP)
-                        }
-                    ) {
-                        Text(stringResource(R.string.player_settings_reset_default))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(tiles, key = { it.key }) { tile ->
+                        ProfileFolderTile(
+                            tile = tile,
+                            onClick = {
+                                haptics.tick()
+                                when {
+                                    tile.groupId != null -> onOpenGroup(tile.groupId)
+                                    tile.filter == "ungrouped" -> onOpenUngrouped()
+                                    else -> onOpenAll()
+                                }
+                            },
+                            modifier = Modifier.width(152.dp)
+                        )
                     }
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = stringResource(R.string.profile_progress_avatar_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(14.dp))
+        }
+    }
+}
 
-            // 模拟暗色全屏播放器底部条：可直接在弹窗里拖动圆点预览实际尺寸、白边与放大效果
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(AppShapes.Large)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFF231B1F), Color(0xFF141113))
-                        )
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = Color.White.copy(alpha = 0.12f),
-                        shape = AppShapes.Large
-                    )
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.profile_progress_avatar_preview_label),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.72f)
+@Composable
+private fun ProfileFolderTile(
+    tile: ProfileFolderTileModel,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(AppShapes.Medium)
+            .clickable(onClick = onClick)
+    ) {
+        StackedFolderFrame(previews = tile.previews, count = tile.count)
+        Spacer(Modifier.height(7.dp))
+        Text(
+            text = tile.title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
+        Text(
+            text = stringResource(R.string.profile_favorites_item_count, tile.count),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
+    }
+}
+
+/**
+ * 叠层文件夹封面框：顶部一条内缩的淡色叠层，下方 16:10 圆角封面拼贴，
+ * 视觉上与单条视频缩略图明显区分。
+ */
+@Composable
+private fun StackedFolderFrame(
+    previews: List<FavoriteRecord>,
+    count: Int
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // 顶部文件夹叠层“舌片”，提高对比度并保留细微间隙，使叠层轮廓在浅深色下都清晰可辨
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 14.dp)
+                .fillMaxWidth()
+                .height(5.dp)
+                .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                .background(scheme.outlineVariant.copy(alpha = if (isDark) 0.58f else 0.56f))
+        )
+        Spacer(Modifier.height(1.5.dp))
+        val coverHazeState = rememberHazeState()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.6f)
+                .clip(AppShapes.Medium)
+                .background(scheme.surfaceContainerHigh)
+                .border(
+                    width = 0.6.dp,
+                    color = scheme.outlineVariant.copy(alpha = 0.32f),
+                    shape = AppShapes.Medium
                 )
-                Spacer(Modifier.height(42.dp))
-                PlayerProgressSlider(
-                    progressState = previewProgressState,
-                    onSeek = { targetMs -> previewPosMs = targetMs },
-                    cachedSlots = previewCachedSlots,
-                    useActressAvatar = enabled,
-                    avatarSizeDp = localSizeDp,
-                    avatarDragZoomEnabled = dragZoomEnabled,
-                    avatarBorderWidthDp = avatarBorderDp,
-                    previewAvatarContent = { modifier ->
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hazeSource(state = coverHazeState)
+            ) {
+                when {
+                    previews.isEmpty() -> {
                         Box(
-                            modifier = modifier.background(
-                                Brush.linearGradient(
-                                    colors = listOf(
-                                        Color(0xFFFF8DAA),
-                                        Color(0xFFD84374)
-                                    )
-                                )
-                            ),
+                            modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = AppIcons.Person,
+                                imageVector = AppIcons.Folder,
                                 contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.fillMaxSize(0.76f)
+                                tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.size(26.dp)
                             )
                         }
                     }
-                )
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    PlaybackTimeText(progressState = previewProgressState)
-                    Text(
-                        text = if (enabled) {
-                            stringResource(
-                                R.string.profile_progress_avatar_preview_sizes,
-                                localSizeDp,
-                                portraitSizeDp
-                            )
-                        } else {
-                            "14 dp"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.78f),
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-            PlayerButtonToggleRow(
-                title = stringResource(R.string.profile_progress_avatar_toggle),
-                desc = stringResource(R.string.profile_progress_avatar_desc),
-                checked = enabled,
-                onCheckedChange = onEnabledChange
-            )
-            HorizontalDivider(
-                thickness = 0.8.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (enabled) 1f else 0.45f)
-                    .padding(top = 12.dp, bottom = 10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.profile_progress_avatar_size),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = stringResource(
-                            R.string.profile_progress_avatar_size_value,
-                            localSizeDp
-                        ),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                Slider(
-                    value = localSizeDp.toFloat(),
-                    onValueChange = { value ->
-                        val next = kotlin.math.round(value).toInt()
-                        if (next != localSizeDp) {
-                            haptics.tick()
-                            localSizeDp = next
-                        }
-                    },
-                    onValueChangeFinished = {
-                        onAvatarSizeDpChange(localSizeDp)
-                    },
-                    enabled = enabled,
-                    valueRange = MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP.toFloat()..
-                        MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP.toFloat(),
-                    steps = (MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP -
-                        MIN_PROGRESS_BAR_ACTRESS_AVATAR_DP) - 1
-                )
-                Text(
-                    text = stringResource(
-                        R.string.profile_progress_avatar_size_ratio_note,
-                        portraitSizeDp
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            HorizontalDivider(
-                thickness = 0.8.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            )
-            val noneLabel = stringResource(R.string.profile_progress_avatar_border_none)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (enabled) 1f else 0.45f)
-                    .padding(vertical = 12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.profile_progress_avatar_border),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = formatAvatarBorderDpLabel(avatarBorderDp, noneLabel),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PROGRESS_BAR_AVATAR_BORDER_OPTIONS_DP.forEach { option ->
-                        val isSelected = kotlin.math.abs(option - avatarBorderDp) < 0.01f
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(AppShapes.Medium)
-                                .background(
-                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                                )
-                                .then(
-                                    if (isSelected) {
-                                        Modifier.border(
-                                            width = 1.dp,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            shape = AppShapes.Medium
-                                        )
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clickable(enabled = enabled) {
-                                    haptics.tick()
-                                    onAvatarBorderDpChange(option)
-                                }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center
+                    previews.size == 1 -> {
+                        FavoriteCoverThumb(
+                            record = previews[0],
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    previews.size == 2 -> {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(1.5.dp)
                         ) {
-                            Text(
-                                text = formatAvatarBorderDpLabel(option, noneLabel),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1
+                            FavoriteCoverThumb(
+                                record = previews[0],
+                                modifier = Modifier.weight(1f).fillMaxHeight()
                             )
+                            FavoriteCoverThumb(
+                                record = previews[1],
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                            )
+                        }
+                    }
+                    else -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(1.5.dp)
+                        ) {
+                            repeat(2) { row ->
+                                Row(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(1.5.dp)
+                                ) {
+                                    repeat(2) { col ->
+                                        val rec = previews.getOrNull(row * 2 + col)
+                                        FavoriteCoverThumb(
+                                            record = rec,
+                                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-            HorizontalDivider(
-                thickness = 0.8.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            )
-            PlayerButtonToggleRow(
-                title = stringResource(R.string.profile_progress_avatar_drag_zoom),
-                desc = stringResource(R.string.profile_progress_avatar_drag_zoom_desc),
-                checked = dragZoomEnabled,
-                onCheckedChange = onDragZoomEnabledChange,
-                enabled = enabled
-            )
+            if (count > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .clip(AppShapes.Small)
+                        .hazeEffect(
+                            state = coverHazeState,
+                            style = HazeStyle(
+                                backgroundColor = Color.Black.copy(alpha = 0.44f),
+                                tints = listOf(HazeTint(Color.Black.copy(alpha = 0.34f))),
+                                blurRadius = 12.dp,
+                                noiseFactor = 0.02f
+                            )
+                        )
+                        .border(
+                            width = 0.6.dp,
+                            color = Color.White.copy(alpha = 0.24f),
+                            shape = AppShapes.Small
+                        )
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = count.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = AppTypeScale.Caption,
+                            fontWeight = FontWeight.Medium,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }
-

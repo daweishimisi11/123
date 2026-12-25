@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.repository.FollowedActressGroup
@@ -47,6 +49,7 @@ import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.appCardContainerColor
+import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.rememberAppHaptics
 
 private val OVERVIEW_AVATAR_SIZE = 42.dp
@@ -96,7 +99,8 @@ internal fun FollowedOverview(
     onEditGroups: () -> Unit,
     allExpanded: Boolean,
     onToggleAllExpanded: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    scrollToTopTick: Int = 0
 ) {
     if (actresses.isEmpty() && groups.isEmpty()) {
         EmptyState(
@@ -120,10 +124,21 @@ internal fun FollowedOverview(
         }
     }
 
+    val gridState = rememberLazyStaggeredGridState()
+    ScrollToTopOnTickEffect(scrollToTopTick = scrollToTopTick) {
+        gridState.scrollToItem(0)
+    }
+
     LazyVerticalStaggeredGrid(
+        state = gridState,
         columns = StaggeredGridCells.Fixed(2),
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 8.dp,
+            bottom = 28.dp + LocalBottomBarInset.current
+        ),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalItemSpacing = 10.dp
     ) {

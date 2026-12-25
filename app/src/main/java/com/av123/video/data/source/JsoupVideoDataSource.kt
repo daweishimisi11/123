@@ -420,21 +420,43 @@ class JsoupVideoDataSource(
      */
     override suspend fun search(keyword: String, page: Int): CategoryPage =
         withContext(Dispatchers.IO) {
-            if (keyword.isBlank()) return@withContext CategoryPage(emptyList(), siteId = config.id)
-            val query = URLEncoder.encode(keyword, "UTF-8")
+            val trimmed = keyword.trim()
+            if (trimmed.isBlank()) return@withContext CategoryPage(emptyList(), siteId = config.id)
+            // 无连字符紧凑编号（如 IPX589）改写为带连字符查询第 1 页并按标准 slug 过滤出所有版本
+            val compactCode = resolveCompactCodeSearch(trimmed)
+            val serverKeyword = compactCode?.first ?: trimmed
+            val requestPage = if (compactCode != null) 1 else page
+            val query = URLEncoder.encode(serverKeyword, "UTF-8")
             val url = buildString {
                 append(joinUrl(config.baseUrl, config.localePath + config.searchPath))
                 append("?").append(config.searchQueryParam).append("=").append(query)
-                if (page > 1) append("&").append(config.pageParam).append("=").append(page)
+                if (requestPage > 1) append("&").append(config.pageParam).append("=").append(requestPage)
             }
-            parseSearchDocument(fetchDoc(url), page)
+            parseSearchDocument(fetchDoc(url), requestPage, exactBaseSlug = compactCode?.second)
         }
 
     /** 搜索结果页文档解析（与网络请求分离，便于单元测试） */
-    internal fun parseSearchDocument(doc: Document, page: Int): CategoryPage {
-        val videos = doc.select(config.cardSelector).mapNotNull { parseCard(it, "搜索") }
+    internal fun parseSearchDocument(
+        doc: Document,
+        page: Int,
+        exactBaseSlug: String? = null
+    ): CategoryPage {
+        val parsedVideos = doc.select(config.cardSelector).mapNotNull { parseCard(it, "搜索") }
+        if (!exactBaseSlug.isNullOrBlank()) {
+            val filtered = parsedVideos.filter { video ->
+                val idSlug = VideoCodeNormalizer.normalizeSlug(video.id)
+                val codeSlug = VideoCodeNormalizer.normalizeSlug(video.code)
+                idSlug == exactBaseSlug || codeSlug == exactBaseSlug
+            }
+            return CategoryPage(
+                videos = filtered,
+                pagination = null,
+                totalCount = filtered.size,
+                siteId = config.id
+            )
+        }
         return CategoryPage(
-            videos = videos,
+            videos = parsedVideos,
             pagination = parsePagination(doc, page),
             totalCount = parsePageheadCount(doc),
             siteId = config.id
@@ -614,7 +636,24 @@ class JsoupVideoDataSource(
 
     companion object {
         internal val POSITIVE_INT_REGEX = Regex("""[\d,]+""")
+        private val COMPACT_VIDEO_CODE_REGEX = Regex("""^([A-Za-z]{2,6})(\d{2,6})$""")
         private val TITLE_CODE_REGEX = Regex("""^([A-Za-z0-9][A-Za-z0-9\-]{1,45}?)\s*(?:[—–]|(?<=\s)-)\s*""")
+
+        /**
+         * 识别无连字符紧凑编号（如 `IPX589`、`SSIS001`，排除 `FC` 前缀），
+         * 返回 `(发往站点的带连字符查询词, 用于本地过滤的标准 slug)`。
+         */
+        internal fun resolveCompactCodeSearch(keyword: String): Pair<String, String>? {
+            val trimmed = keyword.trim()
+            val match = COMPACT_VIDEO_CODE_REGEX.matchEntire(trimmed) ?: return null
+            val prefix = match.groupValues[1]
+            if (prefix.equals("fc", ignoreCase = true)) return null
+            val digits = match.groupValues[2]
+            val rewritten = "$prefix-$digits"
+            val normalizedSlug = VideoCodeNormalizer.normalizeSlug(rewritten)
+            if (normalizedSlug.isBlank()) return null
+            return rewritten to normalizedSlug
+        }
         private val VIEWS_NUM_REGEX = Regex("""[\d,.]+""")
         private val AGO_DAYS_ZH_REGEX = Regex("""(\d+)\s*天""")
         private val AGO_HOURS_ZH_REGEX = Regex("""(\d+)\s*小时""")

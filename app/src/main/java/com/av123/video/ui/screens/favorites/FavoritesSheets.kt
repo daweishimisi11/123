@@ -1,9 +1,5 @@
 package com.av123.video.ui.screens.favorites
 
-import com.av123.video.ui.icons.AppIcons
-
-import com.av123.video.ui.theme.AppShapes
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,12 +7,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -41,18 +39,78 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.av123.video.R
-import com.av123.video.ui.components.AppAlertDialog
-import com.av123.video.ui.components.AppModalBottomSheet
 import com.av123.video.data.repository.FavoriteGroup
+import com.av123.video.data.repository.GroupEditResult
 import com.av123.video.data.repository.MAX_FAVORITE_GROUPS
 import com.av123.video.data.repository.MAX_FAVORITE_GROUP_NAME_LENGTH
-import com.av123.video.data.repository.GroupEditResult
+import com.av123.video.ui.components.AppAlertDialog
+import com.av123.video.ui.components.AppModalBottomSheet
+import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.launch
 
+/** 批量管理收藏夹时每个收藏夹的三态：全不在 / 部分在 / 全在 */
+internal enum class GroupMembershipTriState {
+    NONE,
+    PARTIAL,
+    ALL
+}
+
+internal data class GroupMembershipDiff(
+    val toAddGroupIds: Set<Long>,
+    val toRemoveGroupIds: Set<Long>
+)
+
+/** 计算一组选中视频在每个收藏夹下的初始三态（纯函数，便于单测） */
+internal fun resolveGroupTriStates(
+    groupIds: Collection<Long>,
+    selectedKeys: Set<String>,
+    memberships: Map<String, Set<Long>>
+): Map<Long, GroupMembershipTriState> {
+    if (selectedKeys.isEmpty()) return groupIds.associateWith { GroupMembershipTriState.NONE }
+    return groupIds.associateWith { groupId ->
+        val hitCount = selectedKeys.count { key -> memberships[key]?.contains(groupId) == true }
+        when {
+            hitCount == 0 -> GroupMembershipTriState.NONE
+            hitCount == selectedKeys.size -> GroupMembershipTriState.ALL
+            else -> GroupMembershipTriState.PARTIAL
+        }
+    }
+}
+
+/** 对比初始三态与目标三态，输出需要加入和需要移出的收藏夹集合（PARTIAL 保持原样） */
+internal fun computeGroupMembershipDiff(
+    initialStates: Map<Long, GroupMembershipTriState>,
+    targetStates: Map<Long, GroupMembershipTriState>
+): GroupMembershipDiff {
+    val toAdd = mutableSetOf<Long>()
+    val toRemove = mutableSetOf<Long>()
+    targetStates.forEach { (groupId, target) ->
+        val initial = initialStates[groupId] ?: GroupMembershipTriState.NONE
+        if (target == initial) return@forEach
+        when (target) {
+            GroupMembershipTriState.ALL -> toAdd += groupId
+            GroupMembershipTriState.NONE -> toRemove += groupId
+            GroupMembershipTriState.PARTIAL -> Unit
+        }
+    }
+    return GroupMembershipDiff(toAddGroupIds = toAdd, toRemoveGroupIds = toRemove)
+}
+
+/** 点击三态复选框的下一个状态：NONE/PARTIAL → ALL，ALL → NONE */
+internal fun toggleGroupTriState(current: GroupMembershipTriState): GroupMembershipTriState =
+    when (current) {
+        GroupMembershipTriState.ALL -> GroupMembershipTriState.NONE
+        GroupMembershipTriState.NONE,
+        GroupMembershipTriState.PARTIAL -> GroupMembershipTriState.ALL
+    }
+
 /**
- * “加入收藏夹”单选选择器（主流做法）：
- * 文件夹逐行列出，点选高亮但不关闭；可就地新建收藏夹；底部“完成”统一确认。
- * 已在所选文件夹内的视频不会重复添加，撤销也只移除本次新增的关系。
+ * 批量「管理收藏夹」多选三态选择器：
+ * - 支持同时加入多个收藏夹、取消勾选移出指定收藏夹，部分视频已在其中时显示横线（保持原样）；
+ * - 顶部提供「移出所有收藏夹（放回未分组）」快捷行；
+ * - 支持就地新建收藏夹并自动勾上；点「完成」一次事务落库并支持撤销。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,13 +120,13 @@ internal fun FolderPickerSheet(
     selectedVideoIds: Set<String>,
     createGroup: suspend (String) -> GroupEditResult,
     onDismiss: () -> Unit,
-    onConfirm: (group: FavoriteGroup, toAdd: List<String>) -> Unit
+    onConfirm: (diff: GroupMembershipDiff) -> Unit
 ) {
-    // 预选：所有选中视频同属且唯一共有的收藏夹
-    val preselected = remember(groups, selectedVideoIds, memberships) {
-        commonSingleGroup(selectedVideoIds.map { memberships[it].orEmpty() })
+    val haptics = rememberAppHaptics()
+    val initialStates = remember(groups, selectedVideoIds, memberships) {
+        resolveGroupTriStates(groups.map { it.id }, selectedVideoIds, memberships)
     }
-    var selectedGroupId by remember { mutableStateOf(preselected) }
+    var targetStates by remember(initialStates) { mutableStateOf(initialStates) }
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
@@ -80,6 +138,12 @@ internal fun FolderPickerSheet(
         MAX_FAVORITE_GROUPS
     )
 
+    val allCleared = targetStates.values.all { it == GroupMembershipTriState.NONE }
+    val diff = remember(initialStates, targetStates) {
+        computeGroupMembershipDiff(initialStates, targetStates)
+    }
+    val hasChanges = diff.toAddGroupIds.isNotEmpty() || diff.toRemoveGroupIds.isNotEmpty()
+
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     AppModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -89,17 +153,69 @@ internal fun FolderPickerSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 8.dp)
+                .padding(bottom = 12.dp)
         ) {
             Text(
                 text = stringResource(R.string.favorites_picker_title, selectedVideoIds.size),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(bottom = 10.dp)
+                style = MaterialTheme.typography.titleMedium
             )
+            Text(
+                text = stringResource(R.string.favorites_picker_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
+            )
+
+            // 快捷行：全部设为未分组（移出所有收藏夹，但保留收藏）
+            if (groups.isNotEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(AppShapes.Medium)
+                        .background(
+                            if (allCleared) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                            else MaterialTheme.colorScheme.surfaceContainerLow
+                        )
+                        .clickable {
+                            haptics.tick()
+                            targetStates = targetStates.mapValues { GroupMembershipTriState.NONE }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        AppIcons.Inbox,
+                        contentDescription = null,
+                        tint = if (allCleared) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.favorites_ungrouped_clear_all),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 10.dp)
+                    )
+                    if (allCleared) {
+                        Icon(
+                            AppIcons.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 360.dp)
+                    .padding(top = 6.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 if (creating) {
@@ -126,7 +242,8 @@ internal fun FolderPickerSheet(
                                 scope.launch {
                                     when (val result = createGroup(newName.trim())) {
                                         is GroupEditResult.Success -> {
-                                            selectedGroupId = result.group.id
+                                            targetStates = targetStates +
+                                                (result.group.id to GroupMembershipTriState.ALL)
                                             creating = false
                                             newName = ""
                                             errorText = null
@@ -162,8 +279,11 @@ internal fun FolderPickerSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(AppShapes.Medium)
-                            .clickable { creating = true }
-                            .padding(vertical = 8.dp)
+                            .clickable {
+                                haptics.tick()
+                                creating = true
+                            }
+                            .padding(horizontal = 4.dp, vertical = 8.dp)
                     ) {
                         Icon(
                             AppIcons.CreateNewFolder,
@@ -187,41 +307,20 @@ internal fun FolderPickerSheet(
                     )
                 }
                 groups.forEach { group ->
-                    val selected = selectedGroupId == group.id
+                    val state = targetStates[group.id] ?: GroupMembershipTriState.NONE
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(AppShapes.Medium)
-                            .clickable { selectedGroupId = group.id }
-                            .padding(vertical = 10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .then(
-                                    if (selected) {
-                                        Modifier.background(MaterialTheme.colorScheme.primary)
-                                    } else {
-                                        Modifier.border(
-                                            1.5.dp,
-                                            MaterialTheme.colorScheme.outline,
-                                            CircleShape
-                                        )
-                                    }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (selected) {
-                                Icon(
-                                    AppIcons.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(14.dp)
-                                )
+                            .clickable {
+                                haptics.tick()
+                                targetStates = targetStates +
+                                    (group.id to toggleGroupTriState(state))
                             }
-                        }
+                            .padding(horizontal = 4.dp, vertical = 10.dp)
+                    ) {
+                        TriStateCheckboxBox(state = state)
                         Text(
                             text = group.name,
                             style = MaterialTheme.typography.bodyLarge,
@@ -236,18 +335,55 @@ internal fun FolderPickerSheet(
             }
             Button(
                 onClick = {
-                    val group = groups.firstOrNull { it.id == selectedGroupId } ?: return@Button
-                    val toAdd = selectedVideoIds
-                        .filterNot { memberships[it]?.contains(group.id) == true }
-                    onConfirm(group, toAdd)
+                    haptics.confirm()
+                    onConfirm(diff)
                 },
-                enabled = selectedGroupId != null,
+                enabled = hasChanges,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp)
+                    .padding(top = 10.dp)
             ) {
                 Text(stringResource(R.string.favorites_picker_done))
             }
+        }
+    }
+}
+
+@Composable
+private fun TriStateCheckboxBox(state: GroupMembershipTriState) {
+    val scheme = MaterialTheme.colorScheme
+    val filled = state != GroupMembershipTriState.NONE
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .then(
+                if (filled) {
+                    Modifier.background(
+                        if (state == GroupMembershipTriState.ALL) scheme.primary
+                        else scheme.primary.copy(alpha = 0.72f)
+                    )
+                } else {
+                    Modifier.border(1.5.dp, scheme.outline, RoundedCornerShape(6.dp))
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        when (state) {
+            GroupMembershipTriState.ALL -> Icon(
+                AppIcons.Check,
+                contentDescription = null,
+                tint = scheme.onPrimary,
+                modifier = Modifier.size(14.dp)
+            )
+            GroupMembershipTriState.PARTIAL -> Box(
+                modifier = Modifier
+                    .width(10.dp)
+                    .height(2.dp)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(scheme.onPrimary)
+            )
+            GroupMembershipTriState.NONE -> Unit
         }
     }
 }

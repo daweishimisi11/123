@@ -33,7 +33,7 @@ data class FavoriteGroupItem(
         get() = siteId.ifBlank { DEFAULT_SITE_ID } to videoId
 }
 
-const val MAX_FAVORITE_GROUPS = 20
+const val MAX_FAVORITE_GROUPS = 100
 const val MAX_FAVORITE_GROUP_NAME_LENGTH = 30
 
 sealed interface GroupEditResult {
@@ -252,6 +252,38 @@ class FavoriteRepository(
             )
         } else {
             groupDao.removeItems(groupId, normalizedKeys)
+        }
+    }
+
+    suspend fun applyGroupMembershipChanges(
+        keys: Collection<Pair<String, String>>,
+        toAddGroupIds: Set<Long>,
+        toRemoveGroupIds: Set<Long>
+    ) {
+        if (keys.isEmpty() || (toAddGroupIds.isEmpty() && toRemoveGroupIds.isEmpty())) return
+        val normalizedKeys = keys.map { it.first.trim().ifBlank { DEFAULT_SITE_ID } to it.second }
+        transactionRunner.run {
+            toRemoveGroupIds.forEach { groupId ->
+                groupDao.removeItems(groupId, normalizedKeys)
+            }
+            if (toAddGroupIds.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                val entities = buildList {
+                    toAddGroupIds.forEach { groupId ->
+                        normalizedKeys.forEach { (siteId, videoId) ->
+                            add(
+                                FavoriteGroupItemEntity(
+                                    groupId = groupId,
+                                    siteId = siteId,
+                                    videoId = videoId,
+                                    addedAt = now
+                                )
+                            )
+                        }
+                    }
+                }
+                groupDao.upsertItems(entities)
+            }
         }
     }
 

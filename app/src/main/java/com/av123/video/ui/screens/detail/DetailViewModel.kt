@@ -53,6 +53,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -1646,15 +1648,19 @@ internal class DetailViewModel(
             initialValue = emptySet()
         )
 
+    private val favoriteMutationMutex = Mutex()
+
     /**
-     * 收藏并更新所属收藏夹（弹层点「完成」时调用）；空集合表示未分组。
+     * 收藏并更新所属收藏夹（点击选项立即落库，串行防快速连点竞态）；空集合表示未分组。
      * 先落收藏再更新成员关系：favorite_group_items.videoId 外键指向 favorites。
      */
     fun favoriteWithGroups(groupIds: Set<Long>) {
         val video = _video.value ?: return
         viewModelScope.launch {
-            favoriteRepository.add(video)
-            favoriteRepository.replaceVideoGroups(video.id, groupIds, video.siteId)
+            favoriteMutationMutex.withLock {
+                favoriteRepository.add(video)
+                favoriteRepository.replaceVideoGroups(video.id, groupIds, video.siteId)
+            }
         }
     }
 
@@ -1665,7 +1671,11 @@ internal class DetailViewModel(
     /** 取消收藏（收藏夹关系由外键级联清理） */
     fun removeFavorite() {
         val video = _video.value ?: return
-        viewModelScope.launch { favoriteRepository.remove(video.id, video.siteId) }
+        viewModelScope.launch {
+            favoriteMutationMutex.withLock {
+                favoriteRepository.remove(video.id, video.siteId)
+            }
+        }
     }
 
     private companion object {

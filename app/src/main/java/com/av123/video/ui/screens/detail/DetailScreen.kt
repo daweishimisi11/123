@@ -592,9 +592,7 @@ fun DetailScreen(
             }
         }
         val resolvingAutoPlayText = stringResource(R.string.detail_resolving_autoplay)
-        val favoriteAddedText = stringResource(R.string.detail_favorite_added)
         val favoriteRemovedText = stringResource(R.string.detail_favorite_removed)
-        val favoriteUpdatedText = stringResource(R.string.detail_favorite_updated)
         val autoNextText = stringResource(R.string.detail_auto_next)
 
         // 收藏按钮：无论是否已收藏都打开分组弹层，支持首次收藏、原地换组及取消收藏
@@ -1167,25 +1165,11 @@ fun DetailScreen(
                 initialGroupIds = favoriteGroupIds,
                 isFavorite = isFavorite,
                 createGroup = { detailViewModel.createFavoriteGroup(it) },
-                onConfirm = { groupIds ->
-                    val wasFavorite = isFavorite
+                onApplyGroups = { groupIds ->
                     detailViewModel.favoriteWithGroups(groupIds)
-                    val singleGroupName = groupIds.singleOrNull()?.let { id ->
-                        favoriteGroups.firstOrNull { it.id == id }?.name
-                    }
-                    scope.launch {
-                        snackbarHostState.showAppSnackbar(
-                            message = when {
-                                singleGroupName != null ->
-                                    resources.getString(R.string.detail_favorited_to, singleGroupName)
-                                wasFavorite -> favoriteUpdatedText
-                                else -> favoriteAddedText
-                            },
-                            tone = SnackbarTone.Success
-                        )
-                    }
                 },
                 onRemoveFavorite = {
+                    showFavoritePicker = false
                     detailViewModel.removeFavorite()
                     scope.launch {
                         snackbarHostState.showAppSnackbar(
@@ -1194,7 +1178,30 @@ fun DetailScreen(
                         )
                     }
                 },
-                onDismiss = { showFavoritePicker = false }
+                onDismiss = { changed, finalGroupIds ->
+                    val wasFavorite = isFavorite
+                    showFavoritePicker = false
+                    if (changed) {
+                        val singleGroupName = finalGroupIds.singleOrNull()?.let { id ->
+                            favoriteGroups.firstOrNull { it.id == id }?.name
+                        }
+                        scope.launch {
+                            snackbarHostState.showAppSnackbar(
+                                message = when {
+                                    singleGroupName != null ->
+                                        resources.getString(R.string.detail_favorited_to, singleGroupName)
+                                    finalGroupIds.size > 1 ->
+                                        resources.getString(R.string.detail_favorited_to_multi, finalGroupIds.size)
+                                    wasFavorite ->
+                                        resources.getString(R.string.detail_moved_to_ungrouped)
+                                    else ->
+                                        resources.getString(R.string.detail_added_to_ungrouped)
+                                },
+                                tone = SnackbarTone.Success
+                            )
+                        }
+                    }
+                }
             )
         }
 

@@ -6,7 +6,11 @@ import com.av123.video.data.db.FollowedActressGroupEntity
 import com.av123.video.data.db.FollowedActressGroupItemEntity
 import com.av123.video.data.db.HistoryEntity
 import com.av123.video.data.db.SearchKeywordEntity
+import com.av123.video.data.prefs.BackupPrefType
+import com.av123.video.data.prefs.BackupPrefValue
+import com.av123.video.data.prefs.BackupSecrets
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BackupCodecTest {
@@ -68,7 +72,12 @@ class BackupCodecTest {
                     isManualBinding = true
                 )
             ),
-            localAvatarData = mapOf("path:/cn/actresses/a1" to "AAECAw==")
+            localAvatarData = mapOf("path:/cn/actresses/a1" to "AAECAw=="),
+            appSettings = mapOf(
+                "dynamic_color" to BackupPrefValue(BackupPrefType.BOOLEAN, "true"),
+                "active_site_id" to BackupPrefValue(BackupPrefType.STRING, "ltxjav")
+            ),
+            secrets = BackupSecrets(tpdbApiToken = "tok_123")
         )
 
         val decoded = decodeBackup(encodeBackup(data))
@@ -82,6 +91,8 @@ class BackupCodecTest {
         assertEquals(data.actressOverrides, decoded.actressOverrides)
         assertEquals(data.manualActressMappings, decoded.manualActressMappings)
         assertEquals(data.localAvatarData, decoded.localAvatarData)
+        assertEquals(data.appSettings, decoded.appSettings)
+        assertEquals(data.secrets, decoded.secrets)
     }
 
     @Test
@@ -113,5 +124,7 @@ class BackupCodecTest {
         assertEquals("123av", actress.primarySiteId)
         assertEquals("", actress.japaneseName)
         assertEquals("{}", actress.sitePathsJson)
+        assertNull(decoded.appSettings)
+        assertNull(decoded.secrets)
     }
 }

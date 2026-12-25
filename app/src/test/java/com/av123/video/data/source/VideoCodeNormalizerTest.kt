@@ -42,6 +42,29 @@ class VideoCodeNormalizerTest {
         assertEquals("SNOS-461-L", normalizedLtx.infoRows.single().value)
         assertEquals(normalizedLtx, VideoCodeNormalizer.normalizeVideoPresentation(normalizedLtx))
 
+        val ltxRestoredJaBrackets = Video(
+            id = "avsa-334",
+            title = "「LTX AVSA-334」つるてかサテンを身に纏い男を狂わす長身プリ尻痴女",
+            category = "LTX Restored",
+            code = "avsa-334",
+            infoRows = listOf(VideoInfoRow(label = "番号", value = "avsa-334")),
+            siteId = LTXJAV_SITE_ID
+        )
+        val normalizedLtxJa = VideoCodeNormalizer.normalizeVideoPresentation(ltxRestoredJaBrackets)
+        assertEquals("AVSA-334-L", normalizedLtxJa.code)
+        assertEquals("AVSA-334-L つるてかサテンを身に纏い男を狂わす長身プリ尻痴女", normalizedLtxJa.title)
+        assertEquals("AVSA-334-L", normalizedLtxJa.infoRows.single().value)
+        assertEquals(normalizedLtxJa, VideoCodeNormalizer.normalizeVideoPresentation(normalizedLtxJa))
+
+        val ltxNonRestoredJaBrackets = Video(
+            id = "abp-123",
+            title = "「ABP-123」オリジナルタイトル",
+            category = "",
+            code = "ABP-123",
+            siteId = LTXJAV_SITE_ID
+        )
+        assertEquals(ltxNonRestoredJaBrackets, VideoCodeNormalizer.normalizeVideoPresentation(ltxNonRestoredJaBrackets))
+
         val ltxNonRestored = Video(
             id = "snis-488",
             title = "SNIS-488 Uncut Original",

@@ -115,8 +115,14 @@ private fun CompactShell() {
     val settingsState by container.appSettingsState.collectAsStateWithLifecycle()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    val bottomBarDestinations = remember(settingsState.settings.bottomBarConfig) {
+        resolveBottomBarDestinations(settingsState.settings.bottomBarConfig)
+    }
+    val activeTopLevelRoutes = remember(bottomBarDestinations) {
+        bottomBarDestinations.map { it.route }.toSet()
+    }
 
-    val showBottomBar = currentRoute in TopLevelDestination.topLevelRoutes
+    val showBottomBar = currentRoute in activeTopLevelRoutes
 
     // Scaffold 的 innerPadding 取的是 systemBarsForVisualComponents，系统栏隐藏后不会归零；
     // 全屏播放时主动撤掉外壳内边距，播放器才能铺到状态栏/导航栏区域。
@@ -142,13 +148,13 @@ private fun CompactShell() {
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // 贴底时给底栏留出占位；切到悬浮时高度动画到 0，内容自然铺开
     val reservedBarHeight by animateDpAsState(
-        targetValue = if (!showBottomBar || floatingNavBar) 0.dp else 80.dp + navBarBottom,
+        targetValue = if (!showBottomBar || floatingNavBar) 0.dp else DOCKED_BOTTOM_BAR_HEIGHT + navBarBottom,
         animationSpec = Motion.pageEnter<Dp>(),
         label = "bottomBarReserved"
     )
     // 悬浮时列表底部要让出胶囊高度
     val listBottomInset by animateDpAsState(
-        targetValue = if (floatingNavBar && showBottomBar) 96.dp else 0.dp,
+        targetValue = if (floatingNavBar && showBottomBar) 92.dp else 0.dp,
         animationSpec = Motion.pageEnter<Dp>(),
         label = "bottomBarListInset"
     )
@@ -226,6 +232,7 @@ private fun CompactShell() {
                 navController = navController,
                 currentRoute = currentRoute,
                 scrollToTopTicks = scrollToTopTicks,
+                destinations = bottomBarDestinations,
                 hazeState = hazeState,
                 morph = morph
             )
@@ -243,6 +250,14 @@ private fun CompactShell() {
 private fun ExpandedShell() {
     val listNav = rememberNavController()
     val detailNav = rememberNavController()
+    val container = LocalAppContainer.current
+    val settingsState by container.appSettingsState.collectAsStateWithLifecycle()
+    val bottomBarDestinations = remember(settingsState.settings.bottomBarConfig) {
+        resolveBottomBarDestinations(settingsState.settings.bottomBarConfig)
+    }
+    val activeTopLevelRoutes = remember(bottomBarDestinations) {
+        bottomBarDestinations.map { it.route }.toSet()
+    }
 
     val listEntry by listNav.currentBackStackEntryAsState()
     val detailEntry by detailNav.currentBackStackEntryAsState()
@@ -253,7 +268,7 @@ private fun ExpandedShell() {
     var paneNavOrder by remember { mutableStateOf<List<PaneBackEntry>>(emptyList()) }
     LaunchedEffect(listEntry?.id, listRoute) {
         val secondaryListId = listEntry?.id?.takeIf {
-            listRoute != null && listRoute !in TopLevelDestination.topLevelRoutes
+            listRoute != null && listRoute !in activeTopLevelRoutes
         }
         paneNavOrder = syncExpandedPaneEntry(
             currentOrder = paneNavOrder,
@@ -311,13 +326,14 @@ private fun ExpandedShell() {
                 bottomBar = {
                     BottomBarWithAnimation(
                         visible = !detailFullscreen &&
-                            listRoute in TopLevelDestination.topLevelRoutes &&
+                            listRoute in activeTopLevelRoutes &&
                             !previewOpen.value
                     ) {
                         MorphingAppBottomBar(
                             navController = listNav,
                             currentRoute = listRoute,
                             scrollToTopTicks = scrollToTopTicks,
+                            destinations = bottomBarDestinations,
                             hazeState = null,
                             morph = 0f
                         )

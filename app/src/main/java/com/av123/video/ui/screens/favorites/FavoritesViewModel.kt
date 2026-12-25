@@ -29,7 +29,7 @@ sealed interface FavoritesFilter {
     data class Group(val groupId: Long) : FavoritesFilter
 }
 
-/** 收藏页聚合状态：收藏记录 + 收藏夹 + 每个视频所属的收藏夹 id 集合 */
+/** 收藏页聚合状态：收藏记录 + 收藏夹 + 每个视频所属的收藏夹 id 集合（含一次性分组索引） */
 @Immutable
 data class FavoritesUiState(
     val records: List<FavoriteRecord> = emptyList(),
@@ -37,7 +37,13 @@ data class FavoritesUiState(
     val memberships: Map<String, Set<Long>> = emptyMap(),
     /** 每个收藏夹最近一次加入的时间，总览卡片用它显示「3 天前」 */
     val groupLastAdded: Map<Long, Long> = emptyMap(),
-    /** 原始成员关系（含 addedAt），撤销删除时用来还原收藏夹归属 */
+    /** 每个收藏夹内 `storageKey -> addedAt`，用于夹内按加入时间倒序 */
+    val groupAddedAtByKey: Map<Long, Map<String, Long>> = emptyMap(),
+    /** 预计算：每个收藏夹内的视频列表（按 addedAt 倒序，同时间按 favoritedAt 倒序） */
+    val groupRecords: Map<Long, List<FavoriteRecord>> = emptyMap(),
+    /** 预计算：未分组的视频列表（按 favoritedAt 倒序） */
+    val ungroupedRecords: List<FavoriteRecord> = emptyList(),
+    /** 原始成员关系（含 addedAt），撤销删除/批量修改时用来还原收藏夹归属 */
     val groupItems: List<FavoriteGroupItem> = emptyList(),
     /** 首次数据库快照是否已到达，避免恢复子页时把初始空列表误判为收藏夹已删除 */
     val loaded: Boolean = false
@@ -48,47 +54,39 @@ data class FavoritesUiState(
     /** 全部收藏的最近收藏时间 */
     val totalLastFavoritedAt: Long?
         get() = records.firstOrNull()?.favoritedAt
+
     /** 未分组收藏数（不属于任何收藏夹） */
     val ungroupedCount: Int
-        get() = records.count {
-            val key = MediaStorageKeys.storageKey(it.video.siteId, it.video.id)
-            key !in memberships || memberships[key]?.isEmpty() == true
-        }
+        get() = ungroupedRecords.size
 
     /** 指定收藏夹内的收藏数 */
     fun groupCount(groupId: Long): Int =
-        records.count {
-            val key = MediaStorageKeys.storageKey(it.video.siteId, it.video.id)
-            memberships[key]?.contains(groupId) == true
-        }
+        groupRecords[groupId]?.size ?: 0
 
     /**
-     * 指定收藏夹的预览记录（总览卡片封面用）：按收藏时间倒序取前 [limit] 条，
-     * 记录本身已按时间倒序，直接过滤切片即可
+     * 指定收藏夹内某视频的「最近时间」：优先取加入该收藏夹时间 addedAt，
+     * 缺失时回退到收藏时间 favoritedAt。
+     */
+    fun recentTimestampInGroup(groupId: Long, record: FavoriteRecord): Long {
+        val key = MediaStorageKeys.storageKey(record.video.siteId, record.video.id)
+        return groupAddedAtByKey[groupId]?.get(key) ?: record.favoritedAt
+    }
+
+    /**
+     * 指定收藏夹的预览记录（总览卡片封面用）：按加入该收藏夹时间倒序取前 [limit] 条
      */
     fun groupPreview(groupId: Long, limit: Int = 4): List<FavoriteRecord> =
-        records.filter {
-            val key = MediaStorageKeys.storageKey(it.video.siteId, it.video.id)
-            memberships[key]?.contains(groupId) == true
-        }.take(limit)
+        groupRecords[groupId].orEmpty().take(limit)
 
     /** 未分组的预览记录（总览卡片封面用）：按收藏时间倒序取前 [limit] 条 */
     fun ungroupedPreview(limit: Int = 8): List<FavoriteRecord> =
-        filtered(FavoritesFilter.Ungrouped).take(limit)
+        ungroupedRecords.take(limit)
 
-    /** 按筛选条件过滤后的收藏（保持收藏时间倒序） */
+    /** 按筛选条件过滤后的收藏：收藏夹内按加入时间倒序，全部/未分组按收藏时间倒序 */
     fun filtered(filter: FavoritesFilter): List<FavoriteRecord> = when (filter) {
         FavoritesFilter.All -> records
-        FavoritesFilter.Ungrouped ->
-            records.filter {
-                val key = MediaStorageKeys.storageKey(it.video.siteId, it.video.id)
-                memberships[key].isNullOrEmpty()
-            }
-        is FavoritesFilter.Group ->
-            records.filter {
-                val key = MediaStorageKeys.storageKey(it.video.siteId, it.video.id)
-                memberships[key]?.contains(filter.groupId) == true
-            }
+        FavoritesFilter.Ungrouped -> ungroupedRecords
+        is FavoritesFilter.Group -> groupRecords[filter.groupId].orEmpty()
     }
 }
 
@@ -112,17 +110,45 @@ class FavoritesViewModel(
                 }
             }.getOrNull()
         } ?: rawRecords
+        val recordsByKey = records.associateBy {
+            MediaStorageKeys.storageKey(it.video.siteId, it.video.id)
+        }
         val memberships = items
             .groupBy { MediaStorageKeys.storageKey(it.siteId, it.videoId) }
             .mapValues { (_, groupItems) -> groupItems.map { it.groupId }.toSet() }
         val groupLastAdded = items
             .groupBy { it.groupId }
             .mapValues { (_, groupItems) -> groupItems.maxOf { it.addedAt } }
+        val groupAddedAtByKey = items
+            .groupBy { it.groupId }
+            .mapValues { (_, groupItems) ->
+                groupItems.associate { item ->
+                    MediaStorageKeys.storageKey(item.siteId, item.videoId) to item.addedAt
+                }
+            }
+        val groupRecords = groupAddedAtByKey.mapValues { (_, addedByKey) ->
+            addedByKey.entries
+                .mapNotNull { (key, addedAt) ->
+                    recordsByKey[key]?.let { record -> record to addedAt }
+                }
+                .sortedWith(
+                    compareByDescending<Pair<FavoriteRecord, Long>> { it.second }
+                        .thenByDescending { it.first.favoritedAt }
+                )
+                .map { it.first }
+        }
+        val ungroupedRecords = records.filter { record ->
+            val key = MediaStorageKeys.storageKey(record.video.siteId, record.video.id)
+            memberships[key].isNullOrEmpty()
+        }
         FavoritesUiState(
             records = records,
             groups = groups,
             memberships = memberships,
             groupLastAdded = groupLastAdded,
+            groupAddedAtByKey = groupAddedAtByKey,
+            groupRecords = groupRecords,
+            ungroupedRecords = ungroupedRecords,
             groupItems = items,
             loaded = true
         )
@@ -130,10 +156,10 @@ class FavoritesViewModel(
         .flowOn(Dispatchers.Default)
         .distinctUntilChanged()
         .stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = FavoritesUiState()
-    )
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = FavoritesUiState()
+        )
 
     /** 批量取消收藏（[storageKeys] 为 `MediaCache.storageKey`） */
     fun delete(storageKeys: Collection<String>) {
@@ -173,7 +199,7 @@ class FavoritesViewModel(
         }
     }
 
-    /** 把选中视频加入某收藏夹（单选选择器确认后调用） */
+    /** 把选中视频加入某收藏夹 */
     fun addToGroup(groupId: Long, storageKeys: Collection<String>) {
         if (storageKeys.isEmpty()) return
         viewModelScope.launch {
@@ -185,7 +211,7 @@ class FavoritesViewModel(
         }
     }
 
-    /** 从某收藏夹移出（加入收藏夹 Snackbar 的撤销路径） */
+    /** 从某收藏夹移出 */
     fun removeFromGroup(groupId: Long, storageKeys: Collection<String>) {
         if (storageKeys.isEmpty()) return
         viewModelScope.launch {
@@ -194,6 +220,47 @@ class FavoritesViewModel(
                 keys = storageKeys.map(MediaStorageKeys::parseStorageKey),
                 member = false
             )
+        }
+    }
+
+    /** 批量多对多更新收藏夹归属（一次事务完成增删） */
+    fun applyGroupMembershipChanges(
+        storageKeys: Collection<String>,
+        toAddGroupIds: Set<Long>,
+        toRemoveGroupIds: Set<Long>
+    ) {
+        if (storageKeys.isEmpty() || (toAddGroupIds.isEmpty() && toRemoveGroupIds.isEmpty())) return
+        viewModelScope.launch {
+            favoriteRepository.applyGroupMembershipChanges(
+                keys = storageKeys.map(MediaStorageKeys::parseStorageKey),
+                toAddGroupIds = toAddGroupIds,
+                toRemoveGroupIds = toRemoveGroupIds
+            )
+        }
+    }
+
+    /** 精确还原一组视频的收藏夹成员关系（用于批量修改后撤销） */
+    fun restoreGroupMemberships(
+        storageKeys: Collection<String>,
+        previousGroupItems: List<FavoriteGroupItem>
+    ) {
+        if (storageKeys.isEmpty()) return
+        viewModelScope.launch {
+            val allGroupIds = uiState.value.groups.map { it.id }.toSet()
+            val keys = storageKeys.map(MediaStorageKeys::parseStorageKey)
+            favoriteRepository.applyGroupMembershipChanges(
+                keys = keys,
+                toAddGroupIds = emptySet(),
+                toRemoveGroupIds = allGroupIds
+            )
+            val byGroup = previousGroupItems.groupBy { it.groupId }
+            byGroup.forEach { (groupId, items) ->
+                favoriteRepository.setGroupMembershipKeys(
+                    groupId = groupId,
+                    keys = items.map { it.compositeKey },
+                    member = true
+                )
+            }
         }
     }
 }
