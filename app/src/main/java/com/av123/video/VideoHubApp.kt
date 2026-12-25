@@ -467,6 +467,12 @@ class AppContainer(context: Context) {
         }
     }
 
+    fun setFollowedCardLayout(layout: com.av123.video.data.prefs.FollowedCardLayout) {
+        appScope.launchStartupTask("setFollowedCardLayout") {
+            settingsStore.setFollowedCardLayout(layout)
+        }
+    }
+
     init {
         appScope.launchStartupTask("legacyDataMigration") {
             // 旧 DataStore 历史/收藏/搜索词一次性迁入 Room（幂等，失败不写标记下次重试）

@@ -1,6 +1,8 @@
 package com.av123.video.ui.screens.followed
 
+import com.av123.video.data.model.Pagination
 import com.av123.video.data.model.Video
+import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.repository.normalizeActressSitePath
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.VideoCodeNormalizer
@@ -14,7 +16,8 @@ import kotlinx.coroutines.sync.withPermit
 sealed interface AliasPathFetchOutcome {
     data class Success(
         val videos: List<Video>,
-        val finalRelativePath: String? = null
+        val finalRelativePath: String? = null,
+        val pagination: Pagination? = null
     ) : AliasPathFetchOutcome
 
     data object NotFound : AliasPathFetchOutcome
@@ -38,7 +41,11 @@ data class AggregatedFeedResult(
     /** 首选路径 Success 但为空壳，且存在非空别名时的晋升候选 */
     val nonEmptyPreferredCandidate: String? = null,
     /** 返回 Success 的路径列表（按请求顺序） */
-    val successfulPaths: List<String> = emptyList()
+    val successfulPaths: List<String> = emptyList(),
+    /** 是否至少有一个返回结果携带了分页信息 */
+    val hasAnyPagination: Boolean = false,
+    /** 是否仍有下一页可加载 */
+    val hasMore: Boolean = false
 )
 
 private const val MAX_ALIAS_CONCURRENCY = 2
@@ -84,11 +91,17 @@ internal suspend fun aggregateSiteFeeds(
     val seenKeys = HashSet<String>()
     var firstNonEmptyAlias: String? = null
     var transientCount = 0
+    var hasAnyPagination = false
+    var hasMore = false
 
     orderedPaths.forEachIndexed { index, path ->
         when (val outcome = outcomes[index]) {
             is AliasPathFetchOutcome.Success -> {
                 successfulPaths += path
+                outcome.pagination?.let { pager ->
+                    hasAnyPagination = true
+                    if (pager.currentPage < pager.totalPages) hasMore = true
+                }
                 if (index > 0 && outcome.videos.isNotEmpty() && firstNonEmptyAlias == null) {
                     firstNonEmptyAlias = path
                 }
@@ -125,11 +138,62 @@ internal suspend fun aggregateSiteFeeds(
         deadPaths = deadPaths,
         redirectedPaths = redirectedPaths,
         nonEmptyPreferredCandidate = nonEmptyPreferredCandidate,
-        successfulPaths = successfulPaths
+        successfulPaths = successfulPaths,
+        hasAnyPagination = hasAnyPagination,
+        hasMore = hasMore
     )
 }
 
-private fun videoDedupKey(video: Video): String {
+/** 合并既有视频列表与新页视频，按编号/ID 去重并保持原顺序 */
+internal fun mergeUniqueVideos(existing: List<Video>, incoming: List<Video>): List<Video> {
+    if (incoming.isEmpty()) return existing
+    val seen = existing.mapTo(HashSet()) { videoDedupKey(it) }
+    val result = ArrayList<Video>(existing.size + incoming.size)
+    result.addAll(existing)
+    incoming.forEach { video ->
+        if (seen.add(videoDedupKey(video))) result += video
+    }
+    return result
+}
+
+/** 「全部更新」聚合视频项：携带来源创作者，便于卡片标注归属 */
+internal data class FollowedUpdateVideo(
+    val actress: FollowedActress,
+    val video: Video
+)
+
+/**
+ * 汇总当前分组内所有未读更新的视频列表：
+ * - 会话内刷新过且有精确新增差异时优先使用新增列表；
+ * - 进程重启后仅保留持久化红点时兜底取该创作者最新缓存的前 [fallbackPerUnread] 条。
+ */
+internal fun buildAllUpdatesFeed(
+    actresses: List<FollowedActress>,
+    feeds: Map<String, ActressFeedState>,
+    newVideosByPath: Map<String, List<Video>>,
+    fallbackPerUnread: Int = 4
+): List<FollowedUpdateVideo> {
+    val result = mutableListOf<FollowedUpdateVideo>()
+    val seenKeys = HashSet<String>()
+    actresses.forEach { actress ->
+        if (!actress.hasUnreadUpdate) return@forEach
+        val recorded = newVideosByPath[actress.path]
+        val sourceVideos = if (!recorded.isNullOrEmpty()) {
+            recorded
+        } else {
+            feeds[actress.path]?.videos.orEmpty().take(fallbackPerUnread)
+        }
+        sourceVideos.forEach { video ->
+            val key = videoDedupKey(video)
+            if (seenKeys.add(key)) {
+                result += FollowedUpdateVideo(actress = actress, video = video)
+            }
+        }
+    }
+    return result
+}
+
+internal fun videoDedupKey(video: Video): String {
     val normalized = VideoCodeNormalizer.normalizeCode(video.code.ifBlank { video.id })
     return normalized.ifBlank { video.id }
 }

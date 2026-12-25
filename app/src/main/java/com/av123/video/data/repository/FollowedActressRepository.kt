@@ -474,6 +474,19 @@ class FollowedActressRepository(
         }
     }
 
+    suspend fun clearUnreadUpdates(targets: List<FollowedActress>) {
+        val unreadTargets = targets.filter { it.hasUnreadUpdate }
+        if (unreadTargets.isEmpty()) return
+        transactionRunner.run {
+            unreadTargets.forEach { target ->
+                val existing = findExisting(target.path, target.japaneseName, target.name)
+                if (existing != null && existing.hasUnreadUpdate) {
+                    dao.updateUnreadFlag(existing.path, false)
+                }
+            }
+        }
+    }
+
     suspend fun saveFeed(actressPath: String, siteId: String, videos: List<Video>) {
         val fDao = feedDao ?: return
         if (actressPath.isBlank()) return

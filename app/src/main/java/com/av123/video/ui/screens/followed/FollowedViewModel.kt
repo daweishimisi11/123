@@ -62,12 +62,17 @@ fun followedFilterViewKey(filter: FollowedFilter): String = when (filter) {
     is FollowedFilter.Group -> "group:${filter.groupId}"
 }
 
-/** 单个关注演员“新片”分区状态：拉取或读取其个人页第一页视频 */
+/** 单个关注演员“新片”分区状态：拉取或读取其个人页视频并支持分页 */
 @Immutable
 data class ActressFeedState(
     val videos: List<Video> = emptyList(),
     val loading: Boolean = false,
-    val error: Boolean = false
+    val error: Boolean = false,
+    val currentPage: Int = 1,
+    val hasMore: Boolean = false,
+    val loadingMore: Boolean = false,
+    val loadMoreError: Boolean = false,
+    val page1FetchedLive: Boolean = false
 )
 
 /**
@@ -183,6 +188,15 @@ class FollowedViewModel(
     private val _feeds = MutableStateFlow<Map<String, ActressFeedState>>(emptyMap())
     val feeds: StateFlow<Map<String, ActressFeedState>> = _feeds.asStateFlow()
 
+    /** 本次会话手动刷新识别出的新增视频（key = actressPath|siteId） */
+    private val _newVideosByKey = MutableStateFlow<Map<String, List<Video>>>(emptyMap())
+    private val _newVideosByPath = MutableStateFlow<Map<String, List<Video>>>(emptyMap())
+    val newVideosByPath: StateFlow<Map<String, List<Video>>> = _newVideosByPath.asStateFlow()
+
+    /** 最近一次手动批量刷新检测到新片时递增 */
+    private val _refreshNewFoundTick = MutableStateFlow(0L)
+    val refreshNewFoundTick: StateFlow<Long> = _refreshNewFoundTick.asStateFlow()
+
     /**
      * 「全部关注」卡片的展开态：默认收起（3 行），展开/收起状态不随离开页面重置。
      * 状态放在 ViewModel（绑定 FOLLOWED 的 NavBackStackEntry）而非 rememberSaveable，
@@ -201,6 +215,7 @@ class FollowedViewModel(
     private val initialSyncHandled = mutableSetOf<String>()
     private val avatarUpgradeAttempted = mutableSetOf<String>()
     private val activeFetchJobs = mutableMapOf<String, Job>()
+    private val loadMoreJobs = mutableMapOf<String, Job>()
     private val fetchLock = Semaphore(MAX_CONCURRENCY)
     private val coverEnrichJobs = mutableMapOf<String, Job>()
     private var pullRefreshJob: Job? = null
@@ -225,6 +240,9 @@ class FollowedViewModel(
                 val currentPaths = list.mapTo(HashSet()) { it.path }
                 initialSyncHandled.removeAll { key -> key.substringBefore('|') !in currentPaths }
                 avatarUpgradeAttempted.removeAll { key -> key.substringBefore('|') !in currentPaths }
+                val prunedNewByKey = _newVideosByKey.updateAndGet { prev ->
+                    prev.filterKeys { key -> key.substringBefore('|') in currentPaths }
+                }
 
                 // 若某演员在本地还没有目标站点的缓存条目，则在展示层兜底复用已缓存的最新站源数据
                 val fallbackCachedByPath = withContext(computeDispatcher) {
@@ -243,16 +261,38 @@ class FollowedViewModel(
                         }
                         cachedByCompositeKey.forEach { (key, cached) ->
                             val existing = prev[key]
-                            if (existing?.loading != true && (existing == null || existing.videos.isEmpty())) {
+                            if (existing?.loading != true &&
+                                existing?.page1FetchedLive != true &&
+                                (existing?.currentPage ?: 1) <= 1 &&
+                                (existing == null || existing.videos.isEmpty())
+                            ) {
                                 put(
                                     key,
                                     ActressFeedState(
                                         videos = cached.videos,
                                         loading = false,
-                                        error = false
+                                        error = false,
+                                        hasMore = cached.videos.isNotEmpty()
                                     )
                                 )
                             }
+                        }
+                    }
+                }
+
+                _newVideosByPath.value = buildMap {
+                    list.forEach { actress ->
+                        if (!actress.hasUnreadUpdate) return@forEach
+                        val (targetSite, _) = resolvePreferredSiteAndPath(
+                            actress,
+                            activeFilter,
+                            prefs,
+                            activeSiteId
+                        )
+                        val key = feedCompositeKey(actress.path, targetSite)
+                        val exact = prunedNewByKey[key]
+                        if (!exact.isNullOrEmpty()) {
+                            put(actress.path, exact)
                         }
                     }
                 }
@@ -276,7 +316,8 @@ class FollowedViewModel(
                                     ActressFeedState(
                                         videos = fallback.videos,
                                         loading = false,
-                                        error = false
+                                        error = false,
+                                        hasMore = fallback.videos.isNotEmpty()
                                     )
                                 )
                             }
@@ -356,15 +397,17 @@ class FollowedViewModel(
         )
     }
 
-    /** 手动刷新：默认刷新全部，可传入当前分组内的创作者做局部刷新，对比新片后持久化标记红点与更新时间 */
+    /** 手动刷新：默认刷新全部，可传入当前分组或单个创作者做局部刷新，对比新片后持久化标记红点与更新时间 */
     fun refresh(
         targets: List<FollowedActress> = actresses.value,
-        filter: FollowedFilter = _currentFilter.value
+        filter: FollowedFilter = _currentFilter.value,
+        notifyNewFound: Boolean = targets.size > 1
     ) {
         if (targets.isEmpty()) return
         pullRefreshJob?.cancel()
         _isPullRefreshing.value = true
         val startMs = System.currentTimeMillis()
+        val foundNewFlag = java.util.concurrent.atomic.AtomicBoolean(false)
         val jobs = targets.map { actress ->
             val (targetSite, _) = preferredSiteAndPath(actress, filter)
             val feedKey = feedCompositeKey(actress.path, targetSite)
@@ -374,7 +417,8 @@ class FollowedViewModel(
                 actress = actress,
                 filter = filter,
                 isManualRefresh = true,
-                refreshTimestampMs = startMs
+                refreshTimestampMs = startMs,
+                onNewVideosFound = { foundNewFlag.set(true) }
             )
         }
         pullRefreshJob = vmScope.launch {
@@ -385,6 +429,99 @@ class FollowedViewModel(
             }
             _isPullRefreshing.value = false
             _refreshFinishTick.value += 1L
+            if (notifyNewFound && foundNewFlag.get()) {
+                _refreshNewFoundTick.value += 1L
+            }
+        }
+    }
+
+    /** 加载指定创作者下一页视频（仅追加到内存状态，不覆盖 Room 第 1 页快照） */
+    fun loadMore(actress: FollowedActress, filter: FollowedFilter = _currentFilter.value) {
+        val (targetSiteId, targetPath) = preferredSiteAndPath(actress, filter)
+        val feedKey = feedCompositeKey(actress.path, targetSiteId)
+        val current = _feedsByKey.value[feedKey] ?: _feeds.value[actress.path] ?: return
+        if (current.loading || current.loadingMore || !current.hasMore) return
+        val nextPage = current.currentPage + 1
+        loadMoreJobs.remove(feedKey)?.cancel()
+        updateFeedState(actress.path, targetSiteId) { existing ->
+            (existing ?: current).copy(loadingMore = true, loadMoreError = false)
+        }
+        loadMoreJobs[feedKey] = vmScope.launch {
+            val site = siteRegistry.siteFor(targetSiteId)
+            val paths = actress.pathsForSite(targetSiteId).ifEmpty { listOf(targetPath) }
+            val result = aggregateSiteFeeds(paths, targetPath) { path ->
+                fetchLock.withPermit {
+                    runCatchingCancellable {
+                        site.fetchByPath(path, actress.name, page = nextPage)
+                    }
+                }.fold(
+                    onSuccess = { page ->
+                        AliasPathFetchOutcome.Success(
+                            videos = page.videos,
+                            finalRelativePath = page.finalRelativePath,
+                            pagination = page.pagination
+                        )
+                    },
+                    onFailure = { error ->
+                        val status = error as? HttpStatusException
+                        if (status != null && (status.code == 404 || status.code == 410)) {
+                            AliasPathFetchOutcome.NotFound
+                        } else {
+                            AliasPathFetchOutcome.TransientError
+                        }
+                    }
+                )
+            }
+            if (!result.succeeded) {
+                updateFeedState(actress.path, targetSiteId) { existing ->
+                    existing?.copy(loadingMore = false, loadMoreError = true)
+                }
+                return@launch
+            }
+            val rawVideos = result.videos
+            val resolver = coverResolver
+            val preResolvedVideos = if (resolver == null || rawVideos.isEmpty()) {
+                rawVideos
+            } else {
+                if (targetSiteId == DEFAULT_SITE_ID) {
+                    runCatchingCancellable { resolver.cacheKnown123AvCovers(rawVideos) }
+                }
+                runCatchingCancellable { resolver.applyCachedCovers(rawVideos) }.getOrDefault(rawVideos)
+            }
+            var addedCount = 0
+            updateFeedState(actress.path, targetSiteId) { existing ->
+                val base = existing ?: current
+                val merged = mergeUniqueVideos(base.videos, preResolvedVideos)
+                addedCount = merged.size - base.videos.size
+                val nextHasMore = addedCount > 0 && if (result.hasAnyPagination) {
+                    result.hasMore
+                } else {
+                    preResolvedVideos.isNotEmpty()
+                }
+                base.copy(
+                    videos = merged,
+                    currentPage = nextPage,
+                    hasMore = nextHasMore,
+                    loadingMore = false,
+                    loadMoreError = false
+                )
+            }
+            if (resolver != null && preResolvedVideos.isNotEmpty() && addedCount > 0) {
+                vmScope.launch {
+                    val enriched = runCatchingCancellable {
+                        resolver.resolveCoverBatchProgressive(
+                            videos = preResolvedVideos,
+                            maxCount = COVER_ENRICH_CAP,
+                            allowSearchFallback = true
+                        ) { partial ->
+                            mergeEnrichedCoversIntoState(actress.path, targetSiteId, partial)
+                        }
+                    }.getOrNull()
+                    if (enriched != null && enriched != preResolvedVideos) {
+                        mergeEnrichedCoversIntoState(actress.path, targetSiteId, enriched)
+                    }
+                }
+            }
         }
     }
 
@@ -421,8 +558,9 @@ class FollowedViewModel(
         loadActress(actress, filter = _currentFilter.value, isManualRefresh = false)
     }
 
-    /** 点击进入演员详情页后仅消除小红点，不改变当前排序位置 */
+    /** 点击进入演员详情页或切换选中该演员后消除小红点，不改变当前排序位置 */
     fun clearUnreadUpdate(actress: FollowedActress) {
+        clearNewVideosCache(setOf(actress.path))
         if (!actress.hasUnreadUpdate) return
         vmScope.launch {
             followedActressRepository.clearUnreadUpdate(
@@ -433,10 +571,30 @@ class FollowedViewModel(
         }
     }
 
+    /** 批量清除指定范围内所有未读更新红点（用于「全部更新」页的「清除更新」） */
+    fun clearAllUnreadUpdates(targets: List<FollowedActress>) {
+        val unreadTargets = targets.filter { it.hasUnreadUpdate }
+        clearNewVideosCache(targets.mapTo(HashSet()) { it.path })
+        if (unreadTargets.isEmpty()) return
+        vmScope.launch {
+            followedActressRepository.clearUnreadUpdates(unreadTargets)
+        }
+    }
+
+    private fun clearNewVideosCache(paths: Set<String>) {
+        if (paths.isEmpty()) return
+        _newVideosByKey.update { map -> map.filterKeys { it.substringBefore('|') !in paths } }
+        _newVideosByPath.update { map -> map.filterKeys { it !in paths } }
+    }
+
     fun unfollow(path: String, japaneseName: String = "") {
         activeFetchJobs.entries.filter { it.key.startsWith("$path|") }.forEach {
             it.value.cancel()
             activeFetchJobs.remove(it.key)
+        }
+        loadMoreJobs.entries.filter { it.key.startsWith("$path|") }.forEach {
+            it.value.cancel()
+            loadMoreJobs.remove(it.key)
         }
         coverEnrichJobs.entries.filter { it.key.startsWith("$path|") }.forEach {
             it.value.cancel()
@@ -444,6 +602,7 @@ class FollowedViewModel(
         }
         initialSyncHandled.removeAll { it.startsWith("$path|") }
         avatarUpgradeAttempted.removeAll { it.substringBefore('|') == path }
+        clearNewVideosCache(setOf(path))
         _feedsByKey.update { map -> map.filterKeys { !it.startsWith("$path|") } }
         _feeds.update { it - path }
         vmScope.launch {
@@ -605,14 +764,16 @@ class FollowedViewModel(
         actress: FollowedActress,
         filter: FollowedFilter = _currentFilter.value,
         isManualRefresh: Boolean = false,
-        refreshTimestampMs: Long = System.currentTimeMillis()
+        refreshTimestampMs: Long = System.currentTimeMillis(),
+        onNewVideosFound: (() -> Unit)? = null
     ): Job {
         val (targetSiteId, targetPath) = preferredSiteAndPath(actress, filter)
         val feedKey = feedCompositeKey(actress.path, targetSiteId)
         activeFetchJobs.remove(feedKey)?.cancel()
+        loadMoreJobs.remove(feedKey)?.cancel()
         coverEnrichJobs.remove(feedKey)?.cancel()
         updateFeedState(actress.path, targetSiteId) { existing ->
-            (existing ?: ActressFeedState()).copy(loading = true, error = false)
+            (existing ?: ActressFeedState()).copy(loading = true, error = false, loadMoreError = false)
         }
         val job = vmScope.launch {
             val previousSnapshot = if (isManualRefresh) {
@@ -632,7 +793,11 @@ class FollowedViewModel(
                     }
                 }.fold(
                     onSuccess = { page ->
-                        AliasPathFetchOutcome.Success(page.videos, page.finalRelativePath)
+                        AliasPathFetchOutcome.Success(
+                            videos = page.videos,
+                            finalRelativePath = page.finalRelativePath,
+                            pagination = page.pagination
+                        )
                     },
                     onFailure = { error ->
                         val status = error as? HttpStatusException
@@ -663,12 +828,16 @@ class FollowedViewModel(
                     ActressFeedState(
                         videos = preResolvedVideos.orEmpty(),
                         loading = false,
-                        error = false
+                        error = false,
+                        currentPage = 1,
+                        hasMore = result.hasMore,
+                        loadingMore = false,
+                        loadMoreError = false,
+                        page1FetchedLive = true
                     )
                 } else {
                     // 保留已加载内容（手动刷新失败时不清空）
-                    ActressFeedState(
-                        videos = previous?.videos.orEmpty(),
+                    (previous ?: ActressFeedState()).copy(
                         loading = false,
                         error = previous?.videos.isNullOrEmpty()
                     )
@@ -676,17 +845,23 @@ class FollowedViewModel(
             }
             if (result.succeeded) {
                 val fetchedVideos = preResolvedVideos.orEmpty()
-                if (isManualRefresh && previousSnapshot != null &&
-                    hasNewVideos(previousSnapshot.videos, fetchedVideos)
-                ) {
-                    runCatchingCancellable {
-                        followedActressRepository.markUnreadUpdate(
-                            path = actress.path,
-                            hasUpdate = true,
-                            japaneseName = actress.japaneseName,
-                            name = actress.name,
-                            updatedAtMs = refreshTimestampMs
-                        )
+                if (isManualRefresh && previousSnapshot != null) {
+                    val addedVideos = extractNewVideos(previousSnapshot.videos, fetchedVideos)
+                    if (addedVideos.isNotEmpty()) {
+                        runCatchingCancellable {
+                            followedActressRepository.markUnreadUpdate(
+                                path = actress.path,
+                                hasUpdate = true,
+                                japaneseName = actress.japaneseName,
+                                name = actress.name,
+                                updatedAtMs = refreshTimestampMs
+                            )
+                        }
+                        _newVideosByKey.update { it + (feedKey to addedVideos) }
+                        if (preferredSiteAndPath(actress, _currentFilter.value).first == targetSiteId) {
+                            _newVideosByPath.update { it + (actress.path to addedVideos) }
+                        }
+                        onNewVideosFound?.invoke()
                     }
                 }
                 runCatchingCancellable {
@@ -767,8 +942,24 @@ class FollowedViewModel(
         updatedVideos: List<Video>
     ) {
         updateFeedState(actressPath, targetSiteId) { existing ->
-            if (existing == null || existing.videos.map { it.id } != expectedIds) existing
-            else existing.copy(videos = updatedVideos)
+            if (existing == null || existing.videos.take(expectedIds.size).map { it.id } != expectedIds) {
+                existing
+            } else if (existing.videos.size == expectedIds.size) {
+                existing.copy(videos = updatedVideos)
+            } else {
+                existing.copy(videos = updatedVideos + existing.videos.drop(expectedIds.size))
+            }
+        }
+    }
+
+    private fun mergeEnrichedCoversIntoState(
+        actressPath: String,
+        targetSiteId: String,
+        enrichedVideos: List<Video>
+    ) {
+        val byId = enrichedVideos.associateBy { it.id }
+        updateFeedState(actressPath, targetSiteId) { existing ->
+            existing?.copy(videos = existing.videos.map { video -> byId[video.id] ?: video })
         }
     }
 

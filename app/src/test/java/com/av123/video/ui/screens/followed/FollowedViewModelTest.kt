@@ -1141,4 +1141,135 @@ class FollowedViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `loadMore appends page 2 without overwriting Room page 1 snapshot`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val actressDao = InMemoryActressDao()
+            val feedDao = InMemoryFeedDao()
+            val repo = FollowedActressRepository(dao = actressDao, feedDao = feedDao)
+            val path = "/cn/actresses/paging"
+            repo.follow(
+                FollowedActress(
+                    path = path,
+                    name = "Paging",
+                    primarySiteId = DEFAULT_SITE_ID,
+                    sitePaths = mapOf(DEFAULT_SITE_ID to path)
+                )
+            )
+            val requestedPages = mutableListOf<Int>()
+            val site = object : VideoSite {
+                override val siteId: String = DEFAULT_SITE_ID
+                override suspend fun fetchHomeFeed(): HomeFeed = error("unused")
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = error("unused")
+                override suspend fun fetchByPath(
+                    path: String,
+                    label: String,
+                    page: Int,
+                    params: Map<String, String>
+                ): CategoryPage {
+                    requestedPages += page
+                    return if (page == 1) {
+                        CategoryPage(
+                            videos = listOf(Video(id = "v1", title = "V1", category = label, code = "AAA-001")),
+                            pagination = com.av123.video.data.model.Pagination(currentPage = 1, totalPages = 2)
+                        )
+                    } else {
+                        CategoryPage(
+                            videos = listOf(Video(id = "v2", title = "V2", category = label, code = "AAA-002")),
+                            pagination = com.av123.video.data.model.Pagination(currentPage = 2, totalPages = 2)
+                        )
+                    }
+                }
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = VideoDetail(null)
+                override suspend fun search(keyword: String, page: Int): CategoryPage = CategoryPage(emptyList())
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+            }
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = SiteRegistry(bundleProvider = { SiteConfigBundle() }, customSiteFactory = { site }),
+                preferredSiteId = DEFAULT_SITE_ID,
+                injectedScope = scope
+            )
+            val state1 = vm.feeds.first { it[path]?.page1FetchedLive == true }[path]!!
+            assertEquals(listOf("v1"), state1.videos.map { it.id })
+            assertTrue(state1.hasMore)
+
+            vm.loadMore(vm.actresses.value.single())
+            val state2 = vm.feeds.first { (it[path]?.videos?.size ?: 0) == 2 }[path]!!
+            assertEquals(listOf(1, 2), requestedPages)
+            assertEquals(listOf("v1", "v2"), state2.videos.map { it.id })
+            assertEquals(2, state2.currentPage)
+            assertFalse(state2.hasMore)
+
+            // Room page-1 snapshot must stay at page 1 only
+            val savedPage1 = repo.getFeed(path, DEFAULT_SITE_ID)!!
+            assertEquals(listOf("v1"), savedPage1.videos.map { it.id })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `manual refresh records exact new videos and clearAllUnreadUpdates clears all unread flags`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val actressDao = InMemoryActressDao()
+            val feedDao = InMemoryFeedDao()
+            val repo = FollowedActressRepository(dao = actressDao, feedDao = feedDao)
+            val pathA = "/cn/actresses/a"
+            val pathB = "/cn/actresses/b"
+            repo.follow(FollowedActress(path = pathA, name = "A", primarySiteId = DEFAULT_SITE_ID, sitePaths = mapOf(DEFAULT_SITE_ID to pathA)))
+            repo.follow(FollowedActress(path = pathB, name = "B", primarySiteId = DEFAULT_SITE_ID, sitePaths = mapOf(DEFAULT_SITE_ID to pathB)))
+            repo.saveFeed(pathA, DEFAULT_SITE_ID, listOf(Video(id = "a1", title = "A1", category = "A", code = "AAA-001")))
+            repo.saveFeed(pathB, DEFAULT_SITE_ID, listOf(Video(id = "b1", title = "B1", category = "B", code = "BBB-001")))
+
+            val site = object : VideoSite {
+                override val siteId: String = DEFAULT_SITE_ID
+                override suspend fun fetchHomeFeed(): HomeFeed = error("unused")
+                override suspend fun fetchByCategory(category: String, page: Int): CategoryPage = error("unused")
+                override suspend fun fetchByPath(
+                    path: String,
+                    label: String,
+                    page: Int,
+                    params: Map<String, String>
+                ): CategoryPage = when (path) {
+                    pathA -> CategoryPage(
+                        videos = listOf(
+                            Video(id = "a2", title = "A2 New", category = "A", code = "AAA-002"),
+                            Video(id = "a1", title = "A1", category = "A", code = "AAA-001")
+                        )
+                    )
+                    else -> CategoryPage(
+                        videos = listOf(Video(id = "b1", title = "B1", category = "B", code = "BBB-001"))
+                    )
+                }
+                override suspend fun fetchVideoDetail(reference: Video): VideoDetail = VideoDetail(null)
+                override suspend fun search(keyword: String, page: Int): CategoryPage = CategoryPage(emptyList())
+                override suspend fun parseRelatedFromRenderedHtml(html: String, baseUrlHint: String): List<Video> = emptyList()
+            }
+            val vm = FollowedViewModel(
+                followedActressRepository = repo,
+                siteRegistry = SiteRegistry(bundleProvider = { SiteConfigBundle() }, customSiteFactory = { site }),
+                preferredSiteId = DEFAULT_SITE_ID,
+                injectedScope = scope
+            )
+            vm.actresses.first { it.size == 2 }
+            vm.refresh(vm.actresses.value, filter = FollowedFilter.All, notifyNewFound = true)
+            vm.refreshNewFoundTick.first { it >= 1L }
+
+            val afterRefresh = vm.actresses.value.associateBy { it.path }
+            assertTrue(afterRefresh[pathA]!!.hasUnreadUpdate)
+            assertFalse(afterRefresh[pathB]!!.hasUnreadUpdate)
+            assertEquals(listOf("a2"), vm.newVideosByPath.value[pathA]?.map { it.id })
+
+            vm.clearAllUnreadUpdates(vm.actresses.value)
+            val afterClear = vm.actresses.first { list -> list.none { it.hasUnreadUpdate } }
+            assertTrue(afterClear.none { it.hasUnreadUpdate })
+            assertTrue(vm.newVideosByPath.value.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
 }

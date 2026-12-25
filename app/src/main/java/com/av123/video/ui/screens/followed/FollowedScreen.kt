@@ -22,10 +22,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,7 +35,6 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,17 +58,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.av123.video.LocalAppContainer
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
+import com.av123.video.data.prefs.FollowedCardLayout
 import com.av123.video.data.prefs.FollowedSitePreference
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.repository.FollowedActressGroup
 import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.AppSnackbarHost
-import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.Motion
-import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.launch
 
@@ -110,11 +104,30 @@ private val FollowedDestinationSaver = Saver<FollowedDestination, String>(
     }
 )
 
+private val FollowedRailSelectionSaver = Saver<FollowedRailSelection?, String>(
+    save = { selection ->
+        when (selection) {
+            null -> ""
+            FollowedRailSelection.AllUpdates -> "__all_updates__"
+            is FollowedRailSelection.Actress -> "actress:${selection.path}"
+        }
+    },
+    restore = { raw ->
+        when {
+            raw.isBlank() -> null
+            raw == "__all_updates__" -> FollowedRailSelection.AllUpdates
+            raw.startsWith("actress:") -> FollowedRailSelection.Actress(raw.removePrefix("actress:"))
+            else -> null
+        }
+    }
+)
+
 /**
  * “我的关注”页：
  * - 第一级 [FollowedOverview] 展示全部关注、未分组与自定义分组（与「我的收藏」一致的组织方式）；
- * - 第二级 [FollowedContent] 展示当前组内的头像横条 + 分演员新片流，进入优先读取本地缓存，
- *   支持顶部刷新按钮与下拉刷新针对当前分组手动更新，长按头像可调整分组或取消关注。
+ * - 第二级 [FollowedSplitContent] 采用左创作者竖栏 + 右独立视频流（无顶横条），
+ *   有未读更新时在首位上方展示「全部更新」，支持单选上拉加载更多与横卡/大图切换，
+ *   长按左侧或右侧顶部创作者条可调整分组或取消关注。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -149,10 +162,13 @@ fun FollowedScreen(
     val groups by viewModel.groups.collectAsStateWithLifecycle()
     val memberships by viewModel.memberships.collectAsStateWithLifecycle()
     val feeds by viewModel.feeds.collectAsStateWithLifecycle()
+    val newVideosByPath by viewModel.newVideosByPath.collectAsStateWithLifecycle()
     val viewSitePreferences by viewModel.viewSitePreferences.collectAsStateWithLifecycle()
     val isPullRefreshing by viewModel.isPullRefreshing.collectAsStateWithLifecycle()
     val refreshTick by viewModel.refreshFinishTick.collectAsStateWithLifecycle()
+    val refreshNewFoundTick by viewModel.refreshNewFoundTick.collectAsStateWithLifecycle()
     val allActressesExpanded by viewModel.allActressesExpanded.collectAsStateWithLifecycle()
+    val followedCardLayout = appSettings.settings.followedCardLayout
     val haptics = rememberAppHaptics()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -299,11 +315,42 @@ fun FollowedScreen(
                                 viewModel.setSitePreference(contentFilter, pref)
                             }
                         )
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
+                                val next = if (followedCardLayout == FollowedCardLayout.COMPACT_ROW) {
+                                    FollowedCardLayout.LARGE_CARD
+                                } else {
+                                    FollowedCardLayout.COMPACT_ROW
+                                }
+                                container.setFollowedCardLayout(next)
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (followedCardLayout == FollowedCardLayout.COMPACT_ROW) {
+                                    AppIcons.ViewAgendaOutlined
+                                } else {
+                                    AppIcons.ViewListCompact
+                                },
+                                contentDescription = stringResource(
+                                    if (followedCardLayout == FollowedCardLayout.COMPACT_ROW) {
+                                        R.string.followed_card_layout_to_large
+                                    } else {
+                                        R.string.followed_card_layout_to_compact
+                                    }
+                                ),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         if (visibleActresses.isNotEmpty()) {
                             IconButton(
                                 onClick = {
                                     haptics.confirm()
-                                    viewModel.refresh(visibleActresses, filter = contentFilter)
+                                    viewModel.refresh(
+                                        targets = visibleActresses,
+                                        filter = contentFilter,
+                                        notifyNewFound = true
+                                    )
                                 }
                             ) {
                                 Icon(
@@ -375,9 +422,23 @@ fun FollowedScreen(
                         FollowedFilter.Ungrouped -> stringResource(R.string.followed_empty_ungrouped_subtitle)
                         is FollowedFilter.Group -> stringResource(R.string.followed_empty_group_subtitle)
                     }
-                    FollowedContent(
+                    var railSelection by rememberSaveable(
+                        currentDest.filter,
+                        stateSaver = FollowedRailSelectionSaver
+                    ) {
+                        mutableStateOf<FollowedRailSelection?>(null)
+                    }
+                    LaunchedEffect(refreshNewFoundTick) {
+                        if (refreshNewFoundTick > 0L && visibleActresses.any { it.hasUnreadUpdate }) {
+                            railSelection = FollowedRailSelection.AllUpdates
+                        }
+                    }
+                    FollowedSplitContent(
                         actresses = visibleActresses,
                         feeds = feeds,
+                        newVideosByPath = newVideosByPath,
+                        selection = railSelection,
+                        cardLayout = followedCardLayout,
                         isPullRefreshing = isPullRefreshing,
                         emptyTitle = if (currentDest.filter == FollowedFilter.All) {
                             stringResource(R.string.followed_empty_title)
@@ -385,10 +446,37 @@ fun FollowedScreen(
                             stringResource(R.string.followed_empty_group_title)
                         },
                         emptySubtitle = emptySubtitle,
-                        onRefresh = { viewModel.refresh(visibleActresses, filter = currentDest.filter) },
+                        onSelectAllUpdates = {
+                            railSelection = FollowedRailSelection.AllUpdates
+                        },
+                        onSelectActress = { actress ->
+                            railSelection = FollowedRailSelection.Actress(actress.path)
+                            viewModel.clearUnreadUpdate(actress)
+                        },
+                        onRefreshSingle = { actress ->
+                            viewModel.refresh(
+                                targets = listOf(actress),
+                                filter = currentDest.filter,
+                                notifyNewFound = false
+                            )
+                        },
+                        onRefreshAll = {
+                            viewModel.refresh(
+                                targets = visibleActresses,
+                                filter = currentDest.filter,
+                                notifyNewFound = true
+                            )
+                        },
+                        onClearAllUpdates = {
+                            viewModel.clearAllUnreadUpdates(visibleActresses)
+                            railSelection = visibleActresses.firstOrNull()?.let {
+                                FollowedRailSelection.Actress(it.path)
+                            }
+                        },
                         onOpenActress = { actress -> openActressDetail(actress, currentDest.filter) },
                         onManageActress = { actress -> editingActressGroups = actress },
                         onRetry = { path -> viewModel.retry(path, filter = currentDest.filter) },
+                        onLoadMore = { actress -> viewModel.loadMore(actress, filter = currentDest.filter) },
                         onVideoClick = onVideoClick,
                         contentAlpha = refreshAlpha.value,
                         scrollToTopTick = scrollToTopTick
@@ -613,115 +701,3 @@ private fun FollowedSitePreferenceToggle(
         }
     }
 }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun FollowedContent(
-    actresses: List<FollowedActress>,
-    feeds: Map<String, ActressFeedState>,
-    isPullRefreshing: Boolean,
-    emptyTitle: String,
-    emptySubtitle: String,
-    onRefresh: () -> Unit,
-    onOpenActress: (FollowedActress) -> Unit,
-    onManageActress: (FollowedActress) -> Unit,
-    onRetry: (String) -> Unit,
-    onVideoClick: (siteId: String, videoId: String) -> Unit,
-    contentAlpha: Float,
-    scrollToTopTick: Int = 0
-) {
-    val haptics = rememberAppHaptics()
-    val listState = rememberLazyListState()
-    ScrollToTopOnTickEffect(scrollToTopTick = scrollToTopTick) {
-        listState.scrollToItem(0)
-    }
-
-    if (actresses.isEmpty()) {
-        EmptyState(
-            icon = AppIcons.PersonAddAltOutline,
-            title = emptyTitle,
-            subtitle = emptySubtitle,
-            modifier = Modifier.fillMaxSize()
-        )
-        return
-    }
-
-    val emptyCount = remember(actresses, feeds) {
-        actresses.count { feeds[it.path].isLoadedEmpty() }
-    }
-    val sections = remember(actresses, feeds) {
-        actresses.filter { actress ->
-            val feed = feeds[actress.path] ?: return@filter true
-            feed.loading || feed.error || feed.videos.isNotEmpty()
-        }
-    }
-
-    PullToRefreshBox(
-        isRefreshing = isPullRefreshing,
-        onRefresh = {
-            haptics.confirm()
-            onRefresh()
-        },
-        modifier = Modifier.fillMaxSize()
-    ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = contentAlpha },
-            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp + LocalBottomBarInset.current),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(actresses, key = { it.path }) { actress ->
-                        FollowedActressChip(
-                            actress = actress,
-                            dimmed = feeds[actress.path].isLoadedEmpty(),
-                            onClick = { onOpenActress(actress) },
-                            onLongClick = {
-                                haptics.confirm()
-                                onManageActress(actress)
-                            }
-                        )
-                    }
-                }
-            }
-
-            if (emptyCount > 0) {
-                item {
-                    Text(
-                        text = stringResource(
-                            R.string.followed_summary,
-                            actresses.size,
-                            emptyCount
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-            }
-
-            items(sections, key = { "section-${it.path}" }) { actress ->
-                ActressFeedSection(
-                    actress = actress,
-                    feed = feeds[actress.path],
-                    onOpenChannel = { onOpenActress(actress) },
-                    onManage = { onManageActress(actress) },
-                    onRetry = {
-                        haptics.tick()
-                        onRetry(actress.path)
-                    },
-                    onVideoClick = onVideoClick
-                )
-            }
-        }
-    }
-}
-
-private fun ActressFeedState?.isLoadedEmpty(): Boolean =
-    this != null && !loading && !error && videos.isEmpty()

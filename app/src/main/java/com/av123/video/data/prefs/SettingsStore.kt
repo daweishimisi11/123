@@ -81,6 +81,9 @@ enum class DarkMode { SYSTEM, LIGHT, DARK }
 /** 视频条目布局：双列网格 / 单列一行一条 */
 enum class VideoLayout { GRID, LIST }
 
+/** 「我的关注」二级页视频卡片布局：单列横卡 / 单列大图卡片 */
+enum class FollowedCardLayout { COMPACT_ROW, LARGE_CARD }
+
 /** 「我的关注」各筛选视图独立的优先显示站源偏好 */
 enum class FollowedSitePreference {
     FOLLOW_CURRENT,
@@ -385,7 +388,9 @@ data class AppSettings(
     /** 用户自备的 TPDB Bearer API Token（仅在用户主动勾选「导出密钥」时以明文写入备份） */
     val tpdbApiToken: String = "",
     /** 「我的关注」各筛选视图独立的优先显示站源（key = "all" / "ungrouped" / "group:<id>"） */
-    val followedViewSitePreferences: Map<String, FollowedSitePreference> = emptyMap()
+    val followedViewSitePreferences: Map<String, FollowedSitePreference> = emptyMap(),
+    /** 「我的关注」二级页视频卡片样式（单列横卡 / 单列大图卡片） */
+    val followedCardLayout: FollowedCardLayout = FollowedCardLayout.COMPACT_ROW
 ) {
     val imageCacheLimitBytes: Long
         get() = imageMbToBytes(imageCacheLimitMb)
@@ -519,7 +524,10 @@ class SettingsStore(context: Context) {
             activeSiteId = prefs[KEY_ACTIVE_SITE_ID]?.trim()?.ifBlank { DEFAULT_SITE_ID } ?: DEFAULT_SITE_ID,
             tpdbEnrichmentEnabled = prefs[KEY_TPDB_ENRICHMENT_ENABLED] ?: false,
             tpdbApiToken = prefs[KEY_TPDB_API_TOKEN]?.trim().orEmpty(),
-            followedViewSitePreferences = parseFollowedViewSitePreferences(prefs[KEY_FOLLOWED_VIEW_SITE_PREFS])
+            followedViewSitePreferences = parseFollowedViewSitePreferences(prefs[KEY_FOLLOWED_VIEW_SITE_PREFS]),
+            followedCardLayout = prefs[KEY_FOLLOWED_CARD_LAYOUT]
+                ?.let { raw -> runCatching { FollowedCardLayout.valueOf(raw) }.getOrNull() }
+                ?: FollowedCardLayout.COMPACT_ROW
     )
 
     private fun resolveMediaCacheLimitBytes(prefs: Preferences): Long {
@@ -709,6 +717,10 @@ class SettingsStore(context: Context) {
         }
     }
 
+    suspend fun setFollowedCardLayout(layout: FollowedCardLayout) {
+        store.edit { it[KEY_FOLLOWED_CARD_LAYOUT] = layout.name }
+    }
+
     suspend fun readSettings(): AppSettings = settings.first()
 
     /** 统计当前 DataStore 中可随非密钥设置备份导出的条目数（自动排除密钥与遗留键）。 */
@@ -798,6 +810,7 @@ class SettingsStore(context: Context) {
         val KEY_TPDB_ENRICHMENT_ENABLED = booleanPreferencesKey("tpdb_enrichment_enabled")
         val KEY_TPDB_API_TOKEN = stringPreferencesKey("tpdb_api_token")
         val KEY_FOLLOWED_VIEW_SITE_PREFS = stringPreferencesKey("followed_view_site_prefs")
+        val KEY_FOLLOWED_CARD_LAYOUT = stringPreferencesKey("followed_card_layout")
 
         /** 密钥类键：绝不进入非密钥设置备份，仅走独立的 `BackupSecrets`。 */
         val SECRET_PREF_KEY_NAMES: Set<String> = setOf(KEY_TPDB_API_TOKEN.name)

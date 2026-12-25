@@ -11,7 +11,7 @@
 ![AGP](https://img.shields.io/badge/AGP-9.4.1-3DDC84?logo=androidstudio&logoColor=white)
 ![minSdk](https://img.shields.io/badge/minSdk-26-555555)
 ![targetSdk](https://img.shields.io/badge/targetSdk-36-555555)
-![Version](https://img.shields.io/badge/release-v2.2.2--exp.g-FF5B79)
+![Version](https://img.shields.io/badge/release-v2.3.0-FF5B79)
 
 </div>
 
@@ -30,7 +30,7 @@
 | 👆 | 手势操作 | 长按 2 倍速、双击左右半屏 ±10 秒、横滑拖进度、双击中间播放/暂停、左右半区竖滑调亮度/音量 |
 | 💾 | 离线与缓存 | 视频分片 / 图片 / 页面三类独立缓存上限 + 仅内存不写闪存模式 + 整集/区间离线下载（LTX 轮换分片令牌按归一化缓存键跨次复用）；手动下载独立入口、多选删除与剩余空间预警，与自动缓存彻底隔离，不受容量上限与一键清理影响；「离线与下载」双页管理，断网离线播放 |
 | 🎨 | 外观与导航 | Material You 动态取色与主题色分组标题；可自定义 3/4 栏底部导航及中间槽位（关注/历史/收藏，支持调序），悬浮毛玻璃底栏按栏数自适应宽度并带高光描边；桌面图标风格切换；网格 / 单列与平板双栏（≥ 840dp） |
-| 📚 | 本地数据 | Room v16 跨站隔离观看历史、收藏夹（支持自建收藏夹手动拖拽排序）、创作者关注分组（同站多主页聚合去重、手动合并与移除别名、失效路径自愈、新片置顶红点与优先站源偏好）、手动固定封面、观看统计与全局 JSON 导入导出备份 |
+| 📚 | 本地数据 | Room v16 跨站隔离观看历史、收藏夹（支持自建收藏夹手动拖拽排序）、创作者关注分组（二级页左栏独立滚动与右栏视频流分栏、条件式「全部更新」汇总与一键已读、单选上拉分页加载、单列横卡/大图切换、同站多主页聚合去重、手动合并与移除别名、失效路径自愈、新片置顶红点与优先站源偏好）、手动固定封面、观看统计与全局 JSON 导入导出备份 |
 | 🛡️ | 隐私 | 生物识别应用锁（独立全屏窗覆盖所有弹窗/浮层与横屏直返、联动画中画暂停与锁屏自动收起小窗）、防截屏最近任务遮罩、全屏翻转退出 |
 | 🛰️ | 网络诊断 | DNS / TCP / TLS / TTFB 分段测速，多站并发探针与全链路排查日志导出；共享 OkHttp 连接池 |
 
@@ -160,7 +160,8 @@ scripts/               # release-smoke.ps1 等发布冒烟辅助脚本
 
 跨站请求治理、关注与创作者页相关核心文件：
 
-- `ui/screens/followed/FollowedFeedAggregator.kt`：同站多路径作品流聚合、去重与自愈判定纯逻辑
+- `ui/screens/followed/FollowedSplitContent.kt`：关注二级页左右分栏 UI（左侧独立创作者竖栏、条件式「全部更新」、右侧分页视频流与横卡/大图切换）
+- `ui/screens/followed/FollowedFeedAggregator.kt`：同站多路径作品流聚合、去重、分页与自愈判定纯逻辑
 - `ui/screens/followed/FollowedMergeSheet.kt`：同站主页管理与合并目标选择面板（受应用锁保护浮层）
 - `ui/screens/followed/FollowedActressEnrichment.kt`：关注创作者本地资料与头像补全
 - `data/repository/FollowedActressMergeService.kt`：手动合并、移除别名与自愈写回事务服务

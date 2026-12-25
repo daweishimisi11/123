@@ -204,3 +204,9 @@ internal fun resolveFeedSectionActressLines(actress: FollowedActress): Pair<Stri
     val (primaryName, secondaryName) = resolveActressCompactNames(actress)
     return if (secondaryName.isNotEmpty()) secondaryName to primaryName else primaryName to ""
 }
+
+/** 左侧竖栏显示名：优先日文/次要名（已去括号别名），缺失时回退英文/主名 */
+internal fun resolveFollowedRailName(actress: FollowedActress): String {
+    val (preferred, fallback) = resolveFeedSectionActressLines(actress)
+    return preferred.ifBlank { fallback }
+}

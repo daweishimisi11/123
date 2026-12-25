@@ -19,19 +19,22 @@ import com.av123.video.data.source.normalizeActressMatchKey
 import com.av123.video.data.source.normalizeJapaneseDisplayName
 import com.av123.video.data.source.normalizeJapaneseKana
 
-internal fun hasNewVideos(previous: List<Video>, current: List<Video>): Boolean {
-    if (current.isEmpty()) return false
-    if (previous.isEmpty()) return true
+internal fun extractNewVideos(previous: List<Video>, current: List<Video>): List<Video> {
+    if (current.isEmpty()) return emptyList()
+    if (previous.isEmpty()) return current
     val prevIds = previous.mapTo(HashSet()) { it.id }
     val prevCodes = previous.mapNotNullTo(HashSet()) { video ->
         VideoCodeNormalizer.normalizeCode(video.code.ifBlank { video.id }).takeIf { it.isNotBlank() }
     }
-    return current.any { video ->
-        if (video.id in prevIds) return@any false
+    return current.filter { video ->
+        if (video.id in prevIds) return@filter false
         val code = VideoCodeNormalizer.normalizeCode(video.code.ifBlank { video.id })
         code.isBlank() || code !in prevCodes
     }
 }
+
+internal fun hasNewVideos(previous: List<Video>, current: List<Video>): Boolean =
+    extractNewVideos(previous, current).isNotEmpty()
 
 internal fun enrichFollowedActressesFromLocalCache(
     list: List<FollowedActress>,
