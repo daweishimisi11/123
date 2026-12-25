@@ -367,7 +367,7 @@ fun VideoPreviewDialog(
                                 AsyncImage(
                                     model = fallbackModel,
                                     contentDescription = null,
-                                    contentScale = ContentScale.Crop,
+                                    contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }

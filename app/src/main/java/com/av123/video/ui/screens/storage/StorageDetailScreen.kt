@@ -1230,7 +1230,7 @@ internal fun CachedVideoMediaRow(
                     AsyncImage(
                         model = model,
                         contentDescription = cleanTitle.ifBlank { compactCode },
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {

@@ -140,7 +140,7 @@ private fun VideoCoverImage(
         AsyncImage(
             model = model,
             contentDescription = video.title,
-            contentScale = ContentScale.Crop,
+            contentScale = ContentScale.Fit,
             onSuccess = { onLoaded() },
             onError = {
                 if (!useFallbackCover &&
@@ -185,8 +185,7 @@ fun VideoCover(
             )
             .then(
                 when {
-                    imageLoaded -> Modifier
-                    imageFailed -> Modifier.background(placeholderColor)
+                    imageLoaded || imageFailed -> Modifier.background(placeholderColor)
                     else -> Modifier.shimmerPlaceholder()
                 }
             )
@@ -333,8 +332,7 @@ fun VideoListRow(
                     .clip(RoundedCornerShape(8.dp))
                     .then(
                         when {
-                            imageLoaded -> Modifier
-                            imageFailed -> Modifier.background(placeholderColor)
+                            imageLoaded || imageFailed -> Modifier.background(placeholderColor)
                             else -> Modifier.shimmerPlaceholder()
                         }
                     )

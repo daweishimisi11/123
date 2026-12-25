@@ -455,7 +455,7 @@ internal fun FavoriteCoverThumb(record: FavoriteRecord?, modifier: Modifier = Mo
             AsyncImage(
                 model = model,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
             )
         } else {

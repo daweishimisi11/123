@@ -648,8 +648,7 @@ private fun HistoryItem(
                     .clip(AppShapes.Compact)
                     .then(
                         when {
-                            imageLoaded -> Modifier
-                            imageFailed -> Modifier.background(placeholderColor)
+                            imageLoaded || imageFailed -> Modifier.background(placeholderColor)
                             else -> Modifier.shimmerPlaceholder()
                         }
                     )
@@ -677,7 +676,7 @@ private fun HistoryItem(
                     AsyncImage(
                         model = model,
                         contentDescription = record.video.title,
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         onSuccess = { imageLoaded = true },
                         onError = {
                             if (!useFallbackCover &&
