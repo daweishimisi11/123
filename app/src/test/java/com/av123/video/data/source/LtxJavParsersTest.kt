@@ -1,7 +1,12 @@
 package com.av123.video.data.source
 
 import kotlinx.coroutines.runBlocking
+import com.av123.video.data.net.HttpBinaryResponse
 import com.av123.video.data.net.HttpResponse
+import java.security.MessageDigest
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -690,5 +695,76 @@ class LtxJavParsersTest {
         assertEquals("2020-01", LtxJavParsers.formatIdolDebutDate("Jan 2020"))
         assertEquals("2021-09", LtxJavParsers.formatIdolDebutDate("Sep 2021"))
         assertEquals("2018-12", LtxJavParsers.formatIdolDebutDate("Dec 2018"))
+    }
+
+    @Test
+    fun parseEmbedPlayInfo_andResolveDirectPlayback_decryptsEncryptedBinaryPayload() = runBlocking {
+        val slug = "sone-870"
+        val nonce = "tqlrtd.c79c3964ec7e7d2f.hWzm5aVMsLhHjHDaf-b62-"
+        val embedHtml = """
+            <html><body>
+              <script>
+                const play = {"s":"$slug","n":"$nonce","b":1};
+              </script>
+            </body></html>
+        """.trimIndent()
+
+        val playInfo = LtxJavParsers.parseEmbedPlayInfo(embedHtml)
+        assertNotNull(playInfo)
+        assertEquals(slug, playInfo!!.slug)
+        assertEquals(nonce, playInfo.nonce)
+        assertTrue(playInfo.binaryEncrypted)
+
+        val plaintextJson = """{"m":"#EXTM3U\n#EXT-X-ENDLIST\n","u":"/p/testToken123456"}"""
+        val keyBytes = MessageDigest.getInstance("SHA-256")
+            .digest("$nonce|$slug".toByteArray(Charsets.UTF_8))
+        val iv = ByteArray(12) { it.toByte() }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+        val encrypted = iv + cipher.doFinal(plaintextJson.toByteArray(Charsets.UTF_8))
+
+        assertEquals(plaintextJson, LtxJavParsers.decryptPlayPayload(encrypted, slug, nonce))
+        assertNull(LtxJavParsers.decryptPlayPayload(encrypted, slug, "wrong-nonce"))
+
+        var postUrl = ""
+        var postBody = ""
+        val ds = LtxJavVideoDataSource(
+            configProvider = {
+                JsoupSiteConfig(
+                    id = LTXJAV_SITE_ID,
+                    version = 2,
+                    baseUrl = baseUrl,
+                    sendSiteReferer = true,
+                    userAgent = "CustomAgent/1.0"
+                )
+            },
+            httpGet = { _, _ -> embedHtml },
+            httpPostJsonBytes = { url, body, _ ->
+                postUrl = url
+                postBody = body
+                HttpBinaryResponse(
+                    code = 200,
+                    body = encrypted,
+                    contentType = "application/octet-stream",
+                    setCookies = listOf("lxp=enc_cookie_value; Path=/p; Max-Age=86400; HttpOnly")
+                )
+            }
+        )
+
+        val video = com.av123.video.data.model.Video(
+            id = slug,
+            title = "SONE-870",
+            category = "",
+            sourcePageUrl = "https://ltxjav.com/video/$slug",
+            embedUrl = "https://ltxjav.com/embed/$slug",
+            siteId = LTXJAV_SITE_ID
+        )
+
+        val source = ds.resolveDirectPlayback(video, 0)
+        assertNotNull(source)
+        assertEquals("https://ltxjav.com/p/t/$slug?b=1", postUrl)
+        assertEquals("""{"n":"$nonce","b":1}""", postBody)
+        assertEquals("https://ltxjav.com/p/testToken123456", source!!.url)
+        assertEquals("lxp=enc_cookie_value", source.headers["Cookie"])
     }
 }

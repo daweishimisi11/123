@@ -24,7 +24,11 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URI
 import java.net.URLDecoder
+import java.security.MessageDigest
 import java.util.Locale
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 internal const val LTXJAV_SITE_ID = "ltxjav"
 internal const val LTX_VIDEOS_PAGE_SIZE = 32
@@ -33,12 +37,14 @@ private val VIEWS_SUFFIX_REGEX = Regex("""\s*views?$""", RegexOption.IGNORE_CASE
 private val LEADING_NUMBER_REGEX = Regex("""[\d,]+""")
 
 /**
- * LTX 嵌入页里的 `play = {"s": slug, "n": nonce}` 描述：
- * 页面不内联播放地址，而是携带一次性 [nonce] POST `/p/t/{slug}` 换取播放列表地址。
+ * LTX 嵌入页里的 `play = {"s": slug, "n": nonce, "b": 1}` 描述：
+ * 页面不内联播放地址，而是携带一次性 [nonce] POST `/p/t/{slug}`（若 [binaryEncrypted] 为 true，
+ * 则带 `?b=1` 与 `"b": 1` 并用 AES-256-GCM 解密二进制响应）换取播放列表地址。
  */
 internal data class LtxEmbedPlayInfo(
     val slug: String,
-    val nonce: String
+    val nonce: String,
+    val binaryEncrypted: Boolean = false
 )
 
 /** 是否为 LTX 新版无后缀令牌播放列表地址（`https://ltxjav.com/p/{token}`） */
@@ -711,10 +717,35 @@ internal object LtxJavParsers {
         val obj = runCatching { json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
         val nonce = obj.stringOrEmpty("n")
         if (nonce.isBlank()) return null
+        val binaryFlag = obj.stringOrEmpty("b").lowercase(Locale.ROOT)
         return LtxEmbedPlayInfo(
             slug = obj.stringOrEmpty("s"),
-            nonce = nonce
+            nonce = nonce,
+            binaryEncrypted = binaryFlag == "1" || binaryFlag == "true"
         )
+    }
+
+    /**
+     * 解密新版 LTX `POST /p/t/{slug}?b=1` 返回的 AES-256-GCM 二进制响应：
+     * - 密钥：`SHA-256("${nonce}|${slug}")`
+     * - 前 12 字节为 GCM IV，其余为密文 + 128 位认证标签
+     * - 解密结果为 UTF-8 JSON：`{"m": "#EXTM3U...", "u": "/p/{token}"}`
+     */
+    fun decryptPlayPayload(encryptedBytes: ByteArray, slug: String, nonce: String): String? {
+        if (encryptedBytes.size <= 12 || slug.isBlank() || nonce.isBlank()) return null
+        return runCatching {
+            val keyBytes = MessageDigest.getInstance("SHA-256")
+                .digest("$nonce|$slug".toByteArray(Charsets.UTF_8))
+            val iv = encryptedBytes.copyOfRange(0, 12)
+            val ciphertext = encryptedBytes.copyOfRange(12, encryptedBytes.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                SecretKeySpec(keyBytes, "AES"),
+                GCMParameterSpec(128, iv)
+            )
+            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        }.getOrNull()
     }
 
     /** 解析 `POST /p/t/{slug}` 返回的 `{"u":"/p/..."}` 播放列表地址并补全为绝对 URL */

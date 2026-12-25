@@ -51,6 +51,16 @@ data class HttpResponse(
     val setCookies: List<String> = emptyList()
 )
 
+/** 一次返回原始字节的 HTTP 调用结果（用于需要自行解密/解析二进制响应体的接口） */
+data class HttpBinaryResponse(
+    val code: Int,
+    val body: ByteArray,
+    val contentType: String = "",
+    val headers: Map<String, String> = emptyMap(),
+    val finalUrl: String = "",
+    val setCookies: List<String> = emptyList()
+)
+
 /** 成功 GET 的响应体与最终落地 URL（重定向检测用） */
 data class HttpStringResult(
     val body: String,
@@ -223,6 +233,36 @@ object HttpClient {
         client.newCall(requestBuilder.build()).awaitResponse().use { r -> r.toHttpResponse() }
     }
 
+    /**
+     * 发起单次 JSON POST 并返回原始字节响应（不校验状态码，不自动重试）。
+     * 用于 LTX 新版加密取流令牌接口（`Content-Type: application/octet-stream`）。
+     */
+    suspend fun postJsonBytes(
+        url: String,
+        jsonBody: String,
+        headers: Map<String, String> = emptyMap()
+    ): HttpBinaryResponse = withContext(Dispatchers.IO) {
+        val requestBuilder = Request.Builder()
+            .url(url)
+            .post(jsonBody.toRequestBody(JSON_MEDIA_TYPE))
+        headers.forEach { (key, value) -> requestBuilder.header(key, value) }
+        client.newCall(requestBuilder.build()).awaitResponse().use { r ->
+            val responseHeaders = buildMap {
+                r.headers.names().forEach { name ->
+                    put(name, r.header(name).orEmpty())
+                }
+            }
+            HttpBinaryResponse(
+                code = r.code,
+                body = readBodyBytesCapped(r.body),
+                contentType = r.body.contentType()?.toString().orEmpty(),
+                headers = responseHeaders,
+                finalUrl = r.request.url.toString(),
+                setCookies = r.headers.values("Set-Cookie")
+            )
+        }
+    }
+
     private fun Response.toHttpResponse(): HttpResponse {
         val responseHeaders = buildMap {
             headers.names().forEach { name ->
@@ -240,14 +280,11 @@ object HttpClient {
 
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
-    private fun readBodyCapped(body: ResponseBody?): String {
-        if (body == null) return ""
+    private fun readBodyBytesCapped(body: ResponseBody?): ByteArray {
+        if (body == null) return ByteArray(0)
         if (body.contentLength() > MAX_RESPONSE_BYTES) {
             throw ResponseTooLargeException()
         }
-        // 尊重 Content-Type 声明的字符集，未声明时回退 UTF-8：网页常为 UTF-8，
-        // 但换站（GBK 等）时固定按 UTF-8 解码会让标题/分类乱码，且 meta charset 也救不回。
-        val charset = body.contentType()?.charset() ?: Charsets.UTF_8
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(8 * 1024)
         var total = 0L
@@ -262,7 +299,15 @@ object HttpClient {
                 output.write(buffer, 0, read)
             }
         }
-        return output.toString(charset.name())
+        return output.toByteArray()
+    }
+
+    private fun readBodyCapped(body: ResponseBody?): String {
+        if (body == null) return ""
+        // 尊重 Content-Type 声明的字符集，未声明时回退 UTF-8：网页常为 UTF-8，
+        // 但换站（GBK 等）时固定按 UTF-8 解码会让标题/分类乱码，且 meta charset 也救不回。
+        val charset = body.contentType()?.charset() ?: Charsets.UTF_8
+        return String(readBodyBytesCapped(body), charset)
     }
 
     /** 仅解析秒数形式；超过 [MAX_RETRY_AFTER_MS] 按上限等待 */

@@ -8,6 +8,7 @@ import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.AppError
+import com.av123.video.data.net.HttpBinaryResponse
 import com.av123.video.data.net.HttpClient
 import com.av123.video.data.net.HttpResponse
 import com.av123.video.data.net.HttpStringResult
@@ -37,7 +38,8 @@ class LtxJavVideoDataSource(
     private val configProvider: () -> JsoupSiteConfig,
     private val httpGet: suspend (url: String, headers: Map<String, String>) -> String = DEFAULT_HTTP_GET,
     private val httpGetWithFinalUrl: (suspend (url: String, headers: Map<String, String>) -> HttpStringResult)? = null,
-    private val httpPostJson: (suspend (url: String, jsonBody: String, headers: Map<String, String>) -> HttpResponse)? = null
+    private val httpPostJson: (suspend (url: String, jsonBody: String, headers: Map<String, String>) -> HttpResponse)? = null,
+    private val httpPostJsonBytes: (suspend (url: String, jsonBody: String, headers: Map<String, String>) -> HttpBinaryResponse)? = null
 ) : VideoDataSource {
 
     constructor(config: JsoupSiteConfig) : this(configProvider = { config })
@@ -123,8 +125,9 @@ class LtxJavVideoDataSource(
         }
 
     /**
-     * 新版 LTX 取流：`POST /p/t/{slug}`（body 携带嵌入页下发的一次性 nonce `n`）
-     * 返回 `{"u":"/p/{token}"}` 播放列表地址，同时通过 `Set-Cookie: lxp=...` 下发取流 Cookie。
+     * 新版 LTX 取流：`POST /p/t/{slug}`（body 携带嵌入页下发的一次性 nonce `n`；
+     * 若嵌入页 `play.b` 为 `1`，则需追加 `?b=1` 并在 body 中带 `"b": 1`，响应为 AES-256-GCM 加密字节流，
+     * 解密后为 `{"m":"#EXTM3U...","u":"/p/{token}"}`），同时通过 `Set-Cookie: lxp=...` 下发取流 Cookie。
      * 该 Cookie 是 `/p/` 播放列表的访问凭证，必须随播放源请求头一并交给播放器。
      */
     private suspend fun resolveTokenPlaylistPlayback(
@@ -138,10 +141,14 @@ class LtxJavVideoDataSource(
         val slug = playInfo.slug.ifBlank { fallbackSlug }.trim()
         if (slug.isBlank()) return null
         val encodedSlug = URLEncoder.encode(slug, "UTF-8").replace("+", "%20")
-        val tokenUrl = SiteUrls.resolve(baseUrl, "/p/t/$encodedSlug")
+        val tokenPath = if (playInfo.binaryEncrypted) "/p/t/$encodedSlug?b=1" else "/p/t/$encodedSlug"
+        val tokenUrl = SiteUrls.resolve(baseUrl, tokenPath)
         val origin = SiteUrls.origin(baseUrl)
         val postHeaders = buildMap {
-            put("Accept", "application/json")
+            put(
+                "Accept",
+                if (playInfo.binaryEncrypted) "application/octet-stream, application/json" else "application/json"
+            )
             put("Content-Type", "application/json; charset=utf-8")
             put("User-Agent", config.userAgent.ifBlank { HttpClient.DEFAULT_USER_AGENT })
             if (config.sendSiteReferer) {
@@ -149,9 +156,12 @@ class LtxJavVideoDataSource(
                 if (origin.isNotBlank()) put("Origin", origin)
             }
         }
-        val jsonBody = buildJsonObject { put("n", playInfo.nonce) }.toString()
+        val jsonBody = buildJsonObject {
+            put("n", playInfo.nonce)
+            if (playInfo.binaryEncrypted) put("b", 1)
+        }.toString()
         val response = runCatchingCancellable {
-            postJson(tokenUrl, jsonBody, postHeaders)
+            postJsonBytes(tokenUrl, jsonBody, postHeaders)
         }.onFailure { throwable ->
             val error = AppError.from(throwable)
             DiagnosticLogStore.record(
@@ -181,12 +191,33 @@ class LtxJavVideoDataSource(
                 pageUrl = video.sourcePageUrl,
                 httpCode = response.code,
                 requestHeaders = postHeaders,
-                responseSnippet = response.body.trim().take(400)
+                responseSnippet = String(response.body, Charsets.UTF_8).trim().take(400)
             )
             return null
         }
 
-        val playlistUrl = LtxJavParsers.parsePlayUrlResponse(response.body, baseUrl)
+        val isOctetStream = response.contentType.contains("application/octet-stream", ignoreCase = true)
+        val responseText = if (isOctetStream) {
+            LtxJavParsers.decryptPlayPayload(response.body, slug, playInfo.nonce) ?: run {
+                DiagnosticLogStore.record(
+                    stage = DiagnosticStage.PLAYBACK_DIRECT_RESOLVE,
+                    summary = "取流令牌加密响应解密失败（将回退 WebView 抓流）",
+                    siteId = siteId,
+                    videoId = video.id,
+                    episodeIndex = episodeIndex,
+                    requestUrl = tokenUrl,
+                    pageUrl = video.sourcePageUrl,
+                    httpCode = response.code,
+                    requestHeaders = postHeaders,
+                    responseSnippet = "contentType=${response.contentType}, bytes=${response.body.size}"
+                )
+                return null
+            }
+        } else {
+            String(response.body, Charsets.UTF_8)
+        }
+
+        val playlistUrl = LtxJavParsers.parsePlayUrlResponse(responseText, baseUrl)
         if (playlistUrl == null) {
             DiagnosticLogStore.record(
                 stage = DiagnosticStage.PLAYBACK_DIRECT_RESOLVE,
@@ -197,7 +228,7 @@ class LtxJavVideoDataSource(
                 requestUrl = tokenUrl,
                 pageUrl = video.sourcePageUrl,
                 requestHeaders = postHeaders,
-                responseSnippet = response.body.trim().take(400)
+                responseSnippet = responseText.trim().take(400)
             )
             return null
         }
@@ -209,13 +240,28 @@ class LtxJavVideoDataSource(
         return PlaybackSource(url = playlistUrl, headers = playbackHeaders)
     }
 
-    private suspend fun postJson(
+    private suspend fun postJsonBytes(
         url: String,
         jsonBody: String,
         headers: Map<String, String>
-    ): HttpResponse? {
-        httpPostJson?.let { return it(url, jsonBody, headers) }
-        if (usesDefaultHttpGet) return HttpClient.postJson(url, jsonBody, headers)
+    ): HttpBinaryResponse? {
+        httpPostJsonBytes?.let { return it(url, jsonBody, headers) }
+        httpPostJson?.let { fn ->
+            val res = fn(url, jsonBody, headers)
+            val contentType = res.headers.entries
+                .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+                ?.value
+                .orEmpty()
+            return HttpBinaryResponse(
+                code = res.code,
+                body = res.body.toByteArray(Charsets.UTF_8),
+                contentType = contentType,
+                headers = res.headers,
+                finalUrl = res.finalUrl,
+                setCookies = res.setCookies
+            )
+        }
+        if (usesDefaultHttpGet) return HttpClient.postJsonBytes(url, jsonBody, headers)
         return null
     }
 
