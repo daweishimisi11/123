@@ -49,7 +49,7 @@ import kotlinx.coroutines.flow.map
 /**
  * 「我的」页（精简分层版）：
  * - 顶栏右上角仅保留设置图标（无深色模式快捷按钮、无社区元素）；
- * - 空间概览条 → 一行 4 快捷入口 → 我的收藏夹横向封面区 → 数据与状态轻量分组。
+ * - 空间概览融合卡片（含 123 / LTX 浅灰标签、今日观看时长与内嵌 4 项数据入口） → 我的收藏夹横向封面区 → 数据与状态轻量分组。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -217,7 +217,7 @@ fun ProfileScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            // 1. 空间概览条（含 123 / LTX 站点标签 + 今日观看时长入口）
+            // 1. 空间概览融合卡片（含 123 / LTX 浅灰站点标签、今日观看时长与内嵌 1×4 数据入口）
             item {
                 WorkspaceOverviewCard(
                     workspaceId = "default",
@@ -225,20 +225,13 @@ fun ProfileScreen(
                     workspaceSubtitle = stringResource(R.string.workspace_default_subtitle),
                     siteBadges = listOf("123", "LTX"),
                     todayWatchMs = todayWatchMs,
-                    onOpenStats = onOpenStats,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-
-            // 2. 醒目 2×2 数据快捷卡片（观看历史 / 我的关注 / 我的收藏 / 离线下载）
-            item {
-                ProfileMetricActionsGrid(
                     historyCount = historyCount,
                     followedCount = followedCount,
                     favoriteCount = favorites.size,
                     offlineCount = offlineCompletedCount,
                     activeDownloadCount = activeDownloadCount,
                     failedDownloadCount = failedDownloadCount,
+                    onOpenStats = onOpenStats,
                     onOpenHistory = onOpenHistory,
                     onOpenFollowed = onOpenFollowed,
                     onOpenFavorites = { onOpenFavorites(null, null) },

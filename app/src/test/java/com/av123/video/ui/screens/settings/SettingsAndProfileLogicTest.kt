@@ -14,6 +14,7 @@ import com.av123.video.ui.screens.favorites.FavoritesFilter
 import com.av123.video.ui.screens.favorites.parseFavoritesRouteFilter
 import com.av123.video.ui.screens.profile.FavoritesShelfMode
 import com.av123.video.ui.screens.profile.resolveFavoritesShelfMode
+import com.av123.video.ui.screens.profile.resolveHeroMetricNumberSizeSp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -205,6 +206,15 @@ class SettingsAndProfileLogicTest {
             FavoritesDestination.Overview,
             parseFavoritesRouteFilter("invalid", 5L)
         )
+    }
+
+    @Test
+    fun `resolveHeroMetricNumberSizeSp adapts uniformly by max digit count`() {
+        assertEquals(20, resolveHeroMetricNumberSizeSp(0, 7, 42, 126))
+        assertEquals(20, resolveHeroMetricNumberSizeSp(999, 12, 0, 5))
+        assertEquals(18, resolveHeroMetricNumberSizeSp(1000, 12, 8, 99))
+        assertEquals(18, resolveHeroMetricNumberSizeSp(42, 18, 9999, 7))
+        assertEquals(15, resolveHeroMetricNumberSizeSp(10000, 18, 126, 7))
     }
 
     @Test

@@ -41,13 +41,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import com.av123.video.R
 import com.av123.video.data.model.FavoriteRecord
 import com.av123.video.data.repository.FavoriteGroup
@@ -91,8 +94,33 @@ internal data class ProfileFolderTileModel(
 )
 
 /**
- * 空间概览卡片：轻量、通透的本地空间身份条 + 今日观看时长入口。
- * - 浅色下采用极淡粉调渐变过渡，深色下压低 primaryContainer 饱和度避免闷重；
+ * 按四项核心数据中的最大位数统一计算字号（sp），
+ * 确保四个数字在任意量级下保持视觉字号一致且大位数不拥挤。
+ */
+internal fun resolveHeroMetricNumberSizeSp(vararg counts: Int): Int {
+    val maxDigits = counts.maxOfOrNull { abs(it).toString().length } ?: 1
+    return when {
+        maxDigits <= 3 -> 20
+        maxDigits == 4 -> 18
+        else -> 15
+    }
+}
+
+/** 融合卡片内的单个数据快捷入口模型 */
+private data class HeroQuickMetricItem(
+    val icon: ImageVector,
+    val label: String,
+    val count: Int,
+    val onClick: () -> Unit,
+    val badgeCount: Int = 0,
+    val badgeIsError: Boolean = false
+)
+
+/**
+ * 空间概览融合卡片（B-1 内嵌柔光托盘版）：
+ * - 顶部：本地空间身份、浅灰站点标签（123 / LTX）与今日观看时长入口；
+ * - 底部：内嵌低对比微色调托盘，收敛观看历史 / 关注 / 收藏 / 离线 4 项数据快捷入口，
+ *   三层底色递进（页面底 → 外卡柔粉渐变 → 内层微 tint 托盘/今日观看），避免纯白突兀。
  * - 不露出空切换按钮或占位文案，仅通过可选 [workspaceActionSlot] 为未来多空间预留挂点。
  */
 @Composable
@@ -100,7 +128,17 @@ internal fun WorkspaceOverviewCard(
     workspaceName: String,
     workspaceSubtitle: String,
     todayWatchMs: Long,
+    historyCount: Int,
+    followedCount: Int,
+    favoriteCount: Int,
+    offlineCount: Int,
+    activeDownloadCount: Int,
+    failedDownloadCount: Int,
     onOpenStats: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenFollowed: () -> Unit,
+    onOpenFavorites: () -> Unit,
+    onOpenDownloads: () -> Unit,
     modifier: Modifier = Modifier,
     workspaceId: String = "default",
     siteBadges: List<String> = emptyList(),
@@ -108,38 +146,97 @@ internal fun WorkspaceOverviewCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.5f
-    val startWash = scheme.primaryContainer.copy(alpha = if (isDark) 0.24f else 0.44f)
-    val endWash = scheme.surfaceContainerLow
     val haptics = rememberAppHaptics()
 
-    Box(
+    // 三层层次：页面底色(surface) → 外层默认空间渐变(更饱满) → 内层托盘/今日观看(带淡色，介于页面底与外卡之间)
+    val outerStart = if (isDark) {
+        lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.34f)
+    } else {
+        lerp(scheme.primaryContainer, scheme.surfaceContainerHigh, 0.22f)
+    }
+    val outerEnd = if (isDark) {
+        scheme.surfaceContainerHigh
+    } else {
+        lerp(scheme.surfaceContainer, scheme.surfaceContainerHigh, 0.55f)
+    }
+    val outerBorder = scheme.primary.copy(alpha = if (isDark) 0.16f else 0.14f)
+    val innerSurface = if (isDark) {
+        lerp(scheme.surface, scheme.surfaceContainerLow, 0.72f)
+    } else {
+        lerp(scheme.surface, scheme.surfaceContainerLow, 0.65f)
+    }
+    val innerBorder = scheme.primary.copy(alpha = if (isDark) 0.12f else 0.08f)
+    val dividerColor = scheme.primary.copy(alpha = if (isDark) 0.10f else 0.08f)
+    val siteBadgeBg = if (isDark) Color(0xFF3A3A3F) else Color(0xFFECECEE)
+    val siteBadgeBorder = if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFFD9DADF)
+
+    val metricNumberSizeSp = remember(historyCount, followedCount, favoriteCount, offlineCount) {
+        resolveHeroMetricNumberSizeSp(historyCount, followedCount, favoriteCount, offlineCount)
+    }
+    val downloadBadgeCount = when {
+        failedDownloadCount > 0 -> failedDownloadCount
+        activeDownloadCount > 0 -> activeDownloadCount
+        else -> 0
+    }
+    val metrics = listOf(
+        HeroQuickMetricItem(
+            icon = AppIcons.History,
+            label = stringResource(R.string.profile_quick_short_history),
+            count = historyCount,
+            onClick = onOpenHistory
+        ),
+        HeroQuickMetricItem(
+            icon = AppIcons.Stars,
+            label = stringResource(R.string.profile_quick_short_followed),
+            count = followedCount,
+            onClick = onOpenFollowed
+        ),
+        HeroQuickMetricItem(
+            icon = AppIcons.FavoriteBorder,
+            label = stringResource(R.string.profile_quick_short_favorites),
+            count = favoriteCount,
+            onClick = onOpenFavorites
+        ),
+        HeroQuickMetricItem(
+            icon = AppIcons.FileDownload,
+            label = stringResource(R.string.profile_quick_short_downloads),
+            count = offlineCount,
+            badgeCount = downloadBadgeCount,
+            badgeIsError = failedDownloadCount > 0,
+            onClick = onOpenDownloads
+        )
+    )
+
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(AppShapes.ExtraLarge)
             .background(
-                Brush.horizontalGradient(
-                    colors = listOf(startWash, endWash)
+                Brush.linearGradient(
+                    colors = listOf(outerStart, outerEnd)
                 )
             )
             .border(
-                width = 0.7.dp,
-                color = scheme.outlineVariant.copy(alpha = 0.4f),
+                width = 0.75.dp,
+                color = outerBorder,
                 shape = AppShapes.ExtraLarge
             )
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(bottom = 9.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
-                    .background(scheme.primary.copy(alpha = if (isDark) 0.22f else 0.12f))
+                    .background(scheme.primary.copy(alpha = if (isDark) 0.20f else 0.13f))
                     .border(
                         width = 0.8.dp,
-                        color = scheme.primary.copy(alpha = 0.22f),
+                        color = scheme.primary.copy(alpha = if (isDark) 0.26f else 0.22f),
                         shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
@@ -151,7 +248,7 @@ internal fun WorkspaceOverviewCard(
                     modifier = Modifier.size(22.dp)
                 )
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(11.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -159,8 +256,9 @@ internal fun WorkspaceOverviewCard(
                 ) {
                     Text(
                         text = workspaceName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
                         color = scheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -171,14 +269,10 @@ internal fun WorkspaceOverviewCard(
                                 Box(
                                     modifier = Modifier
                                         .clip(AppShapes.Small)
-                                        .background(
-                                            scheme.surfaceContainerHigh.copy(
-                                                alpha = if (isDark) 0.78f else 0.9f
-                                            )
-                                        )
+                                        .background(siteBadgeBg)
                                         .border(
                                             width = 0.5.dp,
-                                            color = scheme.outlineVariant.copy(alpha = 0.45f),
+                                            color = siteBadgeBorder,
                                             shape = AppShapes.Small
                                         )
                                         .padding(horizontal = 5.dp, vertical = 1.5.dp)
@@ -187,9 +281,10 @@ internal fun WorkspaceOverviewCard(
                                         text = badge,
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
                                         ),
-                                        color = scheme.primary,
+                                        color = scheme.onSurfaceVariant,
                                         maxLines = 1
                                     )
                                 }
@@ -197,7 +292,7 @@ internal fun WorkspaceOverviewCard(
                         }
                     }
                 }
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = workspaceSubtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -211,16 +306,21 @@ internal fun WorkspaceOverviewCard(
                 workspaceActionSlot()
                 Spacer(Modifier.width(6.dp))
             }
-            // 今日观看时长醒目读数，点击直达统计页
+            // 今日观看时长入口（与内层托盘采用同色系微色调底，避免纯白突兀）
             Row(
                 modifier = Modifier
                     .clip(AppShapes.Medium)
-                    .background(scheme.surface.copy(alpha = if (isDark) 0.36f else 0.6f))
+                    .background(innerSurface)
+                    .border(
+                        width = 0.6.dp,
+                        color = innerBorder,
+                        shape = AppShapes.Medium
+                    )
                     .clickable {
                         haptics.tick()
                         onOpenStats()
                     }
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(horizontalAlignment = Alignment.End) {
@@ -228,15 +328,19 @@ internal fun WorkspaceOverviewCard(
                         text = formatWatchDurationMs(todayWatchMs),
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontSize = AppTypeScale.Title,
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum"
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
                         ),
                         color = scheme.primary,
                         maxLines = 1
                     )
+                    Spacer(Modifier.height(1.dp))
                     Text(
                         text = stringResource(R.string.workspace_today_watch),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
                         color = scheme.onSurfaceVariant,
                         maxLines = 1
                     )
@@ -250,94 +354,47 @@ internal fun WorkspaceOverviewCard(
                 )
             }
         }
+
+        // 内嵌 1×4 柔光数据托盘
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 9.dp)
+                .fillMaxWidth()
+                .clip(AppShapes.Large)
+                .background(innerSurface)
+                .border(
+                    width = 0.6.dp,
+                    color = innerBorder,
+                    shape = AppShapes.Large
+                ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            metrics.forEachIndexed { index, item ->
+                if (index > 0) {
+                    Box(
+                        modifier = Modifier
+                            .width(0.6.dp)
+                            .height(50.dp)
+                            .background(dividerColor)
+                    )
+                }
+                HeroQuickMetricCell(
+                    item = item,
+                    numberSizeSp = metricNumberSizeSp,
+                    badgeRingColor = innerSurface,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
     }
 }
 
-/**
- * 2×2 醒目数据快捷卡片（M3 Expressive Bento 风格）：
- * 直接把观看历史、我的关注、我的收藏与离线下载的真实数值突出展示，
- * 避免额外重复统计行，同时无论底栏怎么定制都保证四大核心入口一键可达。
- */
 @Composable
-internal fun ProfileMetricActionsGrid(
-    historyCount: Int,
-    followedCount: Int,
-    favoriteCount: Int,
-    offlineCount: Int,
-    activeDownloadCount: Int,
-    failedDownloadCount: Int,
-    onOpenHistory: () -> Unit,
-    onOpenFollowed: () -> Unit,
-    onOpenFavorites: () -> Unit,
-    onOpenDownloads: () -> Unit,
+private fun HeroQuickMetricCell(
+    item: HeroQuickMetricItem,
+    numberSizeSp: Int,
+    badgeRingColor: Color,
     modifier: Modifier = Modifier
-) {
-    val statusBadgeText = when {
-        failedDownloadCount > 0 -> stringResource(R.string.profile_metric_badge_failed, failedDownloadCount)
-        activeDownloadCount > 0 -> stringResource(R.string.profile_metric_badge_active, activeDownloadCount)
-        else -> null
-    }
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            MetricActionCard(
-                icon = AppIcons.History,
-                label = stringResource(R.string.profile_quick_history),
-                count = historyCount,
-                unit = stringResource(R.string.profile_metric_unit_video),
-                onClick = onOpenHistory,
-                modifier = Modifier.weight(1f)
-            )
-            MetricActionCard(
-                icon = AppIcons.Stars,
-                label = stringResource(R.string.profile_quick_followed),
-                count = followedCount,
-                unit = stringResource(R.string.profile_metric_unit_creator),
-                onClick = onOpenFollowed,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            MetricActionCard(
-                icon = AppIcons.FavoriteBorder,
-                label = stringResource(R.string.profile_quick_favorites),
-                count = favoriteCount,
-                unit = stringResource(R.string.profile_metric_unit_video),
-                onClick = onOpenFavorites,
-                modifier = Modifier.weight(1f)
-            )
-            MetricActionCard(
-                icon = AppIcons.FileDownload,
-                label = stringResource(R.string.profile_quick_downloads),
-                count = offlineCount,
-                unit = stringResource(R.string.profile_metric_unit_video),
-                badgeText = statusBadgeText,
-                badgeIsError = failedDownloadCount > 0,
-                onClick = onOpenDownloads,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun MetricActionCard(
-    icon: ImageVector,
-    label: String,
-    count: Int,
-    unit: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    badgeText: String? = null,
-    badgeIsError: Boolean = false
 ) {
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.5f
@@ -345,9 +402,9 @@ private fun MetricActionCard(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.965f else 1f,
+        targetValue = if (pressed) 0.94f else 1f,
         animationSpec = Motion.PressSpring,
-        label = "metricCardScale"
+        label = "heroMetricScale"
     )
 
     Column(
@@ -356,100 +413,88 @@ private fun MetricActionCard(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(AppShapes.Large)
-            .background(appCardContainerColor())
-            .border(
-                width = 0.65.dp,
-                color = scheme.outlineVariant.copy(alpha = 0.36f),
-                shape = AppShapes.Large
-            )
+            .clip(AppShapes.Medium)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 onClick = {
                     haptics.tick()
-                    onClick()
+                    item.onClick()
                 }
             )
-            .padding(horizontal = 14.dp, vertical = 13.dp)
+            .padding(horizontal = 2.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Box(contentAlignment = Alignment.TopEnd) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(AppShapes.Medium)
-                    .background(scheme.primaryContainer.copy(alpha = if (isDark) 0.52f else 0.72f)),
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(scheme.primary.copy(alpha = if (isDark) 0.18f else 0.11f))
+                    .border(
+                        width = 0.5.dp,
+                        color = scheme.primary.copy(alpha = if (isDark) 0.18f else 0.12f),
+                        shape = CircleShape
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = icon,
+                    imageVector = item.icon,
                     contentDescription = null,
                     tint = scheme.primary,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
-            Spacer(Modifier.weight(1f))
-            if (badgeText != null) {
+            if (item.badgeCount > 0) {
                 Box(
                     modifier = Modifier
+                        .widthIn(min = 17.dp)
+                        .height(17.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (badgeIsError) scheme.errorContainer
-                            else scheme.primaryContainer
+                        .background(if (item.badgeIsError) scheme.error else scheme.primary)
+                        .border(
+                            width = 1.5.dp,
+                            color = badgeRingColor,
+                            shape = CircleShape
                         )
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                        .padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = badgeText,
+                        text = if (item.badgeCount > 99) "99+" else item.badgeCount.toString(),
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = AppTypeScale.Caption,
-                            fontWeight = FontWeight.SemiBold
+                            fontSize = 10.sp,
+                            lineHeight = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
                         ),
-                        color = if (badgeIsError) scheme.onErrorContainer else scheme.onPrimaryContainer,
+                        color = if (item.badgeIsError) scheme.onError else scheme.onPrimary,
                         maxLines = 1
                     )
                 }
-            } else {
-                Icon(
-                    imageVector = AppIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = scheme.onSurfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.size(17.dp)
-                )
             }
-        }
-        Spacer(Modifier.height(11.dp))
-        Row(
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = count.toString(),
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontSize = 23.sp,
-                    lineHeight = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = scheme.onSurface,
-                maxLines = 1
-            )
-            Text(
-                text = unit,
-                style = MaterialTheme.typography.labelMedium,
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                modifier = Modifier.padding(bottom = 2.dp)
-            )
         }
         Spacer(Modifier.height(2.dp))
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = FontWeight.Medium
+            text = item.count.toString(),
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontSize = numberSizeSp.sp,
+                lineHeight = (numberSizeSp + 2).sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.3).sp,
+                fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            color = scheme.onSurface,
+            maxLines = 1
+        )
+        Text(
+            text = item.label,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontSize = 13.5.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
             color = scheme.onSurfaceVariant,
             maxLines = 1,

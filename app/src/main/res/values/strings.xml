@@ -983,6 +983,10 @@
     <string name="profile_quick_followed">我的关注</string>
     <string name="profile_quick_favorites">我的收藏</string>
     <string name="profile_quick_downloads">离线下载</string>
+    <string name="profile_quick_short_history">历史</string>
+    <string name="profile_quick_short_followed">关注</string>
+    <string name="profile_quick_short_favorites">收藏</string>
+    <string name="profile_quick_short_downloads">离线</string>
     <string name="profile_quick_stats">观看统计</string>
     <string name="profile_metric_unit_video">部</string>
     <string name="profile_metric_unit_creator">位</string>
