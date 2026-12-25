@@ -168,9 +168,14 @@ fun ProfileScreen(
             delay(300L)
         }
         cacheSizeBytes = runCatching { container.cacheManager.sizeBytes() }.getOrNull()
-        offlineCompletedCount = runCatching {
-            container.cacheManager.mediaVideos().count { it.isPinned || it.offlineBytes > 0L }
-        }.getOrDefault(0)
+        // 与「离线与下载 → 已离线」口径保持一致：合并手动下载(kind=download)与钉住/普通离线缓存
+        offlineCompletedCount = (
+            runCatching { container.cacheManager.mediaVideos() }.getOrDefault(emptyList()) +
+                runCatching { container.cacheManager.manualDownloadVideos() }.getOrDefault(emptyList())
+            )
+            .filter { it.isPinned || it.offlineBytes > 0L }
+            .distinctBy { it.cacheItemKey }
+            .size
     }
     val cacheSummary = cacheSizeBytes?.let { formatCacheSize(it) }
 
