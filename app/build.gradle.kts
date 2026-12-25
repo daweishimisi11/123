@@ -154,6 +154,11 @@ ksp {
 }
 
 dependencies {
+    constraints {
+        // 对齐主包与 androidTest（espresso-core 3.7.0 / Compose 1.13.0）的 error_prone_annotations 版本
+        implementation("com.google.errorprone:error_prone_annotations:2.30.0")
+    }
+
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.splashscreen)
     implementation(libs.androidx.lifecycle.runtime.ktx)

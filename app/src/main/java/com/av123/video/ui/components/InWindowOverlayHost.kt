@@ -1,0 +1,456 @@
+package com.av123.video.ui.components
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.zIndex
+import com.av123.video.ui.lock.LocalAppLockState
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeSourceSelection
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToInt
+
+/** 主 Window 内嵌浮层类型 */
+enum class InWindowOverlayType {
+    DIALOG,
+    SHEET,
+    MENU,
+    POPUP
+}
+
+/** 浮层宿主根内容 Haze 采样源 zIndex（固定有限值） */
+internal const val OVERLAY_BASE_SOURCE_Z_INDEX = 0f
+
+/** 浮层宿主根内容 Haze 采样源 key */
+internal const val OVERLAY_BASE_SOURCE_KEY = "in_window_overlay_base"
+
+/** 有限递增 zIndex 分配器：避免使用 Float.POSITIVE_INFINITY / NaN */
+internal object OverlayZIndexAllocator {
+    const val BASE_Z_INDEX: Float = 0f
+    const val STEP: Float = 1f
+    const val MAX_Z_INDEX: Float = 1_000_000f
+
+    fun nextZIndex(currentEntriesZIndices: List<Float>): Float {
+        val maxFinite = currentEntriesZIndices
+            .asSequence()
+            .filter { it.isFinite() && it >= BASE_Z_INDEX }
+            .maxOrNull() ?: BASE_Z_INDEX
+        val candidate = maxFinite + STEP
+        return if (candidate.isFinite() && candidate <= MAX_Z_INDEX) {
+            candidate
+        } else {
+            // 极端兜底：回绕紧缩空间（实际 UI 栈深度远低于百万层）
+            currentEntriesZIndices.size.toFloat() + STEP
+        }
+    }
+}
+
+/** 纯栈运算：获取按 LIFO 规则当前唯一应响应返回键的条目 id */
+internal fun resolveTopBackHandlerEntryId(
+    entries: List<OverlayStackMeta>,
+    isAppLocked: Boolean
+): Long? {
+    if (isAppLocked) return null
+    val top = entries.lastOrNull() ?: return null
+    return if (top.dismissOnBackPress) top.id else null
+}
+
+/** 纯栈运算：某索引层是否被其上方的任意条目遮盖（用于无障碍聚焦隔离） */
+internal fun isLayerCoveredByOverlay(
+    layerIndex: Int,
+    totalEntries: Int
+): Boolean = layerIndex < totalEntries - 1
+
+/** 纯栈运算：计算锚点在宿主坐标系中的矩形 */
+internal fun translateBoundsToHost(
+    anchorBoundsInRoot: IntRect,
+    hostOriginInRoot: IntOffset
+): IntRect = anchorBoundsInRoot.translate(-hostOriginInRoot.x, -hostOriginInRoot.y)
+
+/** 供单测与栈决策使用的轻量元数据 */
+internal data class OverlayStackMeta(
+    val id: Long,
+    val zIndex: Float,
+    val type: InWindowOverlayType,
+    val dismissOnBackPress: Boolean,
+    val dismissOnClickOutside: Boolean,
+    val blocksBackgroundAccessibility: Boolean = true
+)
+
+/** 单个活跃浮层条目 */
+@Stable
+internal class OverlayEntry(
+    val id: Long,
+    val zIndex: Float,
+    val type: InWindowOverlayType,
+    dismissOnBackPress: Boolean,
+    dismissOnClickOutside: Boolean,
+    scrimColor: Color,
+    consumeAllBackgroundInput: Boolean,
+    blocksBackgroundAccessibility: Boolean,
+    onDismissRequest: (() -> Unit)?,
+    content: @Composable (overlayZIndex: Float) -> Unit
+) {
+    var dismissOnBackPress by mutableStateOf(dismissOnBackPress)
+    var dismissOnClickOutside by mutableStateOf(dismissOnClickOutside)
+    var scrimColor by mutableStateOf(scrimColor)
+    var consumeAllBackgroundInput by mutableStateOf(consumeAllBackgroundInput)
+    var blocksBackgroundAccessibility by mutableStateOf(blocksBackgroundAccessibility)
+    var onDismissRequest by mutableStateOf(onDismissRequest)
+    var content by mutableStateOf(content)
+
+    fun toMeta(): OverlayStackMeta = OverlayStackMeta(
+        id = id,
+        zIndex = zIndex,
+        type = type,
+        dismissOnBackPress = dismissOnBackPress,
+        dismissOnClickOutside = dismissOnClickOutside,
+        blocksBackgroundAccessibility = blocksBackgroundAccessibility
+    )
+}
+
+/**
+ * 主 Window 内嵌浮层控制器：
+ * - 维护有序 [entries] 栈，所有层均持有严格递增的有限 [OverlayEntry.zIndex]；
+ * - 统一协调返回键 LIFO 顺序、多层折射采样源过滤与无障碍聚焦隔离。
+ */
+@Stable
+class InWindowOverlayController {
+    private val idCounter = AtomicLong(1L)
+    internal val entries = mutableStateListOf<OverlayEntry>()
+
+    /** 当前宿主尺寸（像素），供锚点浮层做边缘翻转定位 */
+    var hostSize by mutableStateOf(IntSize.Zero)
+        internal set
+
+    /** 当前宿主在根视图坐标系中的左上角偏移（像素） */
+    var hostOriginInRoot by mutableStateOf(IntOffset.Zero)
+        internal set
+
+    /** 当前是否存在活跃浮层（可供轮播/动效降载判断） */
+    val hasOverlays: Boolean
+        get() = entries.isNotEmpty()
+
+    internal fun allocateEntry(
+        type: InWindowOverlayType,
+        dismissOnBackPress: Boolean,
+        dismissOnClickOutside: Boolean,
+        scrimColor: Color,
+        consumeAllBackgroundInput: Boolean,
+        blocksBackgroundAccessibility: Boolean,
+        onDismissRequest: (() -> Unit)?,
+        content: @Composable (overlayZIndex: Float) -> Unit
+    ): OverlayEntry {
+        val nextZ = OverlayZIndexAllocator.nextZIndex(entries.map { it.zIndex })
+        return OverlayEntry(
+            id = idCounter.getAndIncrement(),
+            zIndex = nextZ,
+            type = type,
+            dismissOnBackPress = dismissOnBackPress,
+            dismissOnClickOutside = dismissOnClickOutside,
+            scrimColor = scrimColor,
+            consumeAllBackgroundInput = consumeAllBackgroundInput,
+            blocksBackgroundAccessibility = blocksBackgroundAccessibility,
+            onDismissRequest = onDismissRequest,
+            content = content
+        )
+    }
+
+    internal fun show(entry: OverlayEntry) {
+        if (entries.none { it.id == entry.id }) {
+            entries.add(entry)
+        }
+    }
+
+    internal fun dismiss(id: Long) {
+        val index = entries.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            entries.removeAt(index)
+        }
+    }
+
+    internal fun indexOf(id: Long): Int = entries.indexOfFirst { it.id == id }
+}
+
+/** 宿主级控制器（由 [InWindowOverlayHost] 提供） */
+val LocalInWindowOverlayController =
+    staticCompositionLocalOf<InWindowOverlayController?> { null }
+
+/** 宿主级根 HazeState（由 [InWindowOverlayHost] 提供，底页固定 zIndex = 0f） */
+val LocalOverlayHazeState =
+    staticCompositionLocalOf<HazeState?> { null }
+
+/** 当前浮层自身的有限 zIndex（未在浮层内时为 0f） */
+internal val LocalCurrentOverlayZIndex =
+    compositionLocalOf { OVERLAY_BASE_SOURCE_Z_INDEX }
+
+/** 构造仅采样严格低于 [layerZIndex] 的 HazeInput（确保多层浮层逐层精确折射且不自采样） */
+internal fun overlayHazeInput(
+    hazeState: HazeState,
+    layerZIndex: Float
+): HazeInput = HazeInput.Sources(
+    state = hazeState,
+    selection = HazeSourceSelection.Behind.where { meta ->
+        meta.zIndex.isFinite() && meta.zIndex < layerZIndex
+    }
+)
+
+/**
+ * 主 Window 内嵌浮层宿主：
+ * 挂载在 `AppLockGate { ... }` 内部，使全部弹窗/抽屉/菜单/浮层与视频预览都在同一 Window 内
+ * 实时采样 `hazeSource` 折射背后画面；应用锁锁定期间保留状态并冻结重绘、禁用返回与遮罩关闭。
+ */
+@Composable
+fun InWindowOverlayHost(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val controller = remember { InWindowOverlayController() }
+    val rootHazeState = rememberHazeState()
+    val isAppLocked = LocalAppLockState.current?.unlocked == false
+
+    val hasAnyOverlay = controller.entries.isNotEmpty()
+    val topCoversAccessibility = controller.entries.lastOrNull()?.blocksBackgroundAccessibility == true
+    val topBackEntryId = resolveTopBackHandlerEntryId(
+        entries = controller.entries.map { it.toMeta() },
+        isAppLocked = isAppLocked
+    )
+
+    CompositionLocalProvider(
+        LocalInWindowOverlayController provides controller,
+        LocalOverlayHazeState provides rootHazeState
+    ) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    controller.hostSize = coords.size
+                    val bounds = coords.boundsInRoot()
+                    controller.hostOriginInRoot = IntOffset(
+                        x = bounds.left.roundToInt(),
+                        y = bounds.top.roundToInt()
+                    )
+                }
+        ) {
+            // 底层主内容：显式有限 zIndex = 0f；有模态浮层覆盖时隔离无障碍聚焦与键盘焦点
+            val baseBlocked = hasAnyOverlay && topCoversAccessibility
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(OVERLAY_BASE_SOURCE_Z_INDEX)
+                    .hazeSource(
+                        state = rootHazeState,
+                        zIndex = OVERLAY_BASE_SOURCE_Z_INDEX,
+                        key = OVERLAY_BASE_SOURCE_KEY
+                    )
+                    .focusProperties { canFocus = !baseBlocked }
+                    .then(
+                        if (baseBlocked) {
+                            Modifier.semantics { hideFromAccessibility() }
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                content()
+            }
+
+            // 活跃浮层栈：严格按有限递增 zIndex 渲染；锁定期间冻结重绘且不销毁组合树与内部状态
+            controller.entries.forEachIndexed { index, entry ->
+                val isTop = index == controller.entries.lastIndex
+                val hasOverlayAbove = !isTop
+                val isCoveredByTop = isLayerCoveredByOverlay(index, controller.entries.size) &&
+                    controller.entries.lastOrNull()?.blocksBackgroundAccessibility == true
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(entry.zIndex)
+                        // 仅当上方还有其他浮层时才将本层登记为 Haze 采样源，避免单浮层多余离屏录制
+                        .then(
+                            if (hasOverlayAbove) {
+                                Modifier.hazeSource(
+                                    state = rootHazeState,
+                                    zIndex = entry.zIndex,
+                                    key = entry.id
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        // 应用锁生效期间冻结浮层重绘，同时完整保留其组合树与输入/滚动/播放状态
+                        .drawWithContent {
+                            if (!isAppLocked) {
+                                drawContent()
+                            }
+                        }
+                        .focusProperties { canFocus = !isAppLocked && !isCoveredByTop }
+                        .then(
+                            if (isCoveredByTop || isAppLocked) {
+                                Modifier.semantics { hideFromAccessibility() }
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
+                    // 遮罩层：拦截下层全部点击/拖拽事件，并按配置响应外部点击关闭
+                    val scrimModifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (entry.scrimColor.alpha > 0f) {
+                                Modifier.background(entry.scrimColor)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .then(
+                            if (entry.consumeAllBackgroundInput) {
+                                Modifier.pointerInput(
+                                    entry.id,
+                                    isAppLocked,
+                                    isTop,
+                                    entry.dismissOnClickOutside
+                                ) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        down.consume()
+                                        val slop = viewConfiguration.touchSlop
+                                        var canceledOrDragged = false
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            event.changes.forEach { change ->
+                                                if (change.id == down.id) {
+                                                    val moved = (change.position - down.position).getDistance()
+                                                    if (moved > slop) canceledOrDragged = true
+                                                }
+                                                change.consume()
+                                            }
+                                            val downChange = event.changes.firstOrNull { it.id == down.id }
+                                            if (downChange == null || !downChange.pressed) {
+                                                break
+                                            }
+                                        }
+                                        if (!canceledOrDragged &&
+                                            !isAppLocked &&
+                                            isTop &&
+                                            entry.dismissOnClickOutside
+                                        ) {
+                                            entry.onDismissRequest?.invoke()
+                                        }
+                                    }
+                                }
+                            } else if (entry.dismissOnClickOutside) {
+                                Modifier.clickable(
+                                    interactionSource = remember(entry.id) {
+                                        MutableInteractionSource()
+                                    },
+                                    indication = null,
+                                    enabled = !isAppLocked && isTop
+                                ) {
+                                    entry.onDismissRequest?.invoke()
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clearAndSetSemantics {}
+
+                    if (entry.consumeAllBackgroundInput || entry.dismissOnClickOutside || entry.scrimColor.alpha > 0f) {
+                        Box(modifier = scrimModifier)
+                    }
+
+                    // 严格 LIFO 返回栈：置于 entry.content 之前注册，使内容内自定义 BackHandler 仍可优先接管
+                    BackHandler(
+                        enabled = entry.id == topBackEntryId && entry.onDismissRequest != null
+                    ) {
+                        entry.onDismissRequest?.invoke()
+                    }
+
+                    CompositionLocalProvider(LocalCurrentOverlayZIndex provides entry.zIndex) {
+                        entry.content(entry.zIndex)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 声明式把一条浮层注册进 [InWindowOverlayHost]：
+ * 调用方重组时通过 [SideEffect] 实时刷新 content 与属性，退出组合时自动从栈中移除。
+ */
+@Composable
+internal fun RegisterInWindowOverlay(
+    type: InWindowOverlayType,
+    dismissOnBackPress: Boolean,
+    dismissOnClickOutside: Boolean,
+    scrimColor: Color,
+    consumeAllBackgroundInput: Boolean,
+    blocksBackgroundAccessibility: Boolean = true,
+    onDismissRequest: (() -> Unit)?,
+    content: @Composable (overlayZIndex: Float) -> Unit
+) {
+    val controller = LocalInWindowOverlayController.current ?: return
+    val entry = remember(controller) {
+        controller.allocateEntry(
+            type = type,
+            dismissOnBackPress = dismissOnBackPress,
+            dismissOnClickOutside = dismissOnClickOutside,
+            scrimColor = scrimColor,
+            consumeAllBackgroundInput = consumeAllBackgroundInput,
+            blocksBackgroundAccessibility = blocksBackgroundAccessibility,
+            onDismissRequest = onDismissRequest,
+            content = content
+        )
+    }
+
+    SideEffect {
+        entry.dismissOnBackPress = dismissOnBackPress
+        entry.dismissOnClickOutside = dismissOnClickOutside
+        entry.scrimColor = scrimColor
+        entry.consumeAllBackgroundInput = consumeAllBackgroundInput
+        entry.blocksBackgroundAccessibility = blocksBackgroundAccessibility
+        entry.onDismissRequest = onDismissRequest
+        entry.content = content
+    }
+
+    DisposableEffect(controller, entry.id) {
+        controller.show(entry)
+        onDispose {
+            controller.dismiss(entry.id)
+        }
+    }
+}

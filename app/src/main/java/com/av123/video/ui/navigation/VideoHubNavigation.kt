@@ -37,7 +37,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -49,7 +48,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.av123.video.LocalAppContainer
 import com.av123.video.LocalBottomBarInset
-import com.av123.video.LocalPreviewOpen
 import com.av123.video.R
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.BrandLogo
@@ -61,9 +59,6 @@ import com.av123.video.ui.util.EXPANDED_LIST_PANE_WIDTH_DP
 import com.av123.video.ui.util.rememberIsExpandedScreen
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-
-/** 预览弹窗打开时，页面内容的模糊半径（与悬浮底栏同一档） */
-private val PREVIEW_BLUR_RADIUS = 24.dp
 
 /**
  * 应用根框架：
@@ -78,15 +73,10 @@ private val PREVIEW_BLUR_RADIUS = 24.dp
  */
 @Composable
 fun VideoHubApp() {
-    // 预览弹窗是独立窗口，跨窗口采样不到页面内容：开关提到根壳层，
-    // 弹窗期间把本窗口内容整体模糊，弹窗的半透明遮罩透出磨砂
-    val previewOpen = remember { mutableStateOf(false) }
-    CompositionLocalProvider(LocalPreviewOpen provides previewOpen) {
-        if (rememberIsExpandedScreen()) {
-            ExpandedShell()
-        } else {
-            CompactShell()
-        }
+    if (rememberIsExpandedScreen()) {
+        ExpandedShell()
+    } else {
+        CompactShell()
     }
 }
 
@@ -159,12 +149,7 @@ private fun CompactShell() {
         label = "bottomBarListInset"
     )
 
-    val previewOpen = LocalPreviewOpen.current
-    Box(
-        Modifier
-            .fillMaxSize()
-            .then(if (previewOpen.value) Modifier.blur(PREVIEW_BLUR_RADIUS) else Modifier)
-    ) {
+    Box(Modifier.fillMaxSize()) {
         Scaffold(
             snackbarHost = {
                 AppSnackbarHost(
@@ -228,7 +213,7 @@ private fun CompactShell() {
             }
         }
         BottomBarWithAnimation(
-            visible = showBottomBar && !previewOpen.value,
+            visible = showBottomBar,
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             MorphingAppBottomBar(
@@ -311,13 +296,8 @@ private fun ExpandedShell() {
     )
 
     val snackbarHostState = rememberGlobalSnackbarHostState()
-    val previewOpen = LocalPreviewOpen.current
 
-    Row(
-        Modifier
-            .fillMaxSize()
-            .then(if (previewOpen.value) Modifier.blur(PREVIEW_BLUR_RADIUS) else Modifier)
-    ) {
+    Row(Modifier.fillMaxSize()) {
         // —— 左栏：列表侧（一级 Tab + 收藏/关注/统计/栏目/搜索均在此栏内切换） ——
         Box(
             modifier = Modifier
@@ -328,9 +308,7 @@ private fun ExpandedShell() {
                 snackbarHost = { AppSnackbarHost(snackbarHostState) },
                 bottomBar = {
                     BottomBarWithAnimation(
-                        visible = !detailFullscreen &&
-                            listRoute in activeTopLevelRoutes &&
-                            !previewOpen.value
+                        visible = !detailFullscreen && listRoute in activeTopLevelRoutes
                     ) {
                         MorphingAppBottomBar(
                             navController = listNav,

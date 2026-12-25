@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.av123.video.LocalAppContainer
-import com.av123.video.LocalPreviewOpen
 import com.av123.video.R
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
@@ -203,12 +202,6 @@ fun ChannelScreen(
 
     // 长按封面弹出的预览视频；null 表示弹窗关闭
     var previewVideo by remember { mutableStateOf<Video?>(null) }
-    // 弹窗是独立窗口：把开关交给外壳，弹窗期间整体模糊页面内容，遮罩透出磨砂。
-    // 在打开回调里同步置位，避免弹窗与模糊落在不同帧。
-    val previewOpen = LocalPreviewOpen.current
-    DisposableEffect(Unit) {
-        onDispose { previewOpen.value = false }
-    }
 
     // 女演员页顶栏搜索：false=显示搜索图标（首页同款），true=就地浮出全宽搜索框
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
@@ -422,10 +415,7 @@ fun ChannelScreen(
                         else -> VideosGrid(
                             state = state,
                             onVideoClick = onVideoClick,
-                            onPreview = {
-                                previewOpen.value = true
-                                previewVideo = it
-                            },
+                            onPreview = { previewVideo = it },
                             onPageSelected = viewModel::loadPage,
                             modifier = Modifier.fillMaxSize(),
                             actressPath = path,
@@ -511,10 +501,7 @@ fun ChannelScreen(
                 VideosGrid(
                     state = state,
                     onVideoClick = onVideoClick,
-                    onPreview = {
-                        previewOpen.value = true
-                        previewVideo = it
-                    },
+                    onPreview = { previewVideo = it },
                     onPageSelected = viewModel::loadPage,
                     modifier = Modifier
                         .fillMaxSize()
@@ -581,13 +568,9 @@ fun ChannelScreen(
     previewVideo?.let { video ->
         VideoPreviewDialog(
             video = video,
-            onDismiss = {
-                previewVideo = null
-                previewOpen.value = false
-            },
+            onDismiss = { previewVideo = null },
             onVideoClick = {
                 previewVideo = null
-                previewOpen.value = false
                 onVideoClick(it.siteId, it.id)
             }
         )

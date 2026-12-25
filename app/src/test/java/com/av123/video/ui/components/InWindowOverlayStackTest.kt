@@ -1,0 +1,121 @@
+package com.av123.video.ui.components
+
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class InWindowOverlayStackTest {
+
+    @Test
+    fun `OverlayZIndexAllocator emits strictly increasing finite zIndex values`() {
+        val z1 = OverlayZIndexAllocator.nextZIndex(emptyList())
+        val z2 = OverlayZIndexAllocator.nextZIndex(listOf(z1))
+        val z3 = OverlayZIndexAllocator.nextZIndex(listOf(z1, z2))
+
+        assertTrue(z1.isFinite() && z1 > 0f)
+        assertTrue(z2.isFinite() && z2 > z1)
+        assertTrue(z3.isFinite() && z3 > z2)
+    }
+
+    @Test
+    fun `OverlayZIndexAllocator ignores non-finite values safely`() {
+        val next = OverlayZIndexAllocator.nextZIndex(listOf(1f, Float.POSITIVE_INFINITY, Float.NaN, 2f))
+        assertTrue(next.isFinite())
+        assertEquals(3f, next, 0.001f)
+    }
+
+    @Test
+    fun `resolveTopBackHandlerEntryId enforces LIFO and disables when locked`() {
+        val sheet = OverlayStackMeta(
+            id = 1L,
+            zIndex = 1f,
+            type = InWindowOverlayType.SHEET,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+        val dialog = OverlayStackMeta(
+            id = 2L,
+            zIndex = 2f,
+            type = InWindowOverlayType.DIALOG,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+        val nonDismissible = OverlayStackMeta(
+            id = 3L,
+            zIndex = 3f,
+            type = InWindowOverlayType.DIALOG,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        )
+
+        assertNull(resolveTopBackHandlerEntryId(emptyList(), isAppLocked = false))
+        assertEquals(1L, resolveTopBackHandlerEntryId(listOf(sheet), isAppLocked = false))
+        assertEquals(2L, resolveTopBackHandlerEntryId(listOf(sheet, dialog), isAppLocked = false))
+        // Non-dismissible top entry blocks back press from falling through to lower entries
+        assertNull(resolveTopBackHandlerEntryId(listOf(sheet, nonDismissible), isAppLocked = false))
+        // Locked state disables all back handlers
+        assertNull(resolveTopBackHandlerEntryId(listOf(sheet, dialog), isAppLocked = true))
+    }
+
+    @Test
+    fun `isLayerCoveredByOverlay marks only lower layers as covered`() {
+        assertFalse(isLayerCoveredByOverlay(layerIndex = 0, totalEntries = 1))
+        assertTrue(isLayerCoveredByOverlay(layerIndex = 0, totalEntries = 2))
+        assertFalse(isLayerCoveredByOverlay(layerIndex = 1, totalEntries = 2))
+    }
+
+    @Test
+    fun `translateBoundsToHost adjusts root coordinates by host origin`() {
+        val rect = IntRect(left = 100, top = 200, right = 180, bottom = 240)
+        val translated = translateBoundsToHost(rect, IntOffset(20, 50))
+        assertEquals(IntRect(left = 80, top = 150, right = 160, bottom = 190), translated)
+    }
+
+    @Test
+    fun `calculateInWindowDropdownPosition flips above anchor when bottom overflows`() {
+        val hostSize = IntSize(width = 400, height = 800)
+        val contentSize = IntSize(width = 160, height = 220)
+        val nearBottomAnchor = IntRect(left = 300, top = 640, right = 360, bottom = 680)
+
+        val (pos, placedAbove) = calculateInWindowDropdownPosition(
+            anchorBounds = nearBottomAnchor,
+            hostSize = hostSize,
+            contentSize = contentSize,
+            offsetPx = IntOffset.Zero,
+            marginPx = 8,
+            topSafePx = 24,
+            bottomSafePx = 48,
+            layoutDirection = LayoutDirection.Ltr
+        )
+        assertTrue(placedAbove)
+        assertEquals(420, pos.y) // 640 - 220
+        assertEquals(232, pos.x) // clamped: 400 - 160 - 8
+    }
+
+    @Test
+    fun `calculateInWindowDropdownPosition places below anchor when space is available`() {
+        val hostSize = IntSize(width = 400, height = 800)
+        val contentSize = IntSize(width = 160, height = 200)
+        val topAnchor = IntRect(left = 40, top = 100, right = 100, bottom = 140)
+
+        val (pos, placedAbove) = calculateInWindowDropdownPosition(
+            anchorBounds = topAnchor,
+            hostSize = hostSize,
+            contentSize = contentSize,
+            offsetPx = IntOffset(0, 4),
+            marginPx = 8,
+            topSafePx = 24,
+            bottomSafePx = 48,
+            layoutDirection = LayoutDirection.Ltr
+        )
+        assertFalse(placedAbove)
+        assertEquals(40, pos.x)
+        assertEquals(144, pos.y)
+    }
+}

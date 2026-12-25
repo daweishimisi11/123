@@ -40,13 +40,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,27 +63,19 @@ import androidx.media3.ui.PlayerView
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.LayoutInflater
-import android.view.Window
 import android.widget.FrameLayout
 import android.view.View
 import android.view.ViewOutlineProvider
-import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import com.av123.video.R
 import com.av123.video.data.model.Video
 import com.av123.video.data.playback.CoverCacheManager
+import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.ui.lock.LocalAppLockState
-import com.av123.video.ui.lock.findDialogWindow
+import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.Motion
-
-/** 弹窗是独立窗口：系统栏底色交给自己的遮罩，别让窗口再染一层 */
-@Suppress("DEPRECATION")
-private fun transparentSystemBars(window: Window) {
-    window.statusBarColor = Color.Transparent.toArgb()
-    window.navigationBarColor = Color.Transparent.toArgb()
-    window.isStatusBarContrastEnforced = false
-    window.isNavigationBarContrastEnforced = false
-}
+import dev.chrisbanes.haze.glass.hazeGlass
 
 /**
  * 封面长按预览弹窗：静音、循环自动播放网页 data-preview 指向的预览视频
@@ -189,10 +180,14 @@ fun VideoPreviewDialog(
         onDispose { player.removeListener(listener) }
     }
 
-    // 弹窗是独立窗口，跨窗口采不到页面内容：磨砂由外壳在弹窗期间整体模糊页面完成；
-    // 这里只把本窗口的系统栏透明化，并同步状态栏图标明暗
+    // 已迁入主 Window 内嵌浮层宿主：卡片直接实时采样根 hazeSource 折射背后画面，
+    // 不再依赖独立弹窗窗口透明系统栏与外壳整窗模糊 workaround
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    // 入场：160ms 缩放淡入，避免弹窗和整屏模糊同时硬切
+    val glassMode = LocalLiquidGlassMode.current
+    val overlayHazeState = LocalOverlayHazeState.current
+    val glassStyle = GlassStyles.alertStyle(mode = glassMode)
+    val overlayZIndex = LocalCurrentOverlayZIndex.current
+    // 入场：160ms 缩放淡入
     var appeared by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { appeared = true }
     val cardScale by animateFloatAsState(
@@ -205,7 +200,7 @@ fun VideoPreviewDialog(
         animationSpec = Motion.Overlay,
         label = "previewAlpha"
     )
-    val scrimBase = if (isDarkTheme) 0.28f else 0.35f
+    val scrimBase = if (isDarkTheme) 0.44f else 0.34f
     val scrimAlpha by animateFloatAsState(
         targetValue = if (appeared) scrimBase else 0f,
         animationSpec = Motion.Overlay,
@@ -216,55 +211,11 @@ fun VideoPreviewDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            // 内容铺到系统栏后面，状态栏区域由自己的遮罩染色，不再露出一条未染色的底色
             decorFitsSystemWindows = false
         )
     ) {
-        val dialogView = LocalView.current
-        DisposableEffect(dialogView, isDarkTheme) {
-            val window = dialogView.findDialogWindow()
-            // 去掉窗口自带的 dim，避免和遮罩叠加把背景压死
-            window?.setDimAmount(0f)
-            if (window != null) {
-                transparentSystemBars(window)
-                WindowCompat.getInsetsController(window, dialogView).apply {
-                    isAppearanceLightStatusBars = !isDarkTheme
-                    isAppearanceLightNavigationBars = !isDarkTheme
-                }
-            }
-            onDispose { }
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = scrimAlpha))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
-                shape = AppShapes.ExtraLarge,
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 32.dp)
-                    .clip(AppShapes.ExtraLarge)
-                    .graphicsLayer {
-                        scaleX = cardScale
-                        scaleY = cardScale
-                        alpha = cardAlpha
-                    }
-                    // 拦截卡片区域点击，避免点到内容时关闭弹窗
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { /* 消费点击 */ }
-            ) {
-                Column {
+        val previewCardBody: @Composable () -> Unit = {
+            Column {
                     // 预览播放区：16:9，裁剪填充（与封面一致）；
                     // 顶部两角随卡片圆角裁剪，否则视频黑底直角会顶出圆角。
                     // 点击视频本身进入对应播放页（父级 Surface 仅消费点击防关闭）。
@@ -417,6 +368,60 @@ fun VideoPreviewDialog(
                             )
                         }
                     }
+                }
+            }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = scrimAlpha))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            val cardModifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 32.dp)
+                .graphicsLayer {
+                    scaleX = cardScale
+                    scaleY = cardScale
+                    alpha = cardAlpha
+                }
+                // 拦截卡片区域点击，避免点到内容时关闭弹窗
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { /* 消费点击 */ }
+
+            if (glassMode != LiquidGlassMode.NONE && overlayHazeState != null) {
+                val sampleZIndex = if (overlayZIndex > 0f) overlayZIndex else 1f
+                Box(
+                    modifier = cardModifier
+                        .shadow(
+                            elevation = 16.dp,
+                            shape = AppShapes.ExtraLarge,
+                            ambientColor = Color.Black.copy(alpha = if (isDarkTheme) 0.55f else 0.16f),
+                            spotColor = Color.Black.copy(alpha = if (isDarkTheme) 0.65f else 0.22f)
+                        )
+                        .clip(AppShapes.ExtraLarge)
+                        .hazeGlass(
+                            input = overlayHazeInput(overlayHazeState, sampleZIndex),
+                            style = glassStyle
+                        )
+                ) {
+                    previewCardBody()
+                }
+            } else {
+                Surface(
+                    shape = AppShapes.ExtraLarge,
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 6.dp,
+                    modifier = cardModifier.clip(AppShapes.ExtraLarge)
+                ) {
+                    previewCardBody()
                 }
             }
         }

@@ -45,6 +45,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.av123.video.data.prefs.DarkMode
 import com.av123.video.data.prefs.StartupSettings
+import com.av123.video.ui.components.InWindowOverlayHost
 import com.av123.video.ui.lock.AppLockGate
 import com.av123.video.ui.navigation.VideoHubApp
 import com.av123.video.ui.theme.VideoHubTheme
@@ -456,7 +457,9 @@ class MainActivity : FragmentActivity() {
                                     }
                                 }
                             ) {
-                                VideoHubApp()
+                                InWindowOverlayHost {
+                                    VideoHubApp()
+                                }
                             }
                         }
                     }

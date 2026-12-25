@@ -84,7 +84,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.av123.video.LocalAppContainer
 import com.av123.video.LocalBottomBarInset
-import com.av123.video.LocalPreviewOpen
+import com.av123.video.ui.components.LocalInWindowOverlayController
 import com.av123.video.R
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.WatchRecord
@@ -165,12 +165,6 @@ fun HomeScreen(
     // 长按「继续观看」卡片弹出的删除确认记录
     var pendingDeleteHistory by remember { mutableStateOf<WatchRecord?>(null) }
     val scope = rememberCoroutineScope()
-    // 弹窗是独立窗口：把开关交给外壳，弹窗期间整体模糊页面内容，遮罩透出磨砂。
-    // 在打开回调里同步置位，避免弹窗与模糊落在不同帧。
-    val previewOpen = LocalPreviewOpen.current
-    DisposableEffect(Unit) {
-        onDispose { previewOpen.value = false }
-    }
     // 下拉刷新与顶栏按钮共用同一个触感入口
     val haptics = rememberAppHaptics()
 
@@ -280,10 +274,7 @@ fun HomeScreen(
                             onSelectCategory = { viewModel.selectCategory(it, site.id) },
                             onSelectPage = { viewModel.selectPage(it, site.id) },
                             onVideoClick = onVideoClick,
-                            onVideoLongClick = {
-                                previewOpen.value = true
-                                previewVideo = it
-                            },
+                            onVideoLongClick = { previewVideo = it },
                             onContinueLongClick = { record ->
                                 haptics.tick()
                                 pendingDeleteHistory = record
@@ -303,14 +294,10 @@ fun HomeScreen(
     previewVideo?.let { video ->
         VideoPreviewDialog(
             video = video,
-            onDismiss = {
-                previewVideo = null
-                previewOpen.value = false
-            },
+            onDismiss = { previewVideo = null },
             // 点击预览视频：先关闭弹窗（释放预览播放器），再进入对应播放页
             onVideoClick = {
                 previewVideo = null
-                previewOpen.value = false
                 onVideoClick(it.siteId, it.id)
             }
         )
@@ -725,14 +712,14 @@ private fun FeaturedPager(
     // 自动轮播：每 5s 前进一页；仅页面 STARTED 时运行（后台/详情页返回后停止），
     // 用户手动拖动时跳过当拍
     val lifecycleOwner = LocalLifecycleOwner.current
-    val previewOpen = LocalPreviewOpen.current
+    val overlayController = LocalInWindowOverlayController.current
     LaunchedEffect(pagerState, lifecycleOwner, featured.size) {
         if (featured.size < 2) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 delay(FEATURED_AUTO_SCROLL_MS)
-                // 预览弹窗期间整屏模糊，轮播继续翻页只会让模糊层持续重绘
-                if (previewOpen.value) continue
+                // 浮层开启期间暂停自动轮播，避免折射层持续无意义重绘
+                if (overlayController?.hasOverlays == true) continue
                 if (SystemClock.uptimeMillis() - lastTouchAt < FEATURED_AUTO_SCROLL_MS) continue
                 if (pagerState.isScrollInProgress) continue
                 pagerState.animateScrollToPage(pagerState.currentPage + 1)
