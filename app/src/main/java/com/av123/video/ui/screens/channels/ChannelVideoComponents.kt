@@ -63,6 +63,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -822,7 +823,8 @@ internal fun VideosGrid(
     onRemoveAliasPath: (suspend (FollowedActress, String, String) -> Boolean)? = null,
     onMergeFollowedActress: (suspend (String, String) -> Boolean)? = null,
     onFollowedActressMerged: ((String) -> Unit)? = null,
-    onAliasFeedback: ((String, SnackbarTone) -> Unit)? = null
+    onAliasFeedback: ((String, SnackbarTone) -> Unit)? = null,
+    topInset: Dp = 0.dp
 ) {
     val gridState = rememberLazyGridState()
     // 翻页或切换筛选条件后回到列表顶部；从详情页返回时保持原滚动位置
@@ -834,7 +836,7 @@ internal fun VideosGrid(
         state = gridState,
         columns = GridCells.Fixed(if (listLayout) 1 else 2),
         modifier = modifier,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topInset + 8.dp, bottom = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(if (listLayout) 8.dp else 10.dp)
     ) {

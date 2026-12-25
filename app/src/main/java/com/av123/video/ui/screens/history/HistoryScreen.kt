@@ -40,7 +40,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +69,9 @@ import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
 import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.FloatingHeaderTitle
+import com.av123.video.ui.components.GlassButtonGroup
+import com.av123.video.ui.components.GlassGroupIconButton
 import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.SwipeRevealRow
 import dev.chrisbanes.haze.hazeSource
@@ -262,7 +264,8 @@ fun HistoryScreen(
                     onDelete = {
                         viewModel.delete(selectedIds)
                         exitSelection()
-                    }
+                    },
+                    hazeState = pageHazeState
                 )
             } else {
                 FloatingGlassHeader(
@@ -465,24 +468,26 @@ private fun HistoryGroup.label(): String = when (this) {
     HistoryGroup.EARLIER -> stringResource(R.string.history_group_earlier)
 }
 
-/** 多选模式下的顶部操作栏：退出 + 已选数量 + 全选 + 删除 */
-@OptIn(ExperimentalMaterial3Api::class)
+/** 多选模式下的悬浮玻璃操作栏：退出 + 已选数量 + 全选 + 删除 */
 @Composable
 private fun SelectionTopBar(
     count: Int,
     allSelected: Boolean,
     onClose: () -> Unit,
     onToggleAll: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    hazeState: dev.chrisbanes.haze.HazeState? = null
 ) {
     val haptics = rememberAppHaptics()
-    TopAppBar(
+    FloatingGlassHeader(
+        hazeState = hazeState,
         navigationIcon = {
-            IconButton(
+            GlassIconButton(
                 onClick = {
                     haptics.tick()
                     onClose()
-                }
+                },
+                hazeState = hazeState
             ) {
                 Icon(
                     AppIcons.Close,
@@ -490,36 +495,44 @@ private fun SelectionTopBar(
                 )
             }
         },
-        title = { Text(stringResource(R.string.history_selected_count, count)) },
-        actions = {
-            IconButton(
-                onClick = {
-                    haptics.tick()
-                    onToggleAll()
-                }
-            ) {
-                Icon(
-                    if (allSelected) AppIcons.Deselect else AppIcons.SelectAll,
-                    contentDescription = stringResource(
-                        if (allSelected) R.string.history_deselect_all
-                        else R.string.history_select_all
-                    )
-                )
-            }
-            IconButton(
-                onClick = {
-                    haptics.confirm()
-                    onDelete()
-                },
-                enabled = count > 0
-            ) {
-                Icon(
-                    AppIcons.Delete,
-                    contentDescription = stringResource(R.string.history_delete_selected)
-                )
-            }
+        title = {
+            FloatingHeaderTitle(
+                text = stringResource(R.string.history_selected_count, count)
+            )
         },
-        windowInsets = WindowInsets(0, 0, 0, 0)
+        actions = {
+            GlassButtonGroup(
+                hazeState = hazeState,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ) {
+                GlassGroupIconButton(
+                    onClick = {
+                        haptics.tick()
+                        onToggleAll()
+                    }
+                ) {
+                    Icon(
+                        if (allSelected) AppIcons.Deselect else AppIcons.SelectAll,
+                        contentDescription = stringResource(
+                            if (allSelected) R.string.history_deselect_all
+                            else R.string.history_select_all
+                        )
+                    )
+                }
+                GlassGroupIconButton(
+                    onClick = {
+                        haptics.confirm()
+                        onDelete()
+                    },
+                    enabled = count > 0
+                ) {
+                    Icon(
+                        AppIcons.Delete,
+                        contentDescription = stringResource(R.string.history_delete_selected)
+                    )
+                }
+            }
+        }
     )
 }
 

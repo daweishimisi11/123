@@ -137,36 +137,35 @@ fun SiteSwitcherPill(
             backgroundColor(
                 containerBase.copy(
                     alpha = if (glassMode == LiquidGlassMode.ULTRA) {
-                        if (isDark) 0.50f else 0.72f
+                        if (isDark) 0.58f else 0.74f
                     } else {
-                        if (isDark) 0.64f else 0.82f
+                        if (isDark) 0.68f else 0.84f
                     }
                 )
             )
             fallbackColor(containerBase)
             tint(
-                if (isDark) lerp(containerBase, scheme.primary, 0.04f).copy(alpha = 0.20f)
+                if (isDark) lerp(containerBase, scheme.primary, 0.04f).copy(alpha = 0.22f)
                 else Color.White.copy(alpha = 0.40f)
             )
             optics {
                 copy(
-                    refractionStrength = if (glassMode == LiquidGlassMode.ULTRA) 0.22f else 0.14f,
-                    refractionHeightFraction = 0.18f,
+                    refractionStrength = if (glassMode == LiquidGlassMode.ULTRA) 0.18f else 0.12f,
+                    refractionHeightFraction = 0.16f,
                     blurRadius = OpticalSizeValue.Fixed(if (glassMode == LiquidGlassMode.ULTRA) 12.dp else 9.dp)
                 )
             }
-            chromaticAberrationStrength(if (glassMode == LiquidGlassMode.ULTRA) 0.05f else 0f)
+            chromaticAberrationStrength(if (glassMode == LiquidGlassMode.ULTRA) 0.04f else 0f)
             chromaticAberrationMode(ChromaticAberrationMode.Simple)
-            surfaceProfile(SurfaceProfile.Squircle)
-            specularIntensity(if (isDark) 0.18f else 0.24f)
-            rimHighlight(intensity = if (isDark) 0.14f else 0.22f, width = 0.7.dp, sides = 0.45f)
+            surfaceProfile(SurfaceProfile.Circle)
+            specularIntensity(0f)
+            rimHighlight(intensity = 0f, width = 0.dp, sides = 0f)
             edgeOutline(
-                color = if (isDark) Color.White.copy(alpha = 0.06f)
-                else Color.Black.copy(alpha = 0.04f),
-                width = 0.5.dp,
-                topAndBottomStrength = 0.3f
+                color = Color.Transparent,
+                width = 0.dp,
+                topAndBottomStrength = 0f
             )
-            edgeShadow(if (isDark) Color.Black.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.02f))
+            edgeShadow(if (isDark) Color.Black.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.03f))
             whitePoint(if (isDark) 0f else 0.08f)
             alpha(1f)
         }
@@ -192,16 +191,15 @@ fun SiteSwitcherPill(
             }
             chromaticAberrationStrength(if (glassMode == LiquidGlassMode.ULTRA) 0.10f else 0f)
             chromaticAberrationMode(ChromaticAberrationMode.Simple)
-            surfaceProfile(SurfaceProfile.Squircle)
-            specularIntensity(if (isDark) 0.36f else 0.46f)
-            rimHighlight(intensity = if (isDark) 0.28f else 0.46f, width = 0.85.dp, sides = 0.6f)
+            surfaceProfile(SurfaceProfile.Circle)
+            specularIntensity(if (isDark) 0.12f else 0.18f)
+            rimHighlight(intensity = 0f, width = 0.dp, sides = 0f)
             edgeOutline(
-                color = if (isDark) Color.White.copy(alpha = 0.12f)
-                else Color.White.copy(alpha = 0.38f),
-                width = 0.55.dp,
-                topAndBottomStrength = 0.4f
+                color = Color.Transparent,
+                width = 0.dp,
+                topAndBottomStrength = 0f
             )
-            edgeShadow(Color.Black.copy(alpha = if (isDark) 0.34f else 0.14f))
+            edgeShadow(Color.Black.copy(alpha = if (isDark) 0.30f else 0.12f))
             whitePoint(if (isDark) 0.10f else 0.03f)
             alpha(1f)
         }

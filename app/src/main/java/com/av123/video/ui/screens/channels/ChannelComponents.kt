@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.av123.video.data.repository.FollowedActress
@@ -128,7 +129,8 @@ internal fun EntriesGrid(
     onEntryClick: (String, String) -> Unit,
     followedActresses: List<FollowedActress>,
     onRequestFollowPicker: (ActressFollowPickerTarget) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    topInset: Dp = 0.dp
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     // 与网页 x-show 过滤一致：条目名包含关键词即显示（忽略大小写），同时支持 `=` 前缀精准匹配；
@@ -159,7 +161,11 @@ internal fun EntriesGrid(
         onScrollToTop = { gridState.scrollToItem(0) }
     )
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .then(if (serverFilters.isNotEmpty()) Modifier.padding(top = topInset) else Modifier)
+    ) {
         // 女演员页：身高/罩杯/年龄 + 排序下拉（复用视频流页筛选栏）；
         // 关键词搜索入口已上移到顶栏搜索图标
         if (serverFilters.isNotEmpty()) {
@@ -178,7 +184,12 @@ internal fun EntriesGrid(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = (if (serverFilters.isEmpty()) topInset else 0.dp) + 8.dp,
+                bottom = 24.dp
+            ),
             horizontalArrangement = Arrangement.spacedBy(if (singleColumn) 0.dp else 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -398,10 +409,12 @@ internal fun ActressSearchExpandedField(
             keyboardController?.hide()
         }),
         colors = TextFieldDefaults.colors(
-            // 填入 TopAppBar 标题槽，去掉默认下划线
+            // 填入 FloatingGlassHeader 标题槽，去掉默认下划线并使用克制半透底色
             focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent,
-            disabledIndicatorColor = Color.Transparent
+            disabledIndicatorColor = Color.Transparent,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)
         )
     )
 }

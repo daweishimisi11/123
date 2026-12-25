@@ -395,7 +395,8 @@ fun FavoritesScreen(
                             }
                         }
                     },
-                    onManageGroups = { showPicker = true }
+                    onManageGroups = { showPicker = true },
+                    hazeState = pageHazeState
                 )
             } else {
                 FavoritesTopBar(

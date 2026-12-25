@@ -11,24 +11,20 @@ import com.av123.video.ui.icons.AppIcons
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -37,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -63,6 +60,12 @@ import com.av123.video.data.source.parseActressSearchQuery
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
+import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.FloatingHeaderTitle
+import com.av123.video.ui.components.GlassButtonGroup
+import com.av123.video.ui.components.GlassGroupIconButton
+import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.LoadingState
 import com.av123.video.ui.components.PaginationBar
 import com.av123.video.ui.components.SnackbarTone
@@ -74,6 +77,8 @@ import com.av123.video.ui.screens.detail.rememberDetailTextMetrics
 import com.av123.video.ui.screens.followed.FollowGroupPickerSheet
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -228,119 +233,18 @@ fun ChannelScreen(
             }
         }
 
-    Scaffold(
-        snackbarHost = { AppSnackbarHost(snackbarHostState) },
-        topBar = {
-            Crossfade(
-                targetState = searchExpanded,
-                animationSpec = Motion.Overlay,
-                label = "channelTopBar"
-            ) { expanded ->
-                if (expanded && actressSearchField != null) {
-                    // 浮出态：返回箭头收起 + 全宽搜索框（自动聚焦，回车提交 q）
-                    TopAppBar(
-                        title = {
-                            ActressSearchExpandedField(
-                                hint = actressSearchField.hint,
-                                committedQuery = filterSelections[actressSearchField.key].orEmpty(),
-                                onSubmit = { query ->
-                                    viewModel.submitSearch(actressSearchField.key, query)
-                                }
-                            )
-                        },
-                        navigationIcon = {
-                            IconButton(
-                                onClick = {
-                                    haptics.tick()
-                                    searchExpanded = false
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.ArrowBack,
-                                    contentDescription = stringResource(R.string.channel_back)
-                                )
-                            }
-                        },
-                        windowInsets = WindowInsets(0, 0, 0, 0)
-                    )
-                } else {
-                    TopAppBar(
-                        expandedHeight = when {
-                            !isActressDetailPage -> TopAppBarDefaults.TopAppBarExpandedHeight
-                            countSubtitle == null -> detailTextMetrics.topBarHeightDp.dp
-                            else -> maxOf(detailTextMetrics.topBarHeightDp, 60).dp
-                        },
-                        title = {
-                            // 页头 .pagehead__count 作副标题：优先展示网页原文
-                            // （视频页“361,346个视频”、女演员页“36,558位女演员”单位不同）；
-                            // 只有数值没有原文时回退“N 个视频”格式
-                            Column {
-                                Text(
-                                    text = title,
-                                    style = if (isActressDetailPage) {
-                                        MaterialTheme.typography.titleMedium.copy(
-                                            fontSize = detailTextMetrics.headerCodeFontSp.sp,
-                                            lineHeight = detailTextMetrics.headerCodeLineHeightSp.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    } else {
-                                        LocalTextStyle.current
-                                    },
-                                    maxLines = if (isActressDetailPage) detailTextMetrics.headerMaxLines else 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                countSubtitle?.let { subtitle ->
-                                    Text(
-                                        text = subtitle,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        },
-                        navigationIcon = {
-                            IconButton(
-                                onClick = {
-                                    haptics.tick()
-                                    onBack()
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.ArrowBack,
-                                    contentDescription = stringResource(R.string.channel_back)
-                                )
-                            }
-                        },
-                        actions = {
-                            // 仅女演员索引页（带 .asearch 表单）显示搜索图标，首页同款
-                            if (actressSearchField != null) {
-                                IconButton(
-                                    onClick = {
-                                        haptics.tick()
-                                        searchExpanded = true
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.Search,
-                                        contentDescription = stringResource(R.string.home_search),
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                            // 网格 / 单列切换（首页、频道、收藏、搜索共用一个偏好）
-                            VideoLayoutToggle()
-                        },
-                        windowInsets = WindowInsets(0, 0, 0, 0)
-                    )
-                }
-            }
-        },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { padding ->
-        val modifier = Modifier
-            .padding(padding)
+    val pageHazeState = rememberHazeState()
+    val headerBarHeight = when {
+        !isActressDetailPage -> FLOATING_HEADER_BAR_HEIGHT
+        countSubtitle == null -> maxOf(detailTextMetrics.topBarHeightDp.dp, FLOATING_HEADER_BAR_HEIGHT)
+        else -> maxOf(detailTextMetrics.topBarHeightDp, 60).dp
+    }
+    val pullState = rememberPullToRefreshState()
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        val contentModifier = Modifier
             .fillMaxSize()
+            .hazeSource(state = pageHazeState, zIndex = 0f)
         val hasContent = state.videos.isNotEmpty() || state.entries.isNotEmpty()
 
         when {
@@ -378,17 +282,33 @@ fun ChannelScreen(
                         )
                     }
                 },
-                modifier = modifier
+                modifier = contentModifier,
+                topInset = headerBarHeight
             )
             state.filters.isNotEmpty() -> PullToRefreshBox(
                 isRefreshing = isPullRefreshing,
+                state = pullState,
                 onRefresh = {
                     haptics.confirm()
                     viewModel.refresh()
                 },
-                modifier = modifier
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = pullState,
+                        isRefreshing = isPullRefreshing,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = headerBarHeight)
+                    )
+                },
+                modifier = contentModifier
             ) {
-                Column(Modifier.fillMaxSize().then(refreshFlashModifier)) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(top = headerBarHeight)
+                        .then(refreshFlashModifier)
+                ) {
                     VideoFilterBar(
                         groups = state.filters,
                         selections = filterSelections,
@@ -476,27 +396,40 @@ fun ChannelScreen(
                     }
                 }
             }
-            state.isLoading && !hasContent -> LoadingState(modifier, listLayout = listLayout)
+            state.isLoading && !hasContent -> LoadingState(
+                modifier = contentModifier.padding(top = headerBarHeight),
+                listLayout = listLayout
+            )
             state.error != null && !hasContent ->
                 ErrorState(
                     message = appErrorText(state.error!!),
                     onRetry = viewModel::retry,
-                    modifier = modifier,
+                    modifier = contentModifier.padding(top = headerBarHeight),
                     error = state.error
                 )
             !hasContent -> ChannelEmptyWithPagination(
                 state = state,
                 onRetry = viewModel::retry,
                 onPageSelected = viewModel::loadPage,
-                modifier = modifier
+                modifier = contentModifier.padding(top = headerBarHeight)
             )
             else -> PullToRefreshBox(
                 isRefreshing = isPullRefreshing,
+                state = pullState,
                 onRefresh = {
                     haptics.confirm()
                     viewModel.refresh()
                 },
-                modifier = modifier
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = pullState,
+                        isRefreshing = isPullRefreshing,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = headerBarHeight)
+                    )
+                },
+                modifier = contentModifier
             ) {
                 VideosGrid(
                     state = state,
@@ -506,6 +439,7 @@ fun ChannelScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(refreshFlashModifier),
+                    topInset = headerBarHeight,
                     actressPath = path,
                     siteId = resolvedSiteId,
                     peerActress = peerActress,
@@ -563,6 +497,119 @@ fun ChannelScreen(
                 )
             }
         }
+
+        // 统一悬浮液态玻璃顶栏（正常态 & 搜索展开态）
+        Crossfade(
+            targetState = searchExpanded,
+            animationSpec = Motion.Overlay,
+            modifier = Modifier.align(Alignment.TopCenter),
+            label = "channelTopBar"
+        ) { expanded ->
+            if (expanded && actressSearchField != null) {
+                FloatingGlassHeader(
+                    hazeState = pageHazeState,
+                    barHeight = FLOATING_HEADER_BAR_HEIGHT,
+                    navigationIcon = {
+                        GlassIconButton(
+                            onClick = {
+                                haptics.tick()
+                                searchExpanded = false
+                            },
+                            hazeState = pageHazeState
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.ArrowBack,
+                                contentDescription = stringResource(R.string.channel_back)
+                            )
+                        }
+                    },
+                    title = {
+                        ActressSearchExpandedField(
+                            hint = actressSearchField.hint,
+                            committedQuery = filterSelections[actressSearchField.key].orEmpty(),
+                            onSubmit = { query ->
+                                viewModel.submitSearch(actressSearchField.key, query)
+                            }
+                        )
+                    }
+                )
+            } else {
+                FloatingGlassHeader(
+                    hazeState = pageHazeState,
+                    barHeight = headerBarHeight,
+                    navigationIcon = {
+                        GlassIconButton(
+                            onClick = {
+                                haptics.tick()
+                                onBack()
+                            },
+                            hazeState = pageHazeState
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.ArrowBack,
+                                contentDescription = stringResource(R.string.channel_back)
+                            )
+                        }
+                    },
+                    title = {
+                        Column {
+                            if (isActressDetailPage) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = detailTextMetrics.headerCodeFontSp.sp,
+                                        lineHeight = detailTextMetrics.headerCodeLineHeightSp.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = (-0.2).sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = detailTextMetrics.headerMaxLines,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                FloatingHeaderTitle(text = title)
+                            }
+                            countSubtitle?.let { subtitle ->
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        GlassButtonGroup(
+                            hazeState = pageHazeState,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ) {
+                            if (actressSearchField != null) {
+                                GlassGroupIconButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        searchExpanded = true
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Search,
+                                        contentDescription = stringResource(R.string.home_search),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            VideoLayoutToggle()
+                        }
+                    }
+                )
+            }
+        }
+
+        AppSnackbarHost(
+            snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
     }
 
     previewVideo?.let { video ->

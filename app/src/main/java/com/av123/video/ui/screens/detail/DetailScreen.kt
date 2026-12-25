@@ -53,7 +53,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -100,6 +99,8 @@ import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.ErrorState
+import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.LoadingSkeleton
 import com.av123.video.ui.components.LoadingState
 import com.av123.video.ui.components.SnackbarTone
@@ -733,16 +734,44 @@ fun DetailScreen(
         val renderTopAppBar: @Composable () -> Unit = {
             val headerTitle = video?.detailHeaderTitle().orEmpty()
             val standardCodeToCopy = video?.detailStandardCodeForCopy().orEmpty()
-            TopAppBar(
-                expandedHeight = detailTextMetrics.topBarHeightDp.dp,
+            FloatingGlassHeader(
+                hazeState = null,
+                barHeight = detailTextMetrics.topBarHeightDp.dp,
+                overflowHeight = 0.dp,
+                tintColor = MaterialTheme.colorScheme.background,
+                showBlurBackdrop = false,
+                navigationIcon = {
+                    GlassIconButton(
+                        onClick = {
+                            haptics.tick()
+                            onBack()
+                        },
+                        hazeState = null
+                    ) {
+                        // 双栏右栏：关闭详情回到空态占位；紧凑态：返回上一页
+                        if (paneCloseButton) {
+                            Icon(
+                                AppIcons.Close,
+                                contentDescription = stringResource(R.string.detail_pane_close)
+                            )
+                        } else {
+                            Icon(
+                                AppIcons.ArrowBack,
+                                contentDescription = stringResource(R.string.detail_back)
+                            )
+                        }
+                    }
+                },
                 title = {
                     Text(
                         text = headerTitle,
-                        style = MaterialTheme.typography.titleMedium.copy(
+                        style = MaterialTheme.typography.titleLarge.copy(
                             fontSize = detailTextMetrics.headerCodeFontSp.sp,
                             lineHeight = detailTextMetrics.headerCodeLineHeightSp.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.2).sp
                         ),
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = detailTextMetrics.headerMaxLines,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
@@ -767,34 +796,16 @@ fun DetailScreen(
                             )
                     )
                 },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            haptics.tick()
-                            onBack()
-                        }
-                    ) {
-                        // 双栏右栏：关闭详情回到空态占位；紧凑态：返回上一页
-                        if (paneCloseButton) {
-                            Icon(
-                                AppIcons.Close,
-                                contentDescription = stringResource(R.string.detail_pane_close)
-                            )
-                        } else {
-                            Icon(
-                                AppIcons.ArrowBack,
-                                contentDescription = stringResource(R.string.detail_back)
-                            )
-                        }
-                    }
-                },
                 actions = {
                     var menuExpanded by remember(video?.siteId, video?.id) { mutableStateOf(false) }
                     Box {
-                        IconButton(onClick = {
-                            haptics.tick()
-                            menuExpanded = true
-                        }) {
+                        GlassIconButton(
+                            onClick = {
+                                haptics.tick()
+                                menuExpanded = true
+                            },
+                            hazeState = null
+                        ) {
                             Icon(
                                 imageVector = AppIcons.MoreVert,
                                 contentDescription = stringResource(R.string.detail_more_actions)
@@ -831,8 +842,7 @@ fun DetailScreen(
                             )
                         }
                     }
-                },
-                windowInsets = WindowInsets(0, 0, 0, 0)
+                }
             )
         }
 
