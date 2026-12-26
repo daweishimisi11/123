@@ -45,6 +45,7 @@ import com.av123.video.data.model.FilterOption
 import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.appOverlayTextShadow
+import com.av123.video.ui.theme.GlassStyleTokens
 import com.av123.video.ui.theme.GlassStyles
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import dev.chrisbanes.haze.HazeInput
@@ -102,12 +103,29 @@ internal fun VideoFilterRow(
     }
 }
 
-/** 所有筛选/排序菜单统一两列等宽（约 2 × 104dp）：模糊强度与尺寸观感一致，长列表不贴顶 */
-private fun effectiveColumns(group: FilterGroup): Int = maxOf(2, group.columns)
+/** 多列阈值：选项过多（如罩杯 A~P，20 项）时自动改为两列，选项少的保持单列 */
+private fun effectiveColumns(group: FilterGroup): Int =
+    if (group.columns > 1) group.columns else if (group.options.size > 12) 2 else 1
+
+/** 多列菜单显式使用基础模糊半径；单列菜单传 null 走 AppDropdownMenu 的增强模糊以保持磨砂强度一致 */
+private fun menuBlurOverride(group: FilterGroup, glassMode: LiquidGlassMode): Dp? =
+    if (effectiveColumns(group) > 1) {
+        when (glassMode) {
+            LiquidGlassMode.ULTRA -> GlassStyleTokens.MENU_BLUR_ULTRA
+            LiquidGlassMode.STANDARD -> GlassStyleTokens.MENU_BLUR_STANDARD
+            LiquidGlassMode.NONE -> null
+        }
+    } else {
+        null
+    }
 
 private fun Modifier.filterMenuWidth(group: FilterGroup): Modifier {
     val columns = effectiveColumns(group)
-    return width(FILTER_MENU_COLUMN_WIDTH * columns)
+    return if (columns > 1) {
+        width(FILTER_MENU_COLUMN_WIDTH * columns)
+    } else {
+        widthIn(min = 128.dp, max = 240.dp)
+    }
 }
 
 /**
@@ -127,6 +145,7 @@ internal fun GlassGroupSortButton(
     val selectedLabel = group.options.firstOrNull { it.value == selectedValue }?.label
         ?: group.selectedLabel
     val scheme = MaterialTheme.colorScheme
+    val glassMode = LocalLiquidGlassMode.current
     Box(modifier = modifier) {
         Row(
             modifier = Modifier
@@ -161,7 +180,8 @@ internal fun GlassGroupSortButton(
             expanded = expanded,
             onDismissRequest = { expanded = false },
             offset = DpOffset(0.dp, menuOffsetY),
-            modifier = Modifier.filterMenuWidth(group)
+            modifier = Modifier.filterMenuWidth(group),
+            menuBlurRadius = menuBlurOverride(group, glassMode)
         ) {
             FilterMenuContent(
                 group = group,
@@ -281,7 +301,8 @@ internal fun FilterDropdown(
             expanded = expanded,
             onDismissRequest = { expanded = false },
             offset = DpOffset(0.dp, menuOffsetY),
-            modifier = Modifier.filterMenuWidth(group)
+            modifier = Modifier.filterMenuWidth(group),
+            menuBlurRadius = menuBlurOverride(group, glassMode)
         ) {
             FilterMenuContent(
                 group = group,

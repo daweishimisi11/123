@@ -687,6 +687,7 @@ fun AppDropdownMenu(
     tonalElevation: Dp = MenuDefaults.TonalElevation,
     shadowElevation: Dp = MenuDefaults.ShadowElevation,
     border: BorderStroke? = null,
+    menuBlurRadius: Dp? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     var anchorBoundsInRoot by remember { mutableStateOf(IntRect.Zero) }
@@ -711,7 +712,14 @@ fun AppDropdownMenu(
     val controller = LocalInWindowOverlayController.current ?: return
     val glassMode = LocalLiquidGlassMode.current
     val overlayHazeState = LocalOverlayHazeState.current
-    val glassStyle = GlassStyles.menuStyle(mode = glassMode)
+    // 单列菜单默认提高模糊半径，使其磨砂观感与双列（多列）菜单保持一致；
+    // 双列菜单显式传入基础模糊半径以维持原有渲染预算下的观感。
+    val resolvedMenuBlur = menuBlurRadius ?: when (glassMode) {
+        LiquidGlassMode.ULTRA -> 30.dp
+        LiquidGlassMode.STANDARD -> 20.dp
+        LiquidGlassMode.NONE -> null
+    }
+    val glassStyle = GlassStyles.menuStyle(mode = glassMode, blurRadiusOverride = resolvedMenuBlur)
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f

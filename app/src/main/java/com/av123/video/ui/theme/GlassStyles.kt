@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.av123.video.data.prefs.LiquidGlassMode
 import dev.chrisbanes.haze.glass.ChromaticAberrationMode
@@ -413,12 +414,13 @@ object GlassStyles {
     @Composable
     fun menuStyle(
         mode: LiquidGlassMode = LocalLiquidGlassMode.current,
-        colorScheme: ColorScheme = MaterialTheme.colorScheme
+        colorScheme: ColorScheme = MaterialTheme.colorScheme,
+        blurRadiusOverride: Dp? = null
     ): GlassStyle {
         val isDark = colorScheme.surface.luminance() < 0.5f
         val container = if (isDark) colorScheme.surfaceContainer else colorScheme.surfaceContainerLowest
         val base = GlassStyle.regular.material3(containerColor = container)
-        return remember(mode, colorScheme, isDark, container, base) {
+        return remember(mode, colorScheme, isDark, container, base, blurRadiusOverride) {
             when (mode) {
                 LiquidGlassMode.NONE -> solidFallbackStyle(container, colorScheme.outlineVariant, isDark)
                 LiquidGlassMode.STANDARD -> base.then {
@@ -429,7 +431,9 @@ object GlassStyles {
                         copy(
                             refractionStrength = 0.20f,
                             refractionHeightFraction = 0.14f,
-                            blurRadius = OpticalSizeValue.Fixed(GlassStyleTokens.MENU_BLUR_STANDARD),
+                            blurRadius = OpticalSizeValue.Fixed(
+                                blurRadiusOverride ?: GlassStyleTokens.MENU_BLUR_STANDARD
+                            ),
                             refractionDetailIntensity = 0.24f
                         )
                     }
@@ -460,7 +464,9 @@ object GlassStyles {
                         copy(
                             refractionStrength = 0.34f,
                             refractionHeightFraction = 0.20f,
-                            blurRadius = OpticalSizeValue.Fixed(GlassStyleTokens.MENU_BLUR_ULTRA),
+                            blurRadius = OpticalSizeValue.Fixed(
+                                blurRadiusOverride ?: GlassStyleTokens.MENU_BLUR_ULTRA
+                            ),
                             refractionDetailIntensity = 0.38f,
                             refractionFoldStrength = 0.18f
                         )
