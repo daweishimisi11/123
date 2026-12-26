@@ -78,7 +78,7 @@ class InWindowOverlayStackTest {
     }
 
     @Test
-    fun `calculateInWindowDropdownPosition flips above anchor when bottom overflows`() {
+    fun `calculateInWindowDropdownPosition aligns bottom and right edges when near bottom right`() {
         val hostSize = IntSize(width = 400, height = 800)
         val contentSize = IntSize(width = 160, height = 220)
         val nearBottomAnchor = IntRect(left = 300, top = 640, right = 360, bottom = 680)
@@ -94,12 +94,12 @@ class InWindowOverlayStackTest {
             layoutDirection = LayoutDirection.Ltr
         )
         assertTrue(placedAbove)
-        assertEquals(420, pos.y) // 640 - 220
+        assertEquals(460, pos.y) // 与锚点底边齐平向上展开：680 - 220
         assertEquals(200, pos.x) // 右侧放不下时右缘对齐锚点右缘：360 - 160
     }
 
     @Test
-    fun `calculateInWindowDropdownPosition places below anchor when space is available`() {
+    fun `calculateInWindowDropdownPosition aligns top and left edges when space is available`() {
         val hostSize = IntSize(width = 400, height = 800)
         val contentSize = IntSize(width = 160, height = 200)
         val topAnchor = IntRect(left = 40, top = 100, right = 100, bottom = 140)
@@ -108,14 +108,14 @@ class InWindowOverlayStackTest {
             anchorBounds = topAnchor,
             hostSize = hostSize,
             contentSize = contentSize,
-            offsetPx = IntOffset(0, 4),
+            offsetPx = IntOffset.Zero,
             marginPx = 8,
             topSafePx = 24,
             bottomSafePx = 48,
             layoutDirection = LayoutDirection.Ltr
         )
         assertFalse(placedAbove)
-        assertEquals(40, pos.x)
-        assertEquals(144, pos.y)
+        assertEquals(40, pos.x) // 共享左边缘
+        assertEquals(100, pos.y) // 共享顶边缘，就地替换展开
     }
 }

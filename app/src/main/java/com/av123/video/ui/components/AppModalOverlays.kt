@@ -129,9 +129,14 @@ private val DialogEnterSpring = spring<Float>(
     stiffness = 380f
 )
 
-private val MenuScaleSpring = spring<Float>(
-    dampingRatio = 0.78f,
+private val MenuDropletScaleXSpring = spring<Float>(
+    dampingRatio = 0.72f,
     stiffness = 460f
+)
+
+private val MenuDropletScaleYSpring = spring<Float>(
+    dampingRatio = 0.76f,
+    stiffness = 380f
 )
 
 private val SheetEnterSpring = spring<Float>(
@@ -140,7 +145,9 @@ private val SheetEnterSpring = spring<Float>(
 )
 
 /**
- * 纯函数：计算下拉菜单在宿主内的定位（支持边缘翻转避让与安全边距钳制）。
+ * 纯函数：计算下拉菜单在宿主内的定位（与按钮共享顶边/底边及左边/右边，形成液滴就地替换展开效果）。
+ * - 水平方向：优先左缘对齐触发按钮左缘；右侧溢出时右缘对齐触发按钮右缘；最后钳制至安全边距内。
+ * - 垂直方向：优先与触发按钮顶边齐平向下展开；下方放不下且上方空间更大时，与触发按钮底边齐平向上展开。
  */
 internal fun calculateInWindowDropdownPosition(
     anchorBounds: IntRect,
@@ -160,7 +167,7 @@ internal fun calculateInWindowDropdownPosition(
     } else {
         anchorBounds.right - contentSize.width + directedOffsetX
     }
-    // 右侧放不下时优先让菜单右缘对齐触发控件右缘（视觉上仍与锚点对齐），再钳制到安全区
+    // 右侧放不下时优先让菜单右缘对齐触发控件右缘（共享右边缘），再钳制到安全区
     val overflowRight = rawLeft + contentSize.width > hostSize.width - marginPx
     val alignedLeft = if (overflowRight) {
         if (layoutDirection == LayoutDirection.Ltr) {
@@ -175,26 +182,29 @@ internal fun calculateInWindowDropdownPosition(
 
     val minY = topSafePx + marginPx
     val maxY = (hostSize.height - bottomSafePx - marginPx - contentSize.height).coerceAtLeast(minY)
-    val belowY = anchorBounds.bottom + offsetPx.y
-    val aboveY = anchorBounds.top - contentSize.height - offsetPx.y
+    val belowTopY = anchorBounds.top + offsetPx.y
+    val aboveBottomY = anchorBounds.bottom - contentSize.height - offsetPx.y
 
-    val fitsBelow = belowY + contentSize.height <= hostSize.height - bottomSafePx - marginPx
-    val fitsAbove = aboveY >= minY
-    val placedAbove = !fitsBelow && fitsAbove
-    val y = when {
-        fitsBelow -> belowY.coerceIn(minY, maxY)
-        fitsAbove -> aboveY.coerceIn(minY, maxY)
-        else -> {
-            // 两侧都放不下时，选择剩余空间更大的一侧并钳制到安全区内
-            val spaceBelow = hostSize.height - bottomSafePx - anchorBounds.bottom
-            val spaceAbove = anchorBounds.top - topSafePx
-            if (spaceAbove > spaceBelow) aboveY.coerceIn(minY, maxY) else belowY.coerceIn(minY, maxY)
-        }
+    val fitsBelow = belowTopY + contentSize.height <= hostSize.height - bottomSafePx - marginPx
+    val fitsAbove = aboveBottomY >= minY
+    val placedAbove = if (fitsBelow) {
+        false
+    } else if (fitsAbove) {
+        true
+    } else {
+        val spaceBelow = hostSize.height - bottomSafePx - marginPx - anchorBounds.top
+        val spaceAbove = anchorBounds.bottom - (topSafePx + marginPx)
+        spaceAbove > spaceBelow
+    }
+    val y = if (placedAbove) {
+        aboveBottomY.coerceIn(minY, maxY)
+    } else {
+        belowTopY.coerceIn(minY, maxY)
     }
     return IntOffset(x, y) to placedAbove
 }
 
-/** 构造基于锚点的 TransformOrigin（使菜单/Popup 从锚点方向弹簧展开） */
+/** 构造基于锚点共享边角的 TransformOrigin（使菜单从按钮重合角如液滴般就地展开） */
 private fun computeAnchorTransformOrigin(
     anchorBounds: IntRect,
     popupPosition: IntOffset,
@@ -204,8 +214,16 @@ private fun computeAnchorTransformOrigin(
     if (contentSize.width <= 0 || contentSize.height <= 0) {
         return TransformOrigin(0.5f, if (placedAbove) 1f else 0f)
     }
-    val anchorCenterX = (anchorBounds.left + anchorBounds.right) / 2f
-    val pivotX = ((anchorCenterX - popupPosition.x) / contentSize.width.toFloat()).coerceIn(0f, 1f)
+    val leftDist = kotlin.math.abs(popupPosition.x - anchorBounds.left)
+    val rightDist = kotlin.math.abs((popupPosition.x + contentSize.width) - anchorBounds.right)
+    val pivotX = when {
+        leftDist <= 4 -> 0f
+        rightDist <= 4 -> 1f
+        else -> {
+            val anchorCenterX = (anchorBounds.left + anchorBounds.right) / 2f
+            ((anchorCenterX - popupPosition.x) / contentSize.width.toFloat()).coerceIn(0f, 1f)
+        }
+    }
     val pivotY = if (placedAbove) 1f else 0f
     return TransformOrigin(pivotX, pivotY)
 }
@@ -674,7 +692,7 @@ fun AppModalBottomSheet(
     }
 }
 
-/** 受应用锁保护的主 Window 内嵌 DropdownMenu（锚点弹簧展开 + 边缘翻转 + 实时玻璃折射） */
+/** 受应用锁保护的主 Window 内嵌 DropdownMenu（共享锚点边缘液滴展开 + 实时统一玻璃折射） */
 @Composable
 fun AppDropdownMenu(
     expanded: Boolean,
@@ -688,7 +706,6 @@ fun AppDropdownMenu(
     tonalElevation: Dp = MenuDefaults.TonalElevation,
     shadowElevation: Dp = MenuDefaults.ShadowElevation,
     border: BorderStroke? = null,
-    menuBlurRadius: Dp? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     var anchorBoundsInRoot by remember { mutableStateOf(IntRect.Zero) }
@@ -713,14 +730,7 @@ fun AppDropdownMenu(
     val controller = LocalInWindowOverlayController.current ?: return
     val glassMode = LocalLiquidGlassMode.current
     val overlayHazeState = LocalOverlayHazeState.current
-    // 单列菜单默认提高模糊半径，使其磨砂观感与双列（多列）菜单保持一致；
-    // 双列菜单显式传入基础模糊半径以维持原有渲染预算下的观感。
-    val resolvedMenuBlur = menuBlurRadius ?: when (glassMode) {
-        LiquidGlassMode.ULTRA -> 30.dp
-        LiquidGlassMode.STANDARD -> 20.dp
-        LiquidGlassMode.NONE -> null
-    }
-    val glassStyle = GlassStyles.menuStyle(mode = glassMode, blurRadiusOverride = resolvedMenuBlur)
+    val glassStyle = GlassStyles.menuStyle(mode = glassMode)
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -737,14 +747,30 @@ fun AppDropdownMenu(
     var appeared by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { appeared = true }
 
-    val animScale by animateFloatAsState(
-        targetValue = if (appeared) 1f else 0.84f,
-        animationSpec = MenuScaleSpring,
-        label = "dropdownScale"
+    // 液滴粘连展开：以锚点实际宽高比为起点（带下限防止极窄按钮过度压扁），X/Y 交错弹性舒展替换按钮
+    val startScaleX = if (contentSize.width > 0 && anchorBoundsInRoot.width > 0) {
+        (anchorBoundsInRoot.width.toFloat() / contentSize.width.toFloat()).coerceIn(0.32f, 0.96f)
+    } else {
+        0.72f
+    }
+    val startScaleY = if (contentSize.height > 0 && anchorBoundsInRoot.height > 0) {
+        (anchorBoundsInRoot.height.toFloat() / contentSize.height.toFloat()).coerceIn(0.16f, 0.92f)
+    } else {
+        0.56f
+    }
+    val animScaleX by animateFloatAsState(
+        targetValue = if (appeared) 1f else startScaleX,
+        animationSpec = MenuDropletScaleXSpring,
+        label = "dropdownScaleX"
+    )
+    val animScaleY by animateFloatAsState(
+        targetValue = if (appeared) 1f else startScaleY,
+        animationSpec = MenuDropletScaleYSpring,
+        label = "dropdownScaleY"
     )
     val animAlpha by animateFloatAsState(
         targetValue = if (appeared) 1f else 0f,
-        animationSpec = Motion.Overlay,
+        animationSpec = tween(durationMillis = 150),
         label = "dropdownAlpha"
     )
 
@@ -781,8 +807,8 @@ fun AppDropdownMenu(
             .onSizeChanged { contentSize = it }
             .graphicsLayer {
                 transformOrigin = origin
-                scaleX = animScale
-                scaleY = animScale
+                scaleX = animScaleX
+                scaleY = animScaleY
                 alpha = if (ready) animAlpha else 0f
             }
             .clickable(
@@ -793,13 +819,13 @@ fun AppDropdownMenu(
         val menuBody: @Composable () -> Unit = {
             val availableBelowPx = (
                 controller.hostSize.height - bottomSafePx - marginPx -
-                    (anchorInHost.bottom + offsetPx.y)
+                    (anchorInHost.top + offsetPx.y)
                 ).coerceAtLeast(0)
             val availableAbovePx = (
-                (anchorInHost.top - offsetPx.y) - (topSafePx + marginPx)
+                (anchorInHost.bottom - offsetPx.y) - (topSafePx + marginPx)
                 ).coerceAtLeast(0)
-            // 长菜单不再向上翻转覆盖顶栏/筛选行：限制在可用空间内并内部滚动
-            val maxMenuHeightPx = maxOf(availableBelowPx, availableAbovePx)
+            // 长菜单与按钮共享顶边/底边，高度限制在对应方向可用安全区内并内部滚动
+            val maxMenuHeightPx = if (placedAbove) availableAbovePx else availableBelowPx
             val maxMenuHeightDp = with(density) {
                 maxMenuHeightPx.coerceAtLeast(120.dp.roundToPx()).toDp()
             }

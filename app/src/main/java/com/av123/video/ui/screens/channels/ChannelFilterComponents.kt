@@ -45,7 +45,6 @@ import com.av123.video.data.model.FilterOption
 import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.appOverlayTextShadow
-import com.av123.video.ui.theme.GlassStyleTokens
 import com.av123.video.ui.theme.GlassStyles
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import dev.chrisbanes.haze.HazeInput
@@ -58,8 +57,11 @@ private val FILTER_CAPSULE_WIDTH = 88.dp
 /** 筛选胶囊行高度（嵌入玻璃顶栏第二行） */
 internal val VIDEO_FILTER_ROW_HEIGHT = 46.dp
 
-/** 多列筛选菜单单列宽度（约 2 × 104dp，避免固定 264dp 留白） */
-private val FILTER_MENU_COLUMN_WIDTH = 104.dp
+/** 双列筛选菜单单列宽度（2 × 104dp = 208dp） */
+private val FILTER_MENU_COLUMN_WIDTH_2 = 104.dp
+
+/** 三列筛选菜单单列宽度（3 × 108dp = 324dp，适配 361dp 竖屏并留足英文片商/标签空间） */
+private val FILTER_MENU_COLUMN_WIDTH_3 = 108.dp
 
 /**
  * 视频流页 / 女演员索引页 / 女优详情页顶部筛选行（置于玻璃顶栏第二行）：
@@ -96,33 +98,30 @@ internal fun VideoFilterRow(
                 enabled = enabled,
                 hazeState = hazeState,
                 onSelect = onSelect,
-                modifier = Modifier.width(FILTER_CAPSULE_WIDTH),
-                menuOffsetY = 8.dp
+                modifier = Modifier.width(FILTER_CAPSULE_WIDTH)
             )
         }
     }
 }
 
-/** 多列阈值：选项过多（如罩杯 A~P，20 项）时自动改为两列，选项少的保持单列 */
-private fun effectiveColumns(group: FilterGroup): Int =
-    if (group.columns > 1) group.columns else if (group.options.size > 12) 2 else 1
+/** 多列阈值：>30 项（如 LTX 片商/标签）自动三列；>12 项（如年份/罩杯）两列；其余单列 */
+private fun effectiveColumns(group: FilterGroup): Int = when {
+    group.columns >= 3 -> group.columns
+    group.options.size > 30 -> 3
+    group.columns == 2 -> 2
+    group.options.size > 12 -> 2
+    else -> 1
+}
 
-/** 多列菜单显式使用基础模糊半径；单列菜单传 null 走 AppDropdownMenu 的增强模糊以保持磨砂强度一致 */
-private fun menuBlurOverride(group: FilterGroup, glassMode: LiquidGlassMode): Dp? =
-    if (effectiveColumns(group) > 1) {
-        when (glassMode) {
-            LiquidGlassMode.ULTRA -> GlassStyleTokens.MENU_BLUR_ULTRA
-            LiquidGlassMode.STANDARD -> GlassStyleTokens.MENU_BLUR_STANDARD
-            LiquidGlassMode.NONE -> null
-        }
-    } else {
-        null
-    }
+private fun filterColumnWidth(columns: Int): Dp = when {
+    columns >= 3 -> FILTER_MENU_COLUMN_WIDTH_3
+    else -> FILTER_MENU_COLUMN_WIDTH_2
+}
 
 private fun Modifier.filterMenuWidth(group: FilterGroup): Modifier {
     val columns = effectiveColumns(group)
     return if (columns > 1) {
-        width(FILTER_MENU_COLUMN_WIDTH * columns)
+        width(filterColumnWidth(columns) * columns)
     } else {
         widthIn(min = 128.dp, max = 240.dp)
     }
@@ -139,13 +138,12 @@ internal fun GlassGroupSortButton(
     enabled: Boolean,
     onSelect: (key: String, value: String) -> Unit,
     modifier: Modifier = Modifier,
-    menuOffsetY: Dp = 8.dp
+    menuOffsetY: Dp = 0.dp
 ) {
     var expanded by remember { mutableStateOf(false) }
     val selectedLabel = group.options.firstOrNull { it.value == selectedValue }?.label
         ?: group.selectedLabel
     val scheme = MaterialTheme.colorScheme
-    val glassMode = LocalLiquidGlassMode.current
     Box(modifier = modifier) {
         Row(
             modifier = Modifier
@@ -180,8 +178,7 @@ internal fun GlassGroupSortButton(
             expanded = expanded,
             onDismissRequest = { expanded = false },
             offset = DpOffset(0.dp, menuOffsetY),
-            modifier = Modifier.filterMenuWidth(group),
-            menuBlurRadius = menuBlurOverride(group, glassMode)
+            modifier = Modifier.filterMenuWidth(group)
         ) {
             FilterMenuContent(
                 group = group,
@@ -208,7 +205,7 @@ internal fun FilterDropdown(
     onSelect: (key: String, value: String) -> Unit,
     modifier: Modifier = Modifier,
     hazeState: HazeState? = null,
-    menuOffsetY: Dp = 8.dp
+    menuOffsetY: Dp = 0.dp
 ) {
     var expanded by remember { mutableStateOf(false) }
     val selectedLabel = group.options.firstOrNull { it.value == selectedValue }?.label
@@ -301,8 +298,7 @@ internal fun FilterDropdown(
             expanded = expanded,
             onDismissRequest = { expanded = false },
             offset = DpOffset(0.dp, menuOffsetY),
-            modifier = Modifier.filterMenuWidth(group),
-            menuBlurRadius = menuBlurOverride(group, glassMode)
+            modifier = Modifier.filterMenuWidth(group)
         ) {
             FilterMenuContent(
                 group = group,
@@ -325,18 +321,21 @@ private fun FilterMenuContent(
 ) {
     val columns = effectiveColumns(group)
     if (columns > 1) {
+        val colWidth = filterColumnWidth(columns)
+        val dense = columns >= 3
         group.options.chunked(columns).forEach { rowOptions ->
             Row(modifier = Modifier.fillMaxWidth()) {
                 for (i in 0 until columns) {
                     val option = rowOptions.getOrNull(i)
                     if (option == null) {
-                        Spacer(modifier = Modifier.width(FILTER_MENU_COLUMN_WIDTH))
+                        Spacer(modifier = Modifier.width(colWidth))
                     } else {
                         FilterOptionItem(
                             option = option,
                             selected = option.value == selectedValue,
                             compact = true,
-                            modifier = Modifier.width(FILTER_MENU_COLUMN_WIDTH),
+                            dense = dense,
+                            modifier = Modifier.width(colWidth),
                             onClick = { onSelect(option.value) }
                         )
                     }
@@ -362,18 +361,24 @@ internal fun FilterOptionItem(
     selected: Boolean,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    dense: Boolean = false,
     onClick: () -> Unit
 ) {
     Row(
         modifier = modifier
-            .height(44.dp)
+            .height(if (dense) 42.dp else 44.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = if (compact) 8.dp else 12.dp),
+            .padding(horizontal = when {
+                dense -> 6.dp
+                compact -> 8.dp
+                else -> 12.dp
+            }),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = option.label,
             style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = if (dense) 12.5.sp else MaterialTheme.typography.labelLarge.fontSize,
                 shadow = appOverlayTextShadow()
             ),
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
@@ -392,8 +397,8 @@ internal fun FilterOptionItem(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
-                    .padding(start = 4.dp)
-                    .size(18.dp)
+                    .padding(start = if (dense) 2.dp else 4.dp)
+                    .size(if (dense) 15.dp else 18.dp)
             )
         }
     }

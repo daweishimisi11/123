@@ -62,6 +62,7 @@ import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
 import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.FloatingHeaderTitle
 import com.av123.video.ui.components.GlassButtonGroup
 import com.av123.video.ui.components.GlassGroupIconButton
@@ -263,7 +264,7 @@ fun ChannelScreen(
         else -> maxOf(detailTextMetrics.topBarHeightDp, 60).dp
     }
     val filterRowHeight = if (dimensionFilters.isNotEmpty()) VIDEO_FILTER_ROW_HEIGHT else 0.dp
-    val headerTotalHeight = headerBarHeight + filterRowHeight
+    val headerTotalHeight = floatingHeaderTopInset(headerBarHeight) + filterRowHeight
     val pullState = rememberPullToRefreshState()
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -655,8 +656,7 @@ fun ChannelScreen(
                                         group = group,
                                         selectedValue = selectedSortValue,
                                         enabled = !state.isLoading,
-                                        onSelect = viewModel::applyFilter,
-                                        menuOffsetY = filterRowHeight + 8.dp
+                                        onSelect = viewModel::applyFilter
                                     )
                                 }
                             }
