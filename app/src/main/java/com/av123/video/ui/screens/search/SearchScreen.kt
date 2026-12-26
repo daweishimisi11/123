@@ -89,8 +89,16 @@ import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.components.VideoGridCard
 import com.av123.video.ui.components.VideoLayoutToggle
 import com.av123.video.ui.components.VideoListRow
+import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.util.ScrollToTopOnChangeEffect
 import com.av123.video.ui.util.rememberAppHaptics
+import com.av123.video.data.prefs.LiquidGlassMode
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.glass.hazeGlass
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 
 /**
  * 搜索页：顶部为返回键 + 搜索输入框（回车/搜索按钮提交），
@@ -160,6 +168,9 @@ fun SearchScreen(
     }
 
     val pageHazeState = rememberHazeState()
+    val glassMode = LocalLiquidGlassMode.current
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val inputGlassStyle = GlassStyles.buttonStyle(mode = glassMode)
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -256,6 +267,7 @@ fun SearchScreen(
                         sites = container.siteRegistry.allConfigs(),
                         onSwitchSite = viewModel::switchSite,
                         listLayout = listLayout,
+                        hazeState = pageHazeState,
                         onVideoClick = onVideoClick,
                         onPageSelected = { page -> viewModel.search(ui.keyword, page) }
                     )
@@ -286,14 +298,31 @@ fun SearchScreen(
                 }
             },
             title = {
+                val capsuleShape = AppShapes.Pill
+                val capsuleModifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 8.dp)
+                    .height(42.dp)
+                    .shadow(
+                        elevation = if (isDark) 4.dp else 3.dp,
+                        shape = capsuleShape,
+                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f),
+                        spotColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f)
+                    )
+                    .clip(capsuleShape)
+                    .then(
+                        if (glassMode != LiquidGlassMode.NONE) {
+                            Modifier.hazeGlass(
+                                input = HazeInput.Sources(pageHazeState),
+                                style = inputGlassStyle
+                            )
+                        } else {
+                            Modifier.background(MaterialTheme.colorScheme.surfaceVariant)
+                        }
+                    )
+                    .padding(start = 14.dp, end = 6.dp)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 8.dp)
-                        .height(42.dp)
-                        .clip(AppShapes.Pill)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(start = 14.dp, end = 6.dp),
+                    modifier = capsuleModifier,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     BasicTextField(
@@ -345,7 +374,7 @@ fun SearchScreen(
                             Icon(
                                 imageVector = AppIcons.Close,
                                 contentDescription = stringResource(R.string.search_clear),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -496,6 +525,7 @@ private fun SearchResults(
     sites: List<com.av123.video.data.source.JsoupSiteConfig>,
     onSwitchSite: (String) -> Unit,
     listLayout: Boolean,
+    hazeState: dev.chrisbanes.haze.HazeState?,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
     onPageSelected: (Int) -> Unit
 ) {
@@ -532,7 +562,8 @@ private fun SearchResults(
                 SiteSwitcherPill(
                     sites = sites,
                     activeSiteId = ui.siteId,
-                    onSelectSite = onSwitchSite
+                    onSelectSite = onSwitchSite,
+                    hazeState = hazeState
                 )
             }
         }
