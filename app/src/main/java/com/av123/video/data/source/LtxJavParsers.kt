@@ -917,26 +917,9 @@ internal object LtxJavParsers {
                 FilterOption("facial", "Facial")
             )
         }
+        // 版本类型由分栏-快捷入口决定、分类默认不筛选，均不再作为视频流页筛选维度；
+        // 仅保留片商 / 标签 / 排序（排序在顶栏标题旁展示）。
         return listOf(
-            FilterGroup(
-                key = "category",
-                label = "版本类型",
-                options = listOf(
-                    FilterOption("", "全部"),
-                    FilterOption("ltx-restored", "Jasna LTX Restored"),
-                    FilterOption("uncensored", "Uncensored")
-                )
-            ),
-            FilterGroup(
-                key = "cat",
-                label = "分类",
-                options = listOf(
-                    FilterOption("", "全部"),
-                    FilterOption("drama", "Drama"),
-                    FilterOption("amateur", "Amateur"),
-                    FilterOption("chinese-av", "Chinese AV")
-                )
-            ),
             FilterGroup(
                 key = "studio",
                 label = "片商",

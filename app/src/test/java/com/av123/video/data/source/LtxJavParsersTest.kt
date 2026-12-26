@@ -89,11 +89,12 @@ class LtxJavParsersTest {
         assertEquals(10, page.pagination?.totalPages)
 
         assertTrue(page.filters.none { it.key == "duration" })
-        val catFilter = page.filters.first { it.key == "cat" }
-        assertEquals("drama", catFilter.selectedValue)
+        assertTrue(page.filters.none { it.key == "category" })
+        assertTrue(page.filters.none { it.key == "cat" })
         val tagFilter = page.filters.first { it.key == "tag" }
         assertEquals("big-tits", tagFilter.selectedValue)
         assertEquals(1, tagFilter.maxSelections)
+        assertEquals(listOf("studio", "tag", "sort"), page.filters.map { it.key })
         assertEquals("sort", page.filters.last().key)
     }
 
@@ -315,11 +316,11 @@ class LtxJavParsersTest {
             }
         )
 
-        val firstPage = ds.fetchByPath("/videos", "视频", 1, mapOf("cat" to "drama"))
-        assertEquals("drama", firstPage.filters.first { it.key == "cat" }.selectedValue)
+        val firstPage = ds.fetchByPath("/videos", "视频", 1, mapOf("studio" to "moodyz"))
+        assertEquals("moodyz", firstPage.filters.first { it.key == "studio" }.selectedValue)
 
         val secondPage = ds.fetchByPath("/videos", "视频", 1, emptyMap())
-        assertEquals("", secondPage.filters.first { it.key == "cat" }.selectedValue)
+        assertEquals("", secondPage.filters.first { it.key == "studio" }.selectedValue)
 
         requestedUrls.clear()
         val idolPage2 = ds.fetchByPath("/idol/yua-mikami", "Yua Mikami", 2)
