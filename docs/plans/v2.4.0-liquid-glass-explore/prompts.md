@@ -70,30 +70,46 @@
 ## 第 3 批（M8 性能优化）
 
 ```text
-请先阅读 AGENTS.md、docs/plans/v2.4.0-liquid-glass-explore/PROGRESS.md、README.md（重点 M8、§3）与 VERIFY.md（前两批独立验证记录），并确认第 2 批视觉整改已合入（以 PROGRESS.md 记录为准）。
+请先阅读 AGENTS.md、docs/plans/v2.4.0-liquid-glass-explore/PROGRESS.md、README.md（重点 M8、§1.1、§3）与 VERIFY.md（前两批及批 2–3 间修改记录）。
 
-任务：优化液态玻璃档位长列表滑动掉帧。基线（同一脚本：弹窗开合 + 3 次长滑 + 切页；深色 SLIDE）：
+前置确认：以 PROGRESS.md 与 git log 为准，确认第 2 批视觉整改及批 2–3 间追加修复（含 38802a2、4a919eb、6d4be87、eba1479）均已合入；若其中浅色或 STANDARD/NONE 档尚未经独立复核，请在本批验证/复核时一并补测，但不要擅自改动已定稿的视觉样式。
+
+任务：优化液态玻璃档位长列表滑动掉帧。
+历史参考基线（批 0，旧样式；同一脚本：弹窗开合 + 3 次长滑 + 切页；深色 SLIDE，原始数据：.workbuddy-ai/glass-audit/gfx_*.txt）：
 ULTRA 502 帧 / Janky 47 (9.36%) / p50 17ms / p90 32ms / p95 42ms / p99 97ms / Missed Vsync 17；
 STANDARD 502 / 41 (8.17%) / 16 / 29 / 38 / 105 / 16；
 NONE 539 / 29 (5.38%) / 11 / 16 / 24 / 53 / 2。
-原始数据：.workbuddy-ai/glass-audit/gfx_*.txt。
+因批 2 至今新增了顶栏 48.dp 羽化溢出、内容上穿状态栏、玻璃筛选胶囊、菜单/彩色横条 Fixed(1f) 深度、关注二级页嵌套 hazeSource 与浮动横条，必须先在当前 HEAD 上重测一轮「本批优化前新基线」再做对比。
 
-【全局硬约束】不得削弱液态玻璃观感：禁止默认实施滚动期降级（降低 blur/透明度、关闭 noise/色散/细节折射）、删减玻璃层等改变观感的做法；只做零视觉变化的实现层优化。若某优化必然改变观感，必须附 A/B 截图与 gfxinfo 数据交用户确认，不默认实施。
+【全局硬约束与不得回退红线】不得削弱液态玻璃观感：
+- 禁止默认实施滚动期降级（降低 blur/透明度、关闭 noise/色散/细节折射）、删减玻璃层等改变观感的做法；只做零视觉变化的实现层优化；
+- 不得移除或改回 menuStyle 与 tintedGlassStyle 的 depth = OpticalSizeValue.Fixed(1f)（否则 Haze 2.3.0 默认 Responsive(64dp→0.65) 会重新漏出清晰背景文字残影）；
+- 不得缩回 FLOATING_HEADER_OVERFLOW_HEIGHT（48.dp）或回退内容上穿状态栏布局（WindowInsets.navigationBars + 状态栏渐进模糊）；
+- 不得删减关注二级页右侧上穿顶栏及浮动玻璃横条/彩色选站胶囊；
+- 若某优化必然改变观感，必须附 A/B 截图与 gfxinfo 数据交用户确认，不默认实施。
 
 要求：
-1. 先定位热点：临时开关各玻璃层（仅用于测量，不作为交付形态：Header 渐进模糊 / GlassButtonGroup / SiteSwitcherPill / Dock）分别跑同一 gfxinfo 脚本，并用 trace/gfxinfo 细分，确认掉帧来自 Haze 采样、Compose 重组、列表项绘制还是帧率策略，记录各层耗时占比。
+1. 先建立新基线并定位热点：
+   - 在当前 HEAD 上按原首页脚本（弹窗开合 + 3 次长滑 + 切页，深色 SLIDE）采集 NONE/STANDARD/ULTRA 的「优化前新基线」，并补充两个高负载场景的 gfxinfo：关注二级页长滑（含「全部更新」与单创作者）与频道页带玻璃筛选行长滑；
+   - 临时开关各玻璃层（仅用于测量，不作为交付形态）分别跑同一脚本，并用 trace/gfxinfo 细分，记录各层耗时占比，重点覆盖：
+     * FloatingGlassHeader（延伸至状态栏 y=0 + 48.dp 溢出渐变 + 频道/创作者页第二行 bottomContent）；
+     * GlassButtonGroup 与 SiteSwitcherPill；
+     * FilterDropdown 玻璃筛选胶囊（多枚独立 hazeGlass 采样 pageHazeState）；
+     * AppDropdownMenu 液滴展开与 menuStyle（depth=Fixed(1f)、MENU_BLUR_ULTRA=15.dp）；
+     * FollowedSplitContent 的嵌套 hazeSource(rightPaneHazeState)（位于外层 pageHazeState 子树内）、AllUpdatesStickyHeader / ActressStickyHeader 及 FollowedSitePreferenceToggle 的 tintedGlassStyle；
+     * FloatingGlassDock。
 2. 实施零视觉变化优化（逐项用同场景截图/像素对比证明观感不变）：
-   - 减少无效重组/状态读取：检查首页滚动期间是否触发 HomeScreen/Header/SiteSwitcherPill/Dock 整树重组，改用 derivedStateOf、lambda 状态读取、remember 稳定对象；检查 Lazy 列表 item 稳定性与图片加载；
-   - 消除重复/重叠采样：检查 GlassButtonGroup 的 hazeGlassContainer+hazeGlass、Header 与按钮组/胶囊重叠区是否可等效合并为单层；若合并会削弱融合轮廓/高光则放弃；
-   - 合成与绘制优化：减少 graphicsLayer/离屏合成、clipPath 每帧重建、drawWithContent 全层裁剪（仅在不改变观感、像素对比通过时采用）；确认 hazeSource 仅包裹内容层、zIndex 最小化；不删除 shader 效果本身；
+   - 减少无效重组/状态读取：检查首页/频道/关注二级页滚动期间是否触发整树重组（Header、SiteSwitcherPill、Dock、筛选胶囊、浮动横条测高），改用 derivedStateOf、lambda 状态读取、remember 稳定对象；检查 Lazy 列表 item 稳定性与图片加载；
+   - 消除重复/重叠采样：重点检查 GlassButtonGroup 的 hazeGlassContainer+hazeGlass、Header 与按钮组/胶囊重叠区、频道筛选行多枚胶囊重复采样、以及关注二级页 nested hazeSource(rightPaneHazeState) 与外层 pageHazeState 的双重采样开销；仅在观感与轮廓完全一致时合并/调整；
+   - 合成与绘制优化：减少 graphicsLayer/离屏合成、clipPath 每帧重建、drawWithContent 全层裁剪（仅在像素对比通过时采用）；确认 hazeSource 仅包裹内容层、zIndex 最小化；不删除 shader 效果本身；
    - 调研 Haze 2.3.0 是否有不改变光学结果的缓存/采样优化并实测；确认 120Hz 下实际刷新率与帧率策略（p50 16-17ms 可能未跑满 120Hz），排查能否请求 120Hz 而不改视觉。
-3. 同一脚本重新采集 NONE/STANDARD/ULTRA 的 gfxinfo，目标 ULTRA/STANDARD p95 ≤ 30ms、Janky ≤ 6%，p50 尽量接近 11-12ms；且默认观感与优化前一致（截图/像素对比无明显差异）。若零视觉优化后仍未达标：整理每项视觉取舍的 A/B 截图与数据交用户确认；可考虑提供默认关闭的「滚动期性能优化」开关，不得改变默认 ULTRA/STANDARD 观感，不擅自降级。
-4. 跑 :app:testDebugUnitTest、:app:compileReleaseKotlin、:app:lintDebug；真机验证无白屏/闪烁/玻璃质感回归；测试结束恢复设备 深色 + ULTRA + SLIDE + LTX。
+3. 同一脚本重新采集 NONE/STANDARD/ULTRA 的 gfxinfo（含首页原脚本 + 关注二级页 + 频道带筛选行两个补测场景），对比「本批优化前新基线」（并附批 0 历史基线作参考），目标首页脚本 ULTRA/STANDARD p95 ≤ 30ms、Janky ≤ 6%，p50 尽量接近 11-12ms；且默认观感与优化前一致（截图/像素对比无明显差异）。若零视觉优化后仍未达标：整理每项视觉取舍的 A/B 截图与数据交用户确认；可考虑提供默认关闭的「滚动期性能优化」开关，不得改变默认 ULTRA/STANDARD 观感，不擅自降级。
+4. 跑 :app:testDebugUnitTest、:app:compileDebugAndroidTestKotlin、:app:compileReleaseKotlin、:app:lintDebug；真机验证无白屏/闪烁/玻璃质感回归（显式核对：菜单与关注二级页横条/选站胶囊仍无清晰残影、顶栏状态栏渐变无硬边、关注页右侧仍正常上穿顶栏；如前序未覆盖，补测浅色与 STANDARD/NONE）；测试结束恢复设备 深色 + ULTRA + SLIDE + LTX。
 5. 独立提交，简体中文 commit（如 perf(ui): 优化液态玻璃渲染路径降低滑动掉帧）；不要 push；如涉及大文件拆分按 AGENTS 规则先问后拆。
-6. 结束前更新 docs/plans/v2.4.0-liquid-glass-explore/PROGRESS.md 的「总览」第 3 批状态与「第 3 批交接」小节：热点结论、优化项/commit、优化前后 gfxinfo 表、观感对比截图路径、残留瓶颈、设备状态。
-7. 按本文件文末「对话内独立测试子代理」段派一个全新上下文的测试子代理复核本批（重点：独立复跑同一 gfxinfo 脚本对比三档数据、同场景截图/像素 diff 确认观感一致、无白屏闪烁、目标指标是否达标）；FAIL 项修复后重新复核；复核结果写入 `VERIFY.md` 并在 `PROGRESS.md` 第 3 批交接中记录 PASS/FAIL 与证据路径；PASS 后停下向用户汇报并确认最终设备恢复状态。
+6. 结束前更新 docs/plans/v2.4.0-liquid-glass-explore/PROGRESS.md 的「总览」第 3 批状态与「第 3 批交接」小节：热点结论、优化项/commit、新旧基线与优化后 gfxinfo 表、观感对比截图路径、残留瓶颈、设备状态。
+7. 按本文件文末「对话内独立测试子代理」段派一个全新上下文的测试子代理复核本批（重点：独立复跑同一 gfxinfo 脚本对比新基线与目标、同场景截图/像素 diff 确认观感一致、未回退 depth=Fixed(1f)/48dp 溢出/上穿布局、无白屏闪烁）；FAIL 项修复后重新复核；复核结果写入 VERIFY.md 并在 PROGRESS.md 第 3 批交接中记录 PASS/FAIL 与证据路径；PASS 后停下向用户汇报并确认最终设备恢复状态。
 
-输出：热点定位结论、优化项、前后 gfxinfo 对比表、截图/日志路径、独立测试子代理复核结论、残留瓶颈；如未达标请明确说明并给出需用户决策的选项。
+输出：热点定位结论、优化项、优化前后 gfxinfo 对比表（含批 0 历史参考及关注二级页/频道页补测）、截图/日志路径、独立测试子代理复核结论、残留瓶颈；如未达标请明确说明并给出需用户决策的选项。
 ```
 
 ---
@@ -129,9 +145,9 @@ NONE 539 / 29 (5.38%) / 11 / 16 / 24 / 53 / 2。
 4. 输出逐项 PASS/FAIL、截图/日志路径、与主代理自测结论不一致之处。
 
 【第 3 批（M8 性能）验证清单】
-1. 核对实现是否违反全局硬约束：默认观感/光学参数不得改变（不得滚动期降级/降 blur/关 noise·色散·折射/删层）；如有视觉取舍是否附 A/B 并经用户确认。
-2. 独立复跑与基线相同的 gfxinfo 脚本（弹窗开合 + 3 次长滑 + 切页；深色 SLIDE；分别 NONE/STANDARD/ULTRA），记录总帧/Janky/p50/p90/p95/p99/Missed Vsync，对比基线（ULTRA 47/502 9.36% p95 42ms；STANDARD 41/502 8.17% p95 38ms；NONE 29/539 5.38% p95 24ms）与目标（ULTRA/STANDARD p95 ≤30ms、Janky ≤6%）。
-3. 同场景改前/改后截图或像素 diff 证明观感一致；检查白屏/闪烁；logcat -b crash 无新崩溃。
+1. 核对实现是否违反全局硬约束与红线：默认观感/光学参数不得改变（不得滚动期降级/降 blur/关 noise·色散·折射/删层）；不得移除/改回 menuStyle 与 tintedGlassStyle 的 depth = OpticalSizeValue.Fixed(1f)；不得缩回 FLOATING_HEADER_OVERFLOW_HEIGHT（48.dp）或回退内容上穿状态栏与关注二级页右侧上穿布局；如有视觉取舍是否附 A/B 并经用户确认。
+2. 独立复跑与基线相同的 gfxinfo 脚本（弹窗开合 + 3 次长滑 + 切页；深色 SLIDE；分别 NONE/STANDARD/ULTRA），并补跑关注二级页长滑（含「全部更新」与单创作者）及频道页带玻璃筛选行长滑；记录总帧/Janky/p50/p90/p95/p99/Missed Vsync，对比「本批优化前 HEAD 新基线」及批 0 历史参考（ULTRA 47/502 9.36% p95 42ms；STANDARD 41/502 8.17% p95 38ms；NONE 29/539 5.38% p95 24ms）与目标（首页脚本 ULTRA/STANDARD p95 ≤30ms、Janky ≤6%）。
+3. 同场景改前/改后截图或像素 diff 证明观感一致，并显式核对：菜单与关注二级页横条/彩色选站胶囊仍无清晰背景文字残影、顶栏状态栏渐变无硬边、关注页右侧仍正常上穿顶栏（如前序未覆盖，一并补测浅色与 STANDARD/NONE）；检查白屏/闪烁；logcat -b crash 无新崩溃。
 4. 输出指标表、观感一致性结论、是否达标（未达标必须 FAIL 并说明）。
 
 【输出要求】
