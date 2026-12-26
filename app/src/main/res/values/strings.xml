@@ -214,7 +214,7 @@
     <string name="followed_site_pref_follow_short">跟随</string>
     <string name="followed_site_pref_123_short">123</string>
     <string name="followed_site_pref_ltx_short">LTX</string>
-    <string name="followed_site_pref_follow_option">跟随当前站（%1$s）</string>
+    <string name="followed_site_pref_follow_option">跟随（%1$s）</string>
     <string name="followed_site_pref_123_option">123 优先</string>
     <string name="followed_site_pref_ltx_option">LTX 优先</string>
     <string name="followed_manage_aliases_action">管理同站主页</string>
@@ -229,7 +229,7 @@
     <string name="followed_merge_success">已合并到 %1$s</string>
     <string name="followed_merge_failed">合并失败，请稍后重试</string>
     <string name="followed_all_updates">全部更新</string>
-    <string name="followed_all_updates_summary">%1$d 位有更新 · %2$d 个视频</string>
+    <string name="followed_all_updates_summary">%1$d 位更新 · %2$d 新视频</string>
     <string name="followed_all_updates_clear">清除更新</string>
     <string name="followed_all_updates_empty">暂时没有未读更新</string>
     <string name="followed_card_layout_to_large">切换为大图卡片</string>

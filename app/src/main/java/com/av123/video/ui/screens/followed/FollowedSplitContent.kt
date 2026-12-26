@@ -32,10 +32,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,11 +47,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +68,7 @@ import com.av123.video.R
 import com.av123.video.data.model.Video
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.prefs.FollowedCardLayout
+import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.ui.components.ActressAvatar
 import com.av123.video.ui.components.EmptyState
@@ -67,12 +76,21 @@ import com.av123.video.ui.components.PressableCard
 import com.av123.video.ui.components.VideoCover
 import com.av123.video.ui.components.VideoListRow
 import com.av123.video.ui.components.VideoMetaLine
+import com.av123.video.ui.components.appOverlayTextShadow
 import com.av123.video.ui.components.shimmerPlaceholder
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.rememberAppHaptics
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.glass.SurfaceProfile
+import dev.chrisbanes.haze.glass.hazeGlass
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -114,6 +132,10 @@ private val RAIL_WIDTH = 78.dp
 private val RAIL_AVATAR_SIZE = 46.dp
 private val RAIL_ITEM_SHAPE = RoundedCornerShape(14.dp)
 private val RAIL_HEADER_SHAPE = RoundedCornerShape(14.dp)
+private val STICKY_HEADER_TOP_GAP = 6.dp
+private val STICKY_HEADER_BOTTOM_GAP = 8.dp
+private val ALL_UPDATES_HEADER_DEFAULT_CLEARANCE = 52.dp
+private val ACTRESS_HEADER_DEFAULT_CLEARANCE = 58.dp
 private val RAIL_FONT_STEPS = listOf(11.sp, 10.sp, 9.5.sp)
 
 /**
@@ -299,34 +321,45 @@ internal fun FollowedSplitContent(
             )
         }
 
-        // 右侧独立内容区（顶部固定紧凑信息条 + 独立上下滚动视频流）
-        Column(
+        // 右侧独立内容区（铺满全高并上穿至顶栏/状态栏下方，顶部浮动液态玻璃横条采样右侧视频流）
+        val rightPaneHazeState = rememberHazeState()
+        val pullState = rememberPullToRefreshState()
+        val density = LocalDensity.current
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .padding(top = topInset)
                 .graphicsLayer { alpha = contentAlpha }
         ) {
             when {
                 effectiveSelection is FollowedRailSelection.AllUpdates -> {
-                    AllUpdatesStickyHeader(
-                        unreadActressCount = unreadActressCount,
-                        videoCount = allUpdatesVideos.size,
-                        isDark = isDark,
-                        onClearAll = {
-                            haptics.confirm()
-                            onClearAllUpdates()
-                        }
-                    )
+                    var headerHeightPx by remember { mutableIntStateOf(0) }
+                    val stickyClearance = if (headerHeightPx > 0) {
+                        with(density) { headerHeightPx.toDp() } + STICKY_HEADER_BOTTOM_GAP
+                    } else {
+                        ALL_UPDATES_HEADER_DEFAULT_CLEARANCE
+                    }
+                    val contentTopPadding = topInset + STICKY_HEADER_TOP_GAP + stickyClearance
+
                     PullToRefreshBox(
                         isRefreshing = isPullRefreshing,
+                        state = pullState,
                         onRefresh = {
                             haptics.confirm()
                             onRefreshAll()
                         },
+                        indicator = {
+                            PullToRefreshDefaults.Indicator(
+                                state = pullState,
+                                isRefreshing = isPullRefreshing,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = contentTopPadding)
+                            )
+                        },
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
+                            .fillMaxSize()
+                            .hazeSource(state = rightPaneHazeState, zIndex = 0f)
                     ) {
                         key("pane-all-updates") {
                             val listState = rememberLazyListState()
@@ -340,7 +373,9 @@ internal fun FollowedSplitContent(
                                     icon = AppIcons.StarsOutline,
                                     title = stringResource(R.string.followed_all_updates_empty),
                                     subtitle = "",
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(top = contentTopPadding, bottom = bottomInset)
                                 )
                             } else {
                                 LazyColumn(
@@ -349,7 +384,7 @@ internal fun FollowedSplitContent(
                                     contentPadding = PaddingValues(
                                         start = 10.dp,
                                         end = 10.dp,
-                                        top = 6.dp,
+                                        top = contentTopPadding,
                                         bottom = bottomInset
                                     ),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -381,38 +416,59 @@ internal fun FollowedSplitContent(
                             }
                         }
                     }
+
+                    AllUpdatesStickyHeader(
+                        unreadActressCount = unreadActressCount,
+                        videoCount = allUpdatesVideos.size,
+                        isDark = isDark,
+                        hazeState = rightPaneHazeState,
+                        onClearAll = {
+                            haptics.confirm()
+                            onClearAllUpdates()
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = topInset + STICKY_HEADER_TOP_GAP)
+                            .onSizeChanged { headerHeightPx = it.height }
+                    )
                 }
 
                 selectedActress != null -> {
                     val feed = feeds[selectedActress.path]
-                    ActressStickyHeader(
-                        actress = selectedActress,
-                        feed = feed,
-                        isDark = isDark,
-                        onClick = {
-                            haptics.tick()
-                            onOpenActress(selectedActress)
-                        },
-                        onLongClick = {
-                            haptics.confirm()
-                            onManageActress(selectedActress)
-                        }
-                    )
+                    var headerHeightPx by remember { mutableIntStateOf(0) }
+                    val stickyClearance = if (headerHeightPx > 0) {
+                        with(density) { headerHeightPx.toDp() } + STICKY_HEADER_BOTTOM_GAP
+                    } else {
+                        ACTRESS_HEADER_DEFAULT_CLEARANCE
+                    }
+                    val contentTopPadding = topInset + STICKY_HEADER_TOP_GAP + stickyClearance
+
                     PullToRefreshBox(
                         isRefreshing = isPullRefreshing,
+                        state = pullState,
                         onRefresh = {
                             haptics.confirm()
                             onRefreshSingle(selectedActress)
                         },
+                        indicator = {
+                            PullToRefreshDefaults.Indicator(
+                                state = pullState,
+                                isRefreshing = isPullRefreshing,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = contentTopPadding)
+                            )
+                        },
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
+                            .fillMaxSize()
+                            .hazeSource(state = rightPaneHazeState, zIndex = 0f)
                     ) {
                         key("pane-${selectedActress.path}") {
                             SingleActressVideoList(
                                 actress = selectedActress,
                                 feed = feed,
                                 cardLayout = cardLayout,
+                                topPadding = contentTopPadding,
                                 bottomInset = bottomInset,
                                 scrollToTopNonce = rightScrollToTopNonce,
                                 onRetry = {
@@ -424,6 +480,25 @@ internal fun FollowedSplitContent(
                             )
                         }
                     }
+
+                    ActressStickyHeader(
+                        actress = selectedActress,
+                        feed = feed,
+                        isDark = isDark,
+                        hazeState = rightPaneHazeState,
+                        onClick = {
+                            haptics.tick()
+                            onOpenActress(selectedActress)
+                        },
+                        onLongClick = {
+                            haptics.confirm()
+                            onManageActress(selectedActress)
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = topInset + STICKY_HEADER_TOP_GAP)
+                            .onSizeChanged { headerHeightPx = it.height }
+                    )
                 }
             }
         }
@@ -636,60 +711,96 @@ private fun AllUpdatesStickyHeader(
     unreadActressCount: Int,
     videoCount: Int,
     isDark: Boolean,
-    onClearAll: () -> Unit
+    hazeState: HazeState?,
+    onClearAll: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
+    val glassMode = LocalLiquidGlassMode.current
+    val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
+    val glassStyle = GlassStyles.tintedGlassStyle(
+        containerColor = scheme.primaryContainer,
+        accentColor = scheme.primary,
+        mode = glassMode,
+        surfaceProfile = SurfaceProfile.Squircle,
+        ultraDarkAlpha = 0.48f,
+        ultraLightAlpha = 0.62f,
+        standardDarkAlpha = 0.64f,
+        standardLightAlpha = 0.78f
+    )
+    val shadowAlpha = if (isDark) 0.28f else 0.08f
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 2.dp)
+            .padding(horizontal = 10.dp)
+            .shadow(
+                elevation = if (isDark) 5.dp else 4.dp,
+                shape = RAIL_HEADER_SHAPE,
+                ambientColor = Color.Black.copy(alpha = shadowAlpha),
+                spotColor = Color.Black.copy(alpha = shadowAlpha)
+            )
             .clip(RAIL_HEADER_SHAPE)
-            .background(scheme.primaryContainer.copy(alpha = if (isDark) 0.30f else 0.45f))
+            .then(
+                if (useGlass) {
+                    Modifier.hazeGlass(
+                        input = HazeInput.Sources(hazeState),
+                        style = glassStyle
+                    )
+                } else {
+                    Modifier.background(
+                        scheme.primaryContainer.copy(alpha = if (isDark) 0.78f else 0.88f)
+                    )
+                }
+            )
             .border(
                 width = 0.75.dp,
                 brush = opticalGlassRimBrush(isDark, scheme.primary, scheme.outlineVariant),
                 shape = RAIL_HEADER_SHAPE
             )
-            .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+            .padding(start = 10.dp, end = 8.dp, top = 7.dp, bottom = 7.dp)
     ) {
-        Icon(
-            imageVector = AppIcons.Stars,
-            contentDescription = null,
-            tint = scheme.primary,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(Modifier.width(8.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(scheme.primaryContainer.copy(alpha = if (isDark) 0.90f else 0.70f))
+        ) {
+            Icon(
+                imageVector = AppIcons.Stars,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Spacer(Modifier.width(7.dp))
         Text(
             text = stringResource(R.string.followed_all_updates_summary, unreadActressCount, videoCount),
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = 13.sp,
+                shadow = appOverlayTextShadow()
+            ),
             fontWeight = FontWeight.Medium,
-            color = scheme.onSurface,
+            color = scheme.onPrimaryContainer,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(6.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
+                .size(28.dp)
                 .clip(CircleShape)
-                .background(scheme.primary.copy(alpha = if (isDark) 0.24f else 0.14f))
-                .clickable(onClick = onClearAll)
-                .padding(horizontal = 10.dp, vertical = 5.dp)
+                .background(scheme.primary.copy(alpha = if (isDark) 0.82f else 0.18f))
+                .clickable(role = Role.Button, onClick = onClearAll)
         ) {
             Icon(
                 imageVector = AppIcons.Check,
-                contentDescription = null,
-                tint = scheme.primary,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(Modifier.width(3.dp))
-            Text(
-                text = stringResource(R.string.followed_all_updates_clear),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = scheme.primary
+                contentDescription = stringResource(R.string.followed_all_updates_clear),
+                tint = if (isDark) scheme.onPrimary else scheme.primary,
+                modifier = Modifier.size(16.dp)
             )
         }
     }
@@ -701,20 +812,57 @@ private fun ActressStickyHeader(
     actress: FollowedActress,
     feed: ActressFeedState?,
     isDark: Boolean,
+    hazeState: HazeState?,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
+    val glassMode = LocalLiquidGlassMode.current
+    val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
+    val containerBase = if (isDark) {
+        lerp(scheme.surfaceContainer, scheme.surfaceContainerHigh, 0.55f)
+    } else {
+        Color.White
+    }
+    val glassStyle = GlassStyles.tintedGlassStyle(
+        containerColor = containerBase,
+        accentColor = scheme.surfaceContainerHigh,
+        mode = glassMode,
+        surfaceProfile = SurfaceProfile.Squircle,
+        ultraDarkAlpha = 0.56f,
+        ultraLightAlpha = 0.72f,
+        standardDarkAlpha = 0.70f,
+        standardLightAlpha = 0.84f
+    )
+    val shadowAlpha = if (isDark) 0.28f else 0.08f
     val (primaryName, secondaryName) = remember(actress.name, actress.japaneseName) {
         resolveFeedSectionActressLines(actress)
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 2.dp)
+            .padding(horizontal = 10.dp)
+            .shadow(
+                elevation = if (isDark) 5.dp else 4.dp,
+                shape = RAIL_HEADER_SHAPE,
+                ambientColor = Color.Black.copy(alpha = shadowAlpha),
+                spotColor = Color.Black.copy(alpha = shadowAlpha)
+            )
             .clip(RAIL_HEADER_SHAPE)
-            .background(scheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.56f else 0.72f))
+            .then(
+                if (useGlass) {
+                    Modifier.hazeGlass(
+                        input = HazeInput.Sources(hazeState),
+                        style = glassStyle
+                    )
+                } else {
+                    Modifier.background(
+                        scheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.86f else 0.92f)
+                    )
+                }
+            )
             .border(
                 width = 0.75.dp,
                 brush = opticalGlassRimBrush(isDark, scheme.primary, scheme.outlineVariant),
@@ -733,7 +881,9 @@ private fun ActressStickyHeader(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = primaryName,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    shadow = appOverlayTextShadow()
+                ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -751,24 +901,21 @@ private fun ActressStickyHeader(
             if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        shadow = appOverlayTextShadow()
+                    ),
+                    color = scheme.onSurface.copy(alpha = 0.82f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
         Spacer(Modifier.width(4.dp))
-        Text(
-            text = stringResource(R.string.followed_open_profile),
-            style = MaterialTheme.typography.labelMedium,
-            color = scheme.primary
-        )
         Icon(
             imageVector = AppIcons.ChevronRight,
-            contentDescription = null,
+            contentDescription = stringResource(R.string.followed_open_profile),
             tint = scheme.primary,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(20.dp)
         )
     }
 }
@@ -778,7 +925,8 @@ private fun SingleActressVideoList(
     actress: FollowedActress,
     feed: ActressFeedState?,
     cardLayout: FollowedCardLayout,
-    bottomInset: androidx.compose.ui.unit.Dp,
+    topPadding: Dp,
+    bottomInset: Dp,
     scrollToTopNonce: Int,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
@@ -811,7 +959,7 @@ private fun SingleActressVideoList(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(16.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = topPadding, bottom = bottomInset),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -834,7 +982,7 @@ private fun SingleActressVideoList(
                 contentPadding = PaddingValues(
                     start = 10.dp,
                     end = 10.dp,
-                    top = 6.dp,
+                    top = topPadding,
                     bottom = bottomInset
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -854,7 +1002,9 @@ private fun SingleActressVideoList(
                 icon = AppIcons.VideoLibraryOutline,
                 title = stringResource(R.string.followed_actress_empty_videos),
                 subtitle = "",
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = topPadding, bottom = bottomInset)
             )
         }
 
@@ -865,7 +1015,7 @@ private fun SingleActressVideoList(
                 contentPadding = PaddingValues(
                     start = 10.dp,
                     end = 10.dp,
-                    top = 6.dp,
+                    top = topPadding,
                     bottom = bottomInset
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)

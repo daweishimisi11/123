@@ -273,6 +273,101 @@ object GlassStyles {
         }
     }
 
+    /**
+     * 带主题色/自定义底色的液态玻璃样式（如彩色选站胶囊、右侧顶部悬浮分组横条）：
+     * 将 [containerColor] 与 [accentColor] 直接融入 Haze 光学层，保留完整折射/色散/模糊，
+     * 不在玻璃上方盖不透明纯色遮罩。
+     */
+    @Composable
+    fun tintedGlassStyle(
+        containerColor: Color,
+        accentColor: Color = containerColor,
+        mode: LiquidGlassMode = LocalLiquidGlassMode.current,
+        colorScheme: ColorScheme = MaterialTheme.colorScheme,
+        surfaceProfile: SurfaceProfile = SurfaceProfile.Circle,
+        ultraDarkAlpha: Float = 0.54f,
+        ultraLightAlpha: Float = 0.68f,
+        standardDarkAlpha: Float = 0.68f,
+        standardLightAlpha: Float = 0.80f
+    ): GlassStyle {
+        val isDark = colorScheme.surface.luminance() < 0.5f
+        val base = GlassStyle.regular.material3(containerColor = containerColor)
+        return remember(
+            mode,
+            colorScheme,
+            containerColor,
+            accentColor,
+            isDark,
+            surfaceProfile,
+            ultraDarkAlpha,
+            ultraLightAlpha,
+            standardDarkAlpha,
+            standardLightAlpha,
+            base
+        ) {
+            when (mode) {
+                LiquidGlassMode.NONE -> solidFallbackStyle(containerColor, colorScheme.outlineVariant, isDark)
+                LiquidGlassMode.STANDARD -> base.then {
+                    backgroundColor(containerColor.copy(alpha = if (isDark) standardDarkAlpha else standardLightAlpha))
+                    fallbackColor(containerColor)
+                    tint(accentColor.copy(alpha = if (isDark) 0.28f else 0.22f))
+                    optics {
+                        copy(
+                            refractionStrength = 0.18f,
+                            refractionHeightFraction = 0.16f,
+                            depth = OpticalSizeValue.Fixed(1f),
+                            blurRadius = OpticalSizeValue.Fixed(GlassStyleTokens.MENU_BLUR_STANDARD)
+                        )
+                    }
+                    contentNormalBlend(0f)
+                    chromaticAberrationStrength(0f)
+                    surfaceProfile(surfaceProfile)
+                    specularIntensity(0f)
+                    rimHighlight(intensity = 0f, width = 0.dp, sides = 0f)
+                    edgeOutline(
+                        color = Color.Transparent,
+                        width = 0.dp,
+                        topAndBottomStrength = 0f
+                    )
+                    edgeShadow(if (isDark) Color.Black.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.05f))
+                    whitePoint(if (isDark) 0f else 0.04f)
+                    alpha(1f)
+                }
+                LiquidGlassMode.ULTRA -> base.then {
+                    backgroundColor(containerColor.copy(alpha = if (isDark) ultraDarkAlpha else ultraLightAlpha))
+                    fallbackColor(containerColor)
+                    tint(accentColor.copy(alpha = if (isDark) 0.26f else 0.20f))
+                    optics {
+                        copy(
+                            refractionStrength = 0.26f,
+                            refractionHeightFraction = 0.20f,
+                            depth = OpticalSizeValue.Fixed(1f),
+                            blurRadius = OpticalSizeValue.Fixed(GlassStyleTokens.MENU_BLUR_ULTRA),
+                            refractionDetailIntensity = 0.40f
+                        )
+                    }
+                    contentNormalBlend(0f)
+                    chromaticAberrationStrength(if (isDark) 0.05f else 0.03f)
+                    chromaticAberrationMode(ChromaticAberrationMode.Simple)
+                    surfaceProfile(surfaceProfile)
+                    specularIntensity(0f)
+                    rimHighlight(intensity = 0f, width = 0.dp, sides = 0f)
+                    edgeOutline(
+                        color = Color.Transparent,
+                        width = 0.dp,
+                        topAndBottomStrength = 0f
+                    )
+                    edgeShadow(if (isDark) Color.Black.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.05f))
+                    ambientResponse(0.24f)
+                    whitePoint(if (isDark) 0f else 0.05f)
+                    contrast(if (isDark) 0.04f else 0.01f)
+                    chromaMultiplier(if (isDark) 1.06f else 1.04f)
+                    alpha(1f)
+                }
+            }
+        }
+    }
+
     /** 底栏抬起透镜外层样式（仅在抬起/滑动时淡入，圆润曲面无棱角白边） */
     @Composable
     fun lensStyle(

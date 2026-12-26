@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -47,7 +48,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +65,7 @@ import com.av123.video.R
 import com.av123.video.data.prefs.DEFAULT_FOLLOWED_SITE_PREFERENCE
 import com.av123.video.data.prefs.FollowedCardLayout
 import com.av123.video.data.prefs.FollowedSitePreference
+import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.repository.FollowedActressGroup
 import com.av123.video.ui.components.AppDropdownMenu
@@ -68,15 +73,23 @@ import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.FloatingHeaderTitle
+import com.av123.video.ui.components.GLASS_GROUP_ITEM_SIZE
 import com.av123.video.ui.components.GlassButtonGroup
 import com.av123.video.ui.components.GlassGroupIconButton
 import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.appOverlayTextShadow
+import com.av123.video.ui.components.elasticPress
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.glass.SurfaceProfile
+import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
@@ -408,6 +421,7 @@ fun FollowedScreen(
                     FollowedSitePreferenceToggle(
                         current = activePref,
                         activeSiteBadge = container.siteRegistry.shortBadge(activeSiteId),
+                        hazeState = pageHazeState,
                         onSelect = { pref ->
                             haptics.tick()
                             viewModel.setSitePreference(contentFilter, pref)
@@ -627,6 +641,7 @@ fun FollowedScreen(
 private fun FollowedSitePreferenceToggle(
     current: FollowedSitePreference,
     activeSiteBadge: String,
+    hazeState: HazeState?,
     onSelect: (FollowedSitePreference) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -635,44 +650,84 @@ private fun FollowedSitePreferenceToggle(
         FollowedSitePreference.PREFER_123 -> stringResource(R.string.followed_site_pref_123_short)
         FollowedSitePreference.PREFER_LTX -> stringResource(R.string.followed_site_pref_ltx_short)
     }
-
-    Box(modifier = Modifier.padding(end = 4.dp)) {
-        Surface(
-            shape = CircleShape,
-            color = if (current == FollowedSitePreference.FOLLOW_CURRENT) {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            } else {
-                MaterialTheme.colorScheme.primaryContainer
-            },
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    val glassMode = LocalLiquidGlassMode.current
+    val isColored = current != FollowedSitePreference.FOLLOW_CURRENT
+    val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
+    val glassStyle = if (isColored) {
+        GlassStyles.tintedGlassStyle(
+            containerColor = scheme.primaryContainer,
+            accentColor = scheme.primary,
+            mode = glassMode,
+            surfaceProfile = SurfaceProfile.Circle,
+            ultraDarkAlpha = 0.52f,
+            ultraLightAlpha = 0.66f,
+            standardDarkAlpha = 0.66f,
+            standardLightAlpha = 0.78f
+        )
+    } else {
+        GlassStyles.buttonStyle(mode = glassMode)
+    }
+    val contentColor = if (isColored) {
+        scheme.onPrimaryContainer
+    } else {
+        scheme.onSurfaceVariant
+    }
+    val shadowAlpha = if (isDark) 0.26f else 0.10f
+    val chipBody: @Composable () -> Unit = {
+        Row(
             modifier = Modifier
-                .clip(CircleShape)
+                .height(GLASS_GROUP_ITEM_SIZE)
                 .clickable { expanded = true }
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            Text(
+                text = chipLabel,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    shadow = appOverlayTextShadow()
+                ),
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor
+            )
+            Icon(
+                imageVector = AppIcons.KeyboardArrowDown,
+                contentDescription = stringResource(R.string.followed_site_pref_cd),
+                tint = contentColor,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+
+    Box(modifier = Modifier.padding(end = 2.dp)) {
+        val containerModifier = Modifier
+            .elasticPress()
+            .shadow(
+                elevation = if (isDark) 5.dp else 4.dp,
+                shape = CircleShape,
+                ambientColor = Color.Black.copy(alpha = shadowAlpha),
+                spotColor = Color.Black.copy(alpha = shadowAlpha)
+            )
+            .clip(CircleShape)
+        if (useGlass) {
+            Box(
+                modifier = containerModifier.hazeGlass(
+                    input = HazeInput.Sources(hazeState),
+                    style = glassStyle
+                ),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = chipLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = if (current == FollowedSitePreference.FOLLOW_CURRENT) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    }
-                )
-                Icon(
-                    imageVector = AppIcons.KeyboardArrowDown,
-                    contentDescription = stringResource(R.string.followed_site_pref_cd),
-                    tint = if (current == FollowedSitePreference.FOLLOW_CURRENT) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    },
-                    modifier = Modifier.size(16.dp)
-                )
+                chipBody()
+            }
+        } else {
+            Surface(
+                shape = CircleShape,
+                color = if (isColored) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                modifier = containerModifier
+            ) {
+                chipBody()
             }
         }
         AppDropdownMenu(
