@@ -44,6 +44,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -376,6 +377,10 @@ internal fun PlayerProgressSlider(
         if (showingAvatar) avatarSizeDp.dp else DEFAULT_PROGRESS_THUMB_SIZE
     )
 
+    // material3 1.5.0 自定义 thumb/track 的 Slider 仅保留 state 重载，桥接外部受控进度
+    val sliderState = rememberSliderState(currentValue, 0, 0f..1f)
+    sliderState.value = currentValue
+
     // 自定义 Layout：Slider 正常占位测量，时间气泡按自然尺寸测量后浮于圆点/头像上方，
     // 水平跟随中心，靠近两端时夹紧在进度条内，垂直溢出不影响布局且默认不裁剪
     Layout(
@@ -386,7 +391,7 @@ internal fun PlayerProgressSlider(
                     .height(containerHeight)
             ) {
                 Slider(
-                    value = currentValue,
+                    state = sliderState,
                     onValueChange = { value ->
                         if (dragStartValue < 0f) dragStartValue = sliderPosition
                         draggingValue = value
@@ -399,7 +404,6 @@ internal fun PlayerProgressSlider(
                         draggingValue = -1f
                         dragStartValue = -1f
                     },
-                    valueRange = 0f..1f,
                     colors = SliderDefaults.colors(
                         thumbColor = Color.White,
                         activeTrackColor = MaterialTheme.colorScheme.primary,
@@ -416,7 +420,7 @@ internal fun PlayerProgressSlider(
                             previewAvatarContent = if (useActressAvatar) previewAvatarContent else null
                         )
                     },
-                    track = { sliderState ->
+                    track = { state ->
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -425,7 +429,7 @@ internal fun PlayerProgressSlider(
                             contentAlignment = Alignment.CenterStart
                         ) {
                             SliderDefaults.Track(
-                                sliderState = sliderState,
+                                sliderState = state,
                                 modifier = Modifier.fillMaxSize(),
                                 colors = SliderDefaults.colors(
                                     activeTrackColor = rememberPlayerActiveTrackColor(),

@@ -9,6 +9,8 @@ lifecycle = "2.11.0"
 activityCompose = "1.13.0"
 fragmentKtx = "1.9.1"
 composeBom = "2026.09.00"
+# Haze 2.3.0 传递的 JetBrains material3 1.13.0 会将运行期 material3 抬至 1.5.0，显式对齐避免编译/运行版本分裂
+material3 = "1.5.0"
 # 2.10 起 NavHost 的预测性返回改用 navigationevent，实机上不再跟手、退回系统缩放动画，暂锁 2.9.8
 navigationCompose = "2.9.8"
 coil = "2.7.0"
@@ -48,7 +50,7 @@ androidx-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
 androidx-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
 androidx-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 androidx-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
-androidx-material3 = { group = "androidx.compose.material3", name = "material3" }
+androidx-material3 = { group = "androidx.compose.material3", name = "material3", version.ref = "material3" }
 material-components = { group = "com.google.android.material", name = "material", version.ref = "material" }
 androidx-navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigationCompose" }
 androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }

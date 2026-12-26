@@ -157,6 +157,9 @@ dependencies {
     constraints {
         // 对齐主包与 androidTest（espresso-core 3.7.0 / Compose 1.13.0）的 error_prone_annotations 版本
         implementation("com.google.errorprone:error_prone_annotations:2.30.0")
+        // 覆盖 Compose BOM 的 1.4.0 约束，使编译期、运行期及 androidTest 与 Haze 抬升的 1.5.0 一致
+        implementation("androidx.compose.material3:material3:${libs.versions.material3.get()}")
+        implementation("androidx.compose.material3:material3-android:${libs.versions.material3.get()}")
     }
 
     implementation(libs.androidx.core.ktx)

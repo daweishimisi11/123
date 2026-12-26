@@ -25,6 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberRangeSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -591,17 +592,25 @@ private fun OfflineModePickerSection(
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.primary
                 )
+                // material3 1.5.0 自定义 track 的 RangeSlider 仅保留 state 重载，桥接受控区间
+                val rangeSliderState = rememberRangeSliderState(
+                    rangeStartFraction,
+                    rangeEndFraction,
+                    0,
+                    0f..1f
+                )
+                rangeSliderState.startValue = rangeStartFraction
+                rangeSliderState.endValue = rangeEndFraction
                 RangeSlider(
-                    value = rangeStartFraction..rangeEndFraction,
+                    state = rangeSliderState,
                     onValueChange = { range ->
                         val nextStart = range.start.coerceIn(0f, 1f)
                         val nextEnd = range.endInclusive.coerceIn(nextStart, 1f)
                         onRangeChange(nextStart, nextEnd)
                     },
-                    valueRange = 0f..1f,
-                    track = { rangeSliderState ->
+                    track = { state ->
                         SliderDefaults.Track(
-                            rangeSliderState = rangeSliderState,
+                            rangeSliderState = state,
                             drawStopIndicator = {},
                             thumbTrackGapSize = 0.dp
                         )
