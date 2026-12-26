@@ -98,6 +98,16 @@ internal fun siteSwitcherLabel(site: JsoupSiteConfig): String {
 }
 
 /**
+ * 外部切站横滑（SiteHorizontalPager 的连续 selectionFraction）驱动抬起透镜的强度：
+ * 停在整槽位时为 0，离开槽位后快速升到 1（透镜外扩并透明化），回弹到整槽位时平滑落回 0。
+ */
+internal fun switcherSwipeLift(selectionFraction: Float?): Float {
+    if (selectionFraction == null) return 0f
+    val deviation = abs(selectionFraction - kotlin.math.round(selectionFraction))
+    return (deviation * 4f).coerceIn(0f, 1f)
+}
+
+/**
  * 紧凑双站切换胶囊 `[123 | LTX]`，用于首页顶栏、分栏页与搜索页就地切站。
  * - 保持与 `SiteHorizontalPager` 的 [selectionFraction] 双向实时联动；
  * - 增强液态玻璃交互：按压微膨并抬起透明透镜、拖拽切站、速度驱动果冻拉伸/压扁、两端橡皮筋回弹；
@@ -217,6 +227,7 @@ fun SiteSwitcherPill(
     val pillOvershootPx = remember { Animatable(0f) }
 
     var isDragging by remember { mutableStateOf(false) }
+    var isPressing by remember { mutableStateOf(false) }
     var lastHapticSlot by remember { mutableIntStateOf(selectedIndex) }
 
     // 非拖拽态：优先跟随外部 SiteHorizontalPager 的连续 selectionFraction，否则平滑动画至 activeSiteId
@@ -248,6 +259,7 @@ fun SiteSwitcherPill(
             var lastVelocityX = 0f
             var lastTimeMs = down.uptimeMillis
             lastHapticSlot = currentSelectedIndex
+            isPressing = true
 
             scope.launch { pillScale.animateTo(1.05f, pressSpring) }
             scope.launch {
@@ -321,6 +333,7 @@ fun SiteSwitcherPill(
                 }
 
                 isDragging = false
+                isPressing = false
                 val targetSite = currentSites.getOrNull(targetSlot)
                 if (targetSite != null && targetSlot != currentSelectedIndex) {
                     if (!dragged) haptics.tick()
@@ -346,12 +359,16 @@ fun SiteSwitcherPill(
         }
     }
 
+    // 外部切站横滑（Pager selectionFraction 处于槽位之间）同样触发外扩透明透镜
+    val swipeLift = if (!isDragging && !isPressing) switcherSwipeLift(clampedFraction) else 0f
+    val effectiveLift = maxOf(lift.value, swipeLift)
+
     val baseWidthPx = layout.slotWidthPx.coerceAtLeast(1f)
     val bounds = layout.lensBounds(
         centerX = lensCenterX.value.coerceIn(layout.minCenterX, layout.maxCenterX),
         baseWidthPx = baseWidthPx,
         baseVerticalPadPx = padPx,
-        lift = lift.value,
+        lift = effectiveLift,
         maxOutsetPx = maxOutsetPx
     )
     val halfW = (bounds.width * jellyScaleX.value) / 2f
@@ -436,7 +453,7 @@ fun SiteSwitcherPill(
         // 2. 选中滑块 / 抬起透明液态透镜
         val lensWidthDp = with(density) { visualWidthPx.toDp() }
         val lensHeightDp = with(density) { visualHeightPx.toDp() }
-        val liftFraction = lift.value
+        val liftFraction = effectiveLift
         val lensModifier = Modifier
             .align(Alignment.TopStart)
             .offset { IntOffset(visualLeft.roundToInt(), visualTop.roundToInt()) }

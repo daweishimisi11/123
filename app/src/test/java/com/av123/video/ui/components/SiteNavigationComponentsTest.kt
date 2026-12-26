@@ -33,6 +33,21 @@ class SiteNavigationComponentsTest {
     }
 
     @Test
+    fun switcherSwipeLift_liftsOnlyBetweenSlots() {
+        // 无外部 pager / 停在整槽位：不抬起
+        assertEquals(0f, switcherSwipeLift(null), 1e-4f)
+        assertEquals(0f, switcherSwipeLift(0f), 1e-4f)
+        assertEquals(0f, switcherSwipeLift(1f), 1e-4f)
+        // 刚离开槽位轻微抬起，滑到槽位之间完全抬起
+        assertEquals(0.4f, switcherSwipeLift(0.1f), 1e-4f)
+        assertEquals(1f, switcherSwipeLift(0.25f), 1e-4f)
+        assertEquals(1f, switcherSwipeLift(0.5f), 1e-4f)
+        assertEquals(1f, switcherSwipeLift(1.5f), 1e-4f)
+        // 回落到整槽位重新落回
+        assertEquals(0f, switcherSwipeLift(2f), 1e-4f)
+    }
+
+    @Test
     fun resolveDirectionalSwipeSiteId_switchesOnlyInValidNonLoopingDirection() {
         // 在 123 时左划（deltaX < 0）切到 LTX；右划（deltaX > 0）不循环
         assertEquals(
