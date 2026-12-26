@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
@@ -790,10 +791,23 @@ fun AppDropdownMenu(
             ) { /* 消费菜单内空白区域点击 */ }
 
         val menuBody: @Composable () -> Unit = {
+            val availableBelowPx = (
+                controller.hostSize.height - bottomSafePx - marginPx -
+                    (anchorInHost.bottom + offsetPx.y)
+                ).coerceAtLeast(0)
+            val availableAbovePx = (
+                (anchorInHost.top - offsetPx.y) - (topSafePx + marginPx)
+                ).coerceAtLeast(0)
+            // 长菜单不再向上翻转覆盖顶栏/筛选行：限制在可用空间内并内部滚动
+            val maxMenuHeightPx = maxOf(availableBelowPx, availableAbovePx)
+            val maxMenuHeightDp = with(density) {
+                maxMenuHeightPx.coerceAtLeast(120.dp.roundToPx()).toDp()
+            }
             Column(
                 modifier = Modifier
                     .padding(vertical = MENU_VERTICAL_PADDING)
                     .width(IntrinsicSize.Max)
+                    .heightIn(max = maxMenuHeightDp)
                     .verticalScroll(scrollState),
                 content = content
             )
