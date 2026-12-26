@@ -95,7 +95,7 @@ class InWindowOverlayStackTest {
         )
         assertTrue(placedAbove)
         assertEquals(420, pos.y) // 640 - 220
-        assertEquals(232, pos.x) // clamped: 400 - 160 - 8
+        assertEquals(200, pos.x) // 右侧放不下时右缘对齐锚点右缘：360 - 160
     }
 
     @Test

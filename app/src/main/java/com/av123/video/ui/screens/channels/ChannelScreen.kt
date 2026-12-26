@@ -656,7 +656,7 @@ fun ChannelScreen(
                                         selectedValue = selectedSortValue,
                                         enabled = !state.isLoading,
                                         onSelect = viewModel::applyFilter,
-                                        menuOffsetY = filterRowHeight + 10.dp
+                                        menuOffsetY = filterRowHeight + 8.dp
                                     )
                                 }
                             }

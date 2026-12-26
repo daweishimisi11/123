@@ -152,14 +152,25 @@ internal fun calculateInWindowDropdownPosition(
     layoutDirection: LayoutDirection
 ): Pair<IntOffset, Boolean> {
     val minX = marginPx
-    val maxX = (hostSize.width - contentSize.width - marginPx).coerceAtLeast(minX)
     val directedOffsetX = if (layoutDirection == LayoutDirection.Ltr) offsetPx.x else -offsetPx.x
-    val rawX = if (layoutDirection == LayoutDirection.Ltr) {
+    val maxX = (hostSize.width - contentSize.width - marginPx).coerceAtLeast(minX)
+    val rawLeft = if (layoutDirection == LayoutDirection.Ltr) {
         anchorBounds.left + directedOffsetX
     } else {
         anchorBounds.right - contentSize.width + directedOffsetX
     }
-    val x = rawX.coerceIn(minX, maxX)
+    // 右侧放不下时优先让菜单右缘对齐触发控件右缘（视觉上仍与锚点对齐），再钳制到安全区
+    val overflowRight = rawLeft + contentSize.width > hostSize.width - marginPx
+    val alignedLeft = if (overflowRight) {
+        if (layoutDirection == LayoutDirection.Ltr) {
+            anchorBounds.right - contentSize.width + offsetPx.x
+        } else {
+            anchorBounds.left + offsetPx.x
+        }
+    } else {
+        rawLeft
+    }
+    val x = alignedLeft.coerceIn(minX, maxX)
 
     val minY = topSafePx + marginPx
     val maxY = (hostSize.height - bottomSafePx - marginPx - contentSize.height).coerceAtLeast(minY)
@@ -794,17 +805,7 @@ fun AppDropdownMenu(
                         input = overlayHazeInput(overlayHazeState, overlayZIndex),
                         style = glassStyle
                     )
-                    .then(
-                        if (border != null) {
-                            Modifier.border(border, shape)
-                        } else {
-                            Modifier.border(
-                                width = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f),
-                                shape = shape
-                            )
-                        }
-                    )
+                    .then(if (border != null) Modifier.border(border, shape) else Modifier)
             ) {
                 menuBody()
             }

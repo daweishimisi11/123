@@ -427,9 +427,10 @@ object GlassStyles {
                     tint(container.copy(alpha = if (isDark) 0.36f else 0.44f))
                     optics {
                         copy(
-                            refractionStrength = 0.14f,
-                            refractionHeightFraction = 0.12f,
-                            blurRadius = OpticalSizeValue.Fixed(GlassStyleTokens.MENU_BLUR_STANDARD)
+                            refractionStrength = 0.20f,
+                            refractionHeightFraction = 0.14f,
+                            blurRadius = OpticalSizeValue.Fixed(GlassStyleTokens.MENU_BLUR_STANDARD),
+                            refractionDetailIntensity = 0.24f
                         )
                     }
                     contentNormalBlend(0f)
@@ -446,24 +447,26 @@ object GlassStyles {
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
-                    backgroundColor(container.copy(alpha = if (isDark) 0.78f else 0.84f))
+                    backgroundColor(container.copy(alpha = if (isDark) 0.72f else 0.80f))
                     fallbackColor(container)
                     tint(
                         if (isDark) {
-                            lerp(container, colorScheme.primary, 0.03f).copy(alpha = 0.30f)
+                            lerp(container, colorScheme.primary, 0.03f).copy(alpha = 0.24f)
                         } else {
-                            container.copy(alpha = 0.36f)
+                            container.copy(alpha = 0.30f)
                         }
                     )
                     optics {
                         copy(
-                            refractionStrength = 0.20f,
-                            refractionHeightFraction = 0.14f,
-                            blurRadius = OpticalSizeValue.Fixed(GlassStyleTokens.MENU_BLUR_ULTRA)
+                            refractionStrength = 0.34f,
+                            refractionHeightFraction = 0.20f,
+                            blurRadius = OpticalSizeValue.Fixed(GlassStyleTokens.MENU_BLUR_ULTRA),
+                            refractionDetailIntensity = 0.38f,
+                            refractionFoldStrength = 0.18f
                         )
                     }
                     contentNormalBlend(0f)
-                    chromaticAberrationStrength(0.04f)
+                    chromaticAberrationStrength(0.06f)
                     chromaticAberrationMode(ChromaticAberrationMode.Simple)
                     surfaceProfile(SurfaceProfile.Squircle)
                     specularIntensity(0f)
