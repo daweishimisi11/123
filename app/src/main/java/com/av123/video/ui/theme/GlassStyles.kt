@@ -74,6 +74,40 @@ object GlassStyles {
     fun pillStyle(
         mode: LiquidGlassMode = LocalLiquidGlassMode.current,
         colorScheme: ColorScheme = MaterialTheme.colorScheme
+    ): GlassStyle = pillStyleInternal(
+        mode = mode,
+        colorScheme = colorScheme,
+        ultraDarkAlpha = 0.42f,
+        ultraLightAlpha = 0.66f,
+        standardDarkAlpha = 0.58f,
+        standardLightAlpha = 0.80f
+    )
+
+    /**
+     * 站点切换胶囊容器样式：与底栏 [pillStyle] 同源（同折射/模糊/色散/白点参数），
+     * 仅保留略高的底色 alpha 以兼顾小尺寸胶囊的可读性，整体通透度与底栏一致。
+     */
+    @Composable
+    fun switcherPillStyle(
+        mode: LiquidGlassMode = LocalLiquidGlassMode.current,
+        colorScheme: ColorScheme = MaterialTheme.colorScheme
+    ): GlassStyle = pillStyleInternal(
+        mode = mode,
+        colorScheme = colorScheme,
+        ultraDarkAlpha = 0.58f,
+        ultraLightAlpha = 0.74f,
+        standardDarkAlpha = 0.58f,
+        standardLightAlpha = 0.80f
+    )
+
+    @Composable
+    private fun pillStyleInternal(
+        mode: LiquidGlassMode,
+        colorScheme: ColorScheme,
+        ultraDarkAlpha: Float,
+        ultraLightAlpha: Float,
+        standardDarkAlpha: Float,
+        standardLightAlpha: Float
     ): GlassStyle {
         val isDark = colorScheme.surface.luminance() < 0.5f
         val container = if (isDark) {
@@ -82,11 +116,11 @@ object GlassStyles {
             Color.White
         }
         val base = GlassStyle.regular.material3(containerColor = container)
-        return remember(mode, colorScheme, isDark, container, base) {
+        return remember(mode, colorScheme, isDark, container, base, ultraDarkAlpha, ultraLightAlpha, standardDarkAlpha, standardLightAlpha) {
             when (mode) {
                 LiquidGlassMode.NONE -> solidFallbackStyle(container, colorScheme.outlineVariant, isDark)
                 LiquidGlassMode.STANDARD -> base.then {
-                    backgroundColor(container.copy(alpha = if (isDark) 0.58f else 0.80f))
+                    backgroundColor(container.copy(alpha = if (isDark) standardDarkAlpha else standardLightAlpha))
                     fallbackColor(container)
                     tint(
                         if (isDark) container.copy(alpha = 0.22f)
@@ -115,7 +149,7 @@ object GlassStyles {
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
-                    backgroundColor(container.copy(alpha = if (isDark) 0.42f else 0.66f))
+                    backgroundColor(container.copy(alpha = if (isDark) ultraDarkAlpha else ultraLightAlpha))
                     fallbackColor(container)
                     tint(
                         if (isDark) {

@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
@@ -56,6 +57,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -69,6 +72,7 @@ import com.av123.video.ui.navigation.computeJellyScale
 import com.av123.video.ui.navigation.computePillStretch
 import com.av123.video.ui.navigation.projectFlingIndex
 import com.av123.video.ui.theme.AppTypeScale
+import com.av123.video.ui.theme.GlassStyles
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.util.rememberAppHaptics
 import dev.chrisbanes.haze.HazeInput
@@ -125,51 +129,8 @@ fun SiteSwitcherPill(
     val currentSelectedIndex by rememberUpdatedState(selectedIndex)
     val currentOnSelectSite by rememberUpdatedState(onSelectSite)
 
-    // 温和折射样式：浅色清透奶白、深色细腻暗玻，消除刺眼白边与灰蒙感
-    val containerBase = if (isDark) {
-        lerp(scheme.surfaceContainer, scheme.surfaceContainerHigh, 0.5f)
-    } else {
-        Color.White
-    }
-    val containerGlassBase = GlassStyle.regular.material3(containerColor = containerBase)
-    val containerGlassStyle = remember(glassMode, scheme, isDark, containerBase, containerGlassBase) {
-        containerGlassBase.then {
-            backgroundColor(
-                containerBase.copy(
-                    alpha = if (glassMode == LiquidGlassMode.ULTRA) {
-                        if (isDark) 0.58f else 0.74f
-                    } else {
-                        if (isDark) 0.68f else 0.84f
-                    }
-                )
-            )
-            fallbackColor(containerBase)
-            tint(
-                if (isDark) lerp(containerBase, scheme.primary, 0.04f).copy(alpha = 0.22f)
-                else Color.White.copy(alpha = 0.40f)
-            )
-            optics {
-                copy(
-                    refractionStrength = if (glassMode == LiquidGlassMode.ULTRA) 0.18f else 0.12f,
-                    refractionHeightFraction = 0.16f,
-                    blurRadius = OpticalSizeValue.Fixed(if (glassMode == LiquidGlassMode.ULTRA) 12.dp else 9.dp)
-                )
-            }
-            chromaticAberrationStrength(if (glassMode == LiquidGlassMode.ULTRA) 0.04f else 0f)
-            chromaticAberrationMode(ChromaticAberrationMode.Simple)
-            surfaceProfile(SurfaceProfile.Circle)
-            specularIntensity(0f)
-            rimHighlight(intensity = 0f, width = 0.dp, sides = 0f)
-            edgeOutline(
-                color = Color.Transparent,
-                width = 0.dp,
-                topAndBottomStrength = 0f
-            )
-            edgeShadow(if (isDark) Color.Black.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.03f))
-            whitePoint(if (isDark) 0f else 0.08f)
-            alpha(1f)
-        }
-    }
+    // 与底栏 pillStyle 同源的液态玻璃容器样式（不降低原有透明度/折射/模糊/色散）
+    val containerGlassStyle = GlassStyles.switcherPillStyle(mode = glassMode)
 
     val liftedLensBase = GlassStyle.clear.material3(containerColor = scheme.primaryContainer)
     val liftedLensStyle = remember(glassMode, scheme, isDark, liftedLensBase) {
@@ -231,8 +192,8 @@ fun SiteSwitcherPill(
     }
 
     val padPx = with(density) { 3.dp.toPx() }
-    val slotWidthEstimatePx = with(density) { 48.dp.toPx() }
-    val pillHeightPx = with(density) { 34.dp.toPx() }
+    val slotWidthEstimatePx = with(density) { 43.dp.toPx() }
+    val pillHeightPx = with(density) { 38.dp.toPx() }
     val maxOutsetPx = with(density) { 4.dp.toPx() }
     val rubberLimitPx = with(density) { 14.dp.toPx() }
 
@@ -425,12 +386,12 @@ fun SiteSwitcherPill(
     )
 
     val pillShape = RoundedCornerShape(50)
-    val slotWidthDp = with(density) { (layout.slotWidthPx.coerceAtLeast(with(density) { 44.dp.toPx() })).toDp() }
+    val slotWidthDp = with(density) { (layout.slotWidthPx.coerceAtLeast(with(density) { 43.dp.toPx() })).toDp() }
     val fixedPillWidth = (slotWidthDp * count) + 6.dp
     // 按压抬起时外扩 4dp，外层 Box 不做 clip
     Box(
         modifier = modifier
-            .height(34.dp)
+            .height(38.dp)
             .width(fixedPillWidth)
             .onSizeChanged { measuredSize = it }
             .graphicsLayer {
@@ -496,9 +457,16 @@ fun SiteSwitcherPill(
                         input = HazeInput.Sources(hazeState),
                         style = liftedLensStyle
                     )
-                    // 静止态保留高辨识度主题主色胶囊；按压抬起时透亮化为液态玻璃透镜
+                    // 静止态为玻璃感主题胶囊（primaryContainer，与底栏静态指示器同源配色）；
+                    // 按压/拖动时淡出底色，过渡为透明液态透镜
                     .background(
-                        scheme.primary.copy(alpha = lerp(0.95f, 0.14f, liftFraction))
+                        scheme.primaryContainer.copy(
+                            alpha = lerp(
+                                if (isDark) 0.62f else 0.78f,
+                                if (isDark) 0.08f else 0.20f,
+                                liftFraction
+                            )
+                        )
                     )
             )
         } else {
@@ -522,7 +490,13 @@ fun SiteSwitcherPill(
         }
 
         // 3. 双层裁剪文字：
-        //    - 外层（透镜外）：onSurfaceVariant Medium
+        //    - 外层（透镜外）：onSurface Medium + 极轻文字投影（不改玻璃参数）
+        val labelShadowBlurPx = with(density) { (if (isDark) 3.5.dp else 3.dp).toPx() }
+        val outerShadow = Shadow(
+            color = Color.Black.copy(alpha = if (isDark) 0.45f else 0.24f),
+            offset = Offset(0f, with(density) { 0.5.dp.toPx() }),
+            blurRadius = labelShadowBlurPx
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -536,8 +510,9 @@ fun SiteSwitcherPill(
             SiteLabelsRow(
                 sites = sites,
                 activeSiteId = activeSiteId,
-                tint = scheme.onSurfaceVariant,
+                tint = scheme.onSurface,
                 fontWeight = FontWeight.Medium,
+                textShadow = outerShadow,
                 exposeSemantics = true,
                 onAccessibleSelect = { id ->
                     haptics.tick()
@@ -546,8 +521,20 @@ fun SiteSwitcherPill(
             )
         }
 
-        //    - 内层（透镜内）：静止时 onPrimary Bold，抬起透明透镜时平滑过渡至 primary Bold 并微放大
-        val activeTextColor = lerp(scheme.onPrimary, scheme.primary, liftFraction)
+        //    - 内层（透镜内）：静止时 primary Bold，抬起透明透镜时过渡为高对比 onSurface Bold
+        //      + 随 lift 渐显的轻投影（深色不再 lerp 成浅粉，保证亮封面上的可读性）
+        val activeTextColor = lerp(scheme.primary, scheme.onSurface, liftFraction)
+        val innerShadow = if (liftFraction > 0.01f) {
+            Shadow(
+                color = Color.Black.copy(
+                    alpha = (if (isDark) 0.50f else 0.30f) * liftFraction
+                ),
+                offset = Offset(0f, with(density) { 0.5.dp.toPx() }),
+                blurRadius = labelShadowBlurPx
+            )
+        } else {
+            null
+        }
         val contentScale = lerp(1f, 1.08f, liftFraction)
         val pivotX = if (effectiveWidthPx > 0f) (bounds.centerX / effectiveWidthPx).coerceIn(0f, 1f) else 0.5f
         val pivotY = if (effectiveHeightPx > 0f) (bounds.centerY / effectiveHeightPx).coerceIn(0f, 1f) else 0.5f
@@ -575,6 +562,7 @@ fun SiteSwitcherPill(
                     activeSiteId = activeSiteId,
                     tint = activeTextColor,
                     fontWeight = FontWeight.Bold,
+                    textShadow = innerShadow,
                     exposeSemantics = false,
                     onAccessibleSelect = null
                 )
@@ -589,6 +577,7 @@ private fun SiteLabelsRow(
     activeSiteId: String,
     tint: Color,
     fontWeight: FontWeight,
+    textShadow: Shadow?,
     exposeSemantics: Boolean,
     onAccessibleSelect: ((String) -> Unit)?
 ) {
@@ -619,6 +608,7 @@ private fun SiteLabelsRow(
             ) {
                 Text(
                     text = siteSwitcherLabel(site),
+                    style = LocalTextStyle.current.copy(shadow = textShadow),
                     color = tint,
                     fontSize = AppTypeScale.Caption,
                     fontWeight = fontWeight,
