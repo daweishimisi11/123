@@ -68,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -108,6 +109,19 @@ private val MENU_VERTICAL_PADDING = 8.dp
 private val MENU_EDGE_MARGIN = 12.dp
 private val SHEET_DISMISS_MAX_DISTANCE = 120.dp
 private val SHEET_DISMISS_VELOCITY_DP = 900.dp
+
+/** 浮层（菜单/操作表）深色文字轻投影：仅增强文字层可读性，不改变玻璃参数 */
+@Composable
+fun appOverlayTextShadow(): Shadow? {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    if (!isDark) return null
+    val density = LocalDensity.current
+    return Shadow(
+        color = Color.Black.copy(alpha = 0.5f),
+        offset = Offset(0f, with(density) { 0.5.dp.toPx() }),
+        blurRadius = with(density) { 4.dp.toPx() }
+    )
+}
 
 private val DialogEnterSpring = spring<Float>(
     dampingRatio = 0.80f,
@@ -420,6 +434,11 @@ fun AppAlertDialog(
                             input = overlayHazeInput(overlayHazeState, overlayZIndex),
                             style = glassStyle
                         )
+                        .border(
+                            width = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f),
+                            shape = shape
+                        )
                 ) {
                     innerContent()
                 }
@@ -619,6 +638,11 @@ fun AppModalBottomSheet(
                             input = overlayHazeInput(overlayHazeState, overlayZIndex),
                             style = glassStyle
                         )
+                        .border(
+                            width = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f),
+                            shape = shape
+                        )
                 ) {
                     sheetBody()
                 }
@@ -770,7 +794,17 @@ fun AppDropdownMenu(
                         input = overlayHazeInput(overlayHazeState, overlayZIndex),
                         style = glassStyle
                     )
-                    .then(if (border != null) Modifier.border(border, shape) else Modifier)
+                    .then(
+                        if (border != null) {
+                            Modifier.border(border, shape)
+                        } else {
+                            Modifier.border(
+                                width = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f),
+                                shape = shape
+                            )
+                        }
+                    )
             ) {
                 menuBody()
             }

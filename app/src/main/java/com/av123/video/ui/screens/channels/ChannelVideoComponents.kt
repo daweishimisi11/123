@@ -1,5 +1,6 @@
 package com.av123.video.ui.screens.channels
 
+import com.av123.video.ui.components.appOverlayTextShadow
 import com.av123.video.ui.icons.AppIcons
 
 import com.av123.video.ui.theme.AppShapes
@@ -420,7 +421,7 @@ internal fun ActressHeroCard(
                         ) {
                             onOpenCoverCrop?.let { openCrop ->
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.actress_menu_crop_cover_avatar)) },
+                                    text = { MenuText(stringResource(R.string.actress_menu_crop_cover_avatar)) },
                                     onClick = {
                                         menuExpanded = false
                                         openCrop()
@@ -429,7 +430,7 @@ internal fun ActressHeroCard(
                             }
                             onOpenCustomAvatar?.let { openAvatar ->
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.actress_menu_custom_avatar)) },
+                                    text = { MenuText(stringResource(R.string.actress_menu_custom_avatar)) },
                                     onClick = {
                                         menuExpanded = false
                                         openAvatar()
@@ -438,7 +439,7 @@ internal fun ActressHeroCard(
                             }
                             if (profile.hasCustomAvatar && onRestoreDefaultAvatar != null) {
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.actress_menu_restore_avatar)) },
+                                    text = { MenuText(stringResource(R.string.actress_menu_restore_avatar)) },
                                     onClick = {
                                         menuExpanded = false
                                         onRestoreDefaultAvatar()
@@ -448,7 +449,7 @@ internal fun ActressHeroCard(
                             if (canEditManualJapaneseName && onOpenManualJapaneseName != null) {
                                 DropdownMenuItem(
                                     text = {
-                                        Text(
+                                        MenuText(
                                             stringResource(
                                                 if (profile.hasCustomJapaneseName) R.string.actress_menu_edit_japanese_name
                                                 else R.string.actress_menu_manual_japanese_name
@@ -463,7 +464,7 @@ internal fun ActressHeroCard(
                             }
                             onOpenInBrowser?.let { openBrowser ->
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.actress_menu_open_homepage)) },
+                                    text = { MenuText(stringResource(R.string.actress_menu_open_homepage)) },
                                     onClick = {
                                         menuExpanded = false
                                         openBrowser()
@@ -473,7 +474,7 @@ internal fun ActressHeroCard(
                             if (onOpenBindPeer != null && targetPeerSiteLabel.isNotBlank()) {
                                 DropdownMenuItem(
                                     text = {
-                                        Text(
+                                        MenuText(
                                             stringResource(
                                                 if (isManualPeerBinding) R.string.actress_menu_rebind_peer
                                                 else R.string.actress_menu_bind_peer,
@@ -489,7 +490,7 @@ internal fun ActressHeroCard(
                             }
                             if (isManualPeerBinding && onUnbindPeer != null) {
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.actress_menu_unbind_peer)) },
+                                    text = { MenuText(stringResource(R.string.actress_menu_unbind_peer)) },
                                     onClick = {
                                         menuExpanded = false
                                         onUnbindPeer()
@@ -498,7 +499,7 @@ internal fun ActressHeroCard(
                             }
                             if (onOpenMergeTarget != null) {
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.actress_menu_merge_followed)) },
+                                    text = { MenuText(stringResource(R.string.actress_menu_merge_followed)) },
                                     onClick = {
                                         menuExpanded = false
                                         onOpenMergeTarget()
@@ -509,7 +510,7 @@ internal fun ActressHeroCard(
                                 HorizontalDivider()
                                 DropdownMenuItem(
                                     text = {
-                                        Text(
+                                        MenuText(
                                             stringResource(
                                                 if (profile.hasTpdbEnrichment) R.string.actress_menu_rematch_tpdb
                                                 else R.string.actress_menu_fetch_tpdb
@@ -523,7 +524,7 @@ internal fun ActressHeroCard(
                                 )
                                 if (profile.hasTpdbEnrichment && onClearTpdb != null) {
                                     DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.actress_menu_clear_tpdb)) },
+                                        text = { MenuText(stringResource(R.string.actress_menu_clear_tpdb)) },
                                         onClick = {
                                             menuExpanded = false
                                             onClearTpdb()
@@ -736,6 +737,14 @@ internal fun ActressHeroCard(
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MenuText(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge.copy(shadow = appOverlayTextShadow())
+    )
+}
+
 @Composable
 private fun ActressCopyableNameLine(
     text: String,

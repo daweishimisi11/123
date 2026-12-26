@@ -105,6 +105,7 @@ import com.av123.video.ui.components.LoadingSkeleton
 import com.av123.video.ui.components.LoadingState
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.appErrorText
+import com.av123.video.ui.components.appOverlayTextShadow
 import com.av123.video.ui.components.player.AbLoopState
 import com.av123.video.ui.components.player.BufferNetworkCategory
 import com.av123.video.ui.components.player.PlayerUiCallbacks
@@ -817,7 +818,14 @@ fun DetailScreen(
                         ) {
                             detailPageUrl?.let { url ->
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.detail_menu_open_in_browser)) },
+                                    text = {
+                                        Text(
+                                            stringResource(R.string.detail_menu_open_in_browser),
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                shadow = appOverlayTextShadow()
+                                            )
+                                        )
+                                    },
                                     onClick = {
                                         menuExpanded = false
                                         haptics.tick()
@@ -831,6 +839,9 @@ fun DetailScreen(
                                         stringResource(
                                             if (video?.isManualCover == true) R.string.detail_menu_restore_cover
                                             else R.string.detail_menu_replace_cover
+                                        ),
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            shadow = appOverlayTextShadow()
                                         )
                                     )
                                 },

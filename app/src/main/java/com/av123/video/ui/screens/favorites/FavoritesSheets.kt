@@ -45,6 +45,7 @@ import com.av123.video.data.repository.MAX_FAVORITE_GROUPS
 import com.av123.video.data.repository.MAX_FAVORITE_GROUP_NAME_LENGTH
 import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.AppModalBottomSheet
+import com.av123.video.ui.components.appOverlayTextShadow
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.util.rememberAppHaptics
@@ -445,7 +446,7 @@ internal fun SheetActionRow(
         Icon(icon, contentDescription = null, tint = tint)
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyLarge.copy(shadow = appOverlayTextShadow()),
             color = tint,
             modifier = Modifier.padding(start = 16.dp)
         )

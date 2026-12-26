@@ -72,6 +72,7 @@ import com.av123.video.ui.components.GlassButtonGroup
 import com.av123.video.ui.components.GlassGroupIconButton
 import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.SnackbarTone
+import com.av123.video.ui.components.appOverlayTextShadow
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.Motion
@@ -687,7 +688,20 @@ private fun FollowedSitePreferenceToggle(
                 FollowedSitePreference.PREFER_LTX to stringResource(R.string.followed_site_pref_ltx_option)
             ).forEach { (pref, label) ->
                 DropdownMenuItem(
-                    text = { Text(label) },
+                    text = {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                shadow = appOverlayTextShadow(),
+                                fontWeight = if (pref == current) FontWeight.SemiBold else null
+                            ),
+                            color = if (pref == current) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    },
                     trailingIcon = if (pref == current) {
                         {
                             Icon(
