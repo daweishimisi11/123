@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -135,6 +136,8 @@ fun FloatingGlassHeader(
     hazeState: HazeState?,
     modifier: Modifier = Modifier,
     barHeight: Dp = FLOATING_HEADER_BAR_HEIGHT,
+    bottomHeight: Dp = 0.dp,
+    bottomContent: (@Composable () -> Unit)? = null,
     overflowHeight: Dp = FLOATING_HEADER_OVERFLOW_HEIGHT,
     fadeStart: Float = FLOATING_HEADER_DEFAULT_FADE_START,
     tintColor: Color = MaterialTheme.colorScheme.surface,
@@ -146,6 +149,8 @@ fun FloatingGlassHeader(
 ) {
     val glassMode = LocalLiquidGlassMode.current
     val isDark = tintColor.luminance() < 0.5f
+    val hasBottom = bottomContent != null && bottomHeight > 0.dp
+    val totalBarHeight = barHeight + if (hasBottom) bottomHeight else 0.dp
     val topAlpha = when (glassMode) {
         LiquidGlassMode.NONE -> 0.94f
         LiquidGlassMode.STANDARD -> if (isDark) 0.72f else 0.78f
@@ -192,7 +197,7 @@ fun FloatingGlassHeader(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(barHeight + overflowHeight)
+                .height(totalBarHeight + overflowHeight)
                 .then(
                     if (showBlurBackdrop && glassMode != LiquidGlassMode.NONE && hazeState != null) {
                         Modifier.hazeBlur(
@@ -206,29 +211,42 @@ fun FloatingGlassHeader(
                 .background(fadeBrush)
         )
 
-        // 前景内容行（严格占 barHeight，不吞下方列表热区）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(barHeight)
-                .padding(horizontal = contentHorizontalPadding),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (navigationIcon != null) {
-                navigationIcon()
-                Spacer(Modifier.width(8.dp))
-            }
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                title()
-            }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // 前景标题行（严格占 barHeight，不吞下方列表热区）
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                content = actions
-            )
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(barHeight)
+                    .padding(horizontal = contentHorizontalPadding),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (navigationIcon != null) {
+                    navigationIcon()
+                    Spacer(Modifier.width(8.dp))
+                }
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    title()
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = actions
+                )
+            }
+            if (hasBottom) {
+                // 可选第二行（如筛选胶囊）：与标题同处一块液态玻璃背景内
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(bottomHeight),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    bottomContent?.invoke()
+                }
+            }
         }
     }
 }
