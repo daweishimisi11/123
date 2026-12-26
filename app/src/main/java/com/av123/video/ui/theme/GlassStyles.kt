@@ -301,16 +301,21 @@ object GlassStyles {
                     chromaticAberrationMode(ChromaticAberrationMode.Simple)
                     surfaceProfile(SurfaceProfile.Circle)
                     lightPosition(Alignment.TopCenter)
-                    specularIntensity(if (isDark) 0.12f else 0.18f)
+                    specularIntensity(if (isDark) 0.12f else 0.22f)
                     specularExponent(22f)
                     fresnelExponent(2.4f)
                     rimHighlight(intensity = 0f, width = 0.dp, sides = 0f)
+                    // 浅色白底上抬起透镜边界偏弱：仅加 0.5dp 细边增强轮廓，背景 alpha 保持 0.18 不变
                     edgeOutline(
-                        color = Color.Transparent,
-                        width = 0.dp,
-                        topAndBottomStrength = 0f
+                        color = if (isDark) {
+                            Color.Transparent
+                        } else {
+                            colorScheme.outlineVariant.copy(alpha = 0.40f)
+                        },
+                        width = if (isDark) 0.dp else 0.5.dp,
+                        topAndBottomStrength = if (isDark) 0f else 0.7f
                     )
-                    edgeShadow(Color.Black.copy(alpha = if (isDark) 0.34f else 0.14f))
+                    edgeShadow(Color.Black.copy(alpha = if (isDark) 0.34f else 0.18f))
                     ambientResponse(0.55f)
                     whitePoint(
                         if (isDark) GlassStyleTokens.DARK_LENS_BRIGHTNESS_MULTIPLIER - 1f else 0.03f
