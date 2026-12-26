@@ -223,7 +223,7 @@ fun FollowedScreen(
     fun openActressDetail(actress: FollowedActress, filter: FollowedFilter) {
         viewModel.clearUnreadUpdate(actress)
         val (targetSite, targetPath) = viewModel.preferredSiteAndPath(actress, filter)
-        onOpenChannel(targetSite, actress.name, targetPath)
+        onOpenChannel(targetSite, actress.japaneseName.ifBlank { actress.name }, targetPath)
     }
 
     fun performUnfollow(actress: FollowedActress) {
@@ -574,7 +574,7 @@ fun FollowedScreen(
                 currentPath = null,
                 onOpenPath = { targetPath ->
                     aliasManageRequest = null
-                    onOpenChannel(siteId, actress.name, targetPath)
+                    onOpenChannel(siteId, actress.japaneseName.ifBlank { actress.name }, targetPath)
                 },
                 onPromotePreferred = { target, site, preferred ->
                     container.followedActressRepository.promotePreferredSitePath(

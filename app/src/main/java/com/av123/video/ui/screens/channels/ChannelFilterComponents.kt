@@ -2,7 +2,9 @@ package com.av123.video.ui.screens.channels
 
 import com.av123.video.ui.icons.AppIcons
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,12 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,40 +30,62 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.av123.video.R
 import com.av123.video.data.model.FilterGroup
 import com.av123.video.data.model.FilterOption
+import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.appOverlayTextShadow
+import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.LocalLiquidGlassMode
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.glass.hazeGlass
+
+/** 筛选胶囊固定宽度：所有页面/维度数量下宽度一致恒定，不再拉伸填满整行或随重置按钮挤压 */
+private val FILTER_CAPSULE_WIDTH = 88.dp
+
+/** 筛选胶囊行高度（嵌入玻璃顶栏第二行） */
+internal val VIDEO_FILTER_ROW_HEIGHT = 46.dp
+
+/** 多列筛选菜单单列宽度（约 2 × 104dp，避免固定 264dp 留白） */
+private val FILTER_MENU_COLUMN_WIDTH = 104.dp
 
 /**
- * 视频流页 / 女演员索引页顶部筛选栏：
- * 一行等宽双行胶囊（上行维度名、下行当前值），有非默认筛选时尾部出现重置按钮；
+ * 视频流页 / 女演员索引页 / 女优详情页顶部筛选行（置于玻璃顶栏第二行）：
+ * 仅渲染实际筛选维度胶囊（排序与重置已移至顶栏标题旁），固定宽度左对齐排布；
  * 选择任意选项立即回到第 1 页重新加载，与网页 requestSubmit 行为一致。
  */
 @Composable
-internal fun VideoFilterBar(
+internal fun VideoFilterRow(
     groups: List<FilterGroup>,
     selections: Map<String, String>,
     enabled: Boolean,
+    hazeState: HazeState?,
     onSelect: (key: String, value: String) -> Unit,
-    onReset: () -> Unit
+    modifier: Modifier = Modifier
 ) {
     if (groups.isEmpty()) return
-    val hasActive = groups.any { g ->
-        selections[g.key] != (g.options.firstOrNull()?.value ?: "")
+    val scrollModifier = if (groups.size > 3) {
+        Modifier.horizontalScroll(rememberScrollState())
+    } else {
+        Modifier
     }
-
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .then(scrollModifier)
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         groups.forEach { group ->
@@ -70,26 +93,89 @@ internal fun VideoFilterBar(
                 group = group,
                 selectedValue = selections[group.key] ?: group.selectedValue,
                 enabled = enabled,
+                hazeState = hazeState,
                 onSelect = onSelect,
-                dense = groups.size > 4,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.width(FILTER_CAPSULE_WIDTH),
+                menuOffsetY = 10.dp
             )
         }
-        if (hasActive) {
-            Box(
+    }
+}
+
+/** 多列阈值：选项过多（如罩杯 A~P，17 项）时自动改为两列，避免菜单过高翻到上方盖住筛选栏 */
+private fun effectiveColumns(group: FilterGroup): Int =
+    if (group.columns > 1) group.columns else if (group.options.size > 12) 2 else 1
+
+private fun Modifier.filterMenuWidth(group: FilterGroup): Modifier {
+    val columns = effectiveColumns(group)
+    return if (columns > 1) {
+        width(FILTER_MENU_COLUMN_WIDTH * columns)
+    } else {
+        widthIn(min = 128.dp, max = 240.dp)
+    }
+}
+
+/**
+ * 顶栏标题旁的排序玻璃按钮（置于 GlassButtonGroup 内共用融合玻璃层，无独立底色）：
+ * 固定宽度显示当前排序值，点击弹出与筛选一致的玻璃下拉菜单。
+ */
+@Composable
+internal fun GlassGroupSortButton(
+    group: FilterGroup,
+    selectedValue: String,
+    enabled: Boolean,
+    onSelect: (key: String, value: String) -> Unit,
+    modifier: Modifier = Modifier,
+    menuOffsetY: Dp = 8.dp
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = group.options.firstOrNull { it.value == selectedValue }?.label
+        ?: group.selectedLabel
+    val scheme = MaterialTheme.colorScheme
+    Box(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .size(width = 82.dp, height = 38.dp)
+                .clip(CircleShape)
+                .clickable(enabled = enabled, role = Role.Button) {
+                    if (enabled) expanded = true
+                }
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = selectedLabel,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Icon(
+                imageVector = AppIcons.KeyboardArrowDown,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
                 modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = enabled, onClick = onReset),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = AppIcons.FilterAltOff,
-                    contentDescription = stringResource(R.string.channel_filters_reset),
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+                    .padding(start = 2.dp)
+                    .size(16.dp)
+            )
+        }
+        AppDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            offset = DpOffset(0.dp, menuOffsetY),
+            modifier = Modifier.filterMenuWidth(group)
+        ) {
+            FilterMenuContent(
+                group = group,
+                selectedValue = selectedValue,
+                onSelect = { value ->
+                    expanded = false
+                    onSelect(group.key, value)
+                }
+            )
         }
     }
 }
@@ -97,9 +183,8 @@ internal fun VideoFilterBar(
 /**
  * 单个筛选维度的双行胶囊按钮 + 下拉菜单：
  * 默认态中性底色；选了非默认项时 primaryContainer 高亮 + 当前值 primary。
- * [FilterGroup.columns] > 1 时菜单按网页样式多列排布（年份），选中项带勾。
+ * 菜单按有效列数排布（年份/罩杯等长列表自动两列），选中项带勾。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FilterDropdown(
     group: FilterGroup,
@@ -107,126 +192,149 @@ internal fun FilterDropdown(
     enabled: Boolean,
     onSelect: (key: String, value: String) -> Unit,
     modifier: Modifier = Modifier,
-    dense: Boolean = false
+    hazeState: HazeState? = null,
+    menuOffsetY: Dp = 8.dp
 ) {
     var expanded by remember { mutableStateOf(false) }
     val selectedLabel = group.options.firstOrNull { it.value == selectedValue }?.label
         ?: group.selectedLabel
     val active = selectedValue != (group.options.firstOrNull()?.value ?: "")
     val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    val glassMode = LocalLiquidGlassMode.current
+    val capsuleStyle = GlassStyles.buttonStyle(mode = glassMode)
     val capsuleShape = RoundedCornerShape(16.dp)
+    val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
+    val activeTint = scheme.primaryContainer.copy(alpha = if (isDark) 0.55f else 0.72f)
 
     Box(modifier = modifier) {
-        Surface(
-            onClick = { if (enabled) expanded = true },
-            enabled = enabled,
-            shape = capsuleShape,
-            color = if (active) {
-                scheme.primaryContainer
-            } else {
-                scheme.surfaceContainerHigh
-            }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (dense) 5.dp else 8.dp, vertical = 6.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = group.label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = if (dense) 9.5.sp else 10.sp,
-                            lineHeight = 12.sp
-                        ),
-                        color = if (active) {
-                            scheme.onPrimaryContainer.copy(alpha = 0.85f)
-                        } else {
-                            scheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (!dense) {
-                        Icon(
-                            imageVector = AppIcons.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = if (active) {
-                                scheme.onPrimaryContainer.copy(alpha = 0.85f)
-                            } else {
-                                scheme.onSurfaceVariant
-                            },
-                            modifier = Modifier
-                                .padding(start = 1.dp)
-                                .size(12.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(
+                    elevation = if (isDark) 4.dp else 3.dp,
+                    shape = capsuleShape,
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f)
+                )
+                .clip(capsuleShape)
+                .then(
+                    if (useGlass) {
+                        Modifier
+                            .hazeGlass(
+                                input = HazeInput.Sources(hazeState!!),
+                                style = capsuleStyle
+                            )
+                            .background(if (active) activeTint else Color.Transparent)
+                    } else {
+                        Modifier.background(
+                            if (active) scheme.primaryContainer else scheme.surfaceContainerHigh
                         )
                     }
+                )
+                .clickable(enabled = enabled, role = Role.Button) {
+                    if (enabled) expanded = true
                 }
-                Spacer(Modifier.height(2.dp))
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = selectedLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 12.sp,
-                        lineHeight = 15.sp
+                    text = group.label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp
                     ),
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (active) scheme.primary else scheme.onSurface,
+                    color = if (active && !useGlass) {
+                        scheme.onPrimaryContainer.copy(alpha = 0.85f)
+                    } else {
+                        scheme.onSurfaceVariant
+                    },
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Icon(
+                    imageVector = AppIcons.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = if (active && !useGlass) {
+                        scheme.onPrimaryContainer.copy(alpha = 0.85f)
+                    } else {
+                        scheme.onSurfaceVariant
+                    },
+                    modifier = Modifier
+                        .padding(start = 1.dp)
+                        .size(12.dp)
                 )
             }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = selectedLabel,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp
+                ),
+                fontWeight = FontWeight.SemiBold,
+                color = if (active) scheme.primary else scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
         AppDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = if (group.columns > 1) {
-                // 多列按内容列宽收紧（约 2 × 104dp），不再固定 264dp 留出大片空白
-                Modifier.width((group.columns * 104).dp)
-            } else {
-                // 单列按内容收缩，限制最小/最大宽度
-                Modifier.widthIn(min = 128.dp, max = 240.dp)
-            }
+            offset = DpOffset(0.dp, menuOffsetY),
+            modifier = Modifier.filterMenuWidth(group)
         ) {
-            if (group.columns > 1) {
-                // 多列菜单：按 --sel-cols 切行，末行不足补空位，保持列宽一致
-                group.options.chunked(group.columns).forEach { rowOptions ->
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        for (i in 0 until group.columns) {
-                            val option = rowOptions.getOrNull(i)
-                            if (option == null) {
-                                Spacer(modifier = Modifier.width(104.dp))
-                            } else {
-                                FilterOptionItem(
-                                    option = option,
-                                    selected = option.value == selectedValue,
-                                    compact = true,
-                                    modifier = Modifier.width(104.dp),
-                                    onClick = {
-                                        expanded = false
-                                        onSelect(group.key, option.value)
-                                    }
-                                )
-                            }
-                        }
+            FilterMenuContent(
+                group = group,
+                selectedValue = selectedValue,
+                onSelect = { value ->
+                    expanded = false
+                    onSelect(group.key, value)
+                }
+            )
+        }
+    }
+}
+
+/** 筛选下拉菜单内容：按有效列数单列或固定列宽多列排布 */
+@Composable
+private fun FilterMenuContent(
+    group: FilterGroup,
+    selectedValue: String,
+    onSelect: (String) -> Unit
+) {
+    val columns = effectiveColumns(group)
+    if (columns > 1) {
+        group.options.chunked(columns).forEach { rowOptions ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                for (i in 0 until columns) {
+                    val option = rowOptions.getOrNull(i)
+                    if (option == null) {
+                        Spacer(modifier = Modifier.width(FILTER_MENU_COLUMN_WIDTH))
+                    } else {
+                        FilterOptionItem(
+                            option = option,
+                            selected = option.value == selectedValue,
+                            compact = true,
+                            modifier = Modifier.width(FILTER_MENU_COLUMN_WIDTH),
+                            onClick = { onSelect(option.value) }
+                        )
                     }
                 }
-            } else {
-                group.options.forEach { option ->
-                    FilterOptionItem(
-                        option = option,
-                        selected = option.value == selectedValue,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            expanded = false
-                            onSelect(group.key, option.value)
-                        }
-                    )
-                }
             }
+        }
+    } else {
+        group.options.forEach { option ->
+            FilterOptionItem(
+                option = option,
+                selected = option.value == selectedValue,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { onSelect(option.value) }
+            )
         }
     }
 }
@@ -274,4 +382,3 @@ internal fun FilterOptionItem(
         }
     }
 }
-

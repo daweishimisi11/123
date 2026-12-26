@@ -67,7 +67,6 @@ import androidx.compose.ui.unit.sp
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.R
 import com.av123.video.ui.theme.Motion
-import com.av123.video.data.model.FilterGroup
 import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Video
 import com.av123.video.data.source.VideoCodeNormalizer
@@ -107,7 +106,7 @@ internal fun isActressesIndexPath(path: String): Boolean {
 
 /**
  * 索引聚合页：
- * - 女演员页：筛选下拉栏（身高/罩杯/年龄/排序）+ 整行演员卡，搜索入口在顶栏图标；
+ * - 女演员页：整行演员卡（筛选胶囊与排序按钮统一在顶栏玻璃区）；
  * - 类别页：本地“筛选条目”框 + 自适应多列小卡；
  * - 系列/制作商页：整行单列卡片。
  */
@@ -120,11 +119,7 @@ internal fun EntriesGrid(
     showLocalFilter: Boolean,
     actressLayout: Boolean,
     exactSearchTarget: String? = null,
-    serverFilters: List<FilterGroup>,
     filterSelections: Map<String, String>,
-    filtersEnabled: Boolean,
-    onFilterSelect: (key: String, value: String) -> Unit,
-    onFilterReset: () -> Unit,
     onPageSelected: (Int) -> Unit,
     onEntryClick: (String, String) -> Unit,
     followedActresses: List<FollowedActress>,
@@ -161,139 +156,126 @@ internal fun EntriesGrid(
         onScrollToTop = { gridState.scrollToItem(0) }
     )
 
-    Column(
+    LazyVerticalGrid(
+        state = gridState,
+        columns = if (singleColumn) GridCells.Fixed(1)
+        else GridCells.Adaptive(minSize = 108.dp),
         modifier = modifier
-            .fillMaxSize()
-            .then(if (serverFilters.isNotEmpty()) Modifier.padding(top = topInset) else Modifier)
+            .fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = topInset + 8.dp,
+            bottom = 24.dp
+        ),
+        horizontalArrangement = Arrangement.spacedBy(if (singleColumn) 0.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 女演员页：身高/罩杯/年龄 + 排序下拉（复用视频流页筛选栏）；
-        // 关键词搜索入口已上移到顶栏搜索图标
-        if (serverFilters.isNotEmpty()) {
-            VideoFilterBar(
-                groups = serverFilters,
-                selections = filterSelections,
-                enabled = filtersEnabled,
-                onSelect = onFilterSelect,
-                onReset = onFilterReset
-            )
+        if (showLocalFilter) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp),
+                    placeholder = { Text(stringResource(R.string.channel_filter_hint)) },
+                    leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = AppShapes.Medium
+                )
+            }
         }
-        LazyVerticalGrid(
-            state = gridState,
-            columns = if (singleColumn) GridCells.Fixed(1)
-            else GridCells.Adaptive(minSize = 108.dp),
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = (if (serverFilters.isEmpty()) topInset else 0.dp) + 8.dp,
-                bottom = 24.dp
-            ),
-            horizontalArrangement = Arrangement.spacedBy(if (singleColumn) 0.dp else 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (showLocalFilter) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 4.dp),
-                        placeholder = { Text(stringResource(R.string.channel_filter_hint)) },
-                        leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
-                        singleLine = true,
-                        shape = AppShapes.Medium
-                    )
-                }
+        if (isLoading) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                )
             }
-            if (isLoading) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp)
-                    )
-                }
+        }
+        // 类别页本地过滤无匹配
+        if (showLocalFilter && query.isNotBlank() && filtered.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    text = stringResource(R.string.channel_filter_no_match),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 32.dp)
+                )
             }
-            // 类别页本地过滤无匹配
-            if (showLocalFilter && query.isNotBlank() && filtered.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        text = stringResource(R.string.channel_filter_no_match),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 32.dp)
-                    )
-                }
+        }
+        // 女演员等索引页服务端筛选 0 结果（非加载中）：保留顶栏筛选并提示无匹配
+        if (!showLocalFilter && filtered.isEmpty() && !isLoading) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                val emptyText = exactSearchTarget?.let {
+                    stringResource(R.string.channel_actress_exact_no_match, it)
+                } ?: stringResource(R.string.channel_filter_no_match)
+                Text(
+                    text = emptyText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 32.dp)
+                )
             }
-            // 女演员等索引页服务端筛选 0 结果（非加载中）：保留筛选栏并提示无匹配
-            if (!showLocalFilter && filtered.isEmpty() && !isLoading) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    val emptyText = exactSearchTarget?.let {
-                        stringResource(R.string.channel_actress_exact_no_match, it)
-                    } ?: stringResource(R.string.channel_filter_no_match)
-                    Text(
-                        text = emptyText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 32.dp)
-                    )
-                }
-            }
-            items(filtered, key = { it.path }) { entry ->
-                when {
-                    ranked -> EntryRow(entry = entry, onClick = { onEntryClick(entry.name, entry.path) })
-                    actresses -> {
-                        val followPath = entry.path.substringBefore('?')
-                        val isFollowed = remember(
-                            followedActresses,
-                            followPath,
-                            entry.japaneseName,
-                            entry.name
-                        ) {
-                            followedActresses.any {
-                                it.matches(followPath, entry.japaneseName, entry.name)
-                            }
+        }
+        items(filtered, key = { it.path }) { entry ->
+            when {
+                ranked -> EntryRow(entry = entry, onClick = { onEntryClick(entry.name, entry.path) })
+                actresses -> {
+                    val followPath = entry.path.substringBefore('?')
+                    val isFollowed = remember(
+                        followedActresses,
+                        followPath,
+                        entry.japaneseName,
+                        entry.name
+                    ) {
+                        followedActresses.any {
+                            it.matches(followPath, entry.japaneseName, entry.name)
                         }
-                        ActressCard(
-                            entry = entry,
-                            isFollowed = isFollowed,
-                            onClick = { onEntryClick(entry.name, entry.path) },
-                            onFollowClick = {
-                                onRequestFollowPicker(
-                                    ActressFollowPickerTarget(
-                                        path = followPath,
-                                        name = entry.name,
-                                        avatarUrl = entry.avatarUrl,
-                                        meta = entry.meta,
-                                        siteId = entry.siteId,
-                                        japaneseName = entry.japaneseName
-                                    )
-                                )
-                            }
-                        )
                     }
-                    makers -> MakerCard(entry = entry, onClick = { onEntryClick(entry.name, entry.path) })
-                    else -> EntryCard(entry = entry, onClick = { onEntryClick(entry.name, entry.path) })
-                }
-            }
-            if (totalPages != null) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    PaginationBar(
-                        currentPage = currentPage,
-                        totalPages = totalPages,
-                        enabled = !isLoading,
-                        onPageSelected = onPageSelected
+                    ActressCard(
+                        entry = entry,
+                        isFollowed = isFollowed,
+                        onClick = {
+                            onEntryClick(
+                                entry.japaneseName.ifBlank { entry.name },
+                                entry.path
+                            )
+                        },
+                        onFollowClick = {
+                            onRequestFollowPicker(
+                                ActressFollowPickerTarget(
+                                    path = followPath,
+                                    name = entry.name,
+                                    avatarUrl = entry.avatarUrl,
+                                    meta = entry.meta,
+                                    siteId = entry.siteId,
+                                    japaneseName = entry.japaneseName
+                                )
+                            )
+                        }
                     )
                 }
+                makers -> MakerCard(entry = entry, onClick = { onEntryClick(entry.name, entry.path) })
+                else -> EntryCard(entry = entry, onClick = { onEntryClick(entry.name, entry.path) })
+            }
+        }
+        if (totalPages != null) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                PaginationBar(
+                    currentPage = currentPage,
+                    totalPages = totalPages,
+                    enabled = !isLoading,
+                    onPageSelected = onPageSelected
+                )
             }
         }
     }

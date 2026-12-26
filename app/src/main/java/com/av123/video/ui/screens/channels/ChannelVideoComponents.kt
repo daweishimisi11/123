@@ -801,6 +801,32 @@ internal fun splitActressBilingualLines(
     return primary to ja
 }
 
+/**
+ * 女优详情页顶栏标题统一取日文名：优先页面资料的日文原名，
+ * 其次从路由标题（如 `英文名 (日文名)`）括号中提取含日文假名/汉字的部分，
+ * 再回退到资料英文名或原始标题，避免从关注页/视频详情页进入时标题形态不一致。
+ */
+internal fun resolveActressHeaderTitle(
+    routeTitle: String,
+    profileJapaneseName: String,
+    profileName: String
+): String {
+    val ja = normalizeJapaneseKana(profileJapaneseName).trim()
+    if (ja.isNotBlank() && hasJapaneseScript(ja)) return ja
+    val inParen = Regex("""[（(]([^）)]+)[）)]""")
+        .find(routeTitle)
+        ?.groupValues
+        ?.get(1)
+        ?.trim()
+    if (!inParen.isNullOrBlank() && hasJapaneseScript(inParen)) {
+        return normalizeJapaneseKana(inParen)
+    }
+    if (ja.isNotBlank()) return ja
+    val name = profileName.trim()
+    if (name.isNotBlank() && hasJapaneseScript(name)) return normalizeJapaneseKana(name)
+    return routeTitle.trim()
+}
+
 /** 视频流页：双列卡片网格 + 顶部女演员资料头（仅演员页）+ 分页进度条 + 页脚换页 */
 @Composable
 internal fun VideosGrid(

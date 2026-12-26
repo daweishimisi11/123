@@ -1063,7 +1063,7 @@ fun DetailScreen(
                         onChipClick = { chip ->
                             onChannelClick(
                                 currentVideo.siteId.ifBlank { resolvedSiteId },
-                                chip.displayText(),
+                                chip.japaneseName.ifBlank { chip.text },
                                 chip.path
                             )
                         },

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.av123.video.data.crosssite.CrossSiteActressMatch
 import com.av123.video.data.crosssite.CrossSiteActressResolver
 import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.model.FilterGroup
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.prefs.SettingsStore
@@ -52,6 +53,30 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/**
+ * 纯函数：计算“清除筛选”后的选中值映射。
+ * 排序维度保留当前选择（清除筛选不应顺带改变排序，尤其“热门”等路径默认排序并非首项），
+ * 其余筛选维度恢复为各菜单首项，并清空服务端搜索关键词。
+ */
+internal fun buildResetFilterSelections(
+    filters: List<FilterGroup>,
+    currentSelections: Map<String, String>,
+    searchKey: String?
+): Map<String, String> {
+    val sortKey = filters.firstOrNull { it.key == "sort" }?.key
+        ?: filters.lastOrNull()?.takeIf { it.label == "排序" }?.key
+    return buildMap {
+        filters.forEach { group ->
+            if (group.key == sortKey) {
+                put(group.key, currentSelections[group.key] ?: group.selectedValue)
+            } else {
+                put(group.key, group.options.firstOrNull()?.value ?: "")
+            }
+        }
+        if (searchKey != null) put(searchKey, "")
+    }
+}
 
 /**
  * 分栏栏目页：按首页 nav 解析出的路径（/cn/hot、/cn/all?sort=today、
@@ -262,19 +287,16 @@ class ChannelViewModel(
         repository.loadChannelPage(path, label, page = 1, queryParams = activeParams(), siteId = siteId)
     }
 
-    /** 全部维度恢复默认（各菜单首项）并清空搜索关键词，回到第 1 页 */
+    /** 清除筛选（保留当前排序）：全部筛选维度恢复默认（各菜单首项）并清空搜索关键词，回到第 1 页 */
     fun resetFilters() {
         if (repository.channelPagesBySite.value[stateKey]?.isLoading == true) return
         val current = repository.channelPagesBySite.value[stateKey]
-        val defaults = current?.filters
-            ?.associate { it.key to (it.options.firstOrNull()?.value ?: "") }
-            .orEmpty()
-        // 搜索框参数（q）不在下拉维度里，重置时需显式清空
         val searchKey = current?.searchField?.key
-        _filterSelections.value = buildMap {
-            putAll(defaults)
-            if (searchKey != null) put(searchKey, "")
-        }
+        _filterSelections.value = buildResetFilterSelections(
+            filters = current?.filters.orEmpty(),
+            currentSelections = _filterSelections.value,
+            searchKey = searchKey
+        )
         repository.loadChannelPage(path, label, page = 1, queryParams = activeParams(), siteId = siteId)
     }
 

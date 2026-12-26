@@ -69,7 +69,6 @@ import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.LoadingState
 import com.av123.video.ui.components.PaginationBar
 import com.av123.video.ui.components.SnackbarTone
-import com.av123.video.ui.components.VideoLayoutToggle
 import com.av123.video.ui.components.VideoPreviewDialog
 import com.av123.video.ui.components.appErrorText
 import com.av123.video.ui.components.showAppSnackbar
@@ -221,17 +220,41 @@ fun ChannelScreen(
     val isActressDetailPage = remember(path, state.actressProfile) {
         state.actressProfile != null || extractActressSlugFromPath(path) != null
     }
-    val countSubtitle = state.totalCountText
-        ?: state.totalCount?.let { count ->
-            when {
-                exactActressTarget != null ->
-                    stringResource(R.string.channel_actress_exact_count, count)
-                isActressesIndexPath(path) ->
-                    stringResource(R.string.channel_actress_count, count)
-                else ->
-                    stringResource(R.string.channel_video_count, count)
+    // 女优详情页标题统一显示日文名，且不再重复显示“x 个视频”（下方资料卡已有）
+    val headerTitle = if (isActressDetailPage) {
+        resolveActressHeaderTitle(
+            routeTitle = title,
+            profileJapaneseName = state.actressProfile?.japaneseName.orEmpty(),
+            profileName = state.actressProfile?.name.orEmpty()
+        )
+    } else {
+        title
+    }
+    val countSubtitle = if (isActressDetailPage) {
+        null
+    } else {
+        state.totalCountText
+            ?: state.totalCount?.let { count ->
+                when {
+                    exactActressTarget != null ->
+                        stringResource(R.string.channel_actress_exact_count, count)
+                    isActressesIndexPath(path) ->
+                        stringResource(R.string.channel_actress_count, count)
+                    else ->
+                        stringResource(R.string.channel_video_count, count)
+                }
             }
-        }
+    }
+    // 排序维度与筛选维度拆分：排序与重置按钮进顶栏标题旁，筛选胶囊进玻璃顶栏第二行
+    val sortGroup = state.filters.firstOrNull { it.key == "sort" }
+        ?: state.filters.lastOrNull()?.takeIf { it.label == "排序" }
+    val dimensionFilters = state.filters.filter { it.key != sortGroup?.key }
+    // “清除筛选”只针对筛选维度（排序独立保留当前选择，不计入筛选激活态；搜索关键词计入）
+    val hasActiveFilters = dimensionFilters.any { group ->
+        (filterSelections[group.key] ?: group.selectedValue) !=
+            (group.options.firstOrNull()?.value ?: "")
+    } || actressSearchQuery.isNotBlank()
+    val selectedSortValue = sortGroup?.let { filterSelections[it.key] ?: it.selectedValue }.orEmpty()
 
     val pageHazeState = rememberHazeState()
     val headerBarHeight = when {
@@ -239,6 +262,8 @@ fun ChannelScreen(
         countSubtitle == null -> maxOf(detailTextMetrics.topBarHeightDp.dp, FLOATING_HEADER_BAR_HEIGHT)
         else -> maxOf(detailTextMetrics.topBarHeightDp, 60).dp
     }
+    val filterRowHeight = if (dimensionFilters.isNotEmpty()) VIDEO_FILTER_ROW_HEIGHT else 0.dp
+    val headerTotalHeight = headerBarHeight + filterRowHeight
     val pullState = rememberPullToRefreshState()
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -261,11 +286,7 @@ fun ChannelScreen(
                 // 女演员页（/cn/actresses）：整行卡片 + 服务端筛选（搜索入口在顶栏）
                 actressLayout = isActressesIndexPath(path),
                 exactSearchTarget = exactActressTarget,
-                serverFilters = state.filters,
                 filterSelections = filterSelections,
-                filtersEnabled = !state.isLoading,
-                onFilterSelect = viewModel::applyFilter,
-                onFilterReset = viewModel::resetFilters,
                 onPageSelected = viewModel::loadPage,
                 onEntryClick = { entryTitle, entryPath ->
                     onEntryClick(resolvedSiteId, entryTitle, entryPath)
@@ -283,7 +304,7 @@ fun ChannelScreen(
                     }
                 },
                 modifier = contentModifier,
-                topInset = headerBarHeight
+                topInset = headerTotalHeight
             )
             state.filters.isNotEmpty() -> PullToRefreshBox(
                 isRefreshing = isPullRefreshing,
@@ -298,120 +319,118 @@ fun ChannelScreen(
                         isRefreshing = isPullRefreshing,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = headerBarHeight)
+                            .padding(top = headerTotalHeight)
                     )
                 },
                 modifier = contentModifier
             ) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(top = headerBarHeight)
-                        .then(refreshFlashModifier)
-                ) {
-                    VideoFilterBar(
-                        groups = state.filters,
-                        selections = filterSelections,
-                        enabled = !state.isLoading,
-                        onSelect = viewModel::applyFilter,
-                        onReset = viewModel::resetFilters
-                    )
-                    when {
-                        state.isLoading && state.videos.isEmpty() ->
-                            LoadingState(Modifier.fillMaxSize(), listLayout = listLayout)
-                        state.error != null && state.videos.isEmpty() ->
-                            ErrorState(
-                                message = appErrorText(state.error!!),
-                                onRetry = viewModel::retry,
-                                modifier = Modifier.fillMaxSize(),
-                                error = state.error
-                            )
-                        state.videos.isEmpty() -> ChannelEmptyWithPagination(
-                            state = state,
+                when {
+                    state.isLoading && state.videos.isEmpty() ->
+                        LoadingState(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(top = headerTotalHeight),
+                            listLayout = listLayout
+                        )
+                    state.error != null && state.videos.isEmpty() ->
+                        ErrorState(
+                            message = appErrorText(state.error!!),
                             onRetry = viewModel::retry,
-                            onPageSelected = viewModel::loadPage,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = headerTotalHeight),
+                            error = state.error
                         )
-                        else -> VideosGrid(
-                            state = state,
-                            onVideoClick = onVideoClick,
-                            onPreview = { previewVideo = it },
-                            onPageSelected = viewModel::loadPage,
-                            modifier = Modifier.fillMaxSize(),
-                            actressPath = path,
-                            siteId = resolvedSiteId,
-                            peerActress = peerActress,
-                            onSwitchPeerSite = { match ->
-                                onSwitchActressSite(match.siteId, match.name.ifBlank { title }, match.path)
-                            },
-                            onOpenActressPath = { targetSiteId, targetPath ->
-                                onSwitchActressSite(targetSiteId, title, targetPath)
-                            },
-                            onPromotePreferredSitePath = { actress, targetSiteId, preferredPath ->
-                                viewModel.promotePreferredSitePath(actress, targetSiteId, preferredPath)
-                            },
-                            onRemoveAliasPath = { actress, targetSiteId, aliasPath ->
-                                viewModel.removeAliasPath(actress, targetSiteId, aliasPath)
-                            },
-                            onMergeFollowedActress = { primaryPath, duplicatePath ->
-                                viewModel.mergeFollowedActress(primaryPath, duplicatePath)
-                            },
-                            onFollowedActressMerged = { primaryPath ->
-                                viewModel.onFollowedActressMerged(primaryPath)
-                            },
-                            onAliasFeedback = { message, tone ->
-                                viewModel.showMessage(message, tone)
-                            },
-                            listLayout = listLayout,
-                            filterSelections = filterSelections,
-                            tpdbEnabled = tpdbEnabled,
-                            targetPeerSiteLabel = targetPeerSiteLabel,
-                            onOpenCustomAvatar = {
-                                val currentProfile = state.actressProfile
-                                customAvatarDraftUrl = currentProfile?.takeIf {
-                                    it.hasCustomAvatar && !ActressAvatarStore.isLocalFileAvatarUrl(it.avatarUrl)
-                                }?.avatarUrl.orEmpty()
-                                showCustomAvatarDialog = true
-                            },
-                            onOpenCoverCrop = { showCoverPickerSheet = true },
-                            onRestoreDefaultAvatar = { viewModel.clearCustomAvatar() },
-                            onOpenManualJapaneseName = { showManualJapaneseNameDialog = true },
-                            onOpenInBrowser = onOpenActressHomepage,
-                            onCopyName = onCopyActressName,
-                            onOpenBindPeer = if (targetPeerSiteLabel.isNotBlank()) {
-                                {
-                                    viewModel.openManualBindSheet(targetPeerSiteId)
-                                    showManualBindSheet = true
-                                }
-                            } else {
-                                null
-                            },
-                            onUnbindPeer = { viewModel.unbindManualPeerActress() },
-                            onOpenTpdbMatch = {
-                                viewModel.openTpdbMatchSheet()
-                                showTpdbMatchSheet = true
-                            },
-                            onClearTpdb = { viewModel.clearTpdbEnrichment() }
-                        )
-                    }
+                    state.videos.isEmpty() -> ChannelEmptyWithPagination(
+                        state = state,
+                        onRetry = viewModel::retry,
+                        onPageSelected = viewModel::loadPage,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = headerTotalHeight)
+                    )
+                    else -> VideosGrid(
+                        state = state,
+                        onVideoClick = onVideoClick,
+                        onPreview = { previewVideo = it },
+                        onPageSelected = viewModel::loadPage,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(refreshFlashModifier),
+                        topInset = headerTotalHeight,
+                        actressPath = path,
+                        siteId = resolvedSiteId,
+                        peerActress = peerActress,
+                        onSwitchPeerSite = { match ->
+                            onSwitchActressSite(match.siteId, match.name.ifBlank { title }, match.path)
+                        },
+                        onOpenActressPath = { targetSiteId, targetPath ->
+                            onSwitchActressSite(targetSiteId, title, targetPath)
+                        },
+                        onPromotePreferredSitePath = { actress, targetSiteId, preferredPath ->
+                            viewModel.promotePreferredSitePath(actress, targetSiteId, preferredPath)
+                        },
+                        onRemoveAliasPath = { actress, targetSiteId, aliasPath ->
+                            viewModel.removeAliasPath(actress, targetSiteId, aliasPath)
+                        },
+                        onMergeFollowedActress = { primaryPath, duplicatePath ->
+                            viewModel.mergeFollowedActress(primaryPath, duplicatePath)
+                        },
+                        onFollowedActressMerged = { primaryPath ->
+                            viewModel.onFollowedActressMerged(primaryPath)
+                        },
+                        onAliasFeedback = { message, tone ->
+                            viewModel.showMessage(message, tone)
+                        },
+                        listLayout = listLayout,
+                        filterSelections = filterSelections,
+                        tpdbEnabled = tpdbEnabled,
+                        targetPeerSiteLabel = targetPeerSiteLabel,
+                        onOpenCustomAvatar = {
+                            val currentProfile = state.actressProfile
+                            customAvatarDraftUrl = currentProfile?.takeIf {
+                                it.hasCustomAvatar && !ActressAvatarStore.isLocalFileAvatarUrl(it.avatarUrl)
+                            }?.avatarUrl.orEmpty()
+                            showCustomAvatarDialog = true
+                        },
+                        onOpenCoverCrop = { showCoverPickerSheet = true },
+                        onRestoreDefaultAvatar = { viewModel.clearCustomAvatar() },
+                        onOpenManualJapaneseName = { showManualJapaneseNameDialog = true },
+                        onOpenInBrowser = onOpenActressHomepage,
+                        onCopyName = onCopyActressName,
+                        onOpenBindPeer = if (targetPeerSiteLabel.isNotBlank()) {
+                            {
+                                viewModel.openManualBindSheet(targetPeerSiteId)
+                                showManualBindSheet = true
+                            }
+                        } else {
+                            null
+                        },
+                        onUnbindPeer = { viewModel.unbindManualPeerActress() },
+                        onOpenTpdbMatch = {
+                            viewModel.openTpdbMatchSheet()
+                            showTpdbMatchSheet = true
+                        },
+                        onClearTpdb = { viewModel.clearTpdbEnrichment() }
+                    )
                 }
             }
             state.isLoading && !hasContent -> LoadingState(
-                modifier = contentModifier.padding(top = headerBarHeight),
+                modifier = contentModifier.padding(top = headerTotalHeight),
                 listLayout = listLayout
             )
             state.error != null && !hasContent ->
                 ErrorState(
                     message = appErrorText(state.error!!),
                     onRetry = viewModel::retry,
-                    modifier = contentModifier.padding(top = headerBarHeight),
+                    modifier = contentModifier.padding(top = headerTotalHeight),
                     error = state.error
                 )
             !hasContent -> ChannelEmptyWithPagination(
                 state = state,
                 onRetry = viewModel::retry,
                 onPageSelected = viewModel::loadPage,
-                modifier = contentModifier.padding(top = headerBarHeight)
+                modifier = contentModifier.padding(top = headerTotalHeight)
             )
             else -> PullToRefreshBox(
                 isRefreshing = isPullRefreshing,
@@ -426,7 +445,7 @@ fun ChannelScreen(
                         isRefreshing = isPullRefreshing,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = headerBarHeight)
+                            .padding(top = headerTotalHeight)
                     )
                 },
                 modifier = contentModifier
@@ -439,7 +458,7 @@ fun ChannelScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(refreshFlashModifier),
-                    topInset = headerBarHeight,
+                    topInset = headerTotalHeight,
                     actressPath = path,
                     siteId = resolvedSiteId,
                     peerActress = peerActress,
@@ -537,6 +556,20 @@ fun ChannelScreen(
                 FloatingGlassHeader(
                     hazeState = pageHazeState,
                     barHeight = headerBarHeight,
+                    bottomHeight = filterRowHeight,
+                    bottomContent = if (dimensionFilters.isNotEmpty()) {
+                        {
+                            VideoFilterRow(
+                                groups = dimensionFilters,
+                                selections = filterSelections,
+                                enabled = !state.isLoading,
+                                hazeState = pageHazeState,
+                                onSelect = viewModel::applyFilter
+                            )
+                        }
+                    } else {
+                        null
+                    },
                     navigationIcon = {
                         GlassIconButton(
                             onClick = {
@@ -555,7 +588,7 @@ fun ChannelScreen(
                         Column {
                             if (isActressDetailPage) {
                                 Text(
-                                    text = title,
+                                    text = headerTitle,
                                     style = MaterialTheme.typography.titleLarge.copy(
                                         fontSize = detailTextMetrics.headerCodeFontSp.sp,
                                         lineHeight = detailTextMetrics.headerCodeLineHeightSp.sp,
@@ -567,7 +600,7 @@ fun ChannelScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             } else {
-                                FloatingHeaderTitle(text = title)
+                                FloatingHeaderTitle(text = headerTitle)
                             }
                             countSubtitle?.let { subtitle ->
                                 Text(
@@ -581,25 +614,52 @@ fun ChannelScreen(
                         }
                     },
                     actions = {
-                        GlassButtonGroup(
-                            hazeState = pageHazeState,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ) {
-                            if (actressSearchField != null) {
-                                GlassGroupIconButton(
-                                    onClick = {
-                                        haptics.tick()
-                                        searchExpanded = true
+                        val showHeaderActions = actressSearchField != null ||
+                            hasActiveFilters || sortGroup != null
+                        if (showHeaderActions) {
+                            GlassButtonGroup(
+                                hazeState = pageHazeState,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            ) {
+                                if (actressSearchField != null) {
+                                    GlassGroupIconButton(
+                                        onClick = {
+                                            haptics.tick()
+                                            searchExpanded = true
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.Search,
+                                            contentDescription = stringResource(R.string.home_search),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
                                     }
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.Search,
-                                        contentDescription = stringResource(R.string.home_search),
-                                        tint = MaterialTheme.colorScheme.primary
+                                }
+                                if (hasActiveFilters) {
+                                    GlassGroupIconButton(
+                                        onClick = {
+                                            haptics.tick()
+                                            viewModel.resetFilters()
+                                        },
+                                        enabled = !state.isLoading
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.FilterAltOff,
+                                            contentDescription = stringResource(R.string.channel_filters_reset),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                sortGroup?.let { group ->
+                                    GlassGroupSortButton(
+                                        group = group,
+                                        selectedValue = selectedSortValue,
+                                        enabled = !state.isLoading,
+                                        onSelect = viewModel::applyFilter,
+                                        menuOffsetY = filterRowHeight + 10.dp
                                     )
                                 }
                             }
-                            VideoLayoutToggle()
                         }
                     }
                 )
