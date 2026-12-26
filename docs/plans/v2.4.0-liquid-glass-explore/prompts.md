@@ -15,7 +15,7 @@
 ## 第 1 批（S1 必修复，最高优先级）
 
 ```text
-请先阅读 AGENTS.md、docs/plans/v2.4.0-liquid-glass-explore/PROGRESS.md 与 README.md（重点 S1 与第 3 节）。
+请先阅读 AGENTS.md、docs/plans/v2.4.0-liquid-glass-explore/PROGRESS.md、README.md（重点 S1 与第 3 节）与（如存在）VERIFY.md。
 
 任务：修复 S1——详情页点击播放触发崩溃 java.lang.NoSuchMethodError: No static method Slider(...) in SliderKt（栈顶 PlayerControlComponents.kt:388 PlayerProgressSlider）。已确认根因：debugCompileClasspath 解析 material3 1.4.0，而 debugRuntimeClasspath 因 Haze 2.3.0 传递的 org.jetbrains.compose.material3 1.13.0 / material3-ripple 冲突裁决解析为 1.5.0，编译/运行版本不一致。
 
@@ -37,7 +37,7 @@
 ## 第 2 批（视觉与组件整改）
 
 ```text
-请先阅读 AGENTS.md、docs/plans/v2.4.0-liquid-glass-explore/PROGRESS.md 与 README.md（§1 决策表、§2 的 M1/M2/M5/M6/M7/L1/L3/N1、§3 要求），并确认第 1 批已合入（若 PROGRESS.md 显示第 1 批未完成，先说明并按 S1 优先处理）。
+请先阅读 AGENTS.md、docs/plans/v2.4.0-liquid-glass-explore/PROGRESS.md、README.md（§1 决策表、§2 的 M1/M2/M5/M6/M7/L1/L3/N1、§3 要求）与（如存在）VERIFY.md，并确认第 1 批已合入（若 PROGRESS.md 显示第 1 批未完成，先说明并按 S1 优先处理）。
 
 本批只做视觉/交互组件整改，不改性能策略（M8 留到第 3 批）。
 【全局硬约束】任何改动不得削弱液态玻璃观感：不得降低透明度/折射/模糊/色散、不得删除玻璃层、不得用背景遮罩/提高不透明度换可读性；可读性只用文字颜色/字重/文字投影或描边、细边/rim/specular 高光、绘制顺序调整；若某项取舍不可避免，先给 A/B 截图问用户，不默认实施。详见 README §1.1。
@@ -70,7 +70,7 @@
 ## 第 3 批（M8 性能优化）
 
 ```text
-请先阅读 AGENTS.md、docs/plans/v2.4.0-liquid-glass-explore/PROGRESS.md 与 README.md（重点 M8、§3），并确认第 2 批视觉整改已合入（以 PROGRESS.md 记录为准）。
+请先阅读 AGENTS.md、docs/plans/v2.4.0-liquid-glass-explore/PROGRESS.md、README.md（重点 M8、§3）与 VERIFY.md（前两批独立验证记录），并确认第 2 批视觉整改已合入（以 PROGRESS.md 记录为准）。
 
 任务：优化液态玻璃档位长列表滑动掉帧。基线（同一脚本：弹窗开合 + 3 次长滑 + 切页；深色 SLIDE）：
 ULTRA 502 帧 / Janky 47 (9.36%) / p50 17ms / p90 32ms / p95 42ms / p99 97ms / Missed Vsync 17；

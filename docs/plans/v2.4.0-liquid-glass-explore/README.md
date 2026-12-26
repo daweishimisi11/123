@@ -41,7 +41,7 @@
 
 **现象**：首页（123）→ 视频详情 → 点击封面「播放」，1–2s 后进程崩溃；崩溃后系统切回后台 Via 浏览器原先正在浏览的页面（并非应用主动拉起浏览器），从该页面返回后回到应用首页。
 
-**证据**：`shots/140_detail.jpg`、`shots/146_detail_playing.jpg`；crash 日志 15:40:05 PID 9536：
+**证据**：`shots/140_detail.jpg`（崩溃前详情页）、`shots/146_detail_playing.jpg`（崩溃后系统回到后台 Via 浏览器原页面的现场，并非应用打开浏览器）；crash 日志 15:40:05 PID 9536：
 `java.lang.NoSuchMethodError: No static method Slider(...) in class Landroidx/compose/material3/SliderKt;`
 栈顶 `PlayerControlComponentsKt.PlayerProgressSlider(PlayerControlComponents.kt:388) → PlayerControls → VideoPlayer`。
 
@@ -50,12 +50,13 @@
 - `debugRuntimeClasspath` 解析 `androidx.compose.material3:material3:1.5.0`（Haze 2.3.0 传递的 `org.jetbrains.compose.material3:material3-android:1.13.0` 与 `material3-ripple-android:1.5.0` 冲突裁决抬高）；
 - `ui` / `foundation` 编译与运行期均为 1.13.0，无差异，**仅 material3 版本分裂**；
 - 源码按 1.4.0 的 `Slider(value, onValueChange, modifier, enabled, onValueChangeFinished, colors, interactionSource, steps, thumb, track, valueRange)` 编译，运行时 1.5.0 已无该签名 → 播放控制层一显示即崩。
+- **现象补充**：崩溃后系统切回后台 Via 浏览器原页面，是应用进程死亡后返回后台任务栈的附带现象，**不是应用拉起浏览器或广告跳转**，与崩溃根因无关；无需排查 WebView/外链/浏览器兜底，修复目标只有消除 `Slider` 崩溃本身。
 
 **修复方案**：
 1. 在 `gradle/libs.versions.toml` 显式声明 material3 版本 `1.5.0`（或升级 `composeBom` 到映射 1.5.0 的版本），并在 `app/build.gradle.kts` 显式依赖/约束 `androidx.compose.material3:material3:1.5.0`，确保编译期与运行期一致；优先对齐到 1.5.0（与 Haze 传递的 JetBrains Compose 1.13.0 匹配），不建议强行降到 1.4.0（可能把同类缺方法风险转给 Haze 桥接库）。
 2. 用 `./gradlew --offline :app:dependencyInsight --configuration debugCompileClasspath|debugRuntimeClasspath --dependency androidx.compose.material3:material3` 双端确认均为 `1.5.0`；检查 `debugAndroidTest` 配置同样一致。
 3. 若 1.5.0 下 `PlayerProgressSlider` 仍有 API 变化（如参数弃用），按 1.5.0 实际签名最小调整 `PlayerControlComponents.kt:388`，不改交互与样式。
-4. 编译安装 debug 包后真机复测：详情页点播放正常起播/暂停/拖动进度条；验证 PiP、横竖屏、全屏进出、预览弹窗；确认不再崩溃、不再切回后台浏览器页面（若仍切回，按 crash 日志定位崩溃点，不按外链跳转排查）。
+4. 编译安装 debug 包后真机复测：详情页点播放正常起播/暂停/拖动进度条；验证 PiP、横竖屏、全屏进出、预览弹窗；确认不再崩溃（崩溃消失后自然不再切回后台浏览器页面）；若仍崩溃，按 crash 日志定位崩溃点，不按外链/浏览器跳转排查。
 5. 补一个编译期依赖一致性检查（CI 或 Gradle 校验任务），防止 BOM 与 Haze 再次把 material3 分裂。
 
 **验收**：`logcat -b crash` 无新 `NoSuchMethodError`；播放控制层、PiP、旋转、全屏均可正常使用。
