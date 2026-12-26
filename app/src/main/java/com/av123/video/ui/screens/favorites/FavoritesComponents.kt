@@ -14,7 +14,6 @@ import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.GlassButtonGroup
 import com.av123.video.ui.components.GlassGroupIconButton
 import com.av123.video.ui.components.GlassIconButton
-import com.av123.video.ui.components.VideoLayoutToggle
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.util.rememberAppHaptics
 import dev.chrisbanes.haze.HazeState
@@ -93,63 +92,68 @@ internal fun FavoritesTopBar(
         },
         actions = {
             if (destination is FavoritesDestination.Content) {
-                GlassButtonGroup(
-                    hazeState = hazeState,
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                ) {
-                    if (onSearchClick != null) {
-                        GlassGroupIconButton(
-                            onClick = {
-                                haptics.tick()
-                                onSearchClick()
-                            }
-                        ) {
-                            Icon(
-                                AppIcons.Search,
-                                contentDescription = stringResource(R.string.favorites_search)
-                            )
-                        }
-                    }
-                    // 网格 / 单列切换（与首页、频道、搜索共用一份偏好）
-                    VideoLayoutToggle()
-                    when (val filter = destination.filter) {
-                        is FavoritesFilter.Group -> GlassGroupIconButton(
-                            onClick = {
-                                haptics.tick()
-                                resolveGroup(filter.groupId)?.let(onGroupMenu)
-                            }
-                        ) {
-                            Icon(
-                                AppIcons.MoreVert,
-                                contentDescription = stringResource(R.string.favorites_folder_actions)
-                            )
-                        }
-
-                        FavoritesFilter.All -> if (totalCount > 0) {
+                val filter = destination.filter
+                val showSearch = onSearchClick != null
+                val showMenu = filter is FavoritesFilter.Group
+                val showClear = (filter is FavoritesFilter.All && totalCount > 0) ||
+                    (filter is FavoritesFilter.Ungrouped && ungroupedCount > 0)
+                if (showSearch || showMenu || showClear) {
+                    GlassButtonGroup(
+                        hazeState = hazeState,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ) {
+                        if (onSearchClick != null) {
                             GlassGroupIconButton(
                                 onClick = {
                                     haptics.tick()
-                                    onClear()
+                                    onSearchClick()
                                 }
                             ) {
                                 Icon(
-                                    AppIcons.DeleteSweep,
-                                    contentDescription = stringResource(R.string.favorites_clear)
+                                    AppIcons.Search,
+                                    contentDescription = stringResource(R.string.favorites_search)
                                 )
                             }
                         }
-
-                        FavoritesFilter.Ungrouped -> if (ungroupedCount > 0) {
-                            GlassGroupIconButton(
+                        when (filter) {
+                            is FavoritesFilter.Group -> GlassGroupIconButton(
                                 onClick = {
                                     haptics.tick()
-                                    onClearUngrouped()
+                                    resolveGroup(filter.groupId)?.let(onGroupMenu)
                                 }
                             ) {
                                 Icon(
-                                    AppIcons.DeleteSweep,
-                                    contentDescription = stringResource(R.string.favorites_clear_ungrouped)
+                                    AppIcons.MoreVert,
+                                    contentDescription = stringResource(R.string.favorites_folder_actions)
                                 )
+                            }
+
+                            FavoritesFilter.All -> if (totalCount > 0) {
+                                GlassGroupIconButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        onClear()
+                                    }
+                                ) {
+                                    Icon(
+                                        AppIcons.DeleteSweep,
+                                        contentDescription = stringResource(R.string.favorites_clear)
+                                    )
+                                }
+                            }
+
+                            FavoritesFilter.Ungrouped -> if (ungroupedCount > 0) {
+                                GlassGroupIconButton(
+                                    onClick = {
+                                        haptics.tick()
+                                        onClearUngrouped()
+                                    }
+                                ) {
+                                    Icon(
+                                        AppIcons.DeleteSweep,
+                                        contentDescription = stringResource(R.string.favorites_clear_ungrouped)
+                                    )
+                                }
                             }
                         }
                     }
