@@ -71,6 +71,7 @@ internal fun VideoFilterBar(
                 selectedValue = selections[group.key] ?: group.selectedValue,
                 enabled = enabled,
                 onSelect = onSelect,
+                dense = groups.size > 4,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -105,7 +106,8 @@ internal fun FilterDropdown(
     selectedValue: String,
     enabled: Boolean,
     onSelect: (key: String, value: String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    dense: Boolean = false
 ) {
     var expanded by remember { mutableStateOf(false) }
     val selectedLabel = group.options.firstOrNull { it.value == selectedValue }?.label
@@ -128,7 +130,7 @@ internal fun FilterDropdown(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .padding(horizontal = if (dense) 5.dp else 8.dp, vertical = 6.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -137,7 +139,7 @@ internal fun FilterDropdown(
                     Text(
                         text = group.label,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
+                            fontSize = if (dense) 9.5.sp else 10.sp,
                             lineHeight = 12.sp
                         ),
                         color = if (active) {
@@ -149,18 +151,20 @@ internal fun FilterDropdown(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    Icon(
-                        imageVector = AppIcons.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = if (active) {
-                            scheme.onPrimaryContainer.copy(alpha = 0.85f)
-                        } else {
-                            scheme.onSurfaceVariant
-                        },
-                        modifier = Modifier
-                            .padding(start = 1.dp)
-                            .size(12.dp)
-                    )
+                    if (!dense) {
+                        Icon(
+                            imageVector = AppIcons.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = if (active) {
+                                scheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            } else {
+                                scheme.onSurfaceVariant
+                            },
+                            modifier = Modifier
+                                .padding(start = 1.dp)
+                                .size(12.dp)
+                        )
+                    }
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -194,13 +198,13 @@ internal fun FilterDropdown(
                         for (i in 0 until group.columns) {
                             val option = rowOptions.getOrNull(i)
                             if (option == null) {
-                                Spacer(modifier = Modifier.weight(1f))
+                                Spacer(modifier = Modifier.width(104.dp))
                             } else {
                                 FilterOptionItem(
                                     option = option,
                                     selected = option.value == selectedValue,
                                     compact = true,
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.width(104.dp),
                                     onClick = {
                                         expanded = false
                                         onSelect(group.key, option.value)
