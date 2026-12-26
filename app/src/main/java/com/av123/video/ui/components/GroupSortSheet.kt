@@ -2,6 +2,7 @@ package com.av123.video.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -49,7 +51,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.av123.video.ui.theme.AppShapes
-import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlin.math.roundToInt
 
@@ -260,6 +261,10 @@ private fun GroupSortRow(
     onDrag: (Float) -> Unit,
     onDragEnd: () -> Unit
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    // 行容器半透明底色 + 细边：透出面板玻璃模糊层，避免深色下接近纯黑块
+    val rowContainer = scheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.55f else 0.78f)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -269,7 +274,12 @@ private fun GroupSortRow(
             .offset { IntOffset(0, if (isDragging) dragOffset.roundToInt() else 0) }
             .then(if (isDragging) Modifier.shadow(8.dp) else Modifier)
             .clip(AppShapes.Medium)
-            .background(appCardContainerColor())
+            .background(rowContainer)
+            .border(
+                width = 0.5.dp,
+                color = scheme.outlineVariant.copy(alpha = 0.18f),
+                shape = AppShapes.Medium
+            )
             .semantics {
                 // 拖拽之外必须留一条无障碍可达的排序路径（TalkBack 无法执行拖动手势）
                 customActions = listOfNotNull(
