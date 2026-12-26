@@ -44,6 +44,9 @@ import com.av123.video.data.model.FilterGroup
 import com.av123.video.data.model.FilterOption
 import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.ui.components.AppDropdownMenu
+import com.av123.video.ui.components.GLASS_GROUP_HORIZONTAL_PADDING
+import com.av123.video.ui.components.GLASS_GROUP_ITEM_SIZE
+import com.av123.video.ui.components.GLASS_ICON_BUTTON_SIZE
 import com.av123.video.ui.components.appOverlayTextShadow
 import com.av123.video.ui.theme.GlassStyles
 import com.av123.video.ui.theme.LocalLiquidGlassMode
@@ -118,12 +121,21 @@ private fun filterColumnWidth(columns: Int): Dp = when {
     else -> FILTER_MENU_COLUMN_WIDTH_2
 }
 
-private fun Modifier.filterMenuWidth(group: FilterGroup): Modifier {
+/** 单列筛选菜单默认最小宽度（贴合胶囊宽度，避免短选项右侧大片留白） */
+private val FILTER_MENU_MIN_WIDTH = FILTER_CAPSULE_WIDTH
+
+/** 排序菜单最小宽度（贴合 GlassButtonGroup 排序按钮槽位：82dp + 2×4dp） */
+private val SORT_MENU_MIN_WIDTH = 90.dp
+
+private fun Modifier.filterMenuWidth(
+    group: FilterGroup,
+    singleMinWidth: Dp = FILTER_MENU_MIN_WIDTH
+): Modifier {
     val columns = effectiveColumns(group)
     return if (columns > 1) {
         width(filterColumnWidth(columns) * columns)
     } else {
-        widthIn(min = 128.dp, max = 240.dp)
+        widthIn(min = singleMinWidth, max = 240.dp)
     }
 }
 
@@ -144,10 +156,11 @@ internal fun GlassGroupSortButton(
     val selectedLabel = group.options.firstOrNull { it.value == selectedValue }?.label
         ?: group.selectedLabel
     val scheme = MaterialTheme.colorScheme
+    val sortGroupVerticalInset = (GLASS_ICON_BUTTON_SIZE - GLASS_GROUP_ITEM_SIZE) / 2
     Box(modifier = modifier) {
         Row(
             modifier = Modifier
-                .size(width = 82.dp, height = 38.dp)
+                .size(width = 82.dp, height = GLASS_GROUP_ITEM_SIZE)
                 .clip(CircleShape)
                 .clickable(enabled = enabled, role = Role.Button) {
                     if (enabled) expanded = true
@@ -177,8 +190,10 @@ internal fun GlassGroupSortButton(
         AppDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            offset = DpOffset(0.dp, menuOffsetY),
-            modifier = Modifier.filterMenuWidth(group)
+            // 补偿外层 GlassButtonGroup 的水平内边距（4dp）与上下居中留白（3dp），使菜单顶/右/底与胶囊外轮廓严格齐平
+            offset = DpOffset(GLASS_GROUP_HORIZONTAL_PADDING, menuOffsetY - sortGroupVerticalInset),
+            shape = RoundedCornerShape(GLASS_ICON_BUTTON_SIZE / 2),
+            modifier = Modifier.filterMenuWidth(group, singleMinWidth = SORT_MENU_MIN_WIDTH)
         ) {
             FilterMenuContent(
                 group = group,
@@ -298,6 +313,7 @@ internal fun FilterDropdown(
             expanded = expanded,
             onDismissRequest = { expanded = false },
             offset = DpOffset(0.dp, menuOffsetY),
+            shape = capsuleShape,
             modifier = Modifier.filterMenuWidth(group)
         ) {
             FilterMenuContent(

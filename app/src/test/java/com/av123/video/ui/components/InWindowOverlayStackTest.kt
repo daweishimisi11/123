@@ -118,4 +118,26 @@ class InWindowOverlayStackTest {
         assertEquals(40, pos.x) // 共享左边缘
         assertEquals(100, pos.y) // 共享顶边缘，就地替换展开
     }
+
+    @Test
+    fun `calculateInWindowDropdownPosition keeps top edge aligned for top-bar buttons inside margin`() {
+        val hostSize = IntSize(width = 400, height = 800)
+        val contentSize = IntSize(width = 100, height = 200)
+        // 顶栏按钮位于状态栏下 6px（小于 marginPx=12）
+        val topBarAnchor = IntRect(left = 300, top = 30, right = 382, bottom = 68)
+
+        val (pos, placedAbove) = calculateInWindowDropdownPosition(
+            anchorBounds = topBarAnchor,
+            hostSize = hostSize,
+            contentSize = contentSize,
+            offsetPx = IntOffset(4, -3),
+            marginPx = 12,
+            topSafePx = 24,
+            bottomSafePx = 48,
+            layoutDirection = LayoutDirection.Ltr
+        )
+        assertFalse(placedAbove)
+        assertEquals(286, pos.x) // 382 + 4 - 100 = 286（右缘严格对齐按钮组外框）
+        assertEquals(27, pos.y)  // 30 - 3 = 27（顶缘不被 12px margin 下推，严格对齐按钮组外框）
+    }
 }

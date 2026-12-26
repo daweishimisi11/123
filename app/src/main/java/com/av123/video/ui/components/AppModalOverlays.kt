@@ -180,7 +180,9 @@ internal fun calculateInWindowDropdownPosition(
     }
     val x = alignedLeft.coerceIn(minX, maxX)
 
-    val minY = topSafePx + marginPx
+    // 顶栏按钮可能位于 statusBar + 6dp（小于 marginPx）：共享锚点顶边时不额外向下推离，仍保证不侵入状态栏
+    val anchorTopOffset = (anchorBounds.top + offsetPx.y - topSafePx).coerceAtLeast(0)
+    val minY = topSafePx + minOf(marginPx, anchorTopOffset)
     val maxY = (hostSize.height - bottomSafePx - marginPx - contentSize.height).coerceAtLeast(minY)
     val belowTopY = anchorBounds.top + offsetPx.y
     val aboveBottomY = anchorBounds.bottom - contentSize.height - offsetPx.y

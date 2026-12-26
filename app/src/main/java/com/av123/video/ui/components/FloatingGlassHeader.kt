@@ -57,19 +57,26 @@ import dev.chrisbanes.haze.glass.hazeGlassContainer
 /** 悬浮玻璃顶栏主内容区标准高度 */
 val FLOATING_HEADER_BAR_HEIGHT: Dp = 56.dp
 
-/** 悬浮玻璃顶栏底部渐变透明溢出高度（拉长羽化区间，避免滚动瞬间急剧糊字） */
-val FLOATING_HEADER_OVERFLOW_HEIGHT: Dp = 24.dp
+/** 悬浮玻璃顶栏底部渐变透明溢出高度（拉长羽化区间，消除底部模糊界限硬边） */
+val FLOATING_HEADER_OVERFLOW_HEIGHT: Dp = 48.dp
 
-/** 顶栏默认渐变起始比例（低起始点配合长羽化，呈现轻盈渐进玻璃感） */
-const val FLOATING_HEADER_DEFAULT_FADE_START: Float = 0.18f
+/** 顶栏默认渐变起始比例（低起始点配合长尾缓出羽化，呈现 FlClash 式无界平滑渐进感） */
+const val FLOATING_HEADER_DEFAULT_FADE_START: Float = 0.08f
 
 /** 圆形玻璃操作按钮标准直径（FlClash 风格 44dp） */
 val GLASS_ICON_BUTTON_SIZE: Dp = 44.dp
 
+/** 融合玻璃按钮组内部水平内边距 */
+val GLASS_GROUP_HORIZONTAL_PADDING: Dp = 4.dp
+
+/** 融合玻璃按钮组内部子项标准高度 */
+val GLASS_GROUP_ITEM_SIZE: Dp = 38.dp
+
 /** 融合玻璃按钮组相邻节点自动合并距离 */
 val GLASS_GROUP_MERGE_DISTANCE: Dp = 16.dp
 
-private val HeaderEaseInOut = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
+/** 顶栏渐进模糊与渐变遮罩长尾缓出曲线（顶部保持清晰承托，中后段平缓归零消除硬界限） */
+private val HeaderSmoothFade = CubicBezierEasing(0.32f, 0f, 0.16f, 1f)
 
 /**
  * 统一的悬浮顶栏标题组件：全应用一级 Tab 与二级页面共用同一字号、字重与中性主题色，
@@ -118,7 +125,7 @@ internal fun buildHeaderFadeBrush(
         val span = (1f - clampedStart).coerceAtLeast(0.01f)
         for (i in 0..steps) {
             val t = i / steps.toFloat()
-            val eased = HeaderEaseInOut.transform(t)
+            val eased = HeaderSmoothFade.transform(t)
             val fraction = if (clampedStart > 0f) clampedStart + span * t else t
             val alpha = clampedTopAlpha * (1f - eased)
             if (isEmpty() || fraction > last().first + 0.001f) {
@@ -198,7 +205,7 @@ fun FloatingGlassHeader(
             noiseFactor(if (glassMode == LiquidGlassMode.ULTRA) 0.008f else 0f)
             progressive(
                 HazeProgressive.verticalGradient(
-                    easing = HeaderEaseInOut,
+                    easing = HeaderSmoothFade,
                     startIntensity = 1f,
                     endIntensity = 0f
                 )
@@ -386,7 +393,7 @@ fun GlassButtonGroup(
                         style = buttonStyle
                     )
                     .height(height)
-                    .padding(horizontal = 4.dp),
+                    .padding(horizontal = GLASS_GROUP_HORIZONTAL_PADDING),
                 verticalAlignment = Alignment.CenterVertically,
                 content = content
             )
@@ -404,7 +411,7 @@ fun GlassButtonGroup(
                 shadowElevation = if (isDark) 3.dp else 2.dp
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                    modifier = Modifier.padding(horizontal = GLASS_GROUP_HORIZONTAL_PADDING),
                     verticalAlignment = Alignment.CenterVertically,
                     content = content
                 )
@@ -419,7 +426,7 @@ fun GlassGroupIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    size: Dp = 38.dp,
+    size: Dp = GLASS_GROUP_ITEM_SIZE,
     contentColor: Color = LocalContentColor.current,
     content: @Composable () -> Unit
 ) {
