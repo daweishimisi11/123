@@ -69,6 +69,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
 import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.model.Video
 import com.av123.video.data.prefs.VideoLayout
 import com.av123.video.data.repository.SearchState
 import com.av123.video.data.source.LTXJAV_SITE_ID
@@ -87,8 +88,8 @@ import com.av123.video.ui.components.SiteSwitcherPill
 import com.av123.video.ui.components.appErrorText
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.components.VideoGridCard
-import com.av123.video.ui.components.VideoLayoutToggle
 import com.av123.video.ui.components.VideoListRow
+import com.av123.video.ui.components.VideoPreviewDialog
 import com.av123.video.ui.theme.GlassStyles
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.util.ScrollToTopOnChangeEffect
@@ -154,6 +155,8 @@ fun SearchScreen(
 
     // “清空搜索历史”确认弹窗
     var showClearHistoryDialog by rememberSaveable { mutableStateOf(false) }
+    // 长按封面预览（123 等提供 previewUrl 的视频；LTX 无 previewUrl 不触发）
+    var previewVideo by remember { mutableStateOf<Video?>(null) }
 
     // 进入页面自动聚焦并唤起键盘
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
@@ -175,7 +178,6 @@ fun SearchScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = FLOATING_HEADER_BAR_HEIGHT)
                 .hazeSource(state = pageHazeState, zIndex = 0f)
         ) {
             Crossfade(
@@ -192,7 +194,12 @@ fun SearchScreen(
                 when (surface) {
                     // 首次搜索：居中加载
                     SearchSurface.Loading ->
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(top = FLOATING_HEADER_BAR_HEIGHT),
+                            contentAlignment = Alignment.Center
+                        ) {
                             CircularProgressIndicator()
                         }
 
@@ -202,7 +209,9 @@ fun SearchScreen(
                         ErrorState(
                             message = ui.error?.let { appErrorText(it) }.orEmpty(),
                             onRetry = { viewModel.search(ui.keyword, ui.page) },
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = FLOATING_HEADER_BAR_HEIGHT),
                             error = ui.error
                         )
 
@@ -231,7 +240,9 @@ fun SearchScreen(
                                     icon = AppIcons.Search,
                                     title = stringResource(R.string.search_initial_title),
                                     subtitle = stringResource(R.string.search_initial_subtitle),
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(top = FLOATING_HEADER_BAR_HEIGHT)
                                 )
                         }
                     }
@@ -257,7 +268,9 @@ fun SearchScreen(
                                     viewModel.clear()
                                 }
                             },
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = FLOATING_HEADER_BAR_HEIGHT)
                         )
                     }
 
@@ -268,6 +281,7 @@ fun SearchScreen(
                         onSwitchSite = viewModel::switchSite,
                         listLayout = listLayout,
                         hazeState = pageHazeState,
+                        onPreview = { previewVideo = it },
                         onVideoClick = onVideoClick,
                         onPageSelected = { page -> viewModel.search(ui.keyword, page) }
                     )
@@ -276,7 +290,11 @@ fun SearchScreen(
 
             // 已有结果时再次搜索：顶部细进度条，避免整屏闪烁
             if (ui.isLoading && ui.videos.isNotEmpty()) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+                )
             }
         }
 
@@ -398,8 +416,18 @@ fun SearchScreen(
                             contentDescription = stringResource(R.string.search_action)
                         )
                     }
-                    VideoLayoutToggle()
                 }
+            }
+        )
+    }
+
+    previewVideo?.let { video ->
+        VideoPreviewDialog(
+            video = video,
+            onDismiss = { previewVideo = null },
+            onVideoClick = {
+                previewVideo = null
+                onVideoClick(it.siteId, it.id)
             }
         )
     }
@@ -443,7 +471,12 @@ private fun SearchHistoryPanel(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = FLOATING_HEADER_BAR_HEIGHT + 12.dp,
+                bottom = 12.dp
+            )
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -526,6 +559,7 @@ private fun SearchResults(
     onSwitchSite: (String) -> Unit,
     listLayout: Boolean,
     hazeState: dev.chrisbanes.haze.HazeState?,
+    onPreview: (Video) -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
     onPageSelected: (Int) -> Unit
 ) {
@@ -538,7 +572,12 @@ private fun SearchResults(
         state = gridState,
         columns = GridCells.Fixed(if (listLayout) 1 else 2),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = FLOATING_HEADER_BAR_HEIGHT + 4.dp,
+            bottom = 24.dp
+        ),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(if (listLayout) 8.dp else 12.dp)
     ) {
@@ -568,10 +607,23 @@ private fun SearchResults(
             }
         }
         items(ui.videos, key = { "${it.siteId}_${it.id}" }) { video ->
-            if (listLayout) {
-                VideoListRow(video = video, onClick = { onVideoClick(video.siteId, video.id) })
+            val onLongClick: (() -> Unit)? = if (video.previewUrl.isNotBlank()) {
+                { onPreview(video) }
             } else {
-                VideoGridCard(video = video, onClick = { onVideoClick(video.siteId, video.id) })
+                null
+            }
+            if (listLayout) {
+                VideoListRow(
+                    video = video,
+                    onClick = { onVideoClick(video.siteId, video.id) },
+                    onLongClick = onLongClick
+                )
+            } else {
+                VideoGridCard(
+                    video = video,
+                    onClick = { onVideoClick(video.siteId, video.id) },
+                    onLongClick = onLongClick
+                )
             }
         }
         // 仅当网页页脚解析到 .pager 结构（检测到多页）时显示换页组件
