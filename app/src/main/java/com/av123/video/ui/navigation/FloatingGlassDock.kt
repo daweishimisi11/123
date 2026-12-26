@@ -66,6 +66,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -521,7 +522,14 @@ internal fun FloatingGlassDock(
         }
 
         // 3. 双层裁剪逐像素变色与放大：
-        //    - 外层（outside）：排除透镜路径，全部使用 onSurfaceVariant
+        //    - 外层（outside）：排除透镜路径，全部使用 onSurface，并加极轻文字投影提升可读性
+        //      （不改动玻璃本体参数，保留 ULTRA 穿透观感）
+        val labelShadowBlurPx = with(density) { (if (isDark) 3.5.dp else 3.dp).toPx() }
+        val unselectedLabelShadow = Shadow(
+            color = Color.Black.copy(alpha = if (isDark) 0.45f else 0.24f),
+            offset = Offset(0f, with(density) { 0.5.dp.toPx() }),
+            blurRadius = labelShadowBlurPx
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -534,8 +542,9 @@ internal fun FloatingGlassDock(
             DockItemsRow(
                 destinations = destinations,
                 currentRoute = currentRoute,
-                tint = scheme.onSurfaceVariant,
+                tint = scheme.onSurface,
                 boldWhenSelected = false,
+                labelShadow = unselectedLabelShadow,
                 exposeSemantics = true,
                 onAccessibleClick = { dest ->
                     haptics.tick()
@@ -558,26 +567,8 @@ internal fun FloatingGlassDock(
                     }
                 }
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        transformOrigin = TransformOrigin(pivotX, pivotY)
-                        scaleX = contentScale
-                        scaleY = contentScale
-                    }
-            ) {
-                DockItemsRow(
-                    destinations = destinations,
-                    currentRoute = currentRoute,
-                    tint = scheme.primary,
-                    boldWhenSelected = true,
-                    exposeSemantics = false,
-                    onAccessibleClick = null
-                )
-            }
-
-            // ULTRA 档在透镜内部内容上方叠加独立微折射玻璃层（不糊小字，增强晶体曲面高光）
+            // ULTRA 档透镜内部的微折射玻璃层：保持在透镜裁剪内，但绘制在图标/文字下方，
+            // 避免把采样画面盖在文字上冲淡对比度；全部光学参数保持不变。
             if (glassMode == LiquidGlassMode.ULTRA && hazeState != null && lensLiftFraction > 0.05f) {
                 Box(
                     modifier = Modifier
@@ -597,6 +588,25 @@ internal fun FloatingGlassDock(
                         )
                 )
             }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        transformOrigin = TransformOrigin(pivotX, pivotY)
+                        scaleX = contentScale
+                        scaleY = contentScale
+                    }
+            ) {
+                DockItemsRow(
+                    destinations = destinations,
+                    currentRoute = currentRoute,
+                    tint = scheme.primary,
+                    boldWhenSelected = true,
+                    exposeSemantics = false,
+                    onAccessibleClick = null
+                )
+            }
         }
     }
 }
@@ -607,6 +617,7 @@ private fun DockItemsRow(
     currentRoute: String?,
     tint: Color,
     boldWhenSelected: Boolean,
+    labelShadow: Shadow? = null,
     exposeSemantics: Boolean,
     onAccessibleClick: ((TopLevelDestination) -> Unit)?
 ) {
@@ -665,7 +676,8 @@ private fun DockItemsRow(
                                 FontWeight.SemiBold
                             } else {
                                 FontWeight.Medium
-                            }
+                            },
+                            shadow = labelShadow
                         ),
                         color = tint,
                         maxLines = 1,
