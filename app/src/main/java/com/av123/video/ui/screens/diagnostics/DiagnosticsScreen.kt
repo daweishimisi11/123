@@ -18,7 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.FloatingHeaderTitle
 import com.av123.video.ui.components.GlassButtonGroup
@@ -125,7 +125,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                 modifier = Modifier
                     .fillMaxSize()
                     .hazeSource(state = pageHazeState, zIndex = 0f)
-                    .padding(top = FLOATING_HEADER_BAR_HEIGHT),
+                    .padding(top = floatingHeaderTopInset()),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -168,7 +168,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = FLOATING_HEADER_BAR_HEIGHT + 8.dp,
+                    top = floatingHeaderTopInset() + 8.dp,
                     bottom = 28.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp)

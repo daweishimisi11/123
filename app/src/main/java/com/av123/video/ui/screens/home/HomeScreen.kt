@@ -61,8 +61,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import com.av123.video.LocalTabActive
-import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
 import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.GlassButtonGroup
 import com.av123.video.ui.components.GlassGroupIconButton
 import dev.chrisbanes.haze.hazeSource
@@ -221,7 +221,7 @@ fun HomeScreen(
                     HomeSurface.Loading -> LoadingState(
                         Modifier
                             .fillMaxSize()
-                            .padding(top = FLOATING_HEADER_BAR_HEIGHT),
+                            .padding(top = floatingHeaderTopInset()),
                         listLayout = listLayout
                     )
                     HomeSurface.Error ->
@@ -230,7 +230,7 @@ fun HomeScreen(
                             onRetry = { viewModel.refresh(site.id) },
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(top = FLOATING_HEADER_BAR_HEIGHT),
+                                .padding(top = floatingHeaderTopInset()),
                             error = pageUi.error
                         )
                     HomeSurface.Content -> {
@@ -248,7 +248,7 @@ fun HomeScreen(
                                     isRefreshing = pageUi.isRefreshing,
                                     modifier = Modifier
                                         .align(Alignment.TopCenter)
-                                        .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+                                        .padding(top = floatingHeaderTopInset())
                                 )
                             },
                             modifier = Modifier.fillMaxSize()
@@ -432,7 +432,7 @@ private fun HomeContent(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = FLOATING_HEADER_BAR_HEIGHT + 4.dp,
+                top = floatingHeaderTopInset() + 4.dp,
                 bottom = 24.dp + LocalBottomBarInset.current
             ),
             horizontalArrangement = Arrangement.spacedBy(10.dp),

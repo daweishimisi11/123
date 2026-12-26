@@ -76,8 +76,8 @@ import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
-import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
 import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.GlassButtonGroup
 import com.av123.video.ui.components.GlassGroupIconButton
 import com.av123.video.ui.components.GlassIconButton
@@ -197,7 +197,7 @@ fun SearchScreen(
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .padding(top = FLOATING_HEADER_BAR_HEIGHT),
+                                .padding(top = floatingHeaderTopInset()),
                             contentAlignment = Alignment.Center
                         ) {
                             CircularProgressIndicator()
@@ -211,7 +211,7 @@ fun SearchScreen(
                             onRetry = { viewModel.search(ui.keyword, ui.page) },
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(top = FLOATING_HEADER_BAR_HEIGHT),
+                                .padding(top = floatingHeaderTopInset()),
                             error = ui.error
                         )
 
@@ -242,7 +242,7 @@ fun SearchScreen(
                                     subtitle = stringResource(R.string.search_initial_subtitle),
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+                                        .padding(top = floatingHeaderTopInset())
                                 )
                         }
                     }
@@ -270,7 +270,7 @@ fun SearchScreen(
                             },
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+                                .padding(top = floatingHeaderTopInset())
                         )
                     }
 
@@ -293,7 +293,7 @@ fun SearchScreen(
                 LinearProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+                        .padding(top = floatingHeaderTopInset())
                 )
             }
         }
@@ -474,7 +474,7 @@ private fun SearchHistoryPanel(
             .padding(
                 start = 16.dp,
                 end = 16.dp,
-                top = FLOATING_HEADER_BAR_HEIGHT + 12.dp,
+                top = floatingHeaderTopInset() + 12.dp,
                 bottom = 12.dp
             )
     ) {
@@ -575,7 +575,7 @@ private fun SearchResults(
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = FLOATING_HEADER_BAR_HEIGHT + 4.dp,
+            top = floatingHeaderTopInset() + 4.dp,
             bottom = 24.dp
         ),
         horizontalArrangement = Arrangement.spacedBy(12.dp),

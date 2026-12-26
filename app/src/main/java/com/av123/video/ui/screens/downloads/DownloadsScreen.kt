@@ -42,7 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.FloatingHeaderTitle
 import com.av123.video.ui.components.GlassIconButton
@@ -395,7 +395,7 @@ fun DownloadsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .hazeSource(state = pageHazeState, zIndex = 0f)
-                .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+                .padding(top = floatingHeaderTopInset())
         )
 
         FloatingGlassHeader(

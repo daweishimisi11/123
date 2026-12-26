@@ -166,6 +166,7 @@ private fun CompactShell() {
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
+            contentWindowInsets = WindowInsets.navigationBars,
             snackbarHost = {
                 AppSnackbarHost(
                     snackbarHostState,
@@ -347,6 +348,7 @@ private fun ExpandedShell() {
                 .fillMaxHeight()
         ) {
             Scaffold(
+                contentWindowInsets = WindowInsets.navigationBars,
                 snackbarHost = { AppSnackbarHost(snackbarHostState) },
                 bottomBar = {
                     BottomBarWithAnimation(

@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
-import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.floatingHeaderTopInset
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -254,7 +254,7 @@ fun FavoritesScreen(
                         },
                         onFolderActions = { group -> folderActionsFor = group },
                         onEditGroups = { groupSortEditor = true },
-                        topInset = FLOATING_HEADER_BAR_HEIGHT
+                        topInset = floatingHeaderTopInset()
                     )
 
                 is FavoritesDestination.Content -> {
@@ -286,7 +286,7 @@ fun FavoritesScreen(
                         },
                         onVideoClick = onVideoClick,
                         listLayout = listLayout,
-                        topInset = FLOATING_HEADER_BAR_HEIGHT,
+                        topInset = floatingHeaderTopInset(),
                         onSwipeDelete = { record ->
                             val recordKey = MediaStorageKeys.storageKey(record.video.siteId, record.video.id)
                             val groupFilter = dest.filter as? FavoritesFilter.Group

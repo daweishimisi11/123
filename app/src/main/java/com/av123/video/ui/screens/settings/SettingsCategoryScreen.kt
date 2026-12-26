@@ -40,7 +40,7 @@ import com.av123.video.data.repository.BackupPreview
 import com.av123.video.data.repository.BackupPreviewResult
 import com.av123.video.data.repository.BackupSelection
 import com.av123.video.ui.components.AppSnackbarHost
-import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.FloatingHeaderTitle
 import com.av123.video.ui.components.GlassIconButton
@@ -213,7 +213,7 @@ fun SettingsCategoryScreen(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = FLOATING_HEADER_BAR_HEIGHT + 8.dp,
+                top = floatingHeaderTopInset() + 8.dp,
                 bottom = 28.dp
             ),
             verticalArrangement = Arrangement.spacedBy(20.dp)

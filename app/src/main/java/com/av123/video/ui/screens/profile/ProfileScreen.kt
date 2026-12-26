@@ -33,7 +33,7 @@ import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.repository.formatCacheSize
 import com.av123.video.data.runCatchingCancellable
-import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.FloatingHeaderTitle
 import com.av123.video.ui.components.GlassIconButton
@@ -205,7 +205,7 @@ fun ProfileScreen(
                 .fillMaxSize()
                 .hazeSource(state = pageHazeState, zIndex = 0f),
             contentPadding = PaddingValues(
-                top = FLOATING_HEADER_BAR_HEIGHT + 6.dp,
+                top = floatingHeaderTopInset() + 6.dp,
                 bottom = 28.dp + LocalBottomBarInset.current
             ),
             verticalArrangement = Arrangement.spacedBy(22.dp)

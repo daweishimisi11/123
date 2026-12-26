@@ -64,8 +64,8 @@ import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.LoadingState
 import com.av123.video.ui.components.SiteHorizontalPager
-import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
 import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.SiteSwitcherPill
 import dev.chrisbanes.haze.hazeSource
@@ -198,7 +198,7 @@ fun ChannelsScreen(
                     ChannelsSurface.Loading -> LoadingState(
                         Modifier
                             .fillMaxSize()
-                            .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+                            .padding(top = floatingHeaderTopInset())
                     )
                     ChannelsSurface.Error ->
                         ErrorState(
@@ -206,7 +206,7 @@ fun ChannelsScreen(
                             onRetry = { viewModel.refresh(site.id) },
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(top = FLOATING_HEADER_BAR_HEIGHT),
+                                .padding(top = floatingHeaderTopInset()),
                             error = pageUi.error
                         )
                     ChannelsSurface.Empty -> EmptyState(
@@ -217,7 +217,7 @@ fun ChannelsScreen(
                         onAction = { viewModel.refresh(site.id) },
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+                            .padding(top = floatingHeaderTopInset())
                     )
                     ChannelsSurface.Content -> {
                         val listState = rememberLazyListState()
@@ -233,7 +233,7 @@ fun ChannelsScreen(
                             contentPadding = PaddingValues(
                                 start = 16.dp,
                                 end = 16.dp,
-                                top = FLOATING_HEADER_BAR_HEIGHT + 12.dp,
+                                top = floatingHeaderTopInset() + 12.dp,
                                 bottom = 16.dp + LocalBottomBarInset.current
                             ),
                             verticalArrangement = Arrangement.spacedBy(20.dp)

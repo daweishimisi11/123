@@ -35,7 +35,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.FloatingHeaderTitle
 import com.av123.video.ui.components.GlassIconButton
@@ -188,7 +188,7 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = FLOATING_HEADER_BAR_HEIGHT + 8.dp,
+                top = floatingHeaderTopInset() + 8.dp,
                 bottom = 28.dp
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp)

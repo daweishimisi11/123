@@ -11,10 +11,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -126,9 +129,20 @@ internal fun buildHeaderFadeBrush(
     return Brush.verticalGradient(colorStops = stops.toTypedArray())
 }
 
+/** 返回当前顶部状态栏高度（dp），用于沉浸式内容与顶栏协调避让 */
+@Composable
+fun statusBarTopInset(): Dp =
+    WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
+/** 返回悬浮玻璃顶栏实际占据的顶部总高度（状态栏 + 顶栏主行高度） */
+@Composable
+fun floatingHeaderTopInset(barHeight: Dp = FLOATING_HEADER_BAR_HEIGHT): Dp =
+    statusBarTopInset() + barHeight
+
 /**
  * 透明悬浮液态玻璃顶栏（全应用统一参数）：
  * - 背景采用 8 阶 `easeInOut` 轻盈渐变遮罩 + 默认 `24dp` 底部羽化溢出，无硬边模糊、无骤然糊字；
+ * - 默认向顶部状态栏延伸背景渐进模糊层，内容层避让状态栏，列表可上穿至手机最顶部（对齐 FlClash）；
  * - 切记：[hazeState] 必须采样本页内容滚动层独立的 [HazeState]，严禁传入 `LocalOverlayHazeState.current`。
  */
 @Composable
@@ -142,6 +156,7 @@ fun FloatingGlassHeader(
     fadeStart: Float = FLOATING_HEADER_DEFAULT_FADE_START,
     tintColor: Color = MaterialTheme.colorScheme.surface,
     showBlurBackdrop: Boolean = true,
+    applyStatusBarPadding: Boolean = true,
     contentHorizontalPadding: Dp = 12.dp,
     navigationIcon: (@Composable () -> Unit)? = null,
     title: @Composable () -> Unit = {},
@@ -149,8 +164,9 @@ fun FloatingGlassHeader(
 ) {
     val glassMode = LocalLiquidGlassMode.current
     val isDark = tintColor.luminance() < 0.5f
+    val statusBarTop = if (applyStatusBarPadding) statusBarTopInset() else 0.dp
     val hasBottom = bottomContent != null && bottomHeight > 0.dp
-    val totalBarHeight = barHeight + if (hasBottom) bottomHeight else 0.dp
+    val totalBarHeight = statusBarTop + barHeight + if (hasBottom) bottomHeight else 0.dp
     val topAlpha = when (glassMode) {
         LiquidGlassMode.NONE -> 0.94f
         LiquidGlassMode.STANDARD -> if (isDark) 0.72f else 0.78f
@@ -211,7 +227,11 @@ fun FloatingGlassHeader(
                 .background(fadeBrush)
         )
 
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = statusBarTop)
+        ) {
             // 前景标题行（严格占 barHeight，不吞下方列表热区）
             Row(
                 modifier = Modifier

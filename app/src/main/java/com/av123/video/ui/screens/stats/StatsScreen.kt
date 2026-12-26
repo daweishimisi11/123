@@ -1,6 +1,6 @@
 package com.av123.video.ui.screens.stats
 
-import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.FloatingHeaderTitle
 import com.av123.video.ui.components.GlassIconButton
@@ -99,7 +99,7 @@ fun StatsScreen(
                     Modifier
                         .fillMaxSize()
                         .hazeSource(state = pageHazeState, zIndex = 0f)
-                        .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+                        .padding(top = floatingHeaderTopInset())
                 )
 
             // 完全没有观看历史：空态只留标题
@@ -110,7 +110,7 @@ fun StatsScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .hazeSource(state = pageHazeState, zIndex = 0f)
-                        .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+                        .padding(top = floatingHeaderTopInset())
                 )
 
             stats != null ->
@@ -171,7 +171,7 @@ private fun StatsContent(
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = FLOATING_HEADER_BAR_HEIGHT + 8.dp,
+            top = floatingHeaderTopInset() + 8.dp,
             bottom = 32.dp
         ),
         verticalArrangement = Arrangement.spacedBy(16.dp)

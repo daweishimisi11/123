@@ -65,8 +65,8 @@ import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.repository.FollowedActressGroup
 import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.AppSnackbarHost
-import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
 import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.FloatingHeaderTitle
 import com.av123.video.ui.components.GlassButtonGroup
 import com.av123.video.ui.components.GlassGroupIconButton
@@ -298,7 +298,7 @@ fun FollowedScreen(
                     onToggleAllExpanded = {
                         viewModel.setAllActressesExpanded(!allActressesExpanded)
                     },
-                    topInset = FLOATING_HEADER_BAR_HEIGHT,
+                    topInset = floatingHeaderTopInset(),
                     scrollToTopTick = scrollToTopTick
                 )
 
@@ -365,7 +365,7 @@ fun FollowedScreen(
                         onLoadMore = { actress -> viewModel.loadMore(actress, filter = currentDest.filter) },
                         onVideoClick = onVideoClick,
                         contentAlpha = refreshAlpha.value,
-                        topInset = FLOATING_HEADER_BAR_HEIGHT,
+                        topInset = floatingHeaderTopInset(),
                         scrollToTopTick = scrollToTopTick
                     )
                 }

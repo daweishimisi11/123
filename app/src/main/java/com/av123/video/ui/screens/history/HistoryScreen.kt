@@ -67,7 +67,7 @@ import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.ui.components.EmptyState
-import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
+import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.FloatingHeaderTitle
 import com.av123.video.ui.components.GlassButtonGroup
@@ -158,7 +158,7 @@ fun HistoryScreen(
                 subtitle = stringResource(R.string.history_empty_subtitle),
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = FLOATING_HEADER_BAR_HEIGHT)
+                    .padding(top = floatingHeaderTopInset())
             )
         } else {
             LazyColumn(
@@ -169,7 +169,7 @@ fun HistoryScreen(
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = FLOATING_HEADER_BAR_HEIGHT + 8.dp,
+                    top = floatingHeaderTopInset() + 8.dp,
                     bottom = 16.dp + LocalBottomBarInset.current
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
