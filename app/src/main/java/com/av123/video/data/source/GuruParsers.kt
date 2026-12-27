@@ -1163,8 +1163,10 @@ internal object GuruParsers {
             "longest", "duration" -> "最长"
             "title a-z", "a-z" -> "A-Z"
             "title z-a", "z-a" -> "Z-A"
-            "title" -> "名称"
+            "title", "alphabetically" -> "名称"
             "total videos", "videos", "most videos" -> "视频数"
+            "female" -> "女性"
+            "male" -> "男性"
             "all" -> "全部"
             else -> rawLabel.trim()
         }

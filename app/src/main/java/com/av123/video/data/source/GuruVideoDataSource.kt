@@ -214,7 +214,18 @@ class GuruVideoDataSource(
             reference = reference,
             httpCode = response.code
         )
-        VideoDetail(video = parsed.video, relatedStatic = parsed.relatedStatic)
+        val relatedPagination = parsed.relatedLoadMeta?.let { meta ->
+            RelatedPaginationMeta(
+                remoteVideoId = meta.videoId,
+                offset = meta.offset,
+                count = meta.count
+            )
+        }
+        VideoDetail(
+            video = parsed.video,
+            relatedStatic = parsed.relatedStatic,
+            relatedPagination = relatedPagination
+        )
     }
 
     override suspend fun search(keyword: String, page: Int): CategoryPage = withContext(Dispatchers.IO) {
@@ -269,7 +280,31 @@ class GuruVideoDataSource(
             fetchByPath(path = path, label = "Sites", page = page, params = if (sort.isNotBlank()) mapOf("sort" to sort) else emptyMap())
         }
 
-    suspend fun fetchSearchSuggestions(query: String): GuruSearchSuggestionsResponse? =
+    override suspend fun fetchSearchSuggestions(query: String): List<SearchSuggestion> {
+        val raw = fetchSearchSuggestionsRaw(query) ?: return emptyList()
+        return raw.suggestions.map { item ->
+            SearchSuggestion(
+                value = item.value,
+                group = item.content,
+                count = item.quantity,
+                path = item.path
+            )
+        }
+    }
+
+    override suspend fun fetchRelatedVideosBatch(
+        remoteVideoId: String,
+        offset: Int,
+        count: Int,
+        selfVideoId: String
+    ): List<Video> = fetchRelatedVideos(
+        videoId = remoteVideoId,
+        offset = offset,
+        count = count,
+        selfVideoSlug = selfVideoId
+    )
+
+    suspend fun fetchSearchSuggestionsRaw(query: String): GuruSearchSuggestionsResponse? =
         withContext(Dispatchers.IO) {
             val clean = query.trim()
             if (clean.isEmpty()) return@withContext null

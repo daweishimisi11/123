@@ -5,10 +5,14 @@ import androidx.lifecycle.viewModelScope
 import com.av123.video.data.repository.SearchHistoryRepository
 import com.av123.video.data.repository.SearchState
 import com.av123.video.data.repository.VideoRepository
+import com.av123.video.data.source.SearchSuggestion
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -75,8 +79,53 @@ class SearchViewModel(
             initialValue = emptyList()
         )
 
+    private val _suggestions = MutableStateFlow<List<SearchSuggestion>>(emptyList())
+    val suggestions: StateFlow<List<SearchSuggestion>> = _suggestions.asStateFlow()
+
+    private val _suggestionsLoading = MutableStateFlow(false)
+    val suggestionsLoading: StateFlow<Boolean> = _suggestionsLoading.asStateFlow()
+
+    private var suggestionJob: Job? = null
+    private var suggestionQuerySignature: String = ""
+
     fun switchSite(siteId: String) {
+        clearSuggestions()
         repository.switchSearchSite(siteId)
+    }
+
+    /** 输入变化时按需触发防抖搜索联想（仅支持联想的站点发起请求） */
+    fun onQueryInputChanged(rawQuery: String, siteId: String = repository.searchState.value.siteId) {
+        val clean = rawQuery.trim()
+        val caps = repository.capabilitiesFor(siteId)
+        if (!caps.supportsSearchSuggestions || clean.isEmpty()) {
+            clearSuggestions()
+            return
+        }
+        val signature = "$siteId|$clean"
+        if (signature == suggestionQuerySignature &&
+            (_suggestions.value.isNotEmpty() || _suggestionsLoading.value)
+        ) {
+            return
+        }
+        suggestionQuerySignature = signature
+        suggestionJob?.cancel()
+        suggestionJob = viewModelScope.launch {
+            _suggestionsLoading.value = true
+            delay(SUGGESTION_DEBOUNCE_MS)
+            val result = repository.fetchSearchSuggestions(clean, siteId)
+            if (suggestionQuerySignature == signature) {
+                _suggestions.value = result
+                _suggestionsLoading.value = false
+            }
+        }
+    }
+
+    fun clearSuggestions() {
+        suggestionJob?.cancel()
+        suggestionJob = null
+        suggestionQuerySignature = ""
+        _suggestions.value = emptyList()
+        _suggestionsLoading.value = false
     }
 
     /** 提交关键词搜索 */
@@ -84,6 +133,7 @@ class SearchViewModel(
         val kw = keyword.trim()
         val state = repository.searchState.value
         if (kw.isBlank() || state.isLoading) return
+        clearSuggestions()
         if (kw != state.keyword) {
             val targetRepo = activeSearchHistoryRepository
             viewModelScope.launch { targetRepo.add(kw) }
@@ -105,6 +155,11 @@ class SearchViewModel(
 
     /** 清空输入与搜索结果，回到初始引导页（点击搜索框 X 时调用） */
     fun clear() {
+        clearSuggestions()
         repository.clearSearch()
+    }
+
+    private companion object {
+        const val SUGGESTION_DEBOUNCE_MS = 250L
     }
 }

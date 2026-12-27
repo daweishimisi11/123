@@ -20,8 +20,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
+import com.av123.video.data.source.SearchSuggestion
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -162,7 +167,8 @@ internal fun resolveVisibleSearchSites(
 @Composable
 fun SearchScreen(
     onBack: () -> Unit,
-    onVideoClick: (siteId: String, videoId: String) -> Unit
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
+    onEntryClick: (siteId: String, title: String, path: String) -> Unit = { _, _, _ -> }
 ) {
     val container = LocalAppContainer.current
     val allSites = container.siteRegistry.allConfigs()
@@ -181,6 +187,8 @@ fun SearchScreen(
     }
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
     val historyByWorkspace by viewModel.historyByWorkspace.collectAsStateWithLifecycle()
+    val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
+    val suggestionsLoading by viewModel.suggestionsLoading.collectAsStateWithLifecycle()
     val visibleSites = remember(allSites, ui.siteId, ui.keyword) {
         resolveVisibleSearchSites(
             allSites = allSites,
@@ -210,6 +218,18 @@ fun SearchScreen(
     // 进入页面自动聚焦并唤起键盘
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
+    val activeSupportsSuggestions = remember(ui.siteId) {
+        container.siteRegistry.capabilitiesFor(ui.siteId).supportsSearchSuggestions
+    }
+    LaunchedEffect(input, ui.siteId, ui.keyword, activeSupportsSuggestions) {
+        val trimmed = input.trim()
+        if (!activeSupportsSuggestions || trimmed.isEmpty() || trimmed == ui.keyword) {
+            viewModel.clearSuggestions()
+        } else {
+            viewModel.onQueryInputChanged(trimmed, ui.siteId)
+        }
+    }
+
     fun submitSearch(keyword: String = input) {
         // 提交时统一去首尾空白并把连续空白压成单个空格，避免同一关键词的多种写法
         val kw = keyword.trim().replace(SEARCH_WHITESPACE, " ")
@@ -217,6 +237,19 @@ fun SearchScreen(
         if (input != kw) input = kw
         keyboardController?.hide()
         viewModel.search(kw)
+    }
+
+    val handleSuggestionClick: (SearchSuggestion) -> Unit = { suggestion ->
+        haptics.tick()
+        keyboardController?.hide()
+        viewModel.clearSuggestions()
+        val targetPath = suggestion.path
+        if (!targetPath.isNullOrBlank()) {
+            onEntryClick(ui.siteId, suggestion.value, targetPath)
+        } else {
+            input = suggestion.value
+            submitSearch(suggestion.value)
+        }
     }
 
     val pageHazeState = rememberHazeState()
@@ -303,11 +336,14 @@ fun SearchScreen(
                                 error = ui.error
                             )
 
-                        // 尚未发起搜索：顶部提供全部站点切换胶囊；下方展示本空间搜索历史或引导提示
+                        // 尚未发起搜索：顶部提供全部站点切换胶囊；下方展示搜索联想与本空间搜索历史
                         SearchSurface.Idle -> {
                             SearchIdlePageContent(
                                 query = input.trim(),
                                 history = pageHistory,
+                                suggestions = if (activeSupportsSuggestions) suggestions else emptyList(),
+                                suggestionsLoading = activeSupportsSuggestions && suggestionsLoading,
+                                onSuggestionClick = handleSuggestionClick,
                                 sites = visibleSites,
                                 activeSiteId = ui.siteId,
                                 selectionFraction = selectionFraction,
@@ -366,6 +402,28 @@ fun SearchScreen(
                 }
             }
             }
+        }
+
+        // 已有搜索结果时重新键入新关键词：在玻璃顶栏下方悬浮展示联想面板（不抢输入焦点）
+        val showFloatingSuggestions = activeSupportsSuggestions &&
+            ui.keyword.isNotBlank() &&
+            input.trim().isNotEmpty() &&
+            input.trim() != ui.keyword &&
+            (suggestions.isNotEmpty() || suggestionsLoading)
+        if (showFloatingSuggestions) {
+            SearchSuggestionsPanel(
+                suggestions = suggestions,
+                isLoading = suggestionsLoading,
+                hazeState = pageHazeState,
+                onSuggestionClick = handleSuggestionClick,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(
+                        top = floatingHeaderTopInset() + 6.dp,
+                        start = 16.dp,
+                        end = 16.dp
+                    )
+            )
         }
 
         // 已有结果时再次搜索：顶部细进度条，避免整屏闪烁
@@ -541,6 +599,9 @@ fun SearchScreen(
 private fun SearchIdlePageContent(
     query: String,
     history: List<String>,
+    suggestions: List<SearchSuggestion> = emptyList(),
+    suggestionsLoading: Boolean = false,
+    onSuggestionClick: (SearchSuggestion) -> Unit = {},
     sites: List<JsoupSiteConfig>,
     activeSiteId: String,
     selectionFraction: Float?,
@@ -576,6 +637,15 @@ private fun SearchIdlePageContent(
                 )
             }
         }
+        if (query.isNotEmpty() && (suggestions.isNotEmpty() || suggestionsLoading)) {
+            SearchSuggestionsPanel(
+                suggestions = suggestions,
+                isLoading = suggestionsLoading,
+                hazeState = hazeState,
+                onSuggestionClick = onSuggestionClick,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+        }
         when {
             visibleHistory.isNotEmpty() ->
                 SearchHistoryPanel(
@@ -592,6 +662,131 @@ private fun SearchIdlePageContent(
                     subtitle = stringResource(R.string.search_initial_subtitle),
                     modifier = Modifier.fillMaxSize()
                 )
+        }
+    }
+}
+
+private fun suggestionGroupLabel(group: String): String = when (group.lowercase()) {
+    "pornstars" -> "演员"
+    "categories" -> "类别"
+    "channels" -> "厂牌"
+    "networks" -> "网络"
+    else -> group
+}
+
+/**
+ * 液态玻璃搜索联想建议面板（支持直接跳转实体页，不可导航的 `channels` 组点击提交关键词搜索）。
+ */
+@Composable
+private fun SearchSuggestionsPanel(
+    suggestions: List<SearchSuggestion>,
+    isLoading: Boolean,
+    hazeState: dev.chrisbanes.haze.HazeState?,
+    onSuggestionClick: (SearchSuggestion) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val glassMode = LocalLiquidGlassMode.current
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val panelShape = AppShapes.Large
+    val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
+    val panelStyle = GlassStyles.buttonStyle(mode = glassMode)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = if (isDark) 8.dp else 6.dp,
+                shape = panelShape,
+                ambientColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.12f),
+                spotColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.12f)
+            )
+            .clip(panelShape)
+            .then(
+                if (useGlass) {
+                    Modifier
+                        .hazeGlass(
+                            input = HazeInput.Sources(hazeState),
+                            style = panelStyle
+                        )
+                        .background(
+                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                                alpha = if (isDark) 0.72f else 0.82f
+                            )
+                        )
+                } else {
+                    Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                }
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 320.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            if (isLoading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            suggestions.forEachIndexed { index, item ->
+                if (index > 0) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                        modifier = Modifier.padding(horizontal = 14.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSuggestionClick(item) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = AppShapes.Small,
+                        color = if (item.path != null) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        }
+                    ) {
+                        Text(
+                            text = suggestionGroupLabel(item.group),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = if (item.path != null) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = item.value,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (item.count > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = item.count.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = if (item.path != null) AppIcons.ChevronRight else AppIcons.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
     }
 }

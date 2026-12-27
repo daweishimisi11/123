@@ -1,0 +1,237 @@
+package com.av123.video.data.source
+
+import com.av123.video.data.db.ActressOverrideDao
+import com.av123.video.data.db.ActressOverrideEntity
+import com.av123.video.data.db.FollowedActressDao
+import com.av123.video.data.db.FollowedActressEntity
+import com.av123.video.data.model.ActressProfile
+import com.av123.video.data.repository.ActressOverrideRepository
+import com.av123.video.data.tpdb.TpdbPerformerCandidate
+import com.av123.video.data.tpdb.WesternTpdbAutoEnricher
+import com.av123.video.data.tpdb.WesternTpdbCacheLookup
+import com.av123.video.data.tpdb.WesternTpdbCacheStore
+import com.av123.video.data.tpdb.TpdbSearchResult
+import com.av123.video.ui.screens.channels.isActressesIndexPath
+import com.av123.video.ui.screens.channels.isGenresIndexPath
+import com.av123.video.ui.screens.channels.isSitesIndexPath
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GuruBatch4Test {
+
+    @Test
+    fun pathPredicates_distinguishGuruIndexRoutesFromEntityDetailRoutes() {
+        assertTrue(isGenresIndexPath("/tags/"))
+        assertTrue(isGenresIndexPath("/categories/"))
+        assertTrue(isGenresIndexPath("/cn/genres"))
+        assertFalse(isGenresIndexPath("/tags/anal/"))
+
+        assertTrue(isActressesIndexPath("/models/"))
+        assertTrue(isActressesIndexPath("/models/title/"))
+        assertTrue(isActressesIndexPath("/models/total-videos/"))
+        assertTrue(isActressesIndexPath("/models/2/"))
+        assertFalse(isActressesIndexPath("/models/ellie-nova/"))
+
+        assertTrue(isSitesIndexPath("/sites/"))
+        assertTrue(isSitesIndexPath("/sites/title-az/"))
+        assertTrue(isSitesIndexPath("/sites/title-za/"))
+        assertTrue(isSitesIndexPath("/sites/total-videos/"))
+        assertTrue(isSitesIndexPath("/sites/3/"))
+        assertFalse(isSitesIndexPath("/sites/daughter-swap/"))
+
+        assertNull(extractActressSlugFromPath("/models/"))
+        assertNull(extractActressSlugFromPath("/models/title/"))
+        assertNull(extractActressSlugFromPath("/models/total-videos/"))
+        assertNull(extractActressSlugFromPath("/models/top-rated/"))
+        assertNull(extractActressSlugFromPath("/models/2/"))
+        assertEquals("ellie-nova", extractActressSlugFromPath("/models/ellie-nova/"))
+    }
+
+    @Test
+    fun modelFilters_localizeGenderAndSortLabels() {
+        assertEquals("女性", GuruParsers.localizeGuruOptionLabel("Female"))
+        assertEquals("男性", GuruParsers.localizeGuruOptionLabel("Male"))
+        assertEquals("名称", GuruParsers.localizeGuruOptionLabel("Alphabetically"))
+        assertEquals("视频数", GuruParsers.localizeGuruOptionLabel("Total Videos"))
+        assertTrue(SiteCapabilities.GURU.supportsSearchSuggestions)
+        assertFalse(SiteCapabilities.DEFAULT_JAV.supportsSearchSuggestions)
+    }
+
+    @Test
+    fun isolatedActressOverrideRepository_handlesSingleWordGuruModelAndSyncsWesternCache() = runBlocking {
+        val overrideDao = InMemoryOverrideDao()
+        val followedDao = InMemoryFollowedDao()
+        val overrideRepo = ActressOverrideRepository(
+            overrideDao = overrideDao,
+            followedActressDao = followedDao,
+            crossSiteActressResolver = null
+        )
+        val cacheStore = WesternTpdbCacheStore(persistFile = null)
+        val enricher = WesternTpdbAutoEnricher(
+            cacheStore = cacheStore,
+            overrideDaoProvider = { overrideDao },
+            searcher = { _, _ -> TpdbSearchResult(emptyList()) }
+        )
+
+        val baseProfile = ActressProfile(
+            name = "Anastasia",
+            avatarUrl = "https://www.guru.porn/contents/models/1/1.jpg",
+            meta = "Ukraine",
+            videos = "12",
+            views = "45K",
+            siteId = GURU_SITE_ID
+        )
+        val candidate = TpdbPerformerCandidate(
+            id = "tpdb-99",
+            name = "Anastasia",
+            avatarUrl = "https://cdn.metadataapi.net/anastasia.jpg",
+            gender = "Female",
+            age = "26岁",
+            height = "168cm",
+            debut = "2020",
+            aliases = listOf("Nastya"),
+            bio = "Sample bio"
+        )
+
+        val applied = overrideRepo.applyTpdbCandidate(
+            siteId = GURU_SITE_ID,
+            sitePath = "/models/anastasia/",
+            baseProfile = baseProfile,
+            peerMatch = null,
+            candidate = candidate,
+            forceUseTpdbAvatar = true
+        )
+        enricher.syncManualMatch(baseProfile.name, candidate)
+
+        assertEquals("https://cdn.metadataapi.net/anastasia.jpg", applied.avatarUrl)
+        assertTrue(applied.hasTpdbEnrichment)
+        assertTrue(applied.meta.contains("Ukraine"))
+        assertTrue(applied.meta.contains("26岁"))
+        assertEquals("2020", applied.debut)
+
+        val stored = overrideDao.getByKey("guru:anastasia")
+        assertNotNull(stored)
+        assertEquals("", stored!!.site123avPath)
+        assertEquals("", stored.siteLtxPath)
+
+        val reloaded = overrideRepo.applyOverride(GURU_SITE_ID, "/models/anastasia/", baseProfile)
+        assertEquals("https://cdn.metadataapi.net/anastasia.jpg", reloaded.avatarUrl)
+        assertEquals("Sample bio", reloaded.bio)
+        assertTrue(cacheStore.lookup("Anastasia") is WesternTpdbCacheLookup.Hit)
+
+        val cleared = overrideRepo.clearTpdbEnrichment(
+            siteId = GURU_SITE_ID,
+            sitePath = "/models/anastasia/",
+            baseProfile = baseProfile,
+            peerMatch = null
+        )
+        enricher.clearManualMatch(baseProfile.name)
+        assertFalse(cleared.hasTpdbEnrichment)
+        assertEquals("https://www.guru.porn/contents/models/1/1.jpg", cleared.avatarUrl)
+        assertTrue(cacheStore.lookup("Anastasia") is WesternTpdbCacheLookup.Miss)
+        assertNull(overrideDao.getByKey("guru:anastasia"))
+    }
+
+    private class InMemoryOverrideDao : ActressOverrideDao {
+        private val map = LinkedHashMap<String, ActressOverrideEntity>()
+        private val flow = MutableStateFlow<List<ActressOverrideEntity>>(emptyList())
+
+        override fun observeAll(): Flow<List<ActressOverrideEntity>> = flow
+        override suspend fun getAll(): List<ActressOverrideEntity> = map.values.toList()
+        override suspend fun getByKey(overrideKey: String): ActressOverrideEntity? = map[overrideKey]
+        override suspend fun findBySitePath(path: String): ActressOverrideEntity? =
+            map.values.firstOrNull { it.site123avPath == path || it.siteLtxPath == path }
+        override suspend fun findAllBySitePath(path: String): List<ActressOverrideEntity> =
+            map.values.filter { it.site123avPath == path || it.siteLtxPath == path }
+        override suspend fun findByJapaneseName(normalizedJapaneseName: String): ActressOverrideEntity? =
+            map.values.firstOrNull { it.normalizedJapaneseName == normalizedJapaneseName }
+        override suspend fun findByEnglishKey(normalizedEnglishKey: String): ActressOverrideEntity? =
+            map.values.firstOrNull { it.normalizedEnglishKey == normalizedEnglishKey }
+        override suspend fun upsert(entity: ActressOverrideEntity) {
+            map[entity.overrideKey] = entity
+            flow.value = map.values.toList()
+        }
+        override suspend fun upsertAll(entities: List<ActressOverrideEntity>) {
+            entities.forEach { map[it.overrideKey] = it }
+            flow.value = map.values.toList()
+        }
+        override suspend fun deleteByKey(overrideKey: String) {
+            map.remove(overrideKey)
+            flow.value = map.values.toList()
+        }
+        override suspend fun clearCustomAvatar(overrideKey: String, updatedAt: Long) {
+            map[overrideKey]?.let {
+                map[overrideKey] = it.copy(customAvatarUrl = "", updatedAt = updatedAt)
+                flow.value = map.values.toList()
+            }
+        }
+        override suspend fun clearTpdbFields(overrideKey: String, updatedAt: Long) {
+            map[overrideKey]?.let {
+                map[overrideKey] = it.copy(
+                    tpdbPerformerId = "",
+                    tpdbName = "",
+                    tpdbJapaneseName = "",
+                    tpdbAvatarUrl = "",
+                    forceUseTpdbAvatar = false,
+                    tpdbAge = "",
+                    tpdbHeight = "",
+                    tpdbMeasurements = "",
+                    tpdbCup = "",
+                    tpdbDebut = "",
+                    tpdbAliasesJson = "",
+                    tpdbBio = "",
+                    updatedAt = updatedAt
+                )
+                flow.value = map.values.toList()
+            }
+        }
+        override suspend fun clear() {
+            map.clear()
+            flow.value = emptyList()
+        }
+    }
+
+    private class InMemoryFollowedDao : FollowedActressDao {
+        private val map = LinkedHashMap<String, FollowedActressEntity>()
+        private val flow = MutableStateFlow<List<FollowedActressEntity>>(emptyList())
+
+        override fun observeAll(): Flow<List<FollowedActressEntity>> = flow
+        override fun observeByPath(path: String): Flow<FollowedActressEntity?> =
+            MutableStateFlow(map[path])
+        override fun observeByJapaneseName(japaneseName: String): Flow<FollowedActressEntity?> =
+            MutableStateFlow(map.values.firstOrNull { it.japaneseName == japaneseName })
+        override suspend fun getAll(): List<FollowedActressEntity> = map.values.toList()
+        override suspend fun get(path: String): FollowedActressEntity? = map[path]
+        override suspend fun getByJapaneseName(japaneseName: String): FollowedActressEntity? =
+            map.values.firstOrNull { it.japaneseName == japaneseName }
+        override suspend fun upsert(entity: FollowedActressEntity) {
+            map[entity.path] = entity
+            flow.value = map.values.toList()
+        }
+        override suspend fun upsertAll(entities: List<FollowedActressEntity>) {
+            entities.forEach { map[it.path] = it }
+            flow.value = map.values.toList()
+        }
+        override suspend fun delete(path: String) {
+            map.remove(path)
+            flow.value = map.values.toList()
+        }
+        override suspend fun updateUnreadFlag(path: String, hasUnreadUpdate: Boolean) {
+            map[path]?.let {
+                map[path] = it.copy(hasUnreadUpdate = hasUnreadUpdate)
+                flow.value = map.values.toList()
+            }
+        }
+        override suspend fun clear() {
+            map.clear()
+            flow.value = emptyList()
+        }
+    }
+}

@@ -87,6 +87,21 @@ interface VideoSite {
     suspend fun search(keyword: String, page: Int = 1): CategoryPage
 
     /**
+     * 拉取关键词自动补全联想建议（不支持的站点默认返回空列表）。
+     */
+    suspend fun fetchSearchSuggestions(query: String): List<SearchSuggestion> = emptyList()
+
+    /**
+     * 拉取详情页远端分页相关推荐批次（不支持的站点默认返回空列表）。
+     */
+    suspend fun fetchRelatedVideosBatch(
+        remoteVideoId: String,
+        offset: Int,
+        count: Int,
+        selfVideoId: String
+    ): List<Video> = emptyList()
+
+    /**
      * 详情页“相关推荐”：无头 WebView 渲染详情页后回传页面 HTML，
      * 由此解析其中的视频卡片。纯本地解析、不发起网络请求；
      * 解析失败/无候选由调用方按空列表处理，不影响详情主流程。
@@ -103,13 +118,33 @@ interface VideoSite {
  */
 interface VideoDataSource : VideoSite
 
+/** 搜索自动补全单条建议（跨站点通用模型） */
+data class SearchSuggestion(
+    val value: String,
+    /** 原站分组标识：`pornstars` / `categories` / `channels` / `networks` 等 */
+    val group: String,
+    /** 关联视频数量（无则为 0） */
+    val count: Int = 0,
+    /** 可直接导航的站内相对路径；不可导航时为 `null`（点击改为提交关键词搜索） */
+    val path: String? = null
+)
+
+/** 详情页远端分页相关推荐元数据 */
+data class RelatedPaginationMeta(
+    val remoteVideoId: String,
+    val offset: Int,
+    val count: Int
+)
+
 /**
  * 详情页抓取结果：
  * @property video 详情主体（页面无有效内容时为 null）
  * @property relatedStatic 同一份详情文档中静态可见的相关推荐（未去重/未截断，
  *           由仓库层统一 dedupRelated）；站点推荐位多为 JS 动态渲染时为空
+ * @property relatedPagination 可选的远端相关推荐分页参数（如 Guru `/get_related_videos.php`）
  */
 data class VideoDetail(
     val video: Video?,
-    val relatedStatic: List<Video> = emptyList()
+    val relatedStatic: List<Video> = emptyList(),
+    val relatedPagination: RelatedPaginationMeta? = null
 )

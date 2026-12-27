@@ -80,6 +80,7 @@ import com.av123.video.data.model.Video
 import com.av123.video.data.repository.CategoryPageState
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.hasJapaneseScript
+import com.av123.video.data.source.isDefaultClusterSite
 import com.av123.video.data.source.normalizeJapaneseKana
 import com.av123.video.ui.components.ActressAvatar
 import com.av123.video.ui.components.PaginationBar
@@ -169,7 +170,8 @@ internal fun ActressHero(
     } else {
         null
     }
-    val canEditManualJapaneseName = onOpenManualJapaneseName != null && (
+    val canEditManualJapaneseName = onOpenManualJapaneseName != null &&
+        isDefaultClusterSite(resolvedSiteId) && (
         profile.hasCustomJapaneseName ||
             (!hasJapaneseScript(profile.japaneseName) &&
                 !hasJapaneseScript(peerActress?.japaneseName.orEmpty()))
@@ -588,15 +590,22 @@ internal fun ActressHeroCard(
                 }
             }
 
-            // 视频 / 观看 / 关注者 / 出道：123av 等宽四列；其他无关注人数的站点隐藏“关注者”一栏，保留字段与渲染接口
+            // 视频 / 观看 / 关注者 / 出道：123av 等宽四列；其他无关注人数/出道的站点按实际非空字段展示
             val showFollowersStat = profile.followers.isNotBlank() || profile.siteId == DEFAULT_SITE_ID
+            val showDebutStat = profile.debut.isNotBlank() || isDefaultClusterSite(profile.siteId)
             val stats = buildList {
-                add(profile.videos to stringResource(R.string.actress_stat_videos))
-                add(profile.views to stringResource(R.string.actress_stat_views))
+                if (profile.videos.isNotBlank() || isDefaultClusterSite(profile.siteId)) {
+                    add(profile.videos to stringResource(R.string.actress_stat_videos))
+                }
+                if (profile.views.isNotBlank() || isDefaultClusterSite(profile.siteId)) {
+                    add(profile.views to stringResource(R.string.actress_stat_views))
+                }
                 if (showFollowersStat) {
                     add(profile.followers to stringResource(R.string.actress_stat_followers))
                 }
-                add(profile.debut to stringResource(R.string.actress_stat_debut))
+                if (showDebutStat) {
+                    add(profile.debut to stringResource(R.string.actress_stat_debut))
+                }
             }
             Row(
                 modifier = Modifier

@@ -55,8 +55,10 @@ import com.av123.video.LocalAppContainer
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
 import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.model.NavChannel
 import com.av123.video.data.model.NavChannelGroup
 import com.av123.video.data.model.isUsableAvatarUrl
+import com.av123.video.data.source.GURU_SITE_ID
 import com.av123.video.data.net.AppError
 import com.av123.video.data.repository.SiteFeedState
 import com.av123.video.data.repository.VideoRepository
@@ -140,12 +142,32 @@ class ChannelsViewModel(
         feedState: SiteFeedState?
     ): ChannelsUiState {
         val feed = feedState?.feed
+        val rawGroups = feed?.navGroups.orEmpty()
+        val groups = if (siteId == GURU_SITE_ID && rawGroups.isNotEmpty()) {
+            ensureGuruQuickEntries(rawGroups)
+        } else {
+            rawGroups
+        }
         return ChannelsUiState(
             activeSiteId = siteId,
             isLoading = feed == null && feedState?.error == null,
             error = feedState?.error,
-            groups = feed?.navGroups.orEmpty()
+            groups = groups
         )
+    }
+
+    /** Guru 首页侧栏未暴露 `/tags/` 等可用索引入口时，在分栏页快捷区补充 */
+    private fun ensureGuruQuickEntries(groups: List<NavChannelGroup>): List<NavChannelGroup> {
+        val existingPaths = groups.flatMap { it.channels }.map { it.path.trimEnd('/') }.toSet()
+        val extras = buildList {
+            if ("/categories" !in existingPaths) add(NavChannel(name = "Categories", path = "/categories/"))
+            if ("/models" !in existingPaths) add(NavChannel(name = "Models", path = "/models/"))
+            if ("/sites" !in existingPaths) add(NavChannel(name = "Sites", path = "/sites/"))
+            if ("/tags" !in existingPaths) add(NavChannel(name = "Tags", path = "/tags/"))
+        }
+        if (extras.isEmpty()) return groups
+        val first = groups.first()
+        return listOf(first.copy(channels = first.channels + extras)) + groups.drop(1)
     }
 }
 

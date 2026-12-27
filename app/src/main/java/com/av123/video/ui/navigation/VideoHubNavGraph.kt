@@ -387,7 +387,10 @@ internal fun NavGraphBuilder.listDestinations(
     ) { entry ->
         SearchScreen(
             onBack = { navController.popBackStackIfCurrent(entry) },
-            onVideoClick = onVideoClick
+            onVideoClick = onVideoClick,
+            onEntryClick = { entrySiteId, entryTitle, entryPath ->
+                navController.navigate(Routes.channel(entryTitle, entryPath, entrySiteId))
+            }
         )
     }
 }

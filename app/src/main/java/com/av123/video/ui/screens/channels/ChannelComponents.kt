@@ -67,8 +67,11 @@ import androidx.compose.ui.unit.sp
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.R
 import com.av123.video.ui.theme.Motion
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
 import com.av123.video.data.model.IndexEntry
 import com.av123.video.data.model.Video
+import com.av123.video.data.model.isUsableAvatarUrl
 import com.av123.video.data.source.VideoCodeNormalizer
 import com.av123.video.data.source.hasExactActressPrefix
 import com.av123.video.data.source.matchesExactActressName
@@ -91,17 +94,44 @@ internal data class ActressFollowPickerTarget(
     val japaneseName: String
 )
 
-internal fun isGenresIndexPath(path: String): Boolean =
-    path.substringBefore('?').trimEnd('/').substringAfterLast('/') == "genres"
+internal fun isGenresIndexPath(path: String): Boolean {
+    val seg = path.substringBefore('?').trimEnd('/').substringAfterLast('/').lowercase()
+    return seg == "genres" || seg == "categories" || seg == "tags"
+}
 
 /**
- * 是否为“女演员”索引页（路径形如 /cn/actresses）。
- * 该页条目用竖向卡片网格，且带服务端搜索框与身高/罩杯/年龄/排序筛选。
- * 注意 /cn/actresses/<name> 是某位演员的视频流页，末段不是 actresses。
+ * 是否为“女演员 / 创作者”索引页（如 `/cn/actresses`、`/idols`、`/models/`、`/models/title/`、`/models/2/`）。
+ * 注意 `/cn/actresses/<name>` 与 `/models/<slug>/` 是某位创作者的视频流页，返回 false。
  */
 internal fun isActressesIndexPath(path: String): Boolean {
-    val seg = path.substringBefore('?').trimEnd('/').substringAfterLast('/')
-    return seg == "actresses" || seg == "idols"
+    val clean = path.substringBefore('?').substringBefore('#').trimEnd('/').lowercase()
+    val seg = clean.substringAfterLast('/')
+    if (seg == "actresses" || seg == "idols") return true
+    if (clean == "/models") return true
+    if (clean.startsWith("/models/")) {
+        val rest = clean.removePrefix("/models/")
+        val first = rest.substringBefore('/')
+        return rest.all { it.isDigit() } || first == "title" || first == "total-videos"
+    }
+    return false
+}
+
+/**
+ * 是否为 Guru `/sites/` 厂牌索引页（含 `/sites/title-az/`、`/sites/title-za/`、`/sites/total-videos/`、`/sites/{n}/`）。
+ * 这些条目带有缩略图但不是创作者，应以片商卡片而非带关注按钮的创作者卡片渲染。
+ */
+internal fun isSitesIndexPath(path: String): Boolean {
+    val clean = path.substringBefore('?').substringBefore('#').trimEnd('/').lowercase()
+    if (clean == "/sites") return true
+    if (clean.startsWith("/sites/")) {
+        val rest = clean.removePrefix("/sites/")
+        val first = rest.substringBefore('/')
+        return rest.all { it.isDigit() } ||
+            first == "title-az" ||
+            first == "title-za" ||
+            first == "total-videos"
+    }
+    return false
 }
 
 /**
@@ -143,11 +173,13 @@ internal fun EntriesGrid(
             }
         }
     }
-    // 四种条目形态：演员（优先于排行标记，兼容 LTX /idols 网页回退带的 rank）/系列/制作商=整行单列；类别=自适应多列小卡
+    // 四种条目形态：片商/站点=整行片商卡（不含关注按钮）；演员=整行演员卡；系列=排行行；类别/标签=自适应多列小卡
     val first = entries.firstOrNull()
-    val actresses = actressLayout || first?.avatarUrl?.isNotBlank() == true
-    val ranked = !actresses && first?.rank != null
-    val makers = first?.logo?.isNotBlank() == true
+    val sitesIndex = first != null && isSitesIndexPath(first.path.substringBeforeLast('/', "")) ||
+        (first?.path?.startsWith("/sites/", ignoreCase = true) == true)
+    val actresses = !sitesIndex && (actressLayout || first?.avatarUrl?.isNotBlank() == true)
+    val ranked = !actresses && !sitesIndex && first?.rank != null
+    val makers = sitesIndex || first?.logo?.isNotBlank() == true
     val singleColumn = ranked || actresses || makers
     val gridState = rememberLazyGridState()
     // 翻页或切换筛选条件后回到顶部；从详情页/子页返回时不重置滚动位置
@@ -451,23 +483,33 @@ internal fun MakerCard(entry: IndexEntry, onClick: () -> Unit) {
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // logo 徽标：网页为文字 wordmark，超长时尾部省略，保持方块不被撑开
+            // logo 徽标：站点缩略图优先用图渲染，否则回退文字 wordmark（超长尾部省略）
+            val hasThumbnail = entry.logo.isBlank() && isUsableAvatarUrl(entry.avatarUrl)
             Box(
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(width = if (hasThumbnail) 84.dp else 56.dp, height = if (hasThumbnail) 48.dp else 56.dp)
                     .clip(AppShapes.Medium)
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = entry.logo.ifBlank { entry.name },
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 6.dp)
-                )
+                if (hasThumbnail) {
+                    AsyncImage(
+                        model = entry.avatarUrl,
+                        contentDescription = entry.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text(
+                        text = entry.logo.ifBlank { entry.name },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+                }
             }
             Column(
                 modifier = Modifier

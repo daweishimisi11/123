@@ -54,6 +54,7 @@ import com.av123.video.data.repository.ActressAvatarStore
 import com.av123.video.data.repository.CategoryPageState
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.TpdbProfile
 import com.av123.video.data.source.defaultClusterPeerSiteId
 import com.av123.video.data.source.SiteUrls
 import com.av123.video.data.source.extractActressSlugFromPath
@@ -98,6 +99,7 @@ fun ChannelScreen(
     val container = LocalAppContainer.current
     val resolvedSiteId = container.siteRegistry.normalizeSiteId(siteId)
     val siteWorkspace = remember(resolvedSiteId) { container.workspaceForSite(resolvedSiteId) }
+    val siteCapabilities = remember(resolvedSiteId) { container.siteRegistry.capabilitiesFor(resolvedSiteId) }
     val appSettings by container.appSettingsState.collectAsStateWithLifecycle()
     val followedActresses by siteWorkspace.followedActressRepository.actresses
         .collectAsStateWithLifecycle()
@@ -110,8 +112,11 @@ fun ChannelScreen(
             crossSiteActressResolver = if (siteWorkspace.supportsCrossSite) container.crossSiteActressResolver else null,
             followedActressRepository = siteWorkspace.followedActressRepository,
             followedActressMergeService = if (siteWorkspace.supportsCrossSite) container.followedActressMergeService else null,
-            actressOverrideRepository = if (siteWorkspace.supportsCrossSite) container.actressOverrideRepository else null,
+            actressOverrideRepository = siteWorkspace.actressOverrideRepository,
             tpdbClient = container.tpdbClient,
+            tpdbProfile = siteCapabilities.tpdbProfile,
+            avatarDir = if (siteWorkspace.supportsCrossSite) null else siteWorkspace.avatarDir,
+            westernTpdbEnricher = container.westernTpdbEnricherForSite(resolvedSiteId),
             settingsStore = container.settingsStore,
             tokenProvider = { container.appSettingsState.value.settings.tpdbApiToken },
             autoRefresh = autoRefresh
@@ -120,7 +125,8 @@ fun ChannelScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val peerActress by viewModel.peerActress.collectAsStateWithLifecycle()
     val listLayout = appSettings.settings.videoLayout == VideoLayout.LIST
-    val tpdbEnabled = appSettings.settings.tpdbEnrichmentEnabled
+    val tpdbEnabled = appSettings.settings.tpdbEnrichmentEnabled ||
+        siteCapabilities.tpdbProfile == TpdbProfile.WESTERN
     val tpdbHasToken = appSettings.settings.tpdbApiToken.isNotBlank()
     val targetPeerSiteId = remember(resolvedSiteId) {
         defaultClusterPeerSiteId(resolvedSiteId)
@@ -789,7 +795,11 @@ fun ChannelScreen(
         TpdbMatchSheet(
             state = tpdbSheetState,
             hasToken = tpdbHasToken,
-            codeChips = pageCodeVideos.map { it.first },
+            codeChips = if (siteCapabilities.tpdbProfile == TpdbProfile.WESTERN) {
+                emptyList()
+            } else {
+                pageCodeVideos.map { it.first }
+            },
             onSaveTokenAndSearch = { token -> viewModel.saveTpdbTokenAndSearch(token) },
             onQueryChange = viewModel::updateTpdbQuery,
             onSearch = { q -> viewModel.searchTpdbByQuery(q) },

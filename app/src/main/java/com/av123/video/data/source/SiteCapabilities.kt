@@ -69,6 +69,7 @@ data class SiteCapabilities(
     val validationTimeoutMs: Long = DEFAULT_VALIDATION_TIMEOUT_MS,
     val ephemeralQueryParams: Set<String> = emptySet(),
     val cachePlaybackSource: Boolean = true,
+    val supportsSearchSuggestions: Boolean = false,
     val displayQualityMap: Map<String, String> = emptyMap()
 ) {
     /** 将站点原始清晰度标签映射为 UI 展示标签（如 Guru 的 `2160p -> 1080p`） */
@@ -112,6 +113,7 @@ data class SiteCapabilities(
             validationTimeoutMs = GURU_VALIDATION_TIMEOUT_MS,
             ephemeralQueryParams = setOf("v-acctoken"),
             cachePlaybackSource = false,
+            supportsSearchSuggestions = true,
             displayQualityMap = mapOf("2160p" to "1080p")
         )
 

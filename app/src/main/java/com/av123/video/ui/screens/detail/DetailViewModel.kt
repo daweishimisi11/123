@@ -35,6 +35,7 @@ import com.av123.video.data.repository.mergePeerReleaseDateRow
 import com.av123.video.data.repository.watchDayKey
 import com.av123.video.data.source.GuruParsers
 import com.av123.video.data.source.GuruWrongIpException
+import com.av123.video.data.source.RelatedPaginationMeta
 import com.av123.video.data.source.SiteCapabilities
 import com.av123.video.data.source.StreamProtocol
 import com.av123.video.data.source.TpdbProfile
@@ -358,9 +359,18 @@ internal class DetailViewModel(
     private var allRelated: List<Video> = emptyList()
     private var visibleRelatedCount = 0
 
-    /** 是否还有未展示的推荐（控制“加载更多”按钮显隐） */
+    /** 是否还有未展示的推荐（控制“加载更多”按钮显隐，兼顾本地切片与远端分页） */
     private val _canLoadMoreRelated = MutableStateFlow(false)
     val canLoadMoreRelated: StateFlow<Boolean> = _canLoadMoreRelated.asStateFlow()
+
+    /** 远端相关推荐加载中状态 */
+    private val _relatedLoadingMore = MutableStateFlow(false)
+    val relatedLoadingMore: StateFlow<Boolean> = _relatedLoadingMore.asStateFlow()
+
+    private var relatedPaginationMeta: RelatedPaginationMeta? = null
+    private var relatedRemoteOffset: Int = 0
+    private var relatedHasMoreRemote: Boolean = false
+    private var relatedLoadMoreJob: Job? = null
 
     /** 推荐提取是否仍在进行（无头 WebView 加载/轮询窗口内显示骨架，结束置 false） */
     private val _relatedLoading = MutableStateFlow(true)
@@ -812,6 +822,14 @@ internal class DetailViewModel(
             commitDiskCacheNow()
         }
         preloadHighResCover(initialWithWesternCache)
+        if (result.relatedPagination != null) {
+            val isSameRemoteVideo = relatedPaginationMeta?.remoteVideoId == result.relatedPagination.remoteVideoId
+            relatedPaginationMeta = result.relatedPagination
+            if (!isSameRemoteVideo) {
+                relatedRemoteOffset = result.relatedPagination.offset
+                relatedHasMoreRemote = result.relatedPagination.remoteVideoId.isNotBlank()
+            }
+        }
         if (result.relatedStatic.isNotEmpty()) {
             replaceRelated(result.relatedStatic, preserveExpanded = allRelated.isNotEmpty())
             finishRelatedLoading()
@@ -819,6 +837,7 @@ internal class DetailViewModel(
         } else if (initialWithWesternCache.sourcePageUrl.isBlank() ||
             siteCapabilities.streamProtocol == StreamProtocol.PROGRESSIVE_MP4
         ) {
+            publishRelated()
             // 无静态推荐且缺少详情页地址或 MP4 站点无 WebView 兜底：立即收尾避免骨架常驻
             finishRelatedLoading()
             AppLog.d(TAG_RELATED, "本次详情无静态推荐且无需 WebView 兜底，结束相关推荐加载")
@@ -1313,31 +1332,78 @@ internal class DetailViewModel(
     }
 
     /**
-     * “加载更多”：可见条数追加一页（纯本地切片，同步完成无需 loading 态）。
+     * “加载更多”：优先展示完整池中未展开的本地条目；本地展开完毕后若站点提供远端分页参数，
+     * 继续拉取下一批并按 `siteId:id` 去重合并（剔除当前视频自身）。
      */
     fun loadMoreRelated() {
         if (!_canLoadMoreRelated.value) return
-        val previousVisible = visibleRelatedCount
-        visibleRelatedCount = relatedNextVisible(
-            currentVisible = visibleRelatedCount,
-            total = allRelated.size,
-            pageSize = DetailRepository.RELATED_PAGE_SIZE
-        )
-        publishRelated()
-        if (visibleRelatedCount > previousVisible) {
-            scheduleRelatedCoverEnrichment(
-                related = allRelated.take(visibleRelatedCount),
-                maxCount = visibleRelatedCount.coerceAtLeast(DetailRepository.RELATED_PAGE_SIZE)
+        if (visibleRelatedCount < allRelated.size) {
+            val previousVisible = visibleRelatedCount
+            visibleRelatedCount = relatedNextVisible(
+                currentVisible = visibleRelatedCount,
+                total = allRelated.size,
+                pageSize = DetailRepository.RELATED_PAGE_SIZE
             )
+            publishRelated()
+            if (visibleRelatedCount > previousVisible) {
+                scheduleRelatedCoverEnrichment(
+                    related = allRelated.take(visibleRelatedCount),
+                    maxCount = visibleRelatedCount.coerceAtLeast(DetailRepository.RELATED_PAGE_SIZE)
+                )
+            }
+            return
+        }
+        val meta = relatedPaginationMeta ?: return
+        if (!relatedHasMoreRemote || _relatedLoadingMore.value) return
+        relatedLoadMoreJob?.cancel()
+        relatedLoadMoreJob = viewModelScope.launch {
+            _relatedLoadingMore.value = true
+            try {
+                val requestOffset = relatedRemoteOffset
+                val batch = videoRepository.fetchRelatedVideosBatch(
+                    siteId = normalizedSiteId,
+                    remoteVideoId = meta.remoteVideoId,
+                    offset = requestOffset,
+                    count = meta.count,
+                    selfVideoId = videoId
+                )
+                val existingKeys = HashSet<String>(allRelated.size + 1).apply {
+                    add("$normalizedSiteId:$videoId")
+                    allRelated.forEach { add("${it.siteId}:${it.id}") }
+                }
+                val newItems = batch.filter { item ->
+                    existingKeys.add("${item.siteId}:${item.id}")
+                }
+                relatedRemoteOffset = requestOffset + batch.size
+                if (newItems.isEmpty() || batch.size < meta.count) {
+                    relatedHasMoreRemote = false
+                }
+                if (newItems.isNotEmpty()) {
+                    allRelated = allRelated + newItems
+                    visibleRelatedCount = allRelated.size
+                }
+                publishRelated()
+            } finally {
+                _relatedLoadingMore.value = false
+            }
         }
     }
 
     /** 用新的完整池替换数据：首次只展示第一页；刷新时保留已展开条数（夹在一页与总量之间） */
     private fun replaceRelated(items: List<Video>, preserveExpanded: Boolean) {
-        allRelated = items
-        val firstPage = minOf(DetailRepository.RELATED_PAGE_SIZE, items.size)
+        val merged = if (preserveExpanded && allRelated.size > items.size && relatedPaginationMeta != null) {
+            val seen = HashSet<String>()
+            buildList {
+                items.forEach { if (seen.add("${it.siteId}:${it.id}")) add(it) }
+                allRelated.forEach { if (seen.add("${it.siteId}:${it.id}")) add(it) }
+            }
+        } else {
+            items
+        }
+        allRelated = merged
+        val firstPage = minOf(DetailRepository.RELATED_PAGE_SIZE, merged.size)
         visibleRelatedCount = if (preserveExpanded) {
-            visibleRelatedCount.coerceIn(firstPage, items.size)
+            visibleRelatedCount.coerceIn(firstPage, merged.size)
         } else {
             firstPage
         }
@@ -1347,7 +1413,7 @@ internal class DetailViewModel(
     /** 依据完整池与可见条数刷新对外状态 */
     private fun publishRelated() {
         _related.value = allRelated.take(visibleRelatedCount)
-        _canLoadMoreRelated.value = visibleRelatedCount < allRelated.size
+        _canLoadMoreRelated.value = visibleRelatedCount < allRelated.size || relatedHasMoreRemote
     }
 
     /**

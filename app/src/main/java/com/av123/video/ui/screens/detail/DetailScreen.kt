@@ -309,6 +309,7 @@ fun DetailScreen(
     // 详情页相关推荐（无头 WebView 渲染后解析，空列表时整区隐藏）
     val relatedVideos by detailViewModel.related.collectAsStateWithLifecycle()
     val relatedLoading by detailViewModel.relatedLoading.collectAsStateWithLifecycle()
+    val relatedLoadingMore by detailViewModel.relatedLoadingMore.collectAsStateWithLifecycle()
     val canLoadMoreRelated by detailViewModel.canLoadMoreRelated
         .collectAsStateWithLifecycle()
     val localeTitleLoading by detailViewModel.localeTitleLoading.collectAsStateWithLifecycle()
@@ -1125,6 +1126,7 @@ fun DetailScreen(
                         onTitleLongClick = { showCopyTitleDialog = true },
                         relatedVideos = relatedVideos,
                         relatedLoading = relatedLoading,
+                        relatedLoadingMore = relatedLoadingMore,
                         canLoadMoreRelated = canLoadMoreRelated,
                         onLoadMoreRelated = detailViewModel::loadMoreRelated,
                         onVideoClick = onVideoClick,

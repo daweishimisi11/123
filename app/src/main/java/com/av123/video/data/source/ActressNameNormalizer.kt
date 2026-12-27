@@ -5,6 +5,7 @@ import java.text.Normalizer
 private val HALF_WIDTH_KANA_RUN = Regex("""[\uFF61-\uFF9F]+""")
 private val COLLAPSE_WHITESPACE = Regex("""\s+""")
 private val ACTRESS_DETAIL_PATH = Regex("""^(?:/[a-zA-Z]{2,5})?/(?:actresses|idol|models)/([^/]+)$""")
+private val RESERVED_MODELS_INDEX_SLUGS = setOf("title", "total-videos", "top-rated")
 private val LEADING_LOCALE_SEGMENT = Regex("""^/[a-zA-Z]{2,5}(?=/|$)""")
 private val ALIAS_PREFIX_REGEX = Regex("""^(?:also\s+known\s+as|別名|别名|aka)\s*[:：]\s*""", RegexOption.IGNORE_CASE)
 private val ALIAS_SPLIT_REGEX = Regex("""[,，、､/|]+""")
@@ -173,11 +174,18 @@ internal fun formatActressBilingualName(englishName: String, japaneseName: Strin
     return "$en ($ja)"
 }
 
-/** 从演员个人页或详情页演员链接提取演员 slug（纯 `/actresses` 索引页返回 null） */
+/** 从演员个人页或详情页演员链接提取演员 slug（纯索引页、排序路径或纯数字分页返回 null） */
 internal fun extractActressSlugFromPath(path: String): String? {
     val clean = path.substringBefore('?').substringBefore('#').trimEnd('/')
     if (clean.isBlank()) return null
-    return ACTRESS_DETAIL_PATH.find(clean)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+    val slug = ACTRESS_DETAIL_PATH.find(clean)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+        ?: return null
+    if (clean.contains("/models/", ignoreCase = true) &&
+        (slug.lowercase() in RESERVED_MODELS_INDEX_SLUGS || slug.all { it.isDigit() })
+    ) {
+        return null
+    }
+    return slug
 }
 
 /** 把同站相对路径转换为指定语种前缀路径（如 `/ja/...`、`/en/...`），保留查询串 */

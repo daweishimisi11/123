@@ -127,6 +127,7 @@ internal fun RelatedSection(
     canLoadMore: Boolean,
     onLoadMore: () -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
+    loadingMore: Boolean = false,
     coverAspectRatio: Float = CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO
 ) {
     val haptics = rememberAppHaptics()
@@ -154,18 +155,26 @@ internal fun RelatedSection(
         }
         if (canLoadMore) {
             Spacer(Modifier.height(12.dp))
-            // 整行描边按钮：向下箭头 + 文案，展开后剩余条数不足一页时隐藏
+            // 整行按钮：本地展开或拉取远端下一批相关推荐
             TextButton(
                 onClick = {
                     haptics.tick()
                     onLoadMore()
                 },
+                enabled = !loadingMore,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = AppIcons.KeyboardArrowDown,
-                    contentDescription = null
-                )
+                if (loadingMore) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = AppIcons.KeyboardArrowDown,
+                        contentDescription = null
+                    )
+                }
                 Spacer(Modifier.width(6.dp))
                 Text(text = stringResource(R.string.related_load_more))
             }

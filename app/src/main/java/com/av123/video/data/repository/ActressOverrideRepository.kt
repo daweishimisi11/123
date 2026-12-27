@@ -16,11 +16,13 @@ import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.extractEnglishActressKeys
 import com.av123.video.data.source.extractJapaneseActressKeys
 import com.av123.video.data.source.hasJapaneseScript
+import com.av123.video.data.source.isDefaultClusterSite
 import com.av123.video.data.source.isLtxActressAvatarUrl
 import com.av123.video.data.source.normalizeActressMatchKey
 import com.av123.video.data.source.normalizeEnglishActressKey
 import com.av123.video.data.source.normalizeJapaneseKana
 import com.av123.video.data.tpdb.TpdbPerformerCandidate
+import com.av123.video.data.tpdb.WesternTpdbCacheStore
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import java.net.URI
@@ -196,7 +198,7 @@ fun mergeActressProfileWithOverride(
 class ActressOverrideRepository(
     private val overrideDao: ActressOverrideDao,
     private val followedActressDao: FollowedActressDao,
-    private val crossSiteActressResolver: CrossSiteActressResolver,
+    private val crossSiteActressResolver: CrossSiteActressResolver? = null,
     private val ltxBaseUrlProvider: () -> String = { "" },
     private val onEvictReplacedAvatar: (String) -> Unit = {},
     private val onDeleteLocalAvatar: (String) -> Unit = {},
@@ -212,6 +214,25 @@ class ActressOverrideRepository(
     ): ActressOverrideEntity? {
         val cleanPath = sitePath.substringBefore('?').trim()
         val resolvedSite = siteId.trim().ifBlank { DEFAULT_SITE_ID }
+        val isolatedSite = !isDefaultClusterSite(resolvedSite)
+
+        if (isolatedSite) {
+            if (cleanPath.isNotBlank()) {
+                runCatchingCancellable { overrideDao.getByKey("path:$cleanPath") }
+                    .getOrNull()
+                    ?.let { return it }
+            }
+            val westernKey = WesternTpdbCacheStore.normalizeWesternCreatorKey(name)
+            if (westernKey.isNotBlank()) {
+                runCatchingCancellable { overrideDao.getByKey("$resolvedSite:$westernKey") }
+                    .getOrNull()
+                    ?.let { return it }
+                runCatchingCancellable { overrideDao.findByEnglishKey(westernKey) }
+                    .getOrNull()
+                    ?.let { return it }
+            }
+            return null
+        }
 
         if (cleanPath.isNotBlank()) {
             runCatchingCancellable { overrideDao.findBySitePath(cleanPath) }
@@ -234,7 +255,7 @@ class ActressOverrideRepository(
             }
         }
 
-        val mapping = crossSiteActressResolver.findCachedMapping(
+        val mapping = crossSiteActressResolver?.findCachedMapping(
             sitePath = cleanPath,
             japaneseName = japaneseName,
             name = name
@@ -459,7 +480,7 @@ class ActressOverrideRepository(
             )
             overrideDao.upsert(merged)
             runCatchingCancellable {
-                crossSiteActressResolver.upsertMappingJapaneseName(
+                crossSiteActressResolver?.upsertMappingJapaneseName(
                     siteId = siteId,
                     sitePath = sitePath,
                     name = baseProfile.name,
@@ -856,6 +877,21 @@ class ActressOverrideRepository(
     ): ActressOverrideEntity {
         val cleanPath = sitePath.substringBefore('?').trim()
         val resolvedSite = siteId.trim().ifBlank { DEFAULT_SITE_ID }
+        if (!isDefaultClusterSite(resolvedSite)) {
+            val westernKey = existing?.normalizedEnglishKey?.ifBlank { null }
+                ?: WesternTpdbCacheStore.normalizeWesternCreatorKey(name)
+            val key = existing?.overrideKey?.ifBlank { null } ?: when {
+                westernKey.isNotBlank() -> "$resolvedSite:$westernKey"
+                else -> "path:$cleanPath"
+            }
+            return existing?.copy(
+                normalizedEnglishKey = westernKey
+            ) ?: ActressOverrideEntity(
+                overrideKey = key,
+                normalizedEnglishKey = westernKey,
+                updatedAt = now
+            )
+        }
         val path123 = existing?.site123avPath?.ifBlank { null }
             ?: if (resolvedSite == DEFAULT_SITE_ID) cleanPath else peerMatch?.takeIf { it.siteId == DEFAULT_SITE_ID }?.path.orEmpty()
         val pathLtx = existing?.siteLtxPath?.ifBlank { null }

@@ -91,6 +91,7 @@ class CategoryRepository(
     private val actressResolver: CrossSiteActressResolver? = null,
     private val followedActressDao: FollowedActressDao? = null,
     private val actressOverrideRepository: ActressOverrideRepository? = null,
+    private val actressOverrideRepositoryProvider: (siteId: String) -> ActressOverrideRepository? = { actressOverrideRepository },
     private val onEvictLtxAvatar: (String) -> Unit = {},
     private val actressPageLoader: ActressPageLoader? = null
 ) {
@@ -194,32 +195,30 @@ class CategoryRepository(
                 }
             }
         }
-        val overrideRepo = actressOverrideRepository
-        if (overrideRepo != null) {
-            channelsByComposite.keys.toList().forEach { key ->
-                val state = channelsByComposite[key] ?: return@forEach
-                val siteId = key.substringBefore('|')
-                val path = key.substringAfter('|')
-                var nextState = state
-                val profile = state.actressProfile
-                if (profile != null) {
-                    rawChannelActressProfiles.putIfAbsent(key, profile)
-                    val merged = runCatchingCancellable {
-                        overrideRepo.applyOverride(siteId, path, profile)
-                    }.getOrNull()
-                    if (merged != null && merged != profile) {
-                        nextState = nextState.copy(actressProfile = merged)
-                    }
+        channelsByComposite.keys.toList().forEach { key ->
+            val state = channelsByComposite[key] ?: return@forEach
+            val siteId = key.substringBefore('|')
+            val path = key.substringAfter('|')
+            val overrideRepo = actressOverrideRepositoryProvider(siteId) ?: return@forEach
+            var nextState = state
+            val profile = state.actressProfile
+            if (profile != null) {
+                rawChannelActressProfiles.putIfAbsent(key, profile)
+                val merged = runCatchingCancellable {
+                    overrideRepo.applyOverride(siteId, path, profile)
+                }.getOrNull()
+                if (merged != null && merged != profile) {
+                    nextState = nextState.copy(actressProfile = merged)
                 }
-                if (state.entries.any { extractActressSlugFromPath(it.path) != null }) {
-                    val upgradedEntries = applyEntryOverridesAndLocalNames(siteId, state.entries)
-                    if (upgradedEntries != state.entries) {
-                        nextState = nextState.copy(entries = upgradedEntries)
-                    }
+            }
+            if (state.entries.any { extractActressSlugFromPath(it.path) != null }) {
+                val upgradedEntries = applyEntryOverridesAndLocalNames(siteId, state.entries)
+                if (upgradedEntries != state.entries) {
+                    nextState = nextState.copy(entries = upgradedEntries)
                 }
-                if (nextState != state) {
-                    channelsByComposite[key] = nextState
-                }
+            }
+            if (nextState != state) {
+                channelsByComposite[key] = nextState
             }
         }
         publishHydratedPages(decodedBySite, channelsByComposite)
@@ -790,9 +789,10 @@ class CategoryRepository(
                     rawChannelActressProfiles[channelStateKey(siteId, path)] = rawMergedProfile
                     mergedBaseProfileForCache = rawMergedProfile
                 }
-                val finalDisplayProfile = if (rawMergedProfile != null && actressOverrideRepository != null) {
+                val overrideRepo = actressOverrideRepositoryProvider(siteId)
+                val finalDisplayProfile = if (rawMergedProfile != null && overrideRepo != null) {
                     runCatchingCancellable {
-                        actressOverrideRepository.applyOverride(siteId, path, rawMergedProfile)
+                        overrideRepo.applyOverride(siteId, path, rawMergedProfile)
                     }.getOrNull() ?: rawMergedProfile
                 } else {
                     rawMergedProfile
@@ -1126,7 +1126,7 @@ class CategoryRepository(
                                             peerPath = match?.path.orEmpty()
                                         )
                                         rawEntryAvatars["$siteId|${entry.path}"] = avatar123
-                                        resolvedFinalAvatar = actressOverrideRepository?.let { repo ->
+                                        resolvedFinalAvatar = actressOverrideRepositoryProvider(siteId)?.let { repo ->
                                             runCatchingCancellable {
                                                 repo.resolvePreferredAvatar(
                                                     siteId = siteId,
@@ -1350,7 +1350,7 @@ class CategoryRepository(
         val followedList = runCatchingCancellable {
             followedActressDao?.getAll().orEmpty()
         }.getOrDefault(emptyList())
-        val overrideRepo = actressOverrideRepository
+        val overrideRepo = actressOverrideRepositoryProvider(siteId)
         var changed = false
         val updated = entries.map { entry ->
             if (extractActressSlugFromPath(entry.path) == null) return@map entry
@@ -1573,10 +1573,10 @@ class CategoryRepository(
 
     /** 备份导入覆盖/头像后刷新内存中所有已加载的创作者资料与索引头像（无需重新联网或冷启动）。 */
     suspend fun reapplyAllLoadedActressOverrides() {
-        val repo = actressOverrideRepository ?: return
         _channelPagesBySite.value.toList().forEach { (chKey, chState) ->
             val chSite = chKey.substringBefore('|')
             val chPath = chKey.substringAfter('|')
+            val repo = actressOverrideRepositoryProvider(chSite) ?: return@forEach
             val baseProfile = rawChannelActressProfiles[chKey] ?: chState.actressProfile
             val mergedProfile = if (baseProfile != null) {
                 runCatchingCancellable { repo.applyOverride(chSite, chPath, baseProfile) }.getOrNull()
@@ -1604,27 +1604,28 @@ class CategoryRepository(
     /** 重新将本地 ActressOverrideEntity 合并到指定频道页，并同步刷新已加载索引页的创作者头像 */
     suspend fun reapplyChannelActressOverride(siteId: String, path: String) {
         val targetSite = normalizeSiteId(siteId)
+        val targetRepo = actressOverrideRepositoryProvider(targetSite)
         val key = channelStateKey(targetSite, path)
         val baseProfile = rawChannelActressProfiles[key]
             ?: _channelPagesBySite.value[key]?.actressProfile
         if (baseProfile != null) {
-            val merged = actressOverrideRepository?.let { repo ->
+            val merged = targetRepo?.let { repo ->
                 runCatchingCancellable { repo.applyOverride(targetSite, path, baseProfile) }.getOrNull()
             } ?: baseProfile
             updateChannelState(targetSite, path) { prev ->
                 prev?.copy(actressProfile = merged)
             }
         }
-        if (actressOverrideRepository != null) {
-            _channelPagesBySite.value.entries.toList().forEach { (chKey, chState) ->
-                if (chState.entries.any { extractActressSlugFromPath(it.path) != null }) {
-                    val chSite = chKey.substringBefore('|')
-                    val chPath = chKey.substringAfter('|')
-                    val refreshed = applyEntryOverridesAndLocalNames(chSite, chState.entries)
-                    if (refreshed != chState.entries) {
-                        updateChannelState(chSite, chPath) { prev ->
-                            prev?.copy(entries = refreshed)
-                        }
+        _channelPagesBySite.value.entries.toList().forEach { (chKey, chState) ->
+            val chSite = chKey.substringBefore('|')
+            if (actressOverrideRepositoryProvider(chSite) != null &&
+                chState.entries.any { extractActressSlugFromPath(it.path) != null }
+            ) {
+                val chPath = chKey.substringAfter('|')
+                val refreshed = applyEntryOverridesAndLocalNames(chSite, chState.entries)
+                if (refreshed != chState.entries) {
+                    updateChannelState(chSite, chPath) { prev ->
+                        prev?.copy(entries = refreshed)
                     }
                 }
             }

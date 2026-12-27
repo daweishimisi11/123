@@ -164,6 +164,18 @@ class SearchRepository(
         }
     }
 
+    suspend fun fetchSearchSuggestions(
+        query: String,
+        siteId: String = _state.value.siteId
+    ): List<com.av123.video.data.source.SearchSuggestion> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return emptyList()
+        val targetSite = siteId.trim().ifBlank { DEFAULT_SITE_ID }
+        return runCatchingCancellable {
+            siteProvider(targetSite).fetchSearchSuggestions(clean)
+        }.getOrDefault(emptyList())
+    }
+
     fun clear() {
         searchJob?.cancel()
         coverJob?.cancel()

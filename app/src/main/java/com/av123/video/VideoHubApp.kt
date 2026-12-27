@@ -377,6 +377,7 @@ class AppContainer(context: Context) {
         actressMappingDao = database.actressMappingDao(),
         actressResolver = crossSiteActressResolver,
         actressOverrideRepository = actressOverrideRepository,
+        actressOverrideRepositoryProvider = { siteId -> workspaceForSite(siteId).actressOverrideRepository },
         crossSiteRateLimiter = crossSiteRateLimiter,
         onEvictLtxAvatar = { url -> CoverCacheManager.evictReplacedLtxAvatar(appContext, url) },
         playbackCacheFile = java.io.File(appContext.filesDir, "playback-source-cache.json"),
@@ -446,7 +447,8 @@ class AppContainer(context: Context) {
             historyRepository = historyRepository,
             favoriteRepository = favoriteRepository,
             followedActressRepository = followedActressRepository,
-            searchHistoryRepository = searchHistoryRepository
+            searchHistoryRepository = searchHistoryRepository,
+            actressOverrideRepository = actressOverrideRepository
         )
         WorkspaceContainerManager(
             context = appContext,

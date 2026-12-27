@@ -74,6 +74,16 @@ class WesternTpdbAutoEnricher(
         return updated to genders
     }
 
+    /** 手动在创作者详情页重新匹配 TPDB 后同步更新 WESTERN 缓存，保证详情页头像与性别立即一致 */
+    fun syncManualMatch(creatorName: String, candidate: TpdbPerformerCandidate) {
+        cacheStore.putPositive(creatorName, candidate)
+    }
+
+    /** 手动清除创作者 TPDB 资料后移除 WESTERN 正/负缓存 */
+    fun clearManualMatch(creatorName: String) {
+        cacheStore.remove(creatorName)
+    }
+
     /**
      * 针对尚未命中本地缓存（且不在负缓存冷却期内）的创作者执行 TPDB 精确查询。
      * 按批次（或 ~1.2s 兜底窗口）通过 [onBatchReady] 一次性提交更新，减少多次跳动重排。

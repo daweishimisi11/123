@@ -156,11 +156,22 @@ class GuruVideoDataSourceTest {
         val sites = source.fetchSitesIndex(page = 1, sort = "most-popular")
         assertFalse(calls.last().contains("most-popular"))
         assertEquals(3, sites.entries.size)
-        val suggestions = source.fetchSearchSuggestions("ana")
+        val suggestions = source.fetchSearchSuggestionsRaw("ana")
         assertTrue(calls.last().contains("lang=en"))
         assertEquals(8, suggestions?.suggestions?.size)
+        val genericSuggestions = source.fetchSearchSuggestions("ana")
+        assertEquals(8, genericSuggestions.size)
+        assertTrue(genericSuggestions.filter { it.group == "channels" }.all { it.path == null })
+        assertEquals("/networks/network-a/", genericSuggestions.first { it.group == "networks" }.path)
         val related = source.fetchRelatedVideos(videoId = "93823841", offset = 15, selfVideoSlug = "video-b")
         assertEquals(listOf("video-a"), related.map { it.id })
+        val relatedBatch = source.fetchRelatedVideosBatch(
+            remoteVideoId = "93823841",
+            offset = 15,
+            count = 15,
+            selfVideoId = "video-b"
+        )
+        assertEquals(listOf("video-a"), relatedBatch.map { it.id })
     }
 
     @Test
@@ -198,6 +209,10 @@ class GuruVideoDataSourceTest {
         assertEquals("", detail.video!!.synopsis)
         assertEquals(2024, detail.video!!.year)
         assertEquals(2, detail.relatedStatic.size)
+        assertNotNull(detail.relatedPagination)
+        assertEquals("93823841", detail.relatedPagination!!.remoteVideoId)
+        assertEquals(15, detail.relatedPagination!!.offset)
+        assertEquals(15, detail.relatedPagination!!.count)
     }
 
     @Test

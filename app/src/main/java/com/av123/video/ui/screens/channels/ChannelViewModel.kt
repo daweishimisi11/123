@@ -21,6 +21,7 @@ import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.TpdbProfile
 import com.av123.video.data.source.isDefaultClusterSite
 import com.av123.video.data.source.formatActressSearchInput
 import com.av123.video.data.source.hasJapaneseScript
@@ -28,6 +29,8 @@ import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.data.tpdb.TpdbApiException
 import com.av123.video.data.tpdb.TpdbClient
 import com.av123.video.data.tpdb.TpdbPerformerCandidate
+import com.av123.video.data.tpdb.WesternTpdbAutoEnricher
+import java.io.File
 import com.av123.video.ui.components.SnackbarTone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -99,6 +102,9 @@ class ChannelViewModel(
     private val followedActressMergeService: FollowedActressMergeService? = null,
     private val actressOverrideRepository: ActressOverrideRepository? = null,
     private val tpdbClient: TpdbClient? = null,
+    private val tpdbProfile: TpdbProfile = TpdbProfile.JAV,
+    private val avatarDir: File? = null,
+    private val westernTpdbEnricher: WesternTpdbAutoEnricher? = null,
     private val settingsStore: SettingsStore? = null,
     private val tokenProvider: () -> String = { "" },
     autoRefresh: Boolean = false
@@ -382,7 +388,12 @@ class ChannelViewModel(
         viewModelScope.launch {
             runCatchingCancellable {
                 val localUri = withContext(Dispatchers.IO) {
-                    ActressAvatarStore.saveCroppedAvatar(appContext, keyHint, bitmap)
+                    ActressAvatarStore.saveCroppedAvatar(
+                        context = appContext,
+                        keyHint = keyHint,
+                        bitmap = bitmap,
+                        dirOverride = avatarDir
+                    )
                 }
                 try {
                     overrideRepo.saveCustomAvatar(
@@ -394,7 +405,7 @@ class ChannelViewModel(
                     )
                     repository.reapplyChannelActressOverride(siteId, path)
                 } catch (t: Throwable) {
-                    ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, localUri)
+                    ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, localUri, avatarDir)
                     throw t
                 }
             }.onSuccess {
@@ -620,7 +631,11 @@ class ChannelViewModel(
         val token = (explicitToken ?: tokenProvider()).trim()
         if (token.isBlank()) return
         launchTpdbSearch {
-            client.searchPerformersMultiVariant(name, japaneseName, token)
+            if (tpdbProfile == TpdbProfile.WESTERN) {
+                client.searchPerformersWestern(name.ifBlank { japaneseName }, token).candidates
+            } else {
+                client.searchPerformersMultiVariant(name, japaneseName, token)
+            }
         }
     }
 
@@ -640,7 +655,11 @@ class ChannelViewModel(
         lastTpdbQueryTimeMs = now
 
         launchTpdbSearch {
-            client.searchPerformers(cleanQuery, token)
+            if (tpdbProfile == TpdbProfile.WESTERN) {
+                client.searchPerformersWestern(cleanQuery, token).candidates
+            } else {
+                client.searchPerformers(cleanQuery, token)
+            }
         }
     }
 
@@ -692,6 +711,7 @@ class ChannelViewModel(
                     candidate = enrichedCandidate,
                     forceUseTpdbAvatar = forceUseTpdbAvatar
                 )
+                westernTpdbEnricher?.syncManualMatch(baseProfile.name, enrichedCandidate)
                 repository.reapplyChannelActressOverride(siteId, path)
             }.onSuccess {
                 _snackbarEvents.tryEmit("已应用 TPDB 资料" to SnackbarTone.Success)
@@ -714,6 +734,7 @@ class ChannelViewModel(
                     baseProfile = baseProfile,
                     peerMatch = _peerActress.value
                 )
+                westernTpdbEnricher?.clearManualMatch(baseProfile.name)
                 repository.reapplyChannelActressOverride(siteId, path)
             }.onSuccess {
                 _snackbarEvents.tryEmit("已清除 TPDB 资料" to SnackbarTone.Removal)

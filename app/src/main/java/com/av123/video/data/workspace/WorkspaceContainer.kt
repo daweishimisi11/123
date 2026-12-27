@@ -3,6 +3,8 @@ package com.av123.video.data.workspace
 import android.content.Context
 import com.av123.video.data.db.VideoHubDatabase
 import com.av123.video.data.db.transactionRunner
+import com.av123.video.data.repository.ActressAvatarStore
+import com.av123.video.data.repository.ActressOverrideRepository
 import com.av123.video.data.repository.FavoriteRepository
 import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.repository.HistoryRepository
@@ -27,7 +29,8 @@ class WorkspaceContainer(
     val historyRepository: HistoryRepository,
     val favoriteRepository: FavoriteRepository,
     val followedActressRepository: FollowedActressRepository,
-    val searchHistoryRepository: SearchHistoryRepository
+    val searchHistoryRepository: SearchHistoryRepository,
+    val actressOverrideRepository: ActressOverrideRepository
 ) {
     val workspaceId: String get() = spec.workspaceId
     val supportsCrossSite: Boolean get() = spec.supportsCrossSite
@@ -97,6 +100,15 @@ class WorkspaceContainerManager(
             ),
             searchHistoryRepository = SearchHistoryRepository(
                 searchKeywordDao = db.searchKeywordDao(),
+                transactionRunner = txRunner
+            ),
+            actressOverrideRepository = ActressOverrideRepository(
+                overrideDao = db.actressOverrideDao(),
+                followedActressDao = db.followedActressDao(),
+                crossSiteActressResolver = null,
+                onDeleteLocalAvatar = { url ->
+                    ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, url, avatarDir)
+                },
                 transactionRunner = txRunner
             )
         )

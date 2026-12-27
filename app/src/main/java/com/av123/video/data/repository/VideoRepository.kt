@@ -38,6 +38,7 @@ class VideoRepository(
     actressMappingDao: ActressMappingDao? = null,
     actressResolver: CrossSiteActressResolver? = null,
     actressOverrideRepository: ActressOverrideRepository? = null,
+    actressOverrideRepositoryProvider: (siteId: String) -> ActressOverrideRepository? = { actressOverrideRepository },
     crossSiteRateLimiter: CrossSiteRateLimiter? = null,
     onEvictLtxAvatar: (String) -> Unit = {},
     playbackCacheFile: java.io.File? = null,
@@ -88,6 +89,7 @@ class VideoRepository(
         actressResolver = actressResolver,
         followedActressDao = followedActressDao,
         actressOverrideRepository = actressOverrideRepository,
+        actressOverrideRepositoryProvider = actressOverrideRepositoryProvider,
         onEvictLtxAvatar = onEvictLtxAvatar,
         actressPageLoader = actressPageLoader
     )
@@ -240,6 +242,26 @@ class VideoRepository(
     fun clearSearch() {
         searchRepository.clear()
     }
+
+    suspend fun fetchSearchSuggestions(
+        query: String,
+        siteId: String = searchState.value.siteId
+    ): List<com.av123.video.data.source.SearchSuggestion> =
+        searchRepository.fetchSearchSuggestions(query, siteId)
+
+    suspend fun fetchRelatedVideosBatch(
+        siteId: String,
+        remoteVideoId: String,
+        offset: Int,
+        count: Int,
+        selfVideoId: String
+    ): List<Video> = detailRepository.fetchRelatedVideosBatch(
+        siteId = siteId,
+        remoteVideoId = remoteVideoId,
+        offset = offset,
+        count = count,
+        selfVideoId = selfVideoId
+    )
 
     private fun findCachedVideo(videoId: String, siteId: String? = null): Video? =
         feedRepository.cachedVideo(videoId, siteId)

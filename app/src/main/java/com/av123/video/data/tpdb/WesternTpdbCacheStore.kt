@@ -129,6 +129,18 @@ class WesternTpdbCacheStore(
     }
 
     @Synchronized
+    fun remove(rawName: String) {
+        ensureLoadedLocked()
+        val key = normalizeWesternCreatorKey(rawName)
+        if (key.isBlank()) return
+        val removedPos = positives.remove(key) != null
+        val removedNeg = negatives.remove(key) != null
+        if (removedPos || removedNeg) {
+            persistLocked()
+        }
+    }
+
+    @Synchronized
     fun clear() {
         loaded = true
         positives.clear()

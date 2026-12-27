@@ -59,9 +59,10 @@ object ActressAvatarStore {
         context: Context,
         keyHint: String,
         bitmap: Bitmap,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        dirOverride: File? = null
     ): String {
-        val dir = avatarDir(context)
+        val dir = dirOverride ?: avatarDir(context)
         if (!dir.exists()) dir.mkdirs()
 
         val scaled = if (
@@ -93,10 +94,14 @@ object ActressAvatarStore {
         return Uri.fromFile(outFile).toString()
     }
 
-    /** 仅删除位于应用私有 `actress-avatars` 目录内的旧头像文件。 */
-    fun deleteLocalAvatarIfOwned(context: Context, rawUrl: String) {
+    /** 仅删除位于应用私有头像目录（默认 `actress-avatars` 或指定空间目录）内的旧头像文件。 */
+    fun deleteLocalAvatarIfOwned(
+        context: Context,
+        rawUrl: String,
+        dirOverride: File? = null
+    ) {
         val path = resolveFilePath(rawUrl) ?: return
-        val dirCanonical = runCatching { avatarDir(context).canonicalFile }.getOrNull() ?: return
+        val dirCanonical = runCatching { (dirOverride ?: avatarDir(context)).canonicalFile }.getOrNull() ?: return
         val targetCanonical = runCatching { File(path).canonicalFile }.getOrNull() ?: return
         val dirPath = dirCanonical.path.trimEnd(File.separatorChar) + File.separator
         if (targetCanonical.path.startsWith(dirPath) && targetCanonical.isFile) {

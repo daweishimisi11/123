@@ -24,6 +24,7 @@ import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.isDefaultClusterSite
 import com.av123.video.data.source.SiteRegistry
+import com.av123.video.data.source.RelatedPaginationMeta
 import com.av123.video.data.source.VideoSite
 import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.extractEnglishActressKeys
@@ -51,7 +52,8 @@ sealed interface DetailResult {
     data class Success(
         val video: Video,
         val relatedStatic: List<Video> = emptyList(),
-        val staleFromDisk: Boolean = false
+        val staleFromDisk: Boolean = false,
+        val relatedPagination: RelatedPaginationMeta? = null
     ) : DetailResult
 
     data class Failure(val error: AppError, val cached: Video?) : DetailResult
@@ -908,6 +910,21 @@ class DetailRepository(
         }
     }
 
+    suspend fun fetchRelatedVideosBatch(
+        siteId: String,
+        remoteVideoId: String,
+        offset: Int,
+        count: Int,
+        selfVideoId: String
+    ): List<Video> = runCatchingCancellable {
+        siteProvider(normalizeSiteId(siteId)).fetchRelatedVideosBatch(
+            remoteVideoId = remoteVideoId,
+            offset = offset,
+            count = count,
+            selfVideoId = selfVideoId
+        )
+    }.getOrDefault(emptyList())
+
     suspend fun parseRelated(
         html: String,
         baseUrlHint: String,
@@ -1007,7 +1024,11 @@ class DetailRepository(
                 runCatchingCancellable { resolver.applyCachedCovers(rawRelated) }.getOrNull()
             } ?: rawRelated
             pageCacheStore.putDetail(coverUpgraded.id, coverUpgraded, related, coverUpgraded.siteId)
-            DetailResult.Success(coverUpgraded, related)
+            DetailResult.Success(
+                video = coverUpgraded,
+                relatedStatic = related,
+                relatedPagination = detail.relatedPagination
+            )
         } else {
             val error = AppError(AppErrorKind.PARSE, detailMessage = "详情页面结构未匹配到视频信息")
             DiagnosticsMetrics.recordLoadFailure(error, siteId = siteId, videoId = videoId)
