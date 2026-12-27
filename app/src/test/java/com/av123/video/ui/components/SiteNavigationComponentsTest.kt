@@ -33,6 +33,14 @@ class SiteNavigationComponentsTest {
     }
 
     @Test
+    fun siteSwitcherVectorIcons_coverThreeKnownSitesOnly() {
+        assertTrue(siteSwitcherHasVectorIcon(DEFAULT_SITE_ID))
+        assertTrue(siteSwitcherHasVectorIcon(LTXJAV_SITE_ID))
+        assertTrue(siteSwitcherHasVectorIcon(com.av123.video.data.source.GURU_SITE_ID))
+        assertFalse(siteSwitcherHasVectorIcon("unknown"))
+    }
+
+    @Test
     fun switcherSwipeLift_liftsOnlyBetweenSlots() {
         // 无外部 pager / 停在整槽位：不抬起
         assertEquals(0f, switcherSwipeLift(null), 1e-4f)

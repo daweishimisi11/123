@@ -51,6 +51,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -613,6 +614,7 @@ private fun SiteLabelsRow(
                     .then(
                         if (exposeSemantics) {
                             Modifier.semantics {
+                                contentDescription = siteSwitcherLabel(site)
                                 role = Role.Tab
                                 selected = isSelected
                                 if (onAccessibleSelect != null && !isSelected) {
@@ -628,16 +630,24 @@ private fun SiteLabelsRow(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = siteSwitcherLabel(site),
-                    style = LocalTextStyle.current.copy(shadow = textShadow),
-                    color = tint,
-                    fontSize = AppTypeScale.Caption,
-                    fontWeight = fontWeight,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (siteSwitcherHasVectorIcon(site.id)) {
+                    SiteSwitcherIcon(
+                        siteId = site.id,
+                        tint = tint,
+                        shadowColor = textShadow?.color
+                    )
+                } else {
+                    Text(
+                        text = siteSwitcherLabel(site),
+                        style = LocalTextStyle.current.copy(shadow = textShadow),
+                        color = tint,
+                        fontSize = AppTypeScale.Caption,
+                        fontWeight = fontWeight,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

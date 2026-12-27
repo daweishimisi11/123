@@ -25,6 +25,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -67,8 +68,8 @@ class SiteSwitcherPillTest {
             }
         }
 
-        val node123 = composeRule.onNodeWithText("123")
-        val nodeLtx = composeRule.onNodeWithText("LTX")
+        val node123 = composeRule.onNodeWithContentDescription("123")
+        val nodeLtx = composeRule.onNodeWithContentDescription("LTX")
         node123.assertIsDisplayed()
         nodeLtx.assertIsDisplayed()
         composeRule.onNodeWithText("123av").assertDoesNotExist()
@@ -175,8 +176,8 @@ class SiteSwitcherPillTest {
                 )
             }
         }
-        composeRule.onNodeWithText("123").assertIsDisplayed().assertIsSelected()
-        composeRule.onNodeWithText("LTX").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onNodeWithContentDescription("123").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithContentDescription("LTX").assertIsDisplayed().assertIsNotSelected()
     }
 
     @Test
@@ -232,7 +233,7 @@ class SiteSwitcherPillTest {
         // 受保护横向滚动区（即便条目未满屏可滚动）左划不应切站
         composeRule.onNodeWithTag("protected_row_$DEFAULT_SITE_ID").performTouchInput { swipeLeft(startX = width * 0.75f, endX = width * 0.25f) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("123").assertIsSelected()
+        composeRule.onNodeWithContentDescription("123").assertIsSelected()
 
         // 左边缘 (<36dp) 向右拖不应触发切站
         composeRule.onNodeWithTag("site_pager").performTouchInput {
@@ -241,18 +242,18 @@ class SiteSwitcherPillTest {
             up()
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("123").assertIsSelected()
+        composeRule.onNodeWithContentDescription("123").assertIsSelected()
 
         // 主体区左划切换至 LTX
         composeRule.onNodeWithTag("pager_body_$DEFAULT_SITE_ID").performTouchInput { swipeLeft(startX = width * 0.75f, endX = width * 0.25f) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("LTX").assertIsSelected()
+        composeRule.onNodeWithContentDescription("LTX").assertIsSelected()
         composeRule.onNodeWithText("Page $LTXJAV_SITE_ID").assertIsDisplayed()
 
         // 点击胶囊切回 123，Pager 同步滑回
-        composeRule.onNodeWithText("123").performClick()
+        composeRule.onNodeWithContentDescription("123").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("123").assertIsSelected()
+        composeRule.onNodeWithContentDescription("123").assertIsSelected()
         composeRule.onNodeWithText("Page $DEFAULT_SITE_ID").assertIsDisplayed()
     }
 
