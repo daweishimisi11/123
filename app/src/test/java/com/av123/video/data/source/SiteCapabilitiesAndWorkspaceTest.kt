@@ -146,10 +146,10 @@ class SiteCapabilitiesAndWorkspaceTest {
     }
 
     @Test
-    fun `SiteRegistry creates isolated stub for guru instead of JsoupVideoDataSource`() {
+    fun `SiteRegistry creates isolated GuruVideoDataSource instead of JsoupVideoDataSource`() {
         val registry = SiteRegistry(bundleProvider = { SiteConfigLoader.fallbackBundle })
         val site = registry.siteFor(GURU_SITE_ID)
         assertEquals(GURU_SITE_ID, site.siteId)
-        assertTrue(site is GuruStubVideoDataSource)
+        assertTrue(site is GuruVideoDataSource)
     }
 }

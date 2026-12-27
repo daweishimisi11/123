@@ -119,7 +119,7 @@ class SiteRegistry(
         customSiteFactory?.let { return it(config) }
         return when (config.parserKind.lowercase()) {
             LTXJAV_SITE_ID -> LtxJavVideoDataSource(configProvider = { siteConfig(config.id) })
-            GURU_SITE_ID -> GuruStubVideoDataSource(configProvider = {
+            GURU_SITE_ID -> GuruVideoDataSource(configProvider = {
                 allConfiguredConfigs().firstOrNull { it.id == config.id } ?: config
             })
             else -> JsoupSiteAdapter(JsoupVideoDataSource(config), config)
