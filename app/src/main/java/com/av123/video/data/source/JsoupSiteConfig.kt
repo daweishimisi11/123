@@ -22,8 +22,12 @@ data class JsoupSiteConfig(
     val displayName: String = "123av",
     /** 顶栏/胶囊等紧凑区域的站点短标 */
     val shortBadge: String = "123",
-    /** 解析器实现类型："jsoup" | "ltxjav" */
+    /** 解析器实现类型："jsoup" | "ltxjav" | "guru" */
     val parserKind: String = "jsoup",
+    /** 是否对常规 UI 与切换入口可见；待接入/预留站点设为 false */
+    val enabled: Boolean = true,
+    /** 站点能力声明；缺省时按 [id]/[parserKind] 从 [SiteCapabilities.defaultFor] 派生 */
+    val capabilities: SiteCapabilities? = null,
     /** 抓流与媒体请求是否携带主站 Referer/Origin */
     val sendSiteReferer: Boolean = true,
     val baseUrl: String = "https://example.com",

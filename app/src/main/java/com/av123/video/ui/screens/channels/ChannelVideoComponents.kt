@@ -587,8 +587,8 @@ internal fun ActressHeroCard(
                 }
             }
 
-            // 视频 / 观看 / 关注者 / 出道：123av 等宽四列；LTX 无关注人数且 followers 为空时隐藏“关注者”一栏，保留字段与渲染接口
-            val showFollowersStat = profile.followers.isNotBlank() || profile.siteId != LTXJAV_SITE_ID
+            // 视频 / 观看 / 关注者 / 出道：123av 等宽四列；其他无关注人数的站点隐藏“关注者”一栏，保留字段与渲染接口
+            val showFollowersStat = profile.followers.isNotBlank() || profile.siteId == DEFAULT_SITE_ID
             val stats = buildList {
                 add(profile.videos to stringResource(R.string.actress_stat_videos))
                 add(profile.views to stringResource(R.string.actress_stat_views))

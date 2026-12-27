@@ -105,6 +105,7 @@ object VideoCodeNormalizer {
         existingLabel: String = ""
     ): String {
         if (siteId == LTXJAV_SITE_ID) return "LTX"
+        if (siteId != DEFAULT_SITE_ID) return existingLabel.trim().ifBlank { siteId.uppercase(Locale.ROOT) }
         val lowerExisting = existingLabel.trim().lowercase(Locale.ROOT)
         val lowerSlug = slug.trim().lowercase(Locale.ROOT)
         return when {
@@ -161,7 +162,7 @@ object VideoCodeNormalizer {
         if (isLtxRestored) {
             upper = upper.removeSuffix("-L").trimEnd('-')
             if (upper.isNotBlank()) upper = "$upper-L"
-        } else if (siteId != LTXJAV_SITE_ID &&
+        } else if (siteId == DEFAULT_SITE_ID &&
             VIDEO_UNCENSORED_ID_REGEX.containsMatchIn(videoId.trim()) &&
             !upper.endsWith("-U") &&
             !upper.endsWith("-L")

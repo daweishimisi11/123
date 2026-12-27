@@ -89,7 +89,7 @@ data class CachedVideoMedia(
     val cacheItemKey: String get() = if (videoId.isBlank()) "" else "$videoId#$episodeIndex"
     val isStandard123Cover: Boolean
         get() = !isManualCover &&
-            (siteId.trim().ifBlank { DEFAULT_SITE_ID } != LTXJAV_SITE_ID || isCoverResolvedFromPeer)
+            (siteId.trim().ifBlank { DEFAULT_SITE_ID } == DEFAULT_SITE_ID || isCoverResolvedFromPeer)
     val coveragePercent: Int
         get() = if (totalSegments <= 0) 0 else (coverageFraction * 100f).toInt().coerceIn(0, 100)
 }

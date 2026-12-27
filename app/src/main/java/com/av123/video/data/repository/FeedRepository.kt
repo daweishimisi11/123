@@ -17,6 +17,7 @@ import com.av123.video.data.net.AppError
 import com.av123.video.data.net.ErrorReporter
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.isDefaultClusterSite
 import com.av123.video.data.source.VideoSite
 import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.hasJapaneseScript
@@ -256,7 +257,9 @@ class FeedRepository(
                 } else {
                     baseFeed
                 }
-                val feed = if (feedWithCovers.siteId == LTXJAV_SITE_ID || actressOverrideRepository != null) {
+                val feed = if (feedWithCovers.siteId == LTXJAV_SITE_ID ||
+                    (isDefaultClusterSite(feedWithCovers.siteId) && actressOverrideRepository != null)
+                ) {
                     applyCached123TopIdolAvatars(feedWithCovers)
                 } else {
                     feedWithCovers

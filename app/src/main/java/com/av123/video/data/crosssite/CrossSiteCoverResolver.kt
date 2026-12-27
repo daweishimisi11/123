@@ -14,6 +14,7 @@ import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.JsoupVideoDataSource
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.isDefaultClusterSite
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.SiteUrls
 import com.av123.video.data.source.VideoCodeNormalizer
@@ -62,7 +63,7 @@ class CrossSiteCoverResolver(
 
     suspend fun resolveCover(video: Video, allowSearchFallback: Boolean = false): Video {
         val siteId = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
-        if (siteId != LTXJAV_SITE_ID && siteId != DEFAULT_SITE_ID) return video
+        if (!isDefaultClusterSite(siteId) || !siteRegistry.capabilitiesFor(siteId).supportsCrossSite) return video
 
         val normalizedSlug = VideoCodeNormalizer.normalizeSlug(video.id.ifBlank { video.code })
         val normalizedCode = VideoCodeNormalizer.normalizeCode(video.id.ifBlank { video.code })

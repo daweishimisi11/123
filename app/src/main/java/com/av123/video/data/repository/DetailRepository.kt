@@ -22,6 +22,7 @@ import com.av123.video.data.net.ErrorReporter
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.isDefaultClusterSite
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoSite
 import com.av123.video.data.source.extractActressSlugFromPath
@@ -203,7 +204,7 @@ class DetailRepository(
     ): Video {
         val normalizedSite = normalizeSiteId(video.siteId)
         val normalized = if (video.siteId.isBlank()) video.copy(siteId = normalizedSite) else video
-        if (normalizedSite != DEFAULT_SITE_ID && normalizedSite != LTXJAV_SITE_ID) return normalized
+        if (!isDefaultClusterSite(normalizedSite)) return normalized
 
         val ltxBaseUrl = resolveLtxBaseUrl()
         val allActressChips = collectAllActressChips(normalized)
@@ -302,7 +303,7 @@ class DetailRepository(
     private suspend fun applyLocalCachedActressAvatars(video: Video): Video {
         val normalizedSite = normalizeSiteId(video.siteId)
         val normalized = if (video.siteId.isBlank()) video.copy(siteId = normalizedSite) else video
-        if (normalizedSite != DEFAULT_SITE_ID && normalizedSite != LTXJAV_SITE_ID) return normalized
+        if (!isDefaultClusterSite(normalizedSite)) return normalized
         val ltxBaseUrl = resolveLtxBaseUrl()
         val allChips = collectAllActressChips(normalized)
         if (allChips.isEmpty()) return normalized
@@ -1071,7 +1072,7 @@ class DetailRepository(
                 }.getOrNull()?.first?.page?.actressProfile?.japaneseName?.takeIf { hasJapaneseScript(it) }
                 if (!cachedChannelJa.isNullOrBlank()) {
                     cachedChannelJa
-                } else if (!slug.isNullOrBlank()) {
+                } else if (!slug.isNullOrBlank() && isDefaultClusterSite(normalizedSite)) {
                     val altPath = if (chip.path.startsWith("/idol/", ignoreCase = true)) {
                         "$localePrefix/actresses/$slug".replace("//", "/")
                     } else {

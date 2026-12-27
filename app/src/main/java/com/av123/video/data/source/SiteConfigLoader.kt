@@ -72,10 +72,39 @@ object SiteConfigLoader {
         detailTitleSelector = "div.deck-main h1"
     )
 
+    val fallbackGuru: SiteConfig = SiteConfig(
+        schemaVersion = CURRENT_SCHEMA_VERSION,
+        id = GURU_SITE_ID,
+        version = 1,
+        displayName = "Guru",
+        shortBadge = "Guru",
+        parserKind = GURU_SITE_ID,
+        enabled = false,
+        capabilities = SiteCapabilities.GURU,
+        sendSiteReferer = true,
+        baseUrl = "https://www.guru.porn/",
+        localePath = "",
+        timeoutMs = 25_000,
+        embedHosts = emptyList(),
+        mediaHosts = listOf(
+            "img.guru.porn",
+            "cast.guru.porn",
+            "*.fpvcdn.com",
+            "fpvcdn.com",
+            "*.ahcdn.com"
+        ),
+        allowDynamicMediaHosts = false,
+        cardSelector = ".thumbs.list-videos > .item",
+        searchPath = "/search",
+        searchQueryParam = "q",
+        videoPathSegment = "video",
+        detailTitleSelector = "h1"
+    )
+
     val fallbackBundle: SiteConfigBundle = SiteConfigBundle(
         schemaVersion = CURRENT_SCHEMA_VERSION,
         version = 4,
-        sites = listOf(fallback123av, fallbackLtxJav)
+        sites = listOf(fallback123av, fallbackLtxJav, fallbackGuru)
     )
 
     fun loadBundledBundle(context: Context): SiteConfigBundle {
@@ -176,6 +205,15 @@ object SiteConfigLoader {
         config.categoryPaths.forEach { (name, path) ->
             if (name.isBlank() || !path.startsWith("/")) {
                 add("categoryPaths 非法: $name=$path")
+            }
+        }
+        config.capabilities?.let { caps ->
+            if (caps.workspaceId.isBlank()) add("capabilities.workspaceId 不能为空")
+            if (caps.coverAspectRatio <= 0f || !caps.coverAspectRatio.isFinite()) {
+                add("capabilities.coverAspectRatio 必须为正有限数")
+            }
+            if (caps.validationTimeoutMs <= 0L) {
+                add("capabilities.validationTimeoutMs 必须大于 0")
             }
         }
     }

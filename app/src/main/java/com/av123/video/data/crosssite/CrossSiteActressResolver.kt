@@ -15,6 +15,7 @@ import com.av123.video.data.net.HttpStatusException
 import com.av123.video.data.repository.PageCacheStore
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.defaultClusterPeerSiteId
 import com.av123.video.data.source.LtxJavVideoDataSource
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoCodeNormalizer
@@ -330,7 +331,7 @@ class CrossSiteActressResolver(
     ): CrossSiteActressMatch? {
         val cleanSourceSite = siteRegistry.normalizeSiteId(sourceSiteId)
         val cleanSourcePath = sourcePath.substringBefore('?').trim()
-        val peerSiteId = if (cleanSourceSite == LTXJAV_SITE_ID) DEFAULT_SITE_ID else LTXJAV_SITE_ID
+        val peerSiteId = defaultClusterPeerSiteId(cleanSourceSite) ?: return null
         if (!siteRegistry.hasSite(peerSiteId)) return null
 
         val trimmedJa = japaneseName.trim()
@@ -456,7 +457,11 @@ class CrossSiteActressResolver(
         var path123av = existing?.site123avPath.orEmpty()
         var pathLtx = existing?.siteLtxPath.orEmpty()
         if (sourcePath.isNotBlank()) {
-            if (sourceSiteId == LTXJAV_SITE_ID) pathLtx = sourcePath else path123av = sourcePath
+            when (sourceSiteId) {
+                LTXJAV_SITE_ID -> pathLtx = sourcePath
+                DEFAULT_SITE_ID -> path123av = sourcePath
+                else -> return null
+            }
         }
 
         val cachedPeerPath = if (peerSiteId == LTXJAV_SITE_ID) pathLtx else path123av
@@ -1032,6 +1037,11 @@ class CrossSiteActressResolver(
         val cleanSourceSite = siteRegistry.normalizeSiteId(sourceSiteId)
         val cleanSourcePath = sourcePath.substringBefore('?').trim()
         val cleanPeerSite = siteRegistry.normalizeSiteId(peerCandidate.siteId)
+        require(
+            cleanSourceSite in setOf(DEFAULT_SITE_ID, LTXJAV_SITE_ID) &&
+                cleanPeerSite in setOf(DEFAULT_SITE_ID, LTXJAV_SITE_ID) &&
+                cleanSourceSite != cleanPeerSite
+        ) { "仅支持 default 跨站聚类内的站点手动绑定: $cleanSourceSite <-> $cleanPeerSite" }
         val cleanPeerPath = peerCandidate.path.substringBefore('?').trim()
 
         val path123av = if (cleanSourceSite == DEFAULT_SITE_ID) cleanSourcePath else cleanPeerPath

@@ -168,7 +168,7 @@ private fun VideoCoverImage(
 fun VideoCover(
     video: Video,
     modifier: Modifier = Modifier,
-    ratio: Float = CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO
+    ratio: Float = CoverUrlPolicy.aspectRatioForSite(video.siteId)
 ) {
     val hasCover = video.coverUrl.isNotBlank() || video.fallbackCoverUrl.isNotBlank()
     var imageLoaded by remember(video.coverUrl, video.fallbackCoverUrl) { mutableStateOf(false) }
@@ -328,7 +328,7 @@ fun VideoListRow(
             Box(
                 modifier = Modifier
                     .width(128.dp)
-                    .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
+                    .aspectRatio(CoverUrlPolicy.aspectRatioForSite(video.siteId))
                     .clip(RoundedCornerShape(8.dp))
                     .then(
                         when {
@@ -482,7 +482,7 @@ fun FeaturedCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
+                    .aspectRatio(CoverUrlPolicy.aspectRatioForSite(video.siteId))
                     .then(
                         when {
                             imageLoaded -> Modifier

@@ -836,7 +836,7 @@ internal class MediaCacheIndexStore(
                 decodedVideo != null && decodedVideo.isManualCover && decodedVideo.coverUrl.isNotBlank() ->
                     decodedVideo.coverUrl
                 decodedVideo != null && decodedVideo.coverUrl.isNotBlank() &&
-                    (decodedVideo.isCoverResolvedFromPeer || resolvedSiteId != LTXJAV_SITE_ID || entry.coverUrl.isBlank()) ->
+                    (decodedVideo.isCoverResolvedFromPeer || resolvedSiteId == DEFAULT_SITE_ID || entry.coverUrl.isBlank()) ->
                     CoverUrlPolicy.selectHigherResolutionUrl(entry.coverUrl, decodedVideo.coverUrl)
                 else -> entry.coverUrl.ifBlank { decodedVideo?.coverUrl.orEmpty() }
             }

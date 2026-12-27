@@ -25,12 +25,14 @@ internal fun estimateHttpRequestCount(siteId: String, path: String, mainOnly: Bo
     val cleanPath = cleanActressPagePath(path)
     if (cleanPath.isBlank()) return 1
     val lower = cleanPath.lowercase()
-    return if (siteId.trim() == LTXJAV_SITE_ID) {
-        if (lower.startsWith("/idol/") && !lower.startsWith("/ja/idol/")) 2 else 1
-    } else {
-        val segment = lower.trimEnd('/').substringAfterLast('/')
-        val isActressPage = extractActressSlugFromPath(cleanPath) != null || segment == "actresses"
-        if (isActressPage && !lower.startsWith("/ja/")) 2 else 1
+    return when (siteId.trim()) {
+        LTXJAV_SITE_ID -> if (lower.startsWith("/idol/") && !lower.startsWith("/ja/idol/")) 2 else 1
+        DEFAULT_SITE_ID -> {
+            val segment = lower.trimEnd('/').substringAfterLast('/')
+            val isActressPage = extractActressSlugFromPath(cleanPath) != null || segment == "actresses"
+            if (isActressPage && !lower.startsWith("/ja/")) 2 else 1
+        }
+        else -> 1
     }
 }
 

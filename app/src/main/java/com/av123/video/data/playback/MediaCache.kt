@@ -1020,7 +1020,7 @@ object MediaCache {
         )
         val effectiveSiteId = siteId.ifBlank { lookup?.siteId ?: DEFAULT_SITE_ID }
         val resolvedFromPeer = isCoverResolvedFromPeer ?: (lookup?.isCoverResolvedFromPeer == true)
-        val isPrimary123 = effectiveSiteId != LTXJAV_SITE_ID || resolvedFromPeer
+        val isPrimary123 = effectiveSiteId == DEFAULT_SITE_ID || resolvedFromPeer
 
         if (effectiveCode.isNotBlank() && OfflineCoverStore.hasStandard123Cover(appContext, effectiveCode)) {
             if (primaryCoverUrl.isNotBlank()) OfflineCoverStore.mapUrlToCode(appContext, primaryCoverUrl, effectiveCode)

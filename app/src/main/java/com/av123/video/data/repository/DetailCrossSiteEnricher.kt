@@ -21,6 +21,8 @@ import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoCodeNormalizer
+import com.av123.video.data.source.defaultClusterPeerSiteId
+import com.av123.video.data.source.isDefaultClusterSite
 import com.av123.video.data.source.VideoDetail
 import com.av123.video.data.source.VideoSite
 import kotlinx.coroutines.async
@@ -66,6 +68,11 @@ internal class DetailCrossSiteEnricher(
         related: List<Video> = emptyList()
     ): Video = coroutineScope {
         val normalized = if (video.siteId.isBlank()) video.copy(siteId = DEFAULT_SITE_ID) else video
+        if (!isDefaultClusterSite(normalized.siteId) ||
+            siteRegistry?.capabilitiesFor(normalized.siteId)?.supportsCrossSite == false
+        ) {
+            return@coroutineScope normalized
+        }
         val normalizedCode = VideoCodeNormalizer.normalizeCode(normalized.id.ifBlank { normalized.code })
 
         suspend fun resolveCover(): Video =
@@ -174,7 +181,7 @@ internal class DetailCrossSiteEnricher(
         if (resolvedVersions == null || currentVideo.id.isBlank()) return
         val registry = siteRegistry ?: return
         val currentSiteId = normalizeSiteId(currentVideo.siteId)
-        val peerSiteId = if (currentSiteId == LTXJAV_SITE_ID) DEFAULT_SITE_ID else LTXJAV_SITE_ID
+        val peerSiteId = defaultClusterPeerSiteId(currentSiteId) ?: return
         if (peerSiteId == currentSiteId) return
 
         val currentLink = VideoVersionLink(

@@ -61,6 +61,9 @@ import com.av123.video.data.source.SiteConfigStore
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoSite
 import com.av123.video.data.tpdb.TpdbClient
+import com.av123.video.data.workspace.WorkspaceContainer
+import com.av123.video.data.workspace.WorkspaceContainerManager
+import com.av123.video.data.workspace.WorkspaceRegistry
 import com.av123.video.data.runCatchingCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -422,6 +425,28 @@ class AppContainer(context: Context) {
     )
     val searchHistoryRepository: SearchHistoryRepository =
         SearchHistoryRepository(database.searchKeywordDao(), dbTransactionRunner)
+
+    /** 多空间注册表与懒加载隔离容器（default 复用既有 videohub.db，guru 独立 space_guru.db） */
+    val workspaceRegistry: WorkspaceRegistry = WorkspaceRegistry(siteRegistry)
+    val workspaceManager: WorkspaceContainerManager by lazy {
+        val defaultContainer = WorkspaceContainer(
+            spec = WorkspaceRegistry.DEFAULT_SPEC,
+            database = database,
+            avatarDir = java.io.File(appContext.filesDir, WorkspaceRegistry.DEFAULT_SPEC.avatarDirName),
+            pageCacheStore = pageCacheStore,
+            historyRepository = historyRepository,
+            favoriteRepository = favoriteRepository,
+            followedActressRepository = followedActressRepository,
+            searchHistoryRepository = searchHistoryRepository
+        )
+        WorkspaceContainerManager(
+            context = appContext,
+            scope = appScope,
+            registry = workspaceRegistry,
+            defaultContainer = defaultContainer
+        )
+    }
+
     val dataSourceProbe: DataSourceProbe by lazy {
         DataSourceProbe(siteUrl = siteRegistry.siteConfig(DEFAULT_SITE_ID).baseUrl)
     }

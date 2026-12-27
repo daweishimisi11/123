@@ -78,7 +78,7 @@ data class OfflineDownloadTask(
 
     val isStandard123Cover: Boolean
         get() = !isManualCover &&
-            (siteId.trim().ifBlank { DEFAULT_SITE_ID } != LTXJAV_SITE_ID || isCoverResolvedFromPeer)
+            (siteId.trim().ifBlank { DEFAULT_SITE_ID } == DEFAULT_SITE_ID || isCoverResolvedFromPeer)
 }
 
 /**

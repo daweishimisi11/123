@@ -181,12 +181,15 @@ internal fun RelatedSection(
 
 /** 相关推荐卡片骨架：封面比例块 + 两行文字 */
 @Composable
-internal fun RelatedCardSkeleton(modifier: Modifier = Modifier) {
+internal fun RelatedCardSkeleton(
+    modifier: Modifier = Modifier,
+    coverAspectRatio: Float = CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO
+) {
     Column(modifier = modifier) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
+                .aspectRatio(coverAspectRatio)
                 .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                 .shimmerPlaceholder()
         )

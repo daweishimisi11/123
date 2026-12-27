@@ -123,6 +123,50 @@
       "searchQueryParam": "q",
       "videoPathSegment": "video",
       "detailTitleSelector": "div.deck-main h1"
+    },
+    {
+      "schemaVersion": 2,
+      "id": "guru",
+      "version": 1,
+      "displayName": "Guru",
+      "shortBadge": "Guru",
+      "parserKind": "guru",
+      "enabled": false,
+      "capabilities": {
+        "workspaceId": "guru",
+        "streamProtocol": "PROGRESSIVE_MP4",
+        "coverAspectRatio": 1.7777778,
+        "supportsCrossSite": false,
+        "supportsOfflineDownload": false,
+        "tpdbProfile": "WESTERN",
+        "validationTimeoutMs": 25000,
+        "ephemeralQueryParams": ["v-acctoken"],
+        "cachePlaybackSource": false,
+        "displayQualityMap": {
+          "2160p": "1080p"
+        }
+      },
+      "sendSiteReferer": true,
+      "baseUrl": "https://www.guru.porn/",
+      "localePath": "",
+      "userAgent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+      "timeoutMs": 25000,
+      "embedHosts": [],
+      "mediaHosts": [
+        "img.guru.porn",
+        "cast.guru.porn",
+        "*.fpvcdn.com",
+        "fpvcdn.com",
+        "*.ahcdn.com"
+      ],
+      "allowDynamicMediaHosts": false,
+      "remoteEnabled": true,
+      "remoteRefreshHours": 6,
+      "cardSelector": ".thumbs.list-videos > .item",
+      "searchPath": "/search",
+      "searchQueryParam": "q",
+      "videoPathSegment": "video",
+      "detailTitleSelector": "h1"
     }
   ]
 }

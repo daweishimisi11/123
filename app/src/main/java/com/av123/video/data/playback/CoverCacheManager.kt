@@ -48,7 +48,7 @@ object CoverCacheManager {
     fun isStandard123Cover(video: Video): Boolean {
         if (video.isManualCover) return false
         val site = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
-        return site != LTXJAV_SITE_ID || video.isCoverResolvedFromPeer
+        return site == DEFAULT_SITE_ID || video.isCoverResolvedFromPeer
     }
 
     /** 解析当前应在卡片/列表立即传给 UI 的目标 URL（若内存已命中 s800 则直指 s800，避免绕道卡片图） */

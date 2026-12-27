@@ -53,23 +53,25 @@ fun LoadingState(
     modifier: Modifier = Modifier,
     variant: LoadingSkeleton = LoadingSkeleton.List,
     /** 单列布局时骨架换成行形态，避免骨架与内容两套列数 */
-    listLayout: Boolean = false
+    listLayout: Boolean = false,
+    /** 封面骨架比例（默认 3:2，Guru 等站点可传 16:9） */
+    coverAspectRatio: Float = CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO
 ) {
     Column(
         modifier = modifier.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         when (variant) {
-            LoadingSkeleton.List -> if (listLayout) ListRowSkeleton() else ListSkeleton()
+            LoadingSkeleton.List -> if (listLayout) ListRowSkeleton(coverAspectRatio) else ListSkeleton(coverAspectRatio)
             LoadingSkeleton.Detail -> DetailSkeleton()
         }
     }
 }
 
-/** 列表骨架：3:2 轮播头部 + 胶囊行 + 两列卡片，与首页/分类页的真实布局一致 */
+/** 列表骨架：轮播头部 + 胶囊行 + 两列卡片，与首页/分类页的真实布局一致 */
 @Composable
-private fun ListSkeleton() {
-    SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO), 20)
+private fun ListSkeleton(coverAspectRatio: Float = CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO) {
+    SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(coverAspectRatio), 20)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         repeat(4) { SkeletonBlock(Modifier.width(64.dp).height(28.dp), 14) }
     }
@@ -80,7 +82,7 @@ private fun ListSkeleton() {
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO), 16)
+                    SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(coverAspectRatio), 16)
                     SkeletonBlock(Modifier.fillMaxWidth(0.85f).height(14.dp), 4)
                     SkeletonBlock(Modifier.fillMaxWidth(0.5f).height(12.dp), 4)
                 }
@@ -89,10 +91,10 @@ private fun ListSkeleton() {
     }
 }
 
-/** 单列骨架：精选块 + 胶囊行 + 128×85 封面在左的行，与单列内容同高 */
+/** 单列骨架：精选块 + 胶囊行 + 128dp 宽封面在左的行，与单列内容同高 */
 @Composable
-private fun ListRowSkeleton() {
-    SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO), 20)
+private fun ListRowSkeleton(coverAspectRatio: Float = CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO) {
+    SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(coverAspectRatio), 20)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         repeat(4) { SkeletonBlock(Modifier.width(64.dp).height(28.dp), 14) }
     }
@@ -101,7 +103,7 @@ private fun ListRowSkeleton() {
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            SkeletonBlock(Modifier.width(128.dp).aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO), 8)
+            SkeletonBlock(Modifier.width(128.dp).aspectRatio(coverAspectRatio), 8)
             Column(
                 modifier = Modifier.weight(1f).padding(top = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)

@@ -7,6 +7,7 @@ import com.av123.video.data.model.InfoChip
 import com.av123.video.data.model.Video
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.isDefaultClusterSite
 import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.extractEnglishActressKeys
 import com.av123.video.data.source.extractJapaneseActressKeys
@@ -29,7 +30,7 @@ internal suspend fun backfillActressMappingsFromPeerChips(
 ) {
     val dao = actressMappingDao ?: return
     val normalizedPeerSite = peerSiteId.trim()
-    if (normalizedPeerSite != DEFAULT_SITE_ID && normalizedPeerSite != LTXJAV_SITE_ID) return
+    if (!isDefaultClusterSite(normalizedPeerSite)) return
 
     runCatchingCancellable {
         val peerChips = peerVideo.infoRows
@@ -57,7 +58,10 @@ internal suspend fun backfillActressMappingsFromPeerChips(
 
             var path123 = ""
             var pathLtx = ""
-            if (normalizedPeerSite == DEFAULT_SITE_ID) path123 = peerPath else pathLtx = peerPath
+            when (normalizedPeerSite) {
+                DEFAULT_SITE_ID -> path123 = peerPath
+                LTXJAV_SITE_ID -> pathLtx = peerPath
+            }
             if (sourcePath.isNotBlank()) {
                 when (sourceSiteId) {
                     DEFAULT_SITE_ID -> if (path123.isBlank()) path123 = sourcePath

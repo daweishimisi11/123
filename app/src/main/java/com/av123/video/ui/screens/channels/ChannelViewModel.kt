@@ -21,6 +21,7 @@ import com.av123.video.data.repository.FollowedActressRepository
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.isDefaultClusterSite
 import com.av123.video.data.source.formatActressSearchInput
 import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
@@ -971,6 +972,7 @@ class ChannelViewModel(
         val profile = state.value.actressProfile ?: return
         val cleanPath = path.substringBefore('?').trim()
         val sourceSite = profile.siteId.ifBlank { siteId }
+        if (!isDefaultClusterSite(sourceSite)) return
         manualBindJob?.cancel()
         manualBindAvatarEnrichJob?.cancel()
         viewModelScope.launch {

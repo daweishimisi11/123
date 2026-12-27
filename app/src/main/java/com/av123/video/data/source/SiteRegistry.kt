@@ -24,13 +24,31 @@ class SiteRegistry(
 
     fun currentBundle(): SiteConfigBundle = bundleProvider()
 
-    fun allConfigs(): List<JsoupSiteConfig> {
+    /** 返回当前配置包中的全部站点（含尚未启用的预留站点） */
+    fun allConfiguredConfigs(): List<JsoupSiteConfig> {
         val sites = currentBundle().sites
         return sites.ifEmpty { SiteConfigLoader.fallbackBundle.sites }
     }
 
+    /** 返回当前已启用、可供 UI 切换的站点配置列表 */
+    fun allConfigs(): List<JsoupSiteConfig> {
+        val configured = allConfiguredConfigs()
+        val enabled = configured.filter { it.enabled }
+        return enabled.ifEmpty { configured.filter { it.id == DEFAULT_SITE_ID }.ifEmpty { listOf(configured.first()) } }
+    }
+
+    fun hasConfiguredSite(siteId: String): Boolean =
+        allConfiguredConfigs().any { it.id == siteId }
+
     fun hasSite(siteId: String): Boolean =
         allConfigs().any { it.id == siteId }
+
+    /** 解析指定站点的能力声明（支持未启用的预留站点及未知站点安全隔离） */
+    fun capabilitiesFor(siteId: String?): SiteCapabilities {
+        val cleanId = siteId?.trim().orEmpty().ifBlank { DEFAULT_SITE_ID }
+        val configured = allConfiguredConfigs().firstOrNull { it.id == cleanId }
+        return configured?.effectiveCapabilities() ?: SiteCapabilities.defaultFor(cleanId)
+    }
 
     fun normalizeSiteId(siteId: String?): String {
         val trimmed = siteId?.trim().orEmpty()
@@ -47,7 +65,12 @@ class SiteRegistry(
     }
 
     fun siteFor(siteId: String?): VideoSite {
-        val config = siteConfig(siteId)
+        val cleanId = siteId?.trim().orEmpty()
+        val config = if (cleanId.isNotBlank()) {
+            allConfiguredConfigs().firstOrNull { it.id == cleanId } ?: siteConfig(cleanId)
+        } else {
+            siteConfig(siteId)
+        }
         val existing = cachedSites[config.id]
         if (existing != null && existing.config == config) {
             return existing.site
@@ -96,6 +119,9 @@ class SiteRegistry(
         customSiteFactory?.let { return it(config) }
         return when (config.parserKind.lowercase()) {
             LTXJAV_SITE_ID -> LtxJavVideoDataSource(configProvider = { siteConfig(config.id) })
+            GURU_SITE_ID -> GuruStubVideoDataSource(configProvider = {
+                allConfiguredConfigs().firstOrNull { it.id == config.id } ?: config
+            })
             else -> JsoupSiteAdapter(JsoupVideoDataSource(config), config)
         }
     }

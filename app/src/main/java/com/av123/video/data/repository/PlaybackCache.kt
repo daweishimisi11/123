@@ -3,6 +3,7 @@ package com.av123.video.data.repository
 import com.av123.video.data.db.AppJson
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.SiteCapabilities
 import com.av123.video.data.source.isLtxTokenPlaylistUrl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -232,16 +233,18 @@ internal fun computePlaybackCacheExpiresAtMs(
     savedAtMs: Long
 ): Long? {
     val normalizedSite = siteId.trim().ifBlank { DEFAULT_SITE_ID }
+    if (!SiteCapabilities.defaultFor(normalizedSite).cachePlaybackSource) return savedAtMs
     val urlExpiresWithMargin = extractUrlExpiresEpochMs(url)
         ?.let { (it - URL_EXPIRES_SAFETY_MARGIN_MS).coerceAtLeast(0L) }
-    return if (normalizedSite == LTXJAV_SITE_ID) {
-        urlExpiresWithMargin ?: if (isLtxTokenPlaylistUrl(url)) {
+    return when (normalizedSite) {
+        LTXJAV_SITE_ID -> urlExpiresWithMargin ?: if (isLtxTokenPlaylistUrl(url)) {
             savedAtMs + LTX_TOKEN_PLAYLIST_TTL_MS
         } else {
             null
         }
-    } else {
-        val shortExpiry = savedAtMs + SHORT_SITE_PLAYBACK_TTL_MS
-        urlExpiresWithMargin?.let { minOf(it, shortExpiry) } ?: shortExpiry
+        else -> {
+            val shortExpiry = savedAtMs + SHORT_SITE_PLAYBACK_TTL_MS
+            urlExpiresWithMargin?.let { minOf(it, shortExpiry) } ?: shortExpiry
+        }
     }
 }

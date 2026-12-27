@@ -3,7 +3,9 @@ package com.av123.video.data.playback
 import android.content.Context
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
+import com.av123.video.data.source.DEFAULT_COVER_ASPECT_RATIO
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.SiteCapabilities
 import kotlin.math.roundToInt
 
 /**
@@ -15,7 +17,13 @@ import kotlin.math.roundToInt
 object CoverUrlPolicy {
 
     /** 标准影片封面纵横比（约 800×538 / 400×269 ≈ 1.487，统一取 3:2） */
-    const val STANDARD_COVER_ASPECT_RATIO = 3f / 2f
+    const val STANDARD_COVER_ASPECT_RATIO = DEFAULT_COVER_ASPECT_RATIO
+
+    /** 按站点返回默认封面纵横比（123/LTX 为 3:2，Guru 为 16:9） */
+    fun aspectRatioForSite(siteId: String?): Float {
+        val clean = siteId?.trim().orEmpty().ifBlank { DEFAULT_SITE_ID }
+        return SiteCapabilities.defaultFor(clean).coverAspectRatio
+    }
 
     /** 123av CDN 支持的最大封面宽度（px） */
     const val MAX_COVER_WIDTH_PX = 800
@@ -144,14 +152,14 @@ object CoverUrlPolicy {
         return incoming
     }
 
-    /** 封面优先级（手动固定 4 > 123av 跨站 3 > 123av 同源 2 > LTX 1），同级且同图时保留更大分辨率 */
+    /** 封面优先级（手动固定 4 > 123av 跨站 3 > 123av 同源 2 > 其他站点 1），同级且同图时保留更大分辨率 */
     fun coverTier(video: Video): Int {
         if (video.coverUrl.isBlank()) return 0
         if (video.isManualCover) return 4
         val site = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
         return when {
             video.isCoverResolvedFromPeer -> 3
-            site != LTXJAV_SITE_ID -> 2
+            site == DEFAULT_SITE_ID -> 2
             else -> 1
         }
     }

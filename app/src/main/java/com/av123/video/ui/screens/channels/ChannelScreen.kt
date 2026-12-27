@@ -54,6 +54,7 @@ import com.av123.video.data.repository.ActressAvatarStore
 import com.av123.video.data.repository.CategoryPageState
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.defaultClusterPeerSiteId
 import com.av123.video.data.source.SiteUrls
 import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.parseActressSearchQuery
@@ -121,10 +122,10 @@ fun ChannelScreen(
     val tpdbEnabled = appSettings.settings.tpdbEnrichmentEnabled
     val tpdbHasToken = appSettings.settings.tpdbApiToken.isNotBlank()
     val targetPeerSiteId = remember(resolvedSiteId) {
-        if (resolvedSiteId == LTXJAV_SITE_ID) DEFAULT_SITE_ID else LTXJAV_SITE_ID
+        defaultClusterPeerSiteId(resolvedSiteId)
     }
     val targetPeerSiteLabel = remember(targetPeerSiteId) {
-        if (container.siteRegistry.hasSite(targetPeerSiteId)) {
+        if (targetPeerSiteId != null && container.siteRegistry.hasSite(targetPeerSiteId)) {
             container.siteRegistry.shortBadge(targetPeerSiteId)
         } else {
             ""
@@ -410,7 +411,7 @@ fun ChannelScreen(
                         onOpenManualJapaneseName = { showManualJapaneseNameDialog = true },
                         onOpenInBrowser = onOpenActressHomepage,
                         onCopyName = onCopyActressName,
-                        onOpenBindPeer = if (targetPeerSiteLabel.isNotBlank()) {
+                        onOpenBindPeer = if (targetPeerSiteId != null && targetPeerSiteLabel.isNotBlank()) {
                             {
                                 viewModel.openManualBindSheet(targetPeerSiteId)
                                 showManualBindSheet = true
@@ -511,7 +512,7 @@ fun ChannelScreen(
                     onOpenManualJapaneseName = { showManualJapaneseNameDialog = true },
                     onOpenInBrowser = onOpenActressHomepage,
                     onCopyName = onCopyActressName,
-                    onOpenBindPeer = if (targetPeerSiteLabel.isNotBlank()) {
+                    onOpenBindPeer = if (targetPeerSiteId != null && targetPeerSiteLabel.isNotBlank()) {
                         {
                             viewModel.openManualBindSheet(targetPeerSiteId)
                             showManualBindSheet = true
@@ -800,7 +801,7 @@ fun ChannelScreen(
         )
     }
 
-    if (showManualBindSheet && targetPeerSiteLabel.isNotBlank()) {
+    if (showManualBindSheet && targetPeerSiteId != null && targetPeerSiteLabel.isNotBlank()) {
         ManualCrossSiteBindSheet(
             targetPeerLabel = targetPeerSiteLabel,
             state = manualBindSheetState,

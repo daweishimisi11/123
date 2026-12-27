@@ -5,6 +5,7 @@ import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoVersionLink
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.defaultClusterPeerSiteId
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoCodeNormalizer
 import com.av123.video.data.source.VideoDetail
@@ -94,7 +95,8 @@ class CrossSiteVersionResolver(
             return VersionResolution(deduplicateVersions(currentSiteId, video.id, localVersions))
         }
 
-        val peerSiteId = if (currentSiteId == LTXJAV_SITE_ID) DEFAULT_SITE_ID else LTXJAV_SITE_ID
+        val peerSiteId = defaultClusterPeerSiteId(currentSiteId)
+            ?: return VersionResolution(deduplicateVersions(currentSiteId, video.id, localVersions))
         if (!siteRegistry.hasSite(peerSiteId)) {
             return VersionResolution(deduplicateVersions(currentSiteId, video.id, localVersions))
         }
@@ -149,10 +151,10 @@ class CrossSiteVersionResolver(
             probeCacheMutex.withLock { versionProbeCache.remove(key) }
         }
 
-        return if (currentSiteId == LTXJAV_SITE_ID) {
-            resolveForwardVersions(video, normSlug, peerSiteId, now, onPeerDetailFetched)
-        } else {
-            resolveReverseVersions(video, normSlug, peerSiteId, now, onPeerDetailFetched)
+        return when (currentSiteId) {
+            LTXJAV_SITE_ID -> resolveForwardVersions(video, normSlug, peerSiteId, now, onPeerDetailFetched)
+            DEFAULT_SITE_ID -> resolveReverseVersions(video, normSlug, peerSiteId, now, onPeerDetailFetched)
+            else -> VersionResolution(emptyList())
         }
     }
 

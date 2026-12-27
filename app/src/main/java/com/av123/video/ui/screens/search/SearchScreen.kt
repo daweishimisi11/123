@@ -73,6 +73,7 @@ import com.av123.video.data.model.Video
 import com.av123.video.data.prefs.VideoLayout
 import com.av123.video.data.repository.SearchState
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.defaultClusterPeerSiteId
 import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
@@ -249,19 +250,20 @@ fun SearchScreen(
 
                     // 搜索完成但无结果
                     SearchSurface.Empty -> {
-                        val peerSiteId = if (ui.siteId == LTXJAV_SITE_ID) DEFAULT_SITE_ID else LTXJAV_SITE_ID
-                        val peerBadge = container.siteRegistry.shortBadge(peerSiteId)
+                        val peerSiteId = defaultClusterPeerSiteId(ui.siteId)
+                        val canSwitchPeer = peerSiteId != null && container.siteRegistry.hasSite(peerSiteId)
+                        val peerBadge = if (canSwitchPeer) container.siteRegistry.shortBadge(peerSiteId) else ""
                         EmptyState(
                             icon = AppIcons.SearchOffOutline,
                             title = stringResource(R.string.search_empty_title),
                             subtitle = stringResource(R.string.search_empty_subtitle, ui.keyword),
-                            actionText = if (container.siteRegistry.hasSite(peerSiteId)) {
+                            actionText = if (canSwitchPeer) {
                                 "在 $peerBadge 搜索"
                             } else {
                                 stringResource(R.string.action_clear_search)
                             },
                             onAction = {
-                                if (container.siteRegistry.hasSite(peerSiteId)) {
+                                if (canSwitchPeer) {
                                     viewModel.switchSite(peerSiteId)
                                 } else {
                                     input = ""
