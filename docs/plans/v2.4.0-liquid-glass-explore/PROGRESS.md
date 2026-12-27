@@ -12,7 +12,7 @@
 | 第 0 批 | 探索性实测 + 方案落盘 | 已完成 | 未提交（文档新增） | 2026-12-26 | 报告见本目录 `README.md`，原始数据 `.workbuddy-ai/glass-audit/` |
 | 第 1 批 | S1 播放崩溃（material3 依赖对齐） | 已完成 | `39a2d70` | 2026-12-26 | material3 对齐 1.5.0 + Slider/RangeSlider 最小适配；独立复核 PASS |
 | 第 2 批 | 视觉组件整改（M1/M2/M5/M6/M7/L1/L3/N1）+ 用户反馈追加整改 | 追加整改已完成（含批 2–3 间菜单统一、对齐收紧、顶栏渐变平滑及关注二级页右侧液态玻璃/选站与横条精修，待独立复核） | `a17f1bf`..`eba1479`（21 笔） | 2026-12-27 | 首轮复核 PASS；批 2 FAIL 及用户批注复查项已于 `38802a2`/`4a919eb`/`6d4be87` 修复；关注二级页右侧玻璃、选站胶囊与横条文案精修已于 `eba1479` 提交并完成主代理深色 ULTRA 真机实测；截图见 `.workbuddy-ai/glass-audit/batch2/inter{,2,3}/` |
-| 第 3 批 | M8 性能优化 | 待开始 | — | — | 依赖第 2 批最终样式 |
+| 第 3 批 | M8 性能优化（零视觉实现层优化） | 主代理完成并提交；独立复核 **FAIL（仅性能目标未达标，其余 PASS）** | `7172292` | 2026-12-27 | 零视觉优化已落地；独立复跑首页 ULTRA/STANDARD p95 44/42ms、Janky 11.76%/8.38%，未达 p95≤30ms/Janky≤6%；约束/观感/构建/回归/设备恢复 PASS；需用户决策后续取舍（详见交接与 VERIFY.md） |
 
 ## 设备与基线
 
@@ -191,14 +191,85 @@
 
 ## 第 3 批交接（M8 性能）
 
-- 状态：待开始
-- 热点定位结论：
-- 优化项与提交：
-- 优化后 gfxinfo（NONE / STANDARD / ULTRA）：
-- 观感一致性确认（改前/改后同场景截图或像素 diff 路径 + 结论）：
-- 独立测试子代理复核：PASS/FAIL（指标表与证据见 `VERIFY.md` 第 3 批小节，路径：）
-- 残留瓶颈：
-- 结束时设备状态：
+- 状态：主代理实现/自测/提交完成；**性能目标未达标**（仅完成零视觉优化，未擅自做视觉降级）；独立复核已完成（见下）。后续未做项与决策点已沉淀至 [液态玻璃性能后续优化待办与来龙去脉](../liquid-glass-performance-followup/README.md)（不绑定版本号）。
+- 提交：`7172292` `perf(ui): 优化液态玻璃切页与浮层渲染路径降低掉帧`（基线 `60e9a16`，12 个 Kotlin 文件，+382/-193，简体中文、未 push、作者 `daweishimisi11`）。未做任何大文件拆分（改动均为局部优化，未触碰核心大文件整体结构）。
+- 热点定位结论（当前 HEAD 新基线 + 临时玻璃层开关测量 + atrace/gfxinfo 细分；测量开关补丁仅用于测量并已全部还原，不进入提交）：
+  - 首页脚本由「弹窗开合 + 3 次长滑 + 首页↔我的切页」组成；分解测量显示切页阶段贡献约一半掉帧，长滑与弹窗各占约四分之一。
+  - **切页 SLIDE（最大热点）**：`TopLevelTabHost` 在组合期读取 `progress.value`，导致 300ms 过渡期每帧重组 Tab 宿主并连带整页重组；ProfileScreen 首次组合/数据流多次重组单帧 90–370ms；返回首页时 HomeScreen 被销毁后整页重建；过渡期页面 `graphicsLayer.translationX` 位移使两页共约 26 个 `HazeEffectNode` 每帧 `updateGeometry/updateConfiguration`（layout 阶段约 18–20ms/帧），叠加 Haze 玻璃绘制后帧耗时约 30–45ms。临时关闭底栏脉冲对切页掉帧比例无明显改善（仍约 44%），确认主因是切页本身而非底栏脉冲。
+  - **弹窗开合**：`AppAlertDialog`/`AppDialog`/`AppModalBottomSheet` 在组合期读取 scrim/alpha 动画状态，且 `SideEffect` 每帧写入 `entry.scrimColor`，导致 `InWindowOverlayHost` 宿主逐帧重组；弹窗玻璃首次采样根 `hazeSource` 与 Haze 准备为主要 GPU/绘制成本。
+  - **底栏**：`FloatingGlassDock` 在组合期读取 `lensCenterX/lift/jellyScale/pillOvershoot` 等 Animatable，按压/切页脉冲期间每帧重组整条底栏（含两组 DockItemsRow 图标/文字 Crossfade）并重建 `lensPath`。
+  - **长滑**：3 次长滑中新建卡片触发 LazyGrid 子组合/排版尖峰（单帧 49ms，含 debug 包 JIT `Compiling baseline` 与 `Lock contention on Jit code cache`、Coil `rememberAsyncImagePainter`/ImageRequest 构建、文本测量）；滑动本身 Haze 采样不是主因（关闭 shimmer 动画、PressableCard 图层后无显著变化）。
+  - 临时玻璃层开关实测（首页 ULTRA 单次，优化前测量版；mask0=342 帧/60 Janky(17.54%)/p95 77/slowUI 52/slowDraw 60/gpu50 8）：
+    - 关顶栏羽化模糊(mask1)：348/50(14.37%)/p95 65/slowUI 44
+    - 关按钮组+圆形按钮玻璃(mask2)：342/50(14.62%)/p95 77/slowUI 46
+    - 关站点胶囊玻璃(mask4)：335/56(16.72%)/p95 73
+    - 关底栏玻璃(mask8)：356/44(12.36%)/p95 65/slowUI 40
+    - 关弹窗/浮层玻璃(mask32)：356/43(12.08%)/p95 85/slowUI 42
+    - 关闭首页全部玻璃(mask63)：438/32(7.31%)/p95 48/gpu50 4
+    - 关 shimmer 动画(mask128)：372/61(16.4%)/p95 65（无显著收益）
+    - 关 PressableCard 缩放图层(mask256)：343/55(16.03%)/p95 89（无显著收益）
+    - 频道筛选胶囊玻璃(mask16 vs mask0)：6 vs 6 Janky、p95 21 vs 25（影响很小）
+    - 关注二级页横条/选站胶囊玻璃(mask64 vs mask0)：23 vs 19 Janky、p95 32 vs 32（影响很小）
+- 优化项与提交（全部零视觉变化，不触碰任何 GlassStyle 光学参数 / `depth=Fixed(1f)` / `FLOATING_HEADER_OVERFLOW_HEIGHT=48.dp` / 上穿状态栏与关注右侧上穿布局）：
+  1. `TopLevelTabHost.kt`：过渡进行中状态改用 `transitionRunning`（仅在开始/结束翻转），消除组合期逐帧读取 `progress.value`；访问过的 Tab 常驻（隐藏页以 0 尺寸 `layout` 不放置：不绘制/不命中/不参与无障碍但保留组合与列表状态），返回已访问 Tab 不再整页重建；SLIDE 过渡位移改在 `drawWithContent` 绘制阶段平移画布（页面布局坐标不变，Haze 节点几何稳定，不再逐帧 updateGeometry/config）；可见页按 `visibleRoutes` 顺序设置 zIndex，FADE 逻辑保持原样。
+  2. `VideoHubNavGraph.kt`：一级页回调 `remember(navController)` 稳定化，避免 Tab 宿主过渡重组触发整页重组。
+  3. `ProfileScreen.kt`：缓存体积/离线数量统计的磁盘 IO 移到 `Dispatchers.IO`，避免首次进入「我的」阻塞主线程。
+  4. `AppModalOverlays.kt` / `InWindowOverlayHost.kt` / `VideoPreviewDialog.kt`：遮罩颜色改为绘制阶段 `drawBehind` 读取 provider（`OverlayEntry.scrimColor: () -> Color`，`hasScrim` 固定标记），弹窗 scrim 不再每帧重组宿主与弹窗；`contentAlpha/contentScale` 在 `graphicsLayer` 图层阶段读取；预览弹窗遮罩改 `drawBehind`。
+  5. `FloatingGlassDock.kt`：新增 `DockLensGeometry`，透镜矩形/路径/阴影/底色透明度/文字裁剪路径/内容缩放全部改为在 layout/offset/draw/graphicsLayer 阶段读取 Animatable；透镜玻璃层存在性改用 `produceState + snapshotFlow` 仅在阈值翻转时重组；阴影改 `graphicsLayer.shadowElevation`（与 `Modifier.shadow` 同源属性）；目的地列表用 `@Immutable DockDestinations` 包装使 DockItemsRow 可跳过重组。
+  6. `SiteSwitcherPill.kt`：`@Immutable SwitcherSites` 包装稳定文字层参数。
+  7. `HomeScreen.kt` / `ChannelScreen.kt` / `FollowedScreen.kt` / `FollowedSplitContent.kt`：刷新压暗整页 alpha 图层改为仅刷新动画期间挂载（静止时移除常驻全屏图层，视觉一致）；`FollowedSplitContent` 的 `contentAlpha` 改为 lambda 并在图层阶段读取。
+- 新基线（当前 HEAD `60e9a16`，本批优化前，深色 SLIDE，123 站；同一脚本 `bench.py`，各场景取多次运行中位数；原始文件 `.workbuddy-ai/glass-audit/batch3/raw/baseline_*.txt`）：
+
+| 场景 | 档位 | 总帧 | Janky | p50 | p90 | p95 | p99 | Missed Vsync |
+|---|---|---|---|---|---|---|---|---|
+| 首页脚本 | ULTRA | 462 | 53 (12.55%) | 15 | 40 | 53 | 150 | 24 |
+| 首页脚本 | STANDARD | 476 | 49 (10.29%) | 16 | 38 | 48 | 150 | 22 |
+| 首页脚本 | NONE | 540 | 32 (6.39%) | 11 | 16 | 36 | 150 | 14 |
+| 关注-全部更新 | ULTRA | 382 | 18 (4.71%) | 15 | 23.5 | 28.5 | 44 | 2.5 |
+| 关注-全部更新 | STANDARD | 380 | 15 (3.95%) | 16 | 22 | 28 | 48 | 0 |
+| 关注-全部更新 | NONE | 390 | 16 (4.21%) | 9 | 12 | 18 | 29 | 2 |
+| 关注-单创作者 | ULTRA | 391 | 15 (3.84%) | 15 | 23 | 29 | 40 | 1 |
+| 关注-单创作者 | STANDARD | 388 | 13 (3.35%) | 16 | 22 | 27 | 40 | 1 |
+| 关注-单创作者 | NONE | 391 | 11.5 (2.94%) | 10 | 12.5 | 17 | 24.5 | 1.5 |
+| 频道-带筛选行 | ULTRA | 228 | 7 (3.07%) | 14 | 21 | 25 | 65 | 0 |
+| 频道-带筛选行 | STANDARD | 234 | 7 (3.07%) | 16 | 21 | 27 | 69 | 1 |
+| 频道-带筛选行 | NONE | 230 | 7 (3.04%) | 12 | 16 | 17 | 53 | 0 |
+
+- 优化后 gfxinfo（`7172292`，同脚本同环境，中位数；原始文件 `.workbuddy-ai/glass-audit/batch3/raw/opt_final_*.txt` 与 `recheck_*.txt`）：
+
+| 场景 | 档位 | 总帧 | Janky | p50 | p90 | p95 | p99 | Missed Vsync | 相对新基线 |
+|---|---|---|---|---|---|---|---|---|---|
+| 首页脚本 | ULTRA | 488 | 52 (10.66%) | 16 | 34 | 44 | 150 | 15 | Janky -1 帧(-1.9pp)、p95 -9ms、p90 -6ms、Missed Vsync -9 |
+| 首页脚本 | STANDARD | 507 | 40 (8.64%) | 17 | 32 | 48 | 150 | 9 | Janky -9 帧(-1.65pp)、p90 -6ms、Missed Vsync -13 |
+| 首页脚本 | NONE | 535 | 33 (6.17%) | 11 | 18 | 30 | 129 | 4 | Janky 基本持平、p95 -6ms、Missed Vsync -10 |
+| 关注-全部更新 | ULTRA | 362.5 | 24 (6.62%) | 14.5 | 26.5 | 36 | 55 | 4 | 同批设备抖动；复核轮复测 18/364(4.95%)、17/367(4.63%)、p95 36 |
+| 关注-全部更新 | STANDARD | 371.5 | 17 (4.58%) | 15.5 | 23.5 | 34 | 57 | 1 | p95 略升（28→34），Janky +2 帧 |
+| 关注-全部更新 | NONE | 366.5 | 23.5 (6.41%) | 10.5 | 16.5 | 27.5 | 45 | 1.5 | 同批设备抖动（基线 4.21%） |
+| 关注-单创作者 | ULTRA | 370 | 20 (5.41%) | 15 | 25.5 | 34.5 | 52.5 | 5.5 | 复核轮复测 14/389(3.6%)、24/375(6.4%)，与基线 3.84% 同量级 |
+| 关注-单创作者 | STANDARD | 381.5 | 19 (4.99%) | 16 | 22 | 30 | 48 | 5.5 | 复核轮 14/382(3.66%)、18/377(4.77%) |
+| 关注-单创作者 | NONE | 376 | 18 (4.79%) | 12 | 15 | 23 | 35 | 2.5 | 基线 2.94%，同批设备抖动 |
+| 频道-带筛选行 | ULTRA | 226.5 | 6.5 (2.87%) | 14 | 22 | 29 | 63 | 0 | 持平（基线 3.07%，p95 25→29） |
+| 频道-带筛选行 | STANDARD | 229 | 6 (2.62%) | 16 | 20 | 27 | 61 | 1 | 持平（基线 3.07%） |
+| 频道-带筛选行 | NONE | 233.5 | 6.5 (2.79%) | 12.5 | 15 | 19 | 48.5 | 0.5 | 持平（基线 3.04%） |
+
+  - 批 0 历史参考（旧样式，同脚本）：ULTRA 502/47(9.36%)/p50 17/p90 32/p95 42/p99 97/Missed 17；STANDARD 502/41(8.17%)/16/29/38/105/16；NONE 539/29(5.38%)/11/16/24/53/2。
+  - 目标对照：首页脚本 ULTRA/STANDARD 目标 p95 ≤30ms、Janky ≤6%，**未达标**（ULTRA p95 44ms / Janky 10.66%；STANDARD p95 48ms / Janky 8.64%）；p50 16–17ms 也未接近 11–12ms。全部为 debug 包测量（debug JIT 在切页/长滑期间有可测的 `Compiling baseline` 与 JIT code cache 锁竞争）。
+- 观感一致性确认（截图/像素对比路径）：
+  - 优化前/后同脚本参考截图：`.workbuddy-ai/glass-audit/batch3/shots_pre/` 与 `shots_post/`（各 13 张：深色 ULTRA 首页/滚动/弹窗/频道热门/筛选菜单/频道滚动/关注全部更新/关注创作者、浅色 ULTRA 首页、深色 STANDARD/NONE 首页）。
+  - 像素对比（ffmpeg PSNR）：底栏区域（x152,y2380,960×320）首页/关注/STANDARD/NONE 为 `inf` 或 93–94dB（像素级一致）；顶栏标题区（y145,1264×190）首页/关注/浅色/NONE 为 `inf`、STANDARD 68dB；频道页顶栏 29.6dB 与弹窗区 34.9dB 差异来自背后滚动/刷新内容与弹窗背景画面变化（非样式改动）。
+  - 切页动画中间帧（`animator_duration_scale=10` 放慢）：`.workbuddy-ai/glass-audit/batch3/raw/m1.png` 可见两页同时滑动、内容与玻璃正常、无白屏/闪烁；未发现菜单/关注横条/选站胶囊残影变化。
+  - 硬约束核对：`GlassStyles.kt` 未改（`menuStyle`/`tintedGlassStyle` 仍 `depth = OpticalSizeValue.Fixed(1f)`）；`FLOATING_HEADER_OVERFLOW_HEIGHT=48.dp`、`WindowInsets.navigationBars` 上穿布局、关注二级页右侧上穿与浮动横条/彩色选站胶囊均未改动；无滚动期降级/删层/降参。
+- 残留瓶颈与需用户决策的选项（零视觉优化已到头，未擅自降级）：
+  1. **切页 SLIDE 过渡**仍是最大瓶颈：两页同时展示各自 Haze 玻璃（顶栏渐进模糊 + 按钮组/胶囊/底栏等），即使消除重组、布局重算与 Haze 几何更新，每帧仍需绘制两套玻璃（约 30ms/帧）；约占首页脚本一半掉帧。可选方案：A) 过渡 300ms 内对 Haze 使用 `HazePerformanceMode.Balanced`/`Performance` 或冻结退场页玻璃（观感变化仅动画期间，需 A/B 截图确认）；B) 过渡期改用 FADE/降低位移距离（改变动画观感）；C) 接受现状。
+  2. **长滑卡片组合**：新卡片进入时 LazyGrid 子组合/排版尖峰 + debug JIT；进一步优化需简化卡片节点结构（如替换 `ElevatedCard`/合并文字行/共享 shimmer 时钟/缓存 ImageRequest），需逐项像素对比验证，当前未冒险改动。
+  3. **弹窗开合**：首次弹出需根 `hazeSource` 捕获 + 弹窗玻璃准备，关闭/打开各约 1–2 个尖峰帧；可考虑对非滚动场景预捕获或调整弹窗玻璃采样范围（需验证观感）。
+  4. **可选默认关闭开关**：可新增「滚动/切页期性能优化」设置（默认关闭，不改变默认 ULTRA/STANDARD 观感），开启后对切页/滚动期 Haze 使用 Balanced 采样或冻结过渡玻璃；需要用户确认是否实施。
+  5. 建议另测 `release` 包：当前掉帧含明显 debug JIT 成本，release/AOT 下可能显著更低，但与本批 debug 基线不可直接对比。
+- 独立测试子代理复核：**整体 FAIL（仅性能目标未达标；硬约束/观感/构建/回归/设备恢复全部 PASS）**，详见 `VERIFY.md`「## 第 3 批（M8 性能）验证」，独立证据 `.workbuddy-ai/glass-audit/batch3/verify/`（`logs/bench_home.log`、`logs/bench_other.log`、`logs/verify_summary.txt`、`logs/psnr_pre_post.txt`、`logs/crash_final2.txt`、`logs/prefs_restore_check.txt`、`logs/final_device_check.txt`、`shots/` 含 `60_slide_mid_ondevice.png`、`62_fade_mid_ondevice.png`、`99b_final_state.png`）。
+  - 独立复跑首页脚本（各 3 次中位数）：ULTRA 493 帧 / Janky 58(11.76%) / p50 16 / p90 36 / p95 44 / p99 150 / Missed 16；STANDARD 501 帧 / Janky 42(8.38%) / p50 17 / p90 31 / p95 42 / p99 150 / Missed 7；NONE 541 帧 / Janky 33(6.1%) / p95 27。目标（首页 ULTRA/STANDARD p95 ≤30ms、Janky ≤6%）未达 → 指标项 FAIL；相对新基线 p95/p90/Missed Vsync 有改善，但 Janky 仍高于目标且差于批 0 参考；关注二级页/频道补测相对新基线无改善或略升（如 followed_actress ULTRA Janky 3.84%→6.45%）。
+  - 约束/红线 PASS：`GlassStyles.kt`/`FloatingGlassHeader.kt`/`VideoHubNavigation.kt` 未改，`depth=Fixed(1f)`、`48.dp`/`0.08f`、上穿状态栏、关注右侧上穿与彩色横条/选站胶囊均保留，无滚动期降级/删层/降参；构建/单测 132 类/831 用例 0 失败、lint 98 条既有 0 新增、独立 `installDebug` 保留数据；观感 pre/post 静态顶栏/底栏/关注横条区 mad 0.000–0.012（像素级一致），补测浅色 ULTRA、深色 STANDARD/NONE 菜单与关注横条/彩色选站胶囊无清晰残影、顶栏渐变无硬边、右侧上穿正常，慢放 SLIDE/FADE 中间帧无白屏/闪烁，`logcat -b crash` 0 行；真机回归（底栏/胶囊/菜单/弹窗/关注/FADE/SLIDE）正常，隐藏 Tab 语义无泄漏（0 条）；偏好 28 键与起始快照逐字节一致（已用 `adb push + run-as cp` 从 `batch2/verify3/recheck/pb_final.bin` 恢复并冷启动复核），系统参数已恢复。
+  - 非阻断观察（记录供后续参考）：一级 Tab 常驻后隐藏页仍参与测量、后台动画/数据流可能继续运行（语义无泄漏）；SLIDE 过渡 300ms 内命中区域仍按布局坐标（绘制平移不改变触摸坐标）。
+- 结束时设备状态：`b67bb66c` 解锁亮屏，前台 `com.av123.video.debug` 首页（LTX，见 `.workbuddy-ai/glass-audit/batch3/final_state2.png`），`dark_mode=DARK`、`liquid_glass_mode=ULTRA`、`tab_animation_mode=SLIDE`、`active_site_id=ltxjav`、`video_layout=GRID`、`app_lock_enabled=false`、`secure_screen=false`、`followed_view_site_prefs` 原值保留（恢复过程中曾误将布尔键按字符串写入导致 DataStore 重置为默认，已用 `.workbuddy-ai/glass-audit/batch2/verify3/recheck/pb_final.bin` 完整恢复并核对全部键值，用户历史/收藏/关注数据库未受影响）；系统 `animator_duration_scale=1`、`user_rotation=0`、`accelerometer_rotation=0`；`stay_on_while_plugged_in` 测试期间临时设为 7 防断连，复核结束后恢复为 0；临时 `/sdcard` 截图与 XML 已清理。
 
 ## 交接书写规范
 

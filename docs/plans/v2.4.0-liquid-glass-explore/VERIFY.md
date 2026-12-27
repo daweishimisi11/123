@@ -269,22 +269,66 @@
 
 ## 第 3 批（M8 性能）验证
 
-- 状态：待验证
-- 验证 commit / 改动文件：
-- 是否违反全局硬约束（滚动期降级/降参数/删层等）：
-- 独立复跑 `gfxinfo`（同一脚本：弹窗开合 + 3 次长滑 + 切页；深色 SLIDE）：
+- 状态：**FAIL（性能目标未达标：首页脚本 ULTRA/STANDARD 的 p95 与 Janky 均未达到 p95 ≤30ms、Janky ≤6%；其余硬约束/红线、观感一致性、白屏闪烁与崩溃、构建单测、真机回归与设备恢复均 PASS；主代理已如实声明未达标且未做视觉降级）**
+- 验证人/方式：全新上下文独立测试子代理（2026-12-27 15:38–16:02）；只读代码审阅 + 独立重跑构建/单测/lint + 独立 `installDebug`（保留数据）+ 独立复跑 `gfxinfo` 脚本（首页 3 档各 3 次、关注-全部更新/关注-单创作者/频道各 3 档各 2 次）+ 主代理 pre/post 截图像素区域 diff 复算 + 独立真机截图/交互（浅色 ULTRA、深色 STANDARD/NONE、深色 ULTRA、FADE/SLIDE 慢放中间帧）+ 数据库只读核对；未改业务代码、未 git commit/push、未运行 connectedAndroidTest/am instrument、未卸载/清数据。
+- 验证 commit / diff 范围：
+  - `git rev-parse HEAD` = `7172292`（`7172292 perf(ui): 优化液态玻璃切页与浮层渲染路径降低掉帧`）；`git log --oneline 60e9a16..HEAD` 仅此 1 笔（基线 `60e9a16` 为其父提交）。
+  - `git diff --stat 60e9a16..HEAD` 恰 12 个文件（382 insertions / 193 deletions），与主代理声称完全一致：`AppModalOverlays.kt`、`InWindowOverlayHost.kt`、`SiteSwitcherPill.kt`、`VideoPreviewDialog.kt`、`FloatingGlassDock.kt`、`TopLevelTabHost.kt`、`VideoHubNavGraph.kt`、`ChannelScreen.kt`、`FollowedScreen.kt`、`FollowedSplitContent.kt`、`HomeScreen.kt`、`ProfileScreen.kt`；`GlassStyles.kt`、`FloatingGlassHeader.kt`、`VideoHubNavigation.kt` 均未改动（`verify/logs/diff_stat.txt`、`verify/logs/full_diff.patch`）。
+  - 起始工作区：`git status --short` 仅 `docs/plans/v2.4.0-liquid-glass-explore/PROGRESS.md`；结束时（写入本小节前）业务代码 0 修改。
+- 真机与包名：`b67bb66c`（PKG110，Android 15，1264×2780，560dpi，120Hz）/ `com.av123.video.debug`（1.2.0-debug，versionCode=2）。
+- 证据目录（仓库相对路径）：独立证据 `.workbuddy-ai/glass-audit/batch3/verify/`（下文 `verify/` 均指该目录；含 `raw/verify_*.txt` 原始 gfxinfo、`logs/` 日志、`shots/` 独立截图与裁切、`bench.py`/`prefs.py` 副本、`vshots.py`、`region_diff.ps1`、`crop.ps1`、`resize.ps1`）；主代理证据复用/复算 `.workbuddy-ai/glass-audit/batch3/{shots_pre,shots_post,raw}/`。
+- 逐项判定表：
 
-| 档位 | 总帧 | Janky | p50 | p90 | p95 | p99 | Missed Vsync | 相对基线 | 是否达标（p95≤30ms、Janky≤6%） |
+| 项 | 结果 | 关键验证点与证据 |
+|---|---|---|
+| 1. 全局硬约束与红线 | **PASS** | 代码审阅（`verify/logs/full_diff.patch`）：① `GlassStyles.kt` 未改动，`menuStyle` 与 `tintedGlassStyle` 仍显式 `depth = OpticalSizeValue.Fixed(1f)`（`GlassStyles.kt:318/344/531/567`）；② `FloatingGlassHeader.kt` 未改动，`FLOATING_HEADER_OVERFLOW_HEIGHT = 48.dp`、`FLOATING_HEADER_DEFAULT_FADE_START = 0.08f`（`:61/:64`），`VideoHubNavigation.kt:169/351` 仍 `contentWindowInsets = WindowInsets.navigationBars`（内容上穿状态栏与顶栏渐进模糊未回退）；③ 关注二级页右侧 `rightPaneHazeState` 嵌套 `hazeSource`、`AllUpdatesStickyHeader`/`ActressStickyHeader`、`FollowedSitePreferenceToggle` 彩色 `tintedGlassStyle` 均保留（`FollowedSplitContent.kt:326/369/427/471/491/717/818`、`FollowedScreen.kt:649/667`）；④ 无滚动期降级、无降 blur/透明度/关 noise·色散·折射、无删层；全部改动为组合/绘制/布局/IO 线程层面的零视觉实现优化（遮罩 provider、图层阶段读 Animatable、隐藏页不放置、IO 线程读缓存统计等）；⑤ 无视觉取舍需要用户确认（未实施任何视觉降级或默认关闭开关）。 |
+| 1b. 新增实现是否改变观感/交互（审阅 + 实测） | **PASS（附 2 项非阻断观察）** | ① `TopLevelTabHost` 常驻：已访问 Tab 保留组合，隐藏页 `layout(0, 0) {}` 不放置（不绘制/不命中/不参与无障碍），实测切到「我的」后 uiautomator 语义树中隐藏首页文本泄漏 **0 条**（`verify/logs/vshots_interact.log` `HIDDEN_HOME_SEMANTICS_LEAK 0`）；返回首页状态/位置保留；`FADE` 分支保持原退场页垫底 + 进场页 0→1 淡入逻辑，慢放中间帧 `verify/shots/62_fade_mid_ondevice.png` 为原 crossfade 叠加（既有 L2 预期行为），结束后正常显示「我的」；`SLIDE` 位移改 `drawWithContent` 画布平移，慢放中间帧 `verify/shots/60_slide_mid_ondevice.png` 可见首页左滑、我的右滑、两页内容/玻璃与底栏透镜过渡正常，无白屏/闪烁；静态页 pre/post 顶栏与底栏像素级一致（见观感项）。② `FloatingGlassDock` 透镜矩形/路径/阴影/透明度/裁剪改在 layout/offset/draw/graphicsLayer 阶段读 Animatable，玻璃层存在性用 `produceState + snapshotFlow` 仅在 0.02/0.05 阈值翻转；按压实测 `verify/shots/40_dock_press_followed.png` 透镜正常，静止底栏 pre/post mad=0.000；阴影改 `graphicsLayer.shadowElevation` 与原 `Modifier.shadow` 同源属性。③ 浮层 scrim 改 `drawBehind` 读取 provider、`contentAlpha/contentScale` 图层阶段读取；浅/深弹窗 `verify/shots/12_light_ultra_dialog.png` 与主代理 `shots_post/dark_ultra_dialog.png` 遮罩/玻璃正常。④ 刷新压暗 alpha 图层仅刷新动画期间挂载、`CategoryChips` 仅可右滑时 Offscreen，静止视觉等价。观察（非阻断）：(a) SLIDE 过渡 300ms 内命中区域仍按布局坐标，绘制平移不改变触摸坐标，过渡期点击落点可能与视觉位置不一致（瞬时，未观察到功能问题）；(b) 隐藏 Tab 仍保留组合/测量（`measurable.measure(constraints)` 后不放置），后台动画/数据流可能继续运行，属内存/CPU 权衡，未观察到观感或功能回归。 |
+| 2. 独立复跑 gfxinfo（首页脚本，目标判定） | **FAIL（未达标）** | 同一脚本独立副本 `verify/bench.py`（弹窗开合 + 3 次长滑 + 首页↔我的切页；深色 SLIDE，123 站；每档 3 次）；命令 `python verify/bench.py --scenarios home --modes ULTRA,STANDARD,NONE --runs 3 --tag verify`（`verify/logs/bench_home.log`、`raw/verify_home_*.txt`）。中位数见下表：ULTRA p95 **44ms**、Janky **11.76%**；STANDARD p95 **42ms**、Janky **8.38%**，均未达 p95 ≤30ms / Janky ≤6%，且相对批 0 历史参考仍偏高（ULTRA 9.36%/42 → 11.76%/44；STANDARD 8.17%/38 → 8.38%/42）。逐次运行：ULTRA run0 520/24(4.62%)/p50 11/p90 18/p95 30/p99 93/Missed 8（单次达标）、run1 468/60(12.82%)/16/36/48/150/20、run2 493/58(11.76%)/16/36/44/150/16；STANDARD run0 427/43(10.07%)/17/36/48/150/11、run1 501/42(8.38%)/17/31/42/150/7、run2 528/38(7.2%)/18/31/40/150/7；NONE run0 541/33(6.1%)/11/17/27/133/8、run1 453/34(7.51%)/11/17/36/125/6、run2 542/27(4.98%)/10/15/23/117/4。设备存在热/负载抖动（ULTRA run0 达标而 run1/2 明显回退），但按中位数与多数单次运行判定未达标。 |
+| 2b. 独立复跑 gfxinfo（关注二级页/频道补测） | 记录（无既定目标；相对新基线未改善/略升） | `python verify/bench.py --scenarios followed_all,followed_actress,channel --modes ULTRA,STANDARD,NONE --runs 2 --tag verify`（`verify/logs/bench_other.log`、`raw/verify_*.txt`）。中位数见下表；相对新基线（`60e9a16`）p95 略升 3–9ms、Janky 部分略升（如 followed_all NONE 4.21%→5.42%、followed_actress ULTRA 3.84%→6.45%），channel 掉帧率基本持平（2.6–3.3%）；与主代理 `opt_final` 中位数处于同一波动区间，无证据表明补测场景因优化变好。 |
+| 3. 观感一致性 | **PASS** | ① 复算主代理 pre/post 截图（`verify/region_diff.ps1` → `verify/logs/psnr_pre_post.txt`）：静态首页顶栏标题区 `(0,145,1264,190)` 与底栏 `(152,2380,960,320)` 在深色 ULTRA、浅色 ULTRA、深色 STANDARD、深色 NONE 下 mad=0.000–0.012、max=0–2（像素级一致）；关注-全部更新/单创作者 top 的横条区 `(280,360,900,180)` 与底栏 mad=0.000；频道菜单区 `(0,340,400,700)` mad=0.901（背景内容微差）。滚动页/弹窗/滚动后底栏差异来自背后内容/滚动偏移/封面变化（如 `dark_ultra_home_scrolled` 全图 mad 39.6），非样式改动。② 独立真机截图（`verify/shots/`）：浅色 ULTRA 首页/滚动（`01/02`）、频道热门/类型单列/年份两列菜单/滚动（`03–06`）、关注-全部更新 top/滚动/选站菜单（`07–09`）、关注-单创作者 top/滚动（`10/11`）、浅色弹窗（`12`）；深色 STANDARD 首页/类型菜单/关注 top（`20–22`）；深色 NONE 首页/关注 top/滚动（`30–32`）；深色 ULTRA 底栏按压/返回/频道菜单/关注滚动（`40/43/49/51`）。显式核对：浅色单列/两列菜单（`crop_04/05`）与深色 STANDARD 菜单（`21`）、关注彩色选站菜单（`crop_09`）均为均匀磨砂玻璃、无清晰背景文字残影；关注二级页「全部更新」彩色横条与创作者横条（`crop_08/51`、`crop_51`）背景模糊均匀、无清晰文字残影，右侧内容正常上穿顶栏（`crop_51_dark_followed_top.jpg` 可见封面内容穿过顶栏与横条下方）；浅色滚动首页顶栏状态栏渐进模糊/渐变无硬边（`crop_02_light_header_top.jpg`）；NONE 档按设计回退实色，无玻璃异常。 |
+| 4. 白屏/闪烁/新崩溃 | **PASS** | 慢放 `animator_duration_scale=10` 抓中间帧：SLIDE `verify/shots/60_slide_mid_ondevice.png` 两页同时滑动、内容与玻璃/底栏透镜正常，无白屏/黑屏/闪烁；FADE `62_fade_mid_ondevice.png` 为既有 crossfade 叠加（无白屏）；恢复 scale=1。弹窗/菜单开合（浅色弹窗 `12`、频道菜单 `49/50`）无白屏/闪烁。`logcat -b crash`：测试前 0 行并清缓冲（`verify/logs/crash_before.txt`），全部测试后 `crash_final.txt`/`crash_final2.txt` 均 **0 行**；主日志尾部 4000 行仅 1 条 `AndroidRuntime: VM exiting with result code 0`（uiautomator/am 工具进程正常退出，非应用崩溃；`verify/logs/logcat_main_tail.txt`）；全程 `mCurrentFocus` 保持 `com.av123.video.debug/com.av123.video.LauncherIconBerry`。 |
+| 5. 构建/单测/lint | **PASS** | 独立执行 `./gradlew.bat --offline :app:testDebugUnitTest --rerun :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin :app:lintDebug` → `BUILD SUCCESSFUL in 29s`（`verify/logs/gradle_build.log`）；本地 JUnit XML 实测 **132 类 / 831 用例，0 failures / 0 errors / 0 skipped**（结果时间戳 2026-12-27 15:39:57）；Lint 报告共 **98** 条既有问题，本次 12 个改动文件逐文件检索 **0** 条（`verify/logs/lint-results-debug.xml`）。独立 `./gradlew.bat --offline :app:installDebug` → `BUILD SUCCESSFUL`（`verify/logs/install_debug.log`），`lastUpdateTime=2026-12-27 15:40:12`、`firstInstallTime=2026-12-26 00:44:02`（数据保留）；正式包未动。 |
+| 6. 真机回归与用户数据 | **PASS** | 独立交互：底栏按压/拖动切页（`40/41`）、首页→我的→首页切页与返回状态保留（`42/43`）、频道筛选菜单开合（`49/50`）、关注二级页滚动/横条/选站菜单开合（`51`、浅色 `07–11`）、弹窗开合（`12`）、浅色/STANDARD/NONE 切页与滚动均正常；FADE 模式切换正常（`44/45` 与 `62`）。数据库只读核对（`verify/logs/videohub.db`、`db_list.txt`）：`watch_history=144`、`favorites=129`、`followed_actresses=107`、`favorite_groups=4`、`followed_actress_groups=20`、`followed_actress_group_items=154`；最近两条观看记录时间戳为 2026-12-27 03:38 与 10:40（均早于本次验证 15:38–16:02 窗口），本次验证未新增/删除历史、收藏、关注或搜索历史（搜索历史仍以 `snos 0xx` 等原词条开头，未新增词条）。备注：历史计数 144 较第 2 批记录的 142 多 2 条，来自主代理此前会话（03:38/10:40），非本次测试产生。 |
+| 7. 设备恢复 | **PASS** | 偏好已恢复为 **深色 + ULTRA + SLIDE + LTX（ltxjav）+ `video_layout=GRID` + `app_lock_enabled=0` + `secure_screen=0`**，其余全部键（含 `followed_view_site_prefs`、`tpdb_api_token` 等 28 键）与测试起始快照完全一致（`verify/logs/prefs_start.txt` vs `prefs_final.txt`，`prefs_restore_check.txt`：`keys start 28 final 28 value diffs 0`；二进制 `verify/logs/pb_final.bin` 与备份逐字节一致 979 bytes，冷启动后 `pb_coldstart.bin` 仍一致）；冷启动后 uiautomator 确认 LTX 首页内容（`Jasna LTX Restored`）、截图 `verify/shots/99b_final_state.png`（LTX 选中）。系统：`animator_duration_scale=1`、`user_rotation=0`、`accelerometer_rotation=0`、`stay_on_while_plugged_in=0`；前台 `com.av123.video.debug/com.av123.video.LauncherIconBerry`（`verify/logs/final_device_check.txt`）；crash 0；`/sdcard` 与 `/data/local/tmp` 本次临时文件已清理（`no_temp_on_sdcard`/`no_temp_on_tmp`）；`git status --short` 仅 `PROGRESS.md`（写入本小节后加 `VERIFY.md`），业务代码 0 修改。 |
+
+- 独立 gfxinfo 指标表（首页脚本；同一脚本，深色 SLIDE，123 站；中位数，n=3）：
+
+| 档位 | 总帧 | Janky | p50 | p90 | p95 | p99 | Missed Vsync | 相对新基线（60e9a16） | 相对批 0 参考 | 是否达标（p95≤30ms、Janky≤6%） |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ULTRA | 493 | 58 (11.76%) | 16 | 36 | 44 | 150 | 16 | 新基线 462/53(12.55%)/15/40/53/150/24 → p90 -4ms、p95 -9ms、Missed -8；Janky +5 帧(+0.6pp，噪声级) | 批 0 502/47(9.36%)/17/32/42/97/17 → p95 高 2ms、Janky 高 2.40pp | **FAIL**（p95 44>30，Janky 11.76%>6%；仅 run0 单次 4.62%/p95 30 达标） |
+| STANDARD | 501 | 42 (8.38%) | 17 | 31 | 42 | 150 | 7 | 新基线 476/49(10.29%)/16/38/48/150/22 → Janky -7 帧(-1.91pp)、p95 -6ms、Missed -15 | 批 0 502/41(8.17%)/16/29/38/105/16 → p95 高 4ms、Janky 高 0.21pp | **FAIL**（p95 42>30，Janky 8.38%>6%；3 次单次均未达标） |
+| NONE | 541 | 33 (6.1%) | 11 | 17 | 27 | 125 | 6 | 新基线 540/32(6.39%)/11/16/36/150/14 → p95 -9ms、Missed -8、Janky 持平 | 批 0 539/29(5.38%)/11/16/24/53/2 | —（非目标档位） |
+
+- 补测场景 gfxinfo 中位数（n=2；`verify/logs/verify_summary.txt`、`raw/verify_*.txt`）：
+
+| 场景 | 档位 | 总帧 | Janky | p50 | p90 | p95 | p99 | Missed Vsync | 新基线（60e9a16） |
 |---|---|---|---|---|---|---|---|---|---|
-| ULTRA |  |  |  |  |  |  |  | 基线 502/47/17/32/42/97/17 |  |
-| STANDARD |  |  |  |  |  |  |  | 基线 502/41/16/29/38/105/16 |  |
-| NONE |  |  |  |  |  |  |  | 基线 539/29/11/16/24/53/2 |  |
+| 关注-全部更新 | ULTRA | 371 | 18.5 (4.995%) | 15 | 26 | 34 | 54.5 | 2.5 | 382/18(4.71%)/15/23.5/28.5/44/2.5 |
+| 关注-全部更新 | STANDARD | 372.5 | 19.5 (5.23%) | 16 | 24 | 34 | 52.5 | 3 | 380/15(3.95%)/16/22/28/48/0 |
+| 关注-全部更新 | NONE | 368.5 | 20 (5.42%) | 12 | 16 | 24.5 | 48.5 | 1.5 | 390/16(4.21%)/9/12/18/29/2 |
+| 关注-单创作者 | ULTRA | 372 | 24 (6.45%) | 15 | 26 | 32.5 | 46 | 4.5 | 391/15(3.84%)/15/23/29/40/1 |
+| 关注-单创作者 | STANDARD | 383.5 | 15.5 (4.045%) | 16 | 22 | 28.5 | 45 | 3 | 388/13(3.35%)/16/22/27/40/1 |
+| 关注-单创作者 | NONE | 375.5 | 18 (4.795%) | 12 | 15 | 23 | 33 | 5 | 391/11.5(2.94%)/10/12.5/17/24.5/1.5 |
+| 频道-带筛选行 | ULTRA | 222.5 | 7 (3.15%) | 14 | 22.5 | 34 | 73 | 3 | 228/7(3.07%)/14/21/25/65/0 |
+| 频道-带筛选行 | STANDARD | 225 | 7.5 (3.34%) | 16 | 20.5 | 30.5 | 61 | 2 | 234/7(3.07%)/16/21/27/69/1 |
+| 频道-带筛选行 | NONE | 231.5 | 6 (2.595%) | 12.5 | 18.5 | 21.5 | 38 | 0 | 230/7(3.04%)/12/16/17/53/0 |
 
-- 观感一致性（改前/改后同场景截图或像素 diff 路径 + 结论）：
-- 白屏/闪烁/新崩溃检查：
+- 命令与关键输出（日志均在 `verify/logs/`）：
+  - 范围核对：`git log --oneline 60e9a16..HEAD` → `7172292 perf(ui): 优化液态玻璃切页与浮层渲染路径降低掉帧`；`git diff --stat` 12 files +382/-193（`commits.txt`、`diff_stat.txt`、`full_diff.patch`）。
+  - 构建/单测/lint/安装：`BUILD SUCCESSFUL in 29s`；`classes 132 cases 831 failures 0 errors 0 skipped`；`lint issues 98`，改动文件命中 0；`installDebug` `BUILD SUCCESSFUL`（`gradle_build.log`、`install_debug.log`、`lint-results-debug.xml`）。
+  - 独立 gfxinfo：`bench_home.log`、`bench_other.log`、`bench_all_runs.txt`、`verify_summary.txt`。
+  - 观感：`psnr_pre_post.txt`、`vshots_light.log`、`vshots_standard_none.log`、`vshots_interact.log`、`shots/`（47 个文件，含 `crop_*`、`60_slide_mid_ondevice.png`、`62_fade_mid_ondevice.png`、`99b_final_state.png`）。
+  - 崩溃/数据/恢复：`crash_before.txt`（0）、`crash_final.txt`（0）、`crash_final2.txt`（0）、`logcat_main_tail.txt`、`videohub.db`、`prefs_start.txt`、`prefs_final.txt`、`prefs_restore_check.txt`、`pb_final.bin`、`pb_coldstart.bin`、`final_device_check.txt`。
 - FAIL 项与复现：
-- 未覆盖 / 阻塞：
-- 设备恢复状态：
+  - **首页脚本性能目标未达标**：复现 `python verify/bench.py --scenarios home --modes ULTRA,STANDARD,NONE --runs 3 --tag verify`（深色 SLIDE、123 站、弹窗开合+3 次长滑+首页↔我的切页）。ULTRA 中位数 p95=44ms、Janky=58/493(11.76%)；STANDARD 中位数 p95=42ms、Janky=42/501(8.38%)，均超过目标 p95 ≤30ms、Janky ≤6%（仅 ULTRA run0 单次 4.62%/p95 30ms 达标，说明存在设备抖动但中位数未达标）。相对新基线 `60e9a16`，首页 p95/p90/Missed Vsync 有改善（ULTRA p95 53→44、STANDARD p95 48→42、NONE p95 36→27），但 Janky 比例改善有限且仍高于批 0 历史参考；补测的关注二级页/频道页相对新基线无改善或略升。与主代理「性能目标未达标」结论一致，需用户决策后续视觉取舍（主代理 PROGRESS 已列 A/B/C 选项，本次未擅自降级）。
+- 与主代理自测不一致处：无实质不一致。主代理表中 home ULTRA 488/52(10.66%)/44、STANDARD 507/40(8.64%)/48、NONE 535/33(6.17%)/30 与本次独立中位数 493/58(11.76%)/44、501/42(8.38%)/42、541/33(6.1%)/27 处于同量级设备抖动范围（ULTRA Janky 本次略高、STANDARD p95 本次略低），结论同为未达标。主代理称「未发现菜单/关注横条/选站胶囊残影变化」经独立浅色/STANDARD 补测成立。
+- 未覆盖 / 阻塞：无阻塞项。未覆盖：① `release` 包 gfxinfo（当前仅 debug 包；debug JIT 对掉帧有影响，主代理已在 PROGRESS 建议另测 release）；② 长时间/控温多轮统计（本次每档首页 3 次、补测 2 次，已记录设备抖动）；③ 隐藏 Tab 常驻后的长时内存与后台动画功耗量化（仅验证语义无泄漏、切页状态保留与观感正常）；④ FADE 模式仅验证功能/中间帧无白屏，未做逐像素前后对比（其逻辑按审阅保持原样）；⑤ 按约束未运行 connectedAndroidTest / am instrument；⑥ 编辑排序拖拽、删除/修改用户数据等破坏性操作未做（仅只读核对数据库计数与时间戳）。
+- 测试工具事件（如实披露）：恢复设备偏好时调用主代理 `prefs.py set` 写入 DataStore 出现异常（`adb shell ... cat >` 二进制 stdin 被截断为 1 字节 `0x0a`），随即发现并停止使用该写入路径；改用 `adb push` + `run-as cp` 恢复已验证备份 `.workbuddy-ai/glass-audit/batch2/verify3/recheck/pb_final.bin`（979 字节），恢复后与备份逐字节一致、28 个键值与测试起始快照 0 差异，冷启动后再次校验一致且界面为 LTX 深色 ULTRA；用户数据库未受影响。建议后续测试脚本改用 `adb push` 到临时目录再由 `run-as cp` 写 DataStore，避免二进制 stdin 经 shell 截断。
+- 设备恢复状态（测试结束实测，2026-12-27 16:02 前后）：
+  - 应用偏好（`verify/logs/pb_final.bin`、`pb_coldstart.bin`、`prefs_final.txt`）：`dark_mode=DARK`、`liquid_glass_mode=ULTRA`、`tab_animation_mode=SLIDE`、`active_site_id=ltxjav`（LTX）、`video_layout=GRID`、`app_lock_enabled=0`、`secure_screen=0`，其余 28 键与起始快照完全一致（`prefs_restore_check.txt`：`value diffs 0`）。
+  - 系统：`animator_duration_scale=1`、`user_rotation=0`、`accelerometer_rotation=0`、`stay_on_while_plugged_in=0`（`final_device_check.txt`）；竖屏。
+  - 前台与包：`com.av123.video.debug/com.av123.video.LauncherIconBerry` 冷启动后停在深色 ULTRA LTX 首页（uiautomator 含 `Jasna LTX Restored`，截图 `verify/shots/99b_final_state.png`）；`logcat -b crash` 0 行；正式包 `com.av123.video` 未动，debug 包数据保留。
+  - 临时文件：`/sdcard`（`v3shot.png`、`vmid*.png`、`vfade.png`、`b3ui.xml`、`b3shot.png`、`vfinal*.png`、`vcold.png`）与 `/data/local/tmp/pb_restore.bin` 均已清理（`no_temp_on_sdcard`、`no_temp_on_tmp`）。Git 工作区仅 `PROGRESS.md` 与本代理更新的 `VERIFY.md`；业务代码 0 修改。
 
 ---
 
@@ -305,3 +349,6 @@
 | 2026-12-27 | 第 2→3 批间 | 关注二级页右侧无液态玻璃（外层 `padding(top = topInset)` 阻断上穿）、选站胶囊与右侧横条无真实玻璃/缺 `depth = Fixed(1f)` 致残影及横条文案截断：已按用户要求修改并经深色 ULTRA 真机实测（提交 `eba1479`，截图 `.workbuddy-ai/glass-audit/batch2/inter3/`）；单测 132 类/831 用例全过、Lint 仍 98 条无新增、crash 0 | — | 是 | 已提交并完成主代理验证，待独立复核补测浅色与 STANDARD/NONE |
 | 2026-12-27 | 第 2 批追加 | 追加整改其余项复核 PASS：切站横滑外扩透镜（深/浅）、M5 重做（88dp 玻璃胶囊/顶栏第二行/排序与重置/关键词重置/LTX 精简/罩杯两列完整）、女优标题日文名三入口、移除布局切换、L3 搜索穿透与 123 长按预览、首轮回归与构建（132 类/830 用例、Lint 仅 2 条既有、crash 0）；LTX 搜索无结果致 LTX 长按仅代码核对 | — | 是 | 记录（详见 VERIFY 第 2 批追加小节） |
 | 2026-12-27 | 第 2 批追加 | 观察：一次菜单打开状态下按返回键应用退到后台（回前台菜单仍打开），后续多次复测返回键均正常仅关闭菜单；疑似 in-window overlay 返回键偶发未消费（`verify3/recheck/shots/024..027`） | 低 | 是（VERIFY 记录） | 待观察 |
+| 2026-12-27 | 第 3 批 | 第 3 批独立复核：首页脚本性能目标未达标（ULTRA p95 44ms / Janky 11.76%；STANDARD p95 42ms / Janky 8.38%，目标 p95≤30ms、Janky≤6%）；相对新基线 p95/Missed Vsync 改善但 Janky 仍高，关注/频道补测无改善或略升；零视觉优化已落地且未违反红线，需用户决策后续视觉取舍（`verify/logs/bench_home.log`、`verify_summary.txt`） | 中 | 是（VERIFY 判 FAIL） | 待用户决策（主代理已列 A/B/C 选项） |
+| 2026-12-27 | 第 3 批 | 观察：一级 Tab 常驻保活后隐藏页仍参与测量且后台动画/数据流可能继续运行；隐藏页不放置、不绘制、不命中、无障碍语义无泄漏（`HIDDEN_HOME_SEMANTICS_LEAK 0`），但存在内存/后台功耗权衡；SLIDE 过渡 300ms 内命中区域仍按布局坐标（绘制阶段平移），过渡期点击落点可能与视觉位置不一致（瞬时） | 低 | 是（VERIFY 记录） | 观察（待后续长时内存/功耗评估） |
+| 2026-12-27 | 第 3 批 | 测试工具事件：`batch3/prefs.py` 的 `adb shell ... cat > app_settings.preferences_pb` 二进制 stdin 写入偶发截断为 1 字节（首字节 `0x0a`）；已用已验证备份二进制恢复并逐字节/28 键校验一致、冷启动复核正常，用户数据库未受影响；建议后续改用 `adb push` + `run-as cp` | 低（工具） | 是（VERIFY 记录） | 已恢复；建议后续脚本加固 |
