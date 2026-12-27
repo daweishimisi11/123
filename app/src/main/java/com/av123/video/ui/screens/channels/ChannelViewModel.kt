@@ -65,8 +65,8 @@ internal fun buildResetFilterSelections(
     currentSelections: Map<String, String>,
     searchKey: String?
 ): Map<String, String> {
-    val sortKey = filters.firstOrNull { it.key == "sort" }?.key
-        ?: filters.lastOrNull()?.takeIf { it.label == "排序" }?.key
+    val sortKey = filters.firstOrNull { it.key == "sort" || it.key == "sort_path" }?.key
+        ?: filters.lastOrNull()?.takeIf { it.label == "排序" || it.label.equals("Sort", ignoreCase = true) }?.key
     return buildMap {
         filters.forEach { group ->
             if (group.key == sortKey) {

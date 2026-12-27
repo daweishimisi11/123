@@ -62,11 +62,13 @@ data class Video(
     /** 英文原标题（LTX 默认页或 123av `/en/` 页） */
     val englishTitle: String = "",
     /** 日文原标题（`/ja/` 详情页） */
-    val japaneseTitle: String = ""
+    val japaneseTitle: String = "",
+    /** 封面右上角清晰度角标（如 Guru 的 `"1080p"`，空串不渲染） */
+    val qualityBadge: String = ""
 ) {
-    /** 观看数展示文本：优先使用页面原文，否则按数值格式化为 K/M */
+    /** 观看数展示文本：统一补齐「次观看」单位（兼容旧缓存与无后缀站点） */
     val viewsDisplay: String
-        get() = viewsText.ifBlank { if (views > 0L) formatViewCount(views) else "" }
+        get() = formatViewsDisplay(viewsText, views)
 }
 
 /**
@@ -93,6 +95,17 @@ data class Episode(
     val name: String = "",
     val url: String = ""
 )
+
+private val ENGLISH_VIEWS_SUFFIX_REGEX = Regex("""\s*views?\s*$""", RegexOption.IGNORE_CASE)
+
+/** 统一观看数展示文案：确保 123/LTX/Guru 与旧缓存都带上「次观看」单位 */
+fun formatViewsDisplay(viewsText: String, views: Long): String {
+    val raw = viewsText.trim().ifBlank { if (views > 0L) formatViewCount(views) else "" }
+    if (raw.isBlank()) return ""
+    if (raw.contains("观看") || raw.contains("觀看") || raw.contains("次")) return raw
+    val cleaned = raw.replace(ENGLISH_VIEWS_SUFFIX_REGEX, "").trim()
+    return if (cleaned.isBlank()) "" else "$cleaned 次观看"
+}
 
 /** 5800 -> "5.8K"，1_500_000 -> "1.5M"，不足一千原样返回 */
 fun formatViewCount(count: Long): String {

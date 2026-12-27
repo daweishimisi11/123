@@ -644,10 +644,12 @@ internal object GuruParsers {
             listOf(
                 FilterGroup(
                     key = "sort",
-                    label = "Sort",
+                    label = "排序",
                     options = buildList {
-                        add(FilterOption(value = "", label = "Date of Update"))
-                        sortOptions.forEach { add(FilterOption(value = it.sortKey, label = it.label)) }
+                        add(FilterOption(value = "", label = localizeGuruOptionLabel("Date of Update")))
+                        sortOptions.forEach {
+                            add(FilterOption(value = it.sortKey, label = localizeGuruOptionLabel(it.label)))
+                        }
                     },
                     selectedValue = currentSort
                 )
@@ -754,7 +756,7 @@ internal object GuruParsers {
         }
 
         val primaryCategory = infoRows
-            .firstOrNull { it.label.equals("Categories", ignoreCase = true) }
+            .firstOrNull { it.label == "类别" || it.label.equals("Categories", ignoreCase = true) }
             ?.chips?.firstOrNull()?.text.orEmpty()
             .ifBlank { reference?.category.orEmpty() }
 
@@ -1067,12 +1069,14 @@ internal object GuruParsers {
             )
         }
         val infoRows = if (modelChips.isNotEmpty()) {
-            listOf(VideoInfoRow(label = "Pornstars", value = modelChips.joinToString(", ") { it.text }, chips = modelChips))
+            listOf(VideoInfoRow(label = "演员", value = modelChips.joinToString(", ") { it.text }, chips = modelChips))
         } else {
             emptyList()
         }
 
-        // 明确不解析 `.k4` 假 4K 角标
+        // 原站 `.k4` 实测为真实 1080p 档位（伪 4K），统一标注为 1080p 避免误导
+        val qualityBadge = if (item.selectFirst(".k4") != null) "1080p" else ""
+
         return Video(
             id = slug,
             title = title,
@@ -1086,7 +1090,8 @@ internal object GuruParsers {
             viewsText = viewsText,
             infoRows = infoRows,
             siteId = GURU_SITE_ID,
-            englishTitle = title
+            englishTitle = title,
+            qualityBadge = qualityBadge
         )
     }
 
@@ -1096,20 +1101,24 @@ internal object GuruParsers {
         uploadDate: String
     ): List<VideoInfoRow> {
         val rows = mutableListOf<VideoInfoRow>()
-        if (uploadDate.isNotBlank()) {
-            rows += VideoInfoRow(label = "Upload date", value = uploadDate)
+        val hasUploadDate = uploadDate.isNotBlank()
+        if (hasUploadDate) {
+            rows += VideoInfoRow(label = "日期", value = uploadDate)
         }
 
         doc.select(".video-info .video-info__row").forEach { row ->
             val rowText = row.text().trim()
             val colonIdx = rowText.indexOf(':')
             if (colonIdx <= 0) return@forEach
-            val label = rowText.substring(0, colonIdx).trim()
-            if (label.equals("Posted date", ignoreCase = true)) {
-                val value = row.selectFirst("span")?.text()?.trim()
-                    ?.ifBlank { rowText.substring(colonIdx + 1).trim() }
-                    .orEmpty()
-                if (value.isNotBlank()) rows += VideoInfoRow(label = label, value = value)
+            val rawLabel = rowText.substring(0, colonIdx).trim()
+            if (rawLabel.equals("Posted date", ignoreCase = true)) {
+                // JSON-LD uploadDate 与网页 Posted date 为同一发布时间，优先保留精确日期避免重复
+                if (!hasUploadDate) {
+                    val value = row.selectFirst("span")?.text()?.trim()
+                        ?.ifBlank { rowText.substring(colonIdx + 1).trim() }
+                        .orEmpty()
+                    if (value.isNotBlank()) rows += VideoInfoRow(label = "日期", value = value)
+                }
                 return@forEach
             }
 
@@ -1126,7 +1135,7 @@ internal object GuruParsers {
             }
             if (chips.isNotEmpty()) {
                 rows += VideoInfoRow(
-                    label = label,
+                    label = localizeDetailRowLabel(rawLabel),
                     value = chips.joinToString(", ") { it.text },
                     chips = chips
                 )
@@ -1134,6 +1143,31 @@ internal object GuruParsers {
         }
         return rows
     }
+
+    internal fun localizeDetailRowLabel(rawLabel: String): String =
+        when (rawLabel.trim().lowercase(Locale.ROOT)) {
+            "upload date", "posted date", "date" -> "日期"
+            "channel", "studio", "site" -> "片商"
+            "network" -> "厂牌"
+            "pornstars", "pornstar", "models", "model", "performers", "performer", "cast" -> "演员"
+            "categories", "category" -> "类别"
+            "tags", "tag" -> "标签"
+            else -> rawLabel.trim()
+        }
+
+    internal fun localizeGuruOptionLabel(rawLabel: String): String =
+        when (rawLabel.trim().lowercase(Locale.ROOT)) {
+            "date of update", "latest", "latest updates", "most recent", "newest", "recent" -> "最新"
+            "most viewed", "most popular", "popular", "views" -> "热门"
+            "top rated", "rating" -> "高分"
+            "longest", "duration" -> "最长"
+            "title a-z", "a-z" -> "A-Z"
+            "title z-a", "z-a" -> "Z-A"
+            "title" -> "名称"
+            "total videos", "videos", "most videos" -> "视频数"
+            "all" -> "全部"
+            else -> rawLabel.trim()
+        }
 
     private fun parseCardHeaderProfile(doc: Document, baseUrl: String): ActressProfile? {
         val card = doc.selectFirst("div.card") ?: return null
@@ -1180,13 +1214,13 @@ internal object GuruParsers {
             if (href.isBlank() || isBlockedAdUrl(href)) return@forEach
             val path = normalizeEnglishPath(href, baseUrl)
             if (isBrokenRoutePath(path)) return@forEach
-            val label = a.text().trim()
+            val label = localizeGuruOptionLabel(a.text().trim())
             if (label.isBlank()) return@forEach
             options += FilterOption(value = path, label = label)
         }
         if (options.isEmpty()) return emptyList()
 
-        val currentLabel = doc.selectFirst(".sort-btn .label")?.text()?.trim().orEmpty()
+        val currentLabel = localizeGuruOptionLabel(doc.selectFirst(".sort-btn .label")?.text()?.trim().orEmpty())
         val selected = options.firstOrNull { it.value == normalizedPath }?.value ?: ""
         val withDefault = if (selected.isEmpty() && currentLabel.isNotBlank()) {
             listOf(FilterOption(value = "", label = currentLabel)) + options
@@ -1195,8 +1229,8 @@ internal object GuruParsers {
         }
         return listOf(
             FilterGroup(
-                key = "sort_path",
-                label = "Sort",
+                key = "sort",
+                label = "排序",
                 options = withDefault.distinctBy { it.value },
                 selectedValue = selected
             )
@@ -1213,8 +1247,8 @@ internal object GuruParsers {
             add(
                 FilterGroup(
                     key = "gender_id",
-                    label = "Gender",
-                    options = parsed.genders.map { FilterOption(it.value, it.label) },
+                    label = "性别",
+                    options = parsed.genders.map { FilterOption(it.value, localizeGuruOptionLabel(it.label)) },
                     selectedValue = selected
                 )
             )
@@ -1225,9 +1259,9 @@ internal object GuruParsers {
             add(
                 FilterGroup(
                     key = "sort",
-                    label = "Sort",
-                    options = listOf(FilterOption("", "Most Viewed")) +
-                        parsed.sorts.map { FilterOption(it.value, it.label) },
+                    label = "排序",
+                    options = listOf(FilterOption("", localizeGuruOptionLabel("Most Viewed"))) +
+                        parsed.sorts.map { FilterOption(it.value, localizeGuruOptionLabel(it.label)) },
                     selectedValue = selected
                 )
             )
@@ -1237,9 +1271,9 @@ internal object GuruParsers {
             add(
                 FilterGroup(
                     key = "section",
-                    label = "Letter",
-                    options = listOf(FilterOption("", "All")) +
-                        parsed.sections.map { FilterOption(it.value, it.label) },
+                    label = "字母",
+                    options = listOf(FilterOption("", localizeGuruOptionLabel("All"))) +
+                        parsed.sections.map { FilterOption(it.value, localizeGuruOptionLabel(it.label)) },
                     selectedValue = selected
                 )
             )
@@ -1249,9 +1283,9 @@ internal object GuruParsers {
             add(
                 FilterGroup(
                     key = "country_id",
-                    label = "Country",
-                    options = listOf(FilterOption("", "All")) +
-                        parsed.countries.map { FilterOption(it.value, it.label) },
+                    label = "国家",
+                    options = listOf(FilterOption("", localizeGuruOptionLabel("All"))) +
+                        parsed.countries.map { FilterOption(it.value, localizeGuruOptionLabel(it.label)) },
                     selectedValue = selected,
                     columns = 2
                 )

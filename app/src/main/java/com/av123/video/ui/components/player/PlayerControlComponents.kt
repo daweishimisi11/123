@@ -652,7 +652,10 @@ internal fun TrackPopupMenu(
     selected: VideoTrack?,
     activeHeight: Int = 0,
     onSelected: (VideoTrack?) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    externalQualityOptions: List<ExternalQualityOption> = emptyList(),
+    selectedExternalQualityIndex: Int = 0,
+    onExternalQualitySelected: (Int) -> Unit = {}
 ) {
     val autoLabel = resolveAutoTrackMenuLabel(
         autoLabel = stringResource(R.string.player_track_auto),
@@ -664,19 +667,30 @@ internal fun TrackPopupMenu(
             minWidth = 116.dp,
             maxWidth = 168.dp
         ) {
-            PlayerOptionTile(
-                label = autoLabel,
-                selected = selected == null,
-                onClick = { onSelected(null) },
-                modifier = Modifier.fillMaxWidth()
-            )
-            tracks.forEach { track ->
+            if (externalQualityOptions.isNotEmpty()) {
+                externalQualityOptions.forEach { option ->
+                    PlayerOptionTile(
+                        label = option.label,
+                        selected = option.index == selectedExternalQualityIndex,
+                        onClick = { onExternalQualitySelected(option.index) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            } else {
                 PlayerOptionTile(
-                    label = track.label,
-                    selected = track == selected,
-                    onClick = { onSelected(track) },
+                    label = autoLabel,
+                    selected = selected == null,
+                    onClick = { onSelected(null) },
                     modifier = Modifier.fillMaxWidth()
                 )
+                tracks.forEach { track ->
+                    PlayerOptionTile(
+                        label = track.label,
+                        selected = track == selected,
+                        onClick = { onSelected(track) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }

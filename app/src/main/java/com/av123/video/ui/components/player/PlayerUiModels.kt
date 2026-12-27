@@ -9,6 +9,13 @@ import com.av123.video.data.prefs.SeekGestureSensitivity
 import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
 
+/** 外部清晰度切换档位（如 PROGRESSIVE_MP4 站点的 1080p / 720p / 480p 直链档） */
+@Immutable
+data class ExternalQualityOption(
+    val index: Int,
+    val label: String
+)
+
 /**
  * 播放器 UI 配置聚合对象：收敛透传于详情页、播放区、播放器与控制层之间的设置项与缓存展示状态。
  */
@@ -36,7 +43,10 @@ data class PlayerUiConfig(
     val cachedSlots: List<SegmentCacheState> = emptyList(),
     val isCachePinned: Boolean = false,
     val memoryOnlySegmentCache: Boolean = false,
-    val useMediaCache: Boolean = true
+    val useMediaCache: Boolean = true,
+    /** 非空时播放器清晰度按钮改用外部档位列表切换（替代 ExoPlayer 内置轨道与下方选集栏） */
+    val externalQualityOptions: List<ExternalQualityOption> = emptyList(),
+    val selectedExternalQualityIndex: Int = 0
 )
 
 /**
@@ -50,6 +60,7 @@ data class PlayerUiCallbacks(
     val onPlaybackErrorDetail: ((androidx.media3.common.PlaybackException) -> Unit)? = null,
     val onReResolve: (() -> Unit)? = null,
     val onSelectEpisode: (Int) -> Unit = {},
+    val onExternalQualitySelected: (Int) -> Unit = {},
     /** 当前选集代次：随切集递增，播放器进度回调原样携带，供业务层拒绝旧实例迟到回调 */
     val playbackEpoch: Int = 0,
     val onPlaybackProgress: (

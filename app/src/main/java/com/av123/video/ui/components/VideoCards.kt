@@ -58,13 +58,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.av123.video.data.model.Video
 import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
+import com.av123.video.data.source.isDefaultClusterSite
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.rememberAppHaptics
@@ -196,6 +199,14 @@ fun VideoCover(
             onLoaded = { imageLoaded = true },
             onFailed = { imageFailed = true }
         )
+        if (video.qualityBadge.isNotBlank()) {
+            QualityBadge(
+                text = video.qualityBadge,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+            )
+        }
         if (video.durationText.isNotBlank()) {
             DurationBadge(
                 text = video.durationText,
@@ -205,6 +216,27 @@ fun VideoCover(
             )
         }
     }
+}
+
+/** 封面上的清晰度角标（如 1080p）：右上角紧凑深色半透徽章，与右下时长角标呼应 */
+@Composable
+fun QualityBadge(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.2.sp
+        ),
+        color = Color.White,
+        maxLines = 1,
+        modifier = modifier
+            .clip(AppShapes.Small)
+            .background(Color.Black.copy(alpha = 0.62f))
+            .border(0.5.dp, Color.White.copy(alpha = 0.24f), AppShapes.Small)
+            .padding(horizontal = 5.dp, vertical = 2.dp)
+    )
 }
 
 /** 封面上的时长角标（网页列表常见样式） */
@@ -289,10 +321,12 @@ fun VideoGridCard(
     ) {
         VideoCover(video = video, modifier = Modifier.fillMaxWidth())
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            val multiLine = video.code.isBlank()
             Text(
                 text = video.title,
                 style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
+                minLines = if (multiLine && !isDefaultClusterSite(video.siteId)) 2 else 1,
+                maxLines = if (multiLine) 2 else 1,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(4.dp))
@@ -343,6 +377,14 @@ fun VideoListRow(
                     onLoaded = { imageLoaded = true },
                     onFailed = { imageFailed = true }
                 )
+                if (video.qualityBadge.isNotBlank()) {
+                    QualityBadge(
+                        text = video.qualityBadge,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                    )
+                }
                 if (video.durationText.isNotBlank()) {
                     DurationBadge(
                         text = video.durationText,
@@ -389,10 +431,12 @@ fun VideoCompactCard(
     ) {
         VideoCover(video = video, modifier = Modifier.fillMaxWidth())
         Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            val multiLine = video.code.isBlank()
             Text(
                 text = video.title,
                 style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
+                minLines = if (multiLine && !isDefaultClusterSite(video.siteId)) 2 else 1,
+                maxLines = if (multiLine) 2 else 1,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(4.dp))

@@ -410,8 +410,10 @@ internal fun DetailInfoRow(
     val isCreatorRow = remember(row.label, row.chips) {
         WesternTpdbAutoEnricher.isCreatorRow(row)
     }
-    val isWrappedChips = row.chips.isNotEmpty() && !isCreatorRow
-    Row(verticalAlignment = if (isWrappedChips) Alignment.Top else Alignment.CenterVertically) {
+    val isStackedCreators = isCreatorRow && row.chips.size in 1..8
+    val isWrappedChips = row.chips.isNotEmpty() && !isStackedCreators
+    val alignLabelTop = isStackedCreators || isWrappedChips
+    Row(verticalAlignment = if (alignLabelTop) Alignment.Top else Alignment.CenterVertically) {
         Text(
             text = row.label,
             style = MaterialTheme.typography.bodyMedium,
@@ -419,7 +421,7 @@ internal fun DetailInfoRow(
             modifier = Modifier
                 .width(72.dp)
                 .then(
-                    if (isWrappedChips) {
+                    if (alignLabelTop) {
                         Modifier.padding(top = 6.dp)
                     } else {
                         Modifier.align(Alignment.CenterVertically)
@@ -444,31 +446,24 @@ internal fun DetailInfoRow(
                         }
                     )
             )
-        } else if (isCreatorRow) {
-            val listState = rememberLazyListState()
-            val isDragged by listState.interactionSource.collectIsDraggedAsState()
-            val isInteracting = listState.isScrollInProgress || isDragged
-            LaunchedEffect(isInteracting, onCreatorRowInteractingChange) {
-                onCreatorRowInteractingChange?.invoke(isInteracting)
+        } else if (isStackedCreators) {
+            LaunchedEffect(onCreatorRowInteractingChange) {
+                onCreatorRowInteractingChange?.invoke(false)
             }
-            LazyRow(
-                state = listState,
+            Column(
                 modifier = Modifier
                     .weight(1f)
-                    .align(Alignment.CenterVertically),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .animateContentSize(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                items(
-                    items = row.chips,
-                    key = { chip -> chip.path.ifBlank { chip.text } }
-                ) { chip ->
-                    MetaChip(
-                        text = chip.displayText(),
-                        avatarUrl = chip.avatarUrl,
-                        onClick = { onChipClick(chip) },
-                        modifier = Modifier.animateItem()
-                    )
+                row.chips.forEach { chip ->
+                    androidx.compose.runtime.key(chip.path.ifBlank { chip.text }) {
+                        MetaChip(
+                            text = chip.displayText(),
+                            avatarUrl = chip.avatarUrl,
+                            onClick = { onChipClick(chip) }
+                        )
+                    }
                 }
             }
         } else {

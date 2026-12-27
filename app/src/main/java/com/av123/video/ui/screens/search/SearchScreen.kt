@@ -73,7 +73,9 @@ import com.av123.video.data.model.Video
 import com.av123.video.data.prefs.VideoLayout
 import com.av123.video.data.repository.SearchState
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.data.source.defaultClusterPeerSiteId
+import com.av123.video.data.source.isDefaultClusterSite
 import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
@@ -136,6 +138,26 @@ private fun sanitizeSearchInput(text: String): String {
     return cleaned.substring(0, cleaned.offsetByCodePoints(0, SEARCH_MAX_LENGTH))
 }
 
+/**
+ * 计算搜索页当前允许展示和横滑切换的站点列表：
+ * - 搜索前（未提交关键词）：保留全部站点（如 `[123 | LTX | Guru]`），方便选定搜索目标；
+ * - 搜索后（已有关键词）：
+ *   - 若当前属于默认聚类（123 / LTX），仅保留聚类内部互切；
+ *   - 若当前属于独立站点（Guru），仅保留当前站，禁止跨无重合数据的站点互切。
+ */
+internal fun resolveVisibleSearchSites(
+    allSites: List<JsoupSiteConfig>,
+    activeSiteId: String,
+    hasActiveQuery: Boolean
+): List<JsoupSiteConfig> {
+    if (!hasActiveQuery || allSites.size <= 1) return allSites
+    return if (isDefaultClusterSite(activeSiteId)) {
+        allSites.filter { isDefaultClusterSite(it.id) }.ifEmpty { allSites }
+    } else {
+        allSites.filter { it.id == activeSiteId }.ifEmpty { listOfNotNull(allSites.firstOrNull()) }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
@@ -143,19 +165,30 @@ fun SearchScreen(
     onVideoClick: (siteId: String, videoId: String) -> Unit
 ) {
     val container = LocalAppContainer.current
-    val sites = container.siteRegistry.allConfigs()
+    val allSites = container.siteRegistry.allConfigs()
+    val workspaceIds = remember(allSites) {
+        allSites.map { container.workspaceRegistry.workspaceIdForSite(it.id) }.distinct()
+    }
     val viewModel: SearchViewModel = viewModel {
         SearchViewModel(
             repository = container.videoRepository,
             searchHistoryProvider = { wsId ->
                 container.workspaceManager.containerForWorkspace(wsId).searchHistoryRepository
             },
-            activeWorkspaceIdFlow = container.activeWorkspaceId
+            activeWorkspaceIdFlow = container.activeWorkspaceId,
+            workspaceIds = workspaceIds
         )
     }
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
-    val history by viewModel.history.collectAsStateWithLifecycle()
-    val pagerState = rememberSitePagerState(sites = sites, activeSiteId = ui.siteId)
+    val historyByWorkspace by viewModel.historyByWorkspace.collectAsStateWithLifecycle()
+    val visibleSites = remember(allSites, ui.siteId, ui.keyword) {
+        resolveVisibleSearchSites(
+            allSites = allSites,
+            activeSiteId = ui.siteId,
+            hasActiveQuery = ui.keyword.isNotBlank()
+        )
+    }
+    val visibleSiteKey = remember(visibleSites) { visibleSites.joinToString("|") { it.id } }
     val switchSearchSite: (String) -> Unit = { targetSite ->
         container.switchActiveSite(targetSite)
         viewModel.switchSite(targetSite)
@@ -191,30 +224,46 @@ fun SearchScreen(
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val inputGlassStyle = GlassStyles.buttonStyle(mode = glassMode)
     Box(modifier = Modifier.fillMaxSize()) {
-        SiteHorizontalPager(
-            sites = sites,
-            activeSiteId = ui.siteId,
-            onSwitchSite = switchSearchSite,
-            pagerState = pagerState,
-            modifier = Modifier
-                .fillMaxSize()
-                .hazeSource(state = pageHazeState, zIndex = 0f)
-        ) { pageSite, _ ->
+        androidx.compose.runtime.key(visibleSiteKey) {
+            val pagerState = rememberSitePagerState(sites = visibleSites, activeSiteId = ui.siteId)
+            SiteHorizontalPager(
+                sites = visibleSites,
+                activeSiteId = ui.siteId,
+                onSwitchSite = switchSearchSite,
+                pagerState = pagerState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hazeSource(state = pageHazeState, zIndex = 0f)
+            ) { pageSite, _ ->
             val isActivePage = pageSite.id == ui.siteId
+            val pageWorkspaceId = container.workspaceRegistry.workspaceIdForSite(pageSite.id)
+            val pageHistory = historyByWorkspace[pageWorkspaceId].orEmpty()
+            val selectionFraction = sitePagerSelectionFraction(pagerState, visibleSites.size)
             if (!isActivePage) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = floatingHeaderTopInset()),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (ui.keyword.isBlank()) {
-                        EmptyState(
-                            icon = AppIcons.Search,
-                            title = stringResource(R.string.search_initial_title),
-                            subtitle = pageSite.displayName.ifBlank { pageSite.shortBadge }
-                        )
-                    } else {
+                if (ui.keyword.isBlank()) {
+                    // 未搜索态：每一页直接渲染自己空间的搜索历史，避免横滑切换时历史突然跳出或消失
+                    SearchIdlePageContent(
+                        query = input.trim(),
+                        history = pageHistory,
+                        sites = visibleSites,
+                        activeSiteId = ui.siteId,
+                        selectionFraction = selectionFraction,
+                        hazeState = pageHazeState,
+                        onSelectSite = switchSearchSite,
+                        onKeywordClick = { keyword ->
+                            input = keyword
+                            submitSearch(keyword)
+                        },
+                        onDeleteKeyword = { keyword -> viewModel.deleteHistory(keyword) },
+                        onClearAll = { showClearHistoryDialog = true }
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = floatingHeaderTopInset()),
+                        contentAlignment = Alignment.Center
+                    ) {
                         CircularProgressIndicator()
                     }
                 }
@@ -254,36 +303,23 @@ fun SearchScreen(
                                 error = ui.error
                             )
 
-                        // 尚未发起搜索：有历史展示搜索历史（输入中按关键词过滤），无历史展示引导提示
+                        // 尚未发起搜索：顶部提供全部站点切换胶囊；下方展示本空间搜索历史或引导提示
                         SearchSurface.Idle -> {
-                            val query = input.trim()
-                            val visibleHistory =
-                                if (query.isEmpty()) history
-                                else history.filter { it.contains(query, ignoreCase = true) }
-                            when {
-                                visibleHistory.isNotEmpty() ->
-                                    SearchHistoryPanel(
-                                        keywords = visibleHistory,
-                                        onKeywordClick = { keyword ->
-                                            // 点击历史词直接回填并发起搜索
-                                            input = keyword
-                                            submitSearch(keyword)
-                                        },
-                                        onDeleteKeyword = { keyword -> viewModel.deleteHistory(keyword) },
-                                        onClearAll = { showClearHistoryDialog = true }
-                                    )
-
-                                // 无历史且输入框为空：居中引导；输入中但无匹配则留白
-                                query.isEmpty() ->
-                                    EmptyState(
-                                        icon = AppIcons.Search,
-                                        title = stringResource(R.string.search_initial_title),
-                                        subtitle = stringResource(R.string.search_initial_subtitle),
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(top = floatingHeaderTopInset())
-                                    )
-                            }
+                            SearchIdlePageContent(
+                                query = input.trim(),
+                                history = pageHistory,
+                                sites = visibleSites,
+                                activeSiteId = ui.siteId,
+                                selectionFraction = selectionFraction,
+                                hazeState = pageHazeState,
+                                onSelectSite = switchSearchSite,
+                                onKeywordClick = { keyword ->
+                                    input = keyword
+                                    submitSearch(keyword)
+                                },
+                                onDeleteKeyword = { keyword -> viewModel.deleteHistory(keyword) },
+                                onClearAll = { showClearHistoryDialog = true }
+                            )
                         }
 
                         // 搜索完成但无结果
@@ -317,9 +353,9 @@ fun SearchScreen(
                         // 结果网格
                         SearchSurface.Results -> SearchResults(
                             ui = ui,
-                            sites = sites,
+                            sites = visibleSites,
                             onSwitchSite = switchSearchSite,
-                            selectionFraction = sitePagerSelectionFraction(pagerState, sites.size),
+                            selectionFraction = selectionFraction,
                             listLayout = listLayout,
                             hazeState = pageHazeState,
                             onPreview = { previewVideo = it },
@@ -328,6 +364,7 @@ fun SearchScreen(
                         )
                     }
                 }
+            }
             }
         }
 
@@ -497,6 +534,69 @@ fun SearchScreen(
 }
 
 /**
+ * 搜索前页面内容：顶部固定放置站点切换胶囊（搜索前可切换全部站点），
+ * 下方根据当前页对应空间的搜索历史展示历史面板或引导空态。
+ */
+@Composable
+private fun SearchIdlePageContent(
+    query: String,
+    history: List<String>,
+    sites: List<JsoupSiteConfig>,
+    activeSiteId: String,
+    selectionFraction: Float?,
+    hazeState: dev.chrisbanes.haze.HazeState?,
+    onSelectSite: (String) -> Unit,
+    onKeywordClick: (String) -> Unit,
+    onDeleteKeyword: (String) -> Unit,
+    onClearAll: () -> Unit
+) {
+    val visibleHistory = remember(history, query) {
+        if (query.isEmpty()) history
+        else history.filter { it.contains(query, ignoreCase = true) }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = floatingHeaderTopInset() + 6.dp)
+    ) {
+        if (sites.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SiteSwitcherPill(
+                    sites = sites,
+                    activeSiteId = activeSiteId,
+                    onSelectSite = onSelectSite,
+                    selectionFraction = selectionFraction,
+                    hazeState = hazeState
+                )
+            }
+        }
+        when {
+            visibleHistory.isNotEmpty() ->
+                SearchHistoryPanel(
+                    keywords = visibleHistory,
+                    onKeywordClick = onKeywordClick,
+                    onDeleteKeyword = onDeleteKeyword,
+                    onClearAll = onClearAll
+                )
+
+            query.isEmpty() ->
+                EmptyState(
+                    icon = AppIcons.Search,
+                    title = stringResource(R.string.search_initial_title),
+                    subtitle = stringResource(R.string.search_initial_subtitle),
+                    modifier = Modifier.fillMaxSize()
+                )
+        }
+    }
+}
+
+/**
  * 搜索历史面板：标题行（“搜索历史” + 清空按钮）+ 自动换行的历史词 chips。
  * 点击 chip 直接以该词发起搜索；chip 尾部 X 仅删除单条历史。
  */
@@ -516,7 +616,7 @@ private fun SearchHistoryPanel(
             .padding(
                 start = 16.dp,
                 end = 16.dp,
-                top = floatingHeaderTopInset() + 12.dp,
+                top = 4.dp,
                 bottom = 12.dp
             )
     ) {

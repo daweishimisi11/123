@@ -104,7 +104,8 @@ internal fun DetailContent(
     onOpenOfflineSheet: () -> Unit = {},
     supportsOfflineDownload: Boolean = true,
     onOfflineNotSupported: () -> Unit = {},
-    onCreatorRowInteractingChange: ((Boolean) -> Unit)? = null
+    onCreatorRowInteractingChange: ((Boolean) -> Unit)? = null,
+    showEpisodeSelector: Boolean = true
 ) {
     // 列表状态提升在全屏分支之外：进入全屏 LazyColumn 退出组合后，
     // 回到竖屏仍保持原滚动位置
@@ -180,7 +181,8 @@ internal fun DetailContent(
                         onOpenOfflineSheet = onOpenOfflineSheet,
                         supportsOfflineDownload = supportsOfflineDownload,
                         onOfflineNotSupported = onOfflineNotSupported,
-                        onCreatorRowInteractingChange = onCreatorRowInteractingChange
+                        onCreatorRowInteractingChange = onCreatorRowInteractingChange,
+                        showEpisodeSelector = showEpisodeSelector
                     )
                 }
             }
@@ -248,7 +250,8 @@ internal fun DetailBody(
     onOpenOfflineSheet: () -> Unit = {},
     supportsOfflineDownload: Boolean = true,
     onOfflineNotSupported: () -> Unit = {},
-    onCreatorRowInteractingChange: ((Boolean) -> Unit)? = null
+    onCreatorRowInteractingChange: ((Boolean) -> Unit)? = null,
+    showEpisodeSelector: Boolean = true
 ) {
     val detailTextMetrics = rememberDetailTextMetrics()
     Column(Modifier.padding(16.dp)) {
@@ -263,13 +266,16 @@ internal fun DetailBody(
         )
         Spacer(Modifier.height(10.dp))
 
-        // 元信息：时长 / 观看 / 发布 / 年份。
+        // 元信息：时长 / 观看 / 发布（仅在缺少相对发布时间时用年份兜底，避免重复）。
         // 编号与分类在下方「详情」表里已有对应行，顶栏也显示编号，这里不再重复
         val secondaryMeta = buildList {
             if (video.durationText.isNotBlank()) add(video.durationText)
             if (video.viewsDisplay.isNotBlank()) add(video.viewsDisplay)
-            if (video.publishedAgo.isNotBlank()) add(video.publishedAgo)
-            if (video.year > 0) add(video.year.toString())
+            if (video.publishedAgo.isNotBlank()) {
+                add(video.publishedAgo)
+            } else if (video.year > 0) {
+                add(video.year.toString())
+            }
         }
         if (secondaryMeta.isNotEmpty()) {
             Text(
@@ -298,8 +304,8 @@ internal fun DetailBody(
         Spacer(Modifier.height(20.dp))
 
         // 选集紧贴收藏按钮下方：横向滑动的圆角按钮组，
-        // 选中集主题色填充；放在按钮区便于播放前快速选源
-        if (video.episodes.size > 1) {
+        // 选中集主题色填充；放在按钮区便于播放前快速选源（MP4 清晰度切换站点不展示此栏）
+        if (showEpisodeSelector && video.episodes.size > 1) {
             EpisodeSelector(
                 episodes = video.episodes,
                 selectedIndex = selectedEpisodeIndex,

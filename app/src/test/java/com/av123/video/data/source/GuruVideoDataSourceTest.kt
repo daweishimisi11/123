@@ -199,4 +199,23 @@ class GuruVideoDataSourceTest {
         assertEquals(2024, detail.video!!.year)
         assertEquals(2, detail.relatedStatic.size)
     }
+
+    @Test
+    fun fetchByPath_appliesSortRouteParamOnVideoLists() = runBlocking {
+        val calls = mutableListOf<String>()
+        val source = GuruVideoDataSource(
+            configProvider = { baseConfig },
+            httpExecute = { url, _ ->
+                calls += url
+                HttpResponse(code = 200, body = readFixture("category-detail.html"), finalUrl = url)
+            }
+        )
+        source.fetchByPath(
+            path = "/categories/category-a/",
+            label = "Category A",
+            page = 2,
+            params = mapOf("sort" to "/categories/category-a/most-popular/")
+        )
+        assertEquals(listOf("https://www.guru.porn/categories/category-a/most-popular/2/"), calls)
+    }
 }

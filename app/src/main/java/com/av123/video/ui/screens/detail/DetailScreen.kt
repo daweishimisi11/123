@@ -111,6 +111,7 @@ import com.av123.video.ui.components.appErrorText
 import com.av123.video.ui.components.appOverlayTextShadow
 import com.av123.video.ui.components.player.AbLoopState
 import com.av123.video.ui.components.player.BufferNetworkCategory
+import com.av123.video.ui.components.player.ExternalQualityOption
 import com.av123.video.ui.components.player.PlayerUiCallbacks
 import com.av123.video.ui.components.player.PlayerUiConfig
 import com.av123.video.ui.components.player.PlayerViewModel
@@ -296,6 +297,12 @@ fun DetailScreen(
     // 切集统一入口：先让当前播放器同步上报旧集当前帧（仍绑定旧集下标/旧代次），再切换选集
     val requestEpisodeSwitch: (Int) -> Unit = { index ->
         detailViewModel.selectEpisode(index) {
+            playerViewModel.reportCurrentProgress()
+        }
+    }
+    // 清晰度切换入口（MP4 直链站点如 Guru）：保留当前播放进度切换清晰度源
+    val requestQualitySwitch: (Int) -> Unit = { index ->
+        detailViewModel.selectQuality(index) {
             playerViewModel.reportCurrentProgress()
         }
     }
@@ -916,12 +923,26 @@ fun DetailScreen(
                             extractVideoActressAvatarUrls(currentVideo)
                         }
                     }
+                    val externalQualityOptions = remember(isProgressiveMp4, currentVideo.episodes) {
+                        if (isProgressiveMp4 && currentVideo.episodes.size > 1) {
+                            currentVideo.episodes.mapIndexed { idx, ep ->
+                                ExternalQualityOption(
+                                    index = idx,
+                                    label = ep.name.ifBlank { "${idx + 1}" }
+                                )
+                            }
+                        } else {
+                            emptyList()
+                        }
+                    }
                     val playerUiConfig = remember(
                         appSettings,
                         episodeCoverage.slots,
                         isCachePinned,
                         actressAvatarUrls,
-                        isProgressiveMp4
+                        isProgressiveMp4,
+                        externalQualityOptions,
+                        selectedEpisodeIndex
                     ) {
                         PlayerUiConfig(
                             pipEnabled = appSettings.pipEnabled,
@@ -948,7 +969,9 @@ fun DetailScreen(
                             cachedSlots = episodeCoverage.slots,
                             isCachePinned = isCachePinned,
                             memoryOnlySegmentCache = appSettings.memoryOnlySegmentCache,
-                            useMediaCache = !isProgressiveMp4
+                            useMediaCache = !isProgressiveMp4,
+                            externalQualityOptions = externalQualityOptions,
+                            selectedExternalQualityIndex = selectedEpisodeIndex
                         )
                     }
                     val playerUiCallbacks = PlayerUiCallbacks(
@@ -958,6 +981,7 @@ fun DetailScreen(
                         onPlaybackErrorDetail = detailViewModel::onPlaybackError,
                         onReResolve = { detailViewModel.retryResolve() },
                         onSelectEpisode = requestEpisodeSwitch,
+                        onExternalQualitySelected = requestQualitySwitch,
                         playbackEpoch = playbackEpoch,
                         onPlaybackProgress = { episodeIndex, positionMs, durationMs, epoch ->
                             if (detailViewModel.savePlaybackProgress(
@@ -967,7 +991,8 @@ fun DetailScreen(
                                     epoch
                                 )
                             ) {
-                                if (appSettings.autoPlayNext &&
+                                if (!isProgressiveMp4 &&
+                                    appSettings.autoPlayNext &&
                                     durationMs > 0L &&
                                     (durationMs - positionMs) in 1L..NEXT_EPISODE_PREFETCH_LEAD_MS
                                 ) {
@@ -982,10 +1007,10 @@ fun DetailScreen(
                         },
                         onPlayingElapsed = detailViewModel::onPlayingElapsed,
                         onEpisodeEnded = {
-                            // 自动连播（可在"我的-播放设置"关闭）：存在下一集时切换，
-                            // 末集或开关关闭时不动作，播放器停留/显示重播
+                            // 自动连播（可在"我的-播放设置"关闭）：仅针对多集影片，MP4 清晰度档位绝不当作下一集连播
                             val nextIndex = selectedEpisodeIndex + 1
-                            if (appSettings.autoPlayNext &&
+                            if (!isProgressiveMp4 &&
+                                appSettings.autoPlayNext &&
                                 nextIndex < (video?.episodes?.size ?: 0)
                             ) {
                                 requestEpisodeSwitch(nextIndex)
@@ -1143,7 +1168,8 @@ fun DetailScreen(
                                 )
                             }
                         },
-                        onCreatorRowInteractingChange = detailViewModel::setCreatorRowInteracting
+                        onCreatorRowInteractingChange = detailViewModel::setCreatorRowInteracting,
+                        showEpisodeSelector = !isProgressiveMp4
                     )
                     if (!isProgressiveMp4 &&
                         !isLoading &&

@@ -260,8 +260,8 @@ fun ChannelScreen(
             }
     }
     // 排序维度与筛选维度拆分：排序与重置按钮进顶栏标题旁，筛选胶囊进玻璃顶栏第二行
-    val sortGroup = state.filters.firstOrNull { it.key == "sort" }
-        ?: state.filters.lastOrNull()?.takeIf { it.label == "排序" }
+    val sortGroup = state.filters.firstOrNull { it.key == "sort" || it.key == "sort_path" }
+        ?: state.filters.lastOrNull()?.takeIf { it.label == "排序" || it.label.equals("Sort", ignoreCase = true) }
     val dimensionFilters = state.filters.filter { it.key != sortGroup?.key }
     // “清除筛选”只针对筛选维度（排序独立保留当前选择，不计入筛选激活态；搜索关键词计入）
     val hasActiveFilters = dimensionFilters.any { group ->

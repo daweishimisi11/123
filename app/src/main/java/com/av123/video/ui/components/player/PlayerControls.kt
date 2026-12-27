@@ -113,11 +113,13 @@ internal fun PlayerControls(
     val unmuteDescription = stringResource(R.string.player_unmute)
     val pipDescription = stringResource(R.string.player_pip)
     val trackAutoLabel = stringResource(R.string.player_track_auto)
-    val hasResolutionInfo = shouldShowTrackButton(
-        showTrackButton = uiConfig.showTrackButton,
-        availableTrackCount = availableTracks.size,
-        activeTrackHeight = activeTrackHeight
-    )
+    val hasExternalQualities = uiConfig.externalQualityOptions.isNotEmpty()
+    val hasResolutionInfo = (uiConfig.showTrackButton && hasExternalQualities) ||
+        shouldShowTrackButton(
+            showTrackButton = uiConfig.showTrackButton,
+            availableTrackCount = availableTracks.size,
+            activeTrackHeight = activeTrackHeight
+        )
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
@@ -480,8 +482,8 @@ internal fun PlayerControls(
                         }
                     }
 
-                    // 选集：只在全屏、开启按钮显示且确实有多集时出现，与倍速/清晰度统一采用上方浮动选项卡
-                    if (uiConfig.showEpisodeButton && isFullscreen && episodes.size > 1) {
+                    // 选集：只在全屏、开启按钮显示、无外部清晰度列表且确实有多集时出现，与倍速/清晰度统一采用上方浮动选项卡
+                    if (uiConfig.showEpisodeButton && isFullscreen && !hasExternalQualities && episodes.size > 1) {
                         Box {
                             PlayerControlPillButton(
                                 text = stringResource(
@@ -511,13 +513,25 @@ internal fun PlayerControls(
                     }
 
                     if (hasResolutionInfo) {
-                        Box {
-                            PlayerControlPillButton(
-                                text = resolveAutoTrackButtonLabel(
+                        val qualityButtonLabel = if (hasExternalQualities) {
+                            uiConfig.externalQualityOptions
+                                .firstOrNull { it.index == uiConfig.selectedExternalQualityIndex }
+                                ?.label
+                                ?: resolveAutoTrackButtonLabel(
                                     selectedTrack = selectedTrack,
                                     activeHeight = activeTrackHeight,
                                     autoFallbackLabel = trackAutoLabel
-                                ),
+                                )
+                        } else {
+                            resolveAutoTrackButtonLabel(
+                                selectedTrack = selectedTrack,
+                                activeHeight = activeTrackHeight,
+                                autoFallbackLabel = trackAutoLabel
+                            )
+                        }
+                        Box {
+                            PlayerControlPillButton(
+                                text = qualityButtonLabel,
                                 active = showTrackSheet,
                                 maxWidth = if (isFullscreen) 96.dp else 72.dp,
                                 onClick = {
@@ -538,7 +552,13 @@ internal fun PlayerControls(
                                     controlsCallbacks.onTrackSelected(it)
                                     showTrackSheet = false
                                 },
-                                onDismiss = { showTrackSheet = false }
+                                onDismiss = { showTrackSheet = false },
+                                externalQualityOptions = uiConfig.externalQualityOptions,
+                                selectedExternalQualityIndex = uiConfig.selectedExternalQualityIndex,
+                                onExternalQualitySelected = { index ->
+                                    uiCallbacks.onExternalQualitySelected(index)
+                                    showTrackSheet = false
+                                }
                             )
                         }
                     }

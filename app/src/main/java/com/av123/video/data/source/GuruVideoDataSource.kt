@@ -142,8 +142,19 @@ class GuruVideoDataSource(
                 )
             }
             else -> {
-                val targetBase = if (cleanPath.endsWith("/")) appendPageSegment(cleanPath, safePage) else cleanPath
-                val query = normalized.substringAfter('?', "")
+                val sortRoute = (params["sort"] ?: params["sort_path"]).orEmpty().trim()
+                val effectiveNormalized = if (sortRoute.startsWith("/")) {
+                    GuruParsers.normalizeEnglishPath(sortRoute, baseUrl)
+                } else {
+                    normalized
+                }
+                val effectiveCleanPath = effectiveNormalized.substringBefore('?')
+                val targetBase = if (effectiveCleanPath.endsWith("/")) {
+                    appendPageSegment(effectiveCleanPath, safePage)
+                } else {
+                    effectiveCleanPath
+                }
+                val query = effectiveNormalized.substringAfter('?', "")
                 if (query.isBlank()) targetBase else "$targetBase?$query"
             }
         }

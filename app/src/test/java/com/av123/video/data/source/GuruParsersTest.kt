@@ -90,7 +90,13 @@ class GuruParsersTest {
         assertEquals(262L, feed.hot[0].views)
         assertEquals("20K", feed.hot[1].viewsText)
         assertEquals(20_000L, feed.hot[1].views)
+        assertEquals("", feed.hot[0].qualityBadge)
+        assertEquals("1080p", feed.hot[1].qualityBadge)
+        assertEquals("1080p", feed.hot[2].qualityBadge)
+        assertEquals("262 次观看", feed.hot[0].viewsDisplay)
+        assertEquals("20K 次观看", feed.hot[1].viewsDisplay)
         assertEquals(13_000L, feed.hot[2].views)
+        assertEquals("演员", feed.hot[1].infoRows.first().label)
         assertEquals(listOf("Model A", "Model B"), feed.hot[1].infoRows.first().chips.map { it.text })
 
         // 最新区块：src 直出
@@ -156,6 +162,8 @@ class GuruParsersTest {
         assertEquals(1, page.pagination!!.currentPage)
         assertEquals(1023, page.pagination!!.totalPages)
         assertTrue(page.filters.isNotEmpty())
+        assertEquals("sort", page.filters.first().key)
+        assertEquals("排序", page.filters.first().label)
         assertEquals(3, page.filters.first().options.count { it.value.isNotEmpty() })
     }
 
@@ -354,14 +362,19 @@ class GuruParsersTest {
         assertEquals(result.qualitySources[1].url, video.embedUrl)
         assertFalse(video.embedUrl.contains("/embed/"))
 
-        // 信息行：Channel 保留 /sites/，Categories 过滤 `+`
-        val channelRow = video.infoRows.first { it.label == "Channel" }
+        // 信息行：英文标签统一为中文，日期去重合并为单行「日期」，Channel 保留 /sites/，Categories 过滤 `+`
+        val dateRows = video.infoRows.filter { it.label == "日期" }
+        assertEquals(1, dateRows.size)
+        assertEquals("2024-05-31", dateRows.single().value)
+        assertTrue(video.infoRows.none { it.label.equals("Upload date", ignoreCase = true) || it.label.equals("Posted date", ignoreCase = true) })
+        val channelRow = video.infoRows.first { it.label == "片商" }
         assertEquals("/sites/channel-a/", channelRow.chips.single().path)
-        val modelRow = video.infoRows.first { it.label == "Pornstars" }
+        val modelRow = video.infoRows.first { it.label == "演员" }
         assertEquals(4, modelRow.chips.size)
-        val catRow = video.infoRows.first { it.label == "Categories" }
+        val catRow = video.infoRows.first { it.label == "类别" }
         assertEquals(12, catRow.chips.size)
         assertFalse(catRow.chips.any { it.text == "+" })
+        assertEquals("84 次观看", video.viewsDisplay)
 
         // 相关推荐只取 #list_videos_related_videos_items，不误中 .video-info .item
         assertEquals(listOf("video-a", "video-b"), result.relatedStatic.map { it.id })

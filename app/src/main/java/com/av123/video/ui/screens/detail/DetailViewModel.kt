@@ -1379,6 +1379,20 @@ internal class DetailViewModel(
         switchEpisode(index, keepResumePosition = false, reportCurrentProgress = reportCurrentProgress)
 
     /**
+     * 切换清晰度档位（用于 PROGRESSIVE_MP4 多清晰度直链站点，如 Guru）：
+     * 与选集不同，切换清晰度必须保留当前播放时间点以便无缝续播。
+     */
+    fun selectQuality(index: Int, reportCurrentProgress: () -> Unit = {}) {
+        val currentPosMs = (latestPlaybackProgress?.positionMs ?: _resumePositionMs.value).coerceAtLeast(0L)
+        reportCurrentProgress()
+        val preservedPosMs = (latestPlaybackProgress?.positionMs ?: currentPosMs).coerceAtLeast(0L)
+        episodePositions[index] = preservedPosMs
+        _resumePositionMs.value = preservedPosMs
+        _startPositionMs.value = preservedPosMs
+        switchEpisode(index, keepResumePosition = true)
+    }
+
+    /**
      * 切换选集：
      * - 切集前先同步上报旧集当前帧（旧集下标 + 旧代次），避免旧实例 onDispose 晚到丢失/写错集；
      * - 该集本会话已抓到过播放源：直接换源起播；
