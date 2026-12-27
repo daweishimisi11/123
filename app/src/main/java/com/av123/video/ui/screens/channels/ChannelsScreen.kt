@@ -198,7 +198,8 @@ fun ChannelsScreen(
                     ChannelsSurface.Loading -> LoadingState(
                         Modifier
                             .fillMaxSize()
-                            .padding(top = floatingHeaderTopInset())
+                            .padding(top = floatingHeaderTopInset()),
+                        coverAspectRatio = com.av123.video.data.playback.CoverUrlPolicy.aspectRatioForSite(site.id)
                     )
                     ChannelsSurface.Error ->
                         ErrorState(

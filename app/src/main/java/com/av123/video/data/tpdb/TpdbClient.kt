@@ -20,14 +20,30 @@ class TpdbClient(
     private val baseUrl: String = DEFAULT_TPDB_BASE_URL
 ) {
 
-    suspend fun searchPerformers(query: String, token: String): List<TpdbPerformerCandidate> {
+    suspend fun searchPerformers(query: String, token: String): List<TpdbPerformerCandidate> =
+        searchPerformersWithRateLimit(query, token).candidates
+
+    /**
+     * WESTERN 策略直查 `/performers?q={name}`（不做日文/罗马音多轮变体），
+     * 并透出 `X-RateLimit-Remaining` 与 `Retry-After` 供自动补全器做并发降级与 429 退避。
+     */
+    suspend fun searchPerformersWestern(query: String, token: String): TpdbSearchResult =
+        searchPerformersWithRateLimit(query, token)
+
+    suspend fun searchPerformersWithRateLimit(query: String, token: String): TpdbSearchResult {
         val cleanQuery = query.trim()
         val cleanToken = token.trim()
-        if (cleanQuery.isBlank() || cleanToken.isBlank()) return emptyList()
+        if (cleanQuery.isBlank() || cleanToken.isBlank()) {
+            return TpdbSearchResult(candidates = emptyList())
+        }
         val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
         val url = "${baseUrl.trimEnd('/')}/performers?q=$encoded"
-        val body = executeAuthorizedGet(url, cleanToken)
-        return TpdbProfileMapper.parsePerformersListResponse(body)
+        val response = executeAuthorizedGetResponse(url, cleanToken)
+        return TpdbSearchResult(
+            candidates = TpdbProfileMapper.parsePerformersListResponse(response.body),
+            rateLimitRemaining = parseRateLimitRemaining(response.headers),
+            retryAfterSeconds = parseRetryAfterSeconds(response.headers)
+        )
     }
 
     suspend fun fetchPerformerDetail(idOrSlug: String, token: String): TpdbPerformerCandidate? {
@@ -190,7 +206,13 @@ class TpdbClient(
             .lowercase()
     }
 
-    private suspend fun executeAuthorizedGet(url: String, token: String): String {
+    private suspend fun executeAuthorizedGet(url: String, token: String): String =
+        executeAuthorizedGetResponse(url, token).body
+
+    private suspend fun executeAuthorizedGetResponse(
+        url: String,
+        token: String
+    ): com.av123.video.data.net.HttpResponse {
         val response = try {
             HttpClient.execute(
                 url = url,
@@ -208,9 +230,12 @@ class TpdbClient(
         }
 
         return when (response.code) {
-            in 200..299 -> response.body
+            in 200..299 -> response
             401, 403 -> throw TpdbApiException.Unauthorized(response.code)
-            429, 503 -> throw TpdbApiException.RateLimited(response.code)
+            429, 503 -> throw TpdbApiException.RateLimited(
+                code = response.code,
+                retryAfterSeconds = parseRetryAfterSeconds(response.headers)
+            )
             else -> throw TpdbApiException.HttpError(response.code)
         }
     }
@@ -221,5 +246,17 @@ class TpdbClient(
         private const val ENOUGH_FIRST_ROUND_CANDIDATES = 5
         private const val MAX_COLLECTED_CANDIDATES = 10
         private val COLLAPSE_WHITESPACE = Regex("""\s+""")
+
+        internal fun parseRateLimitRemaining(headers: Map<String, String>): Int? =
+            headerIgnoreCase(headers, "X-RateLimit-Remaining")?.trim()?.toIntOrNull()
+
+        internal fun parseRetryAfterSeconds(headers: Map<String, String>): Long? {
+            val raw = headerIgnoreCase(headers, "Retry-After")?.trim().orEmpty()
+            if (raw.isEmpty()) return null
+            return raw.toLongOrNull()?.takeIf { it > 0L }
+        }
+
+        private fun headerIgnoreCase(headers: Map<String, String>, name: String): String? =
+            headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
     }
 }

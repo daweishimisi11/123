@@ -75,11 +75,11 @@ object SiteConfigLoader {
     val fallbackGuru: SiteConfig = SiteConfig(
         schemaVersion = CURRENT_SCHEMA_VERSION,
         id = GURU_SITE_ID,
-        version = 1,
+        version = 2,
         displayName = "Guru",
         shortBadge = "Guru",
         parserKind = GURU_SITE_ID,
-        enabled = false,
+        enabled = true,
         capabilities = SiteCapabilities.GURU,
         sendSiteReferer = true,
         baseUrl = "https://www.guru.porn/",
@@ -103,7 +103,7 @@ object SiteConfigLoader {
 
     val fallbackBundle: SiteConfigBundle = SiteConfigBundle(
         schemaVersion = CURRENT_SCHEMA_VERSION,
-        version = 4,
+        version = 5,
         sites = listOf(fallback123av, fallbackLtxJav, fallbackGuru)
     )
 

@@ -4,7 +4,7 @@ import java.text.Normalizer
 
 private val HALF_WIDTH_KANA_RUN = Regex("""[\uFF61-\uFF9F]+""")
 private val COLLAPSE_WHITESPACE = Regex("""\s+""")
-private val ACTRESS_DETAIL_PATH = Regex("""^(?:/[a-zA-Z]{2,5})?/(?:actresses|idol)/([^/]+)$""")
+private val ACTRESS_DETAIL_PATH = Regex("""^(?:/[a-zA-Z]{2,5})?/(?:actresses|idol|models)/([^/]+)$""")
 private val LEADING_LOCALE_SEGMENT = Regex("""^/[a-zA-Z]{2,5}(?=/|$)""")
 private val ALIAS_PREFIX_REGEX = Regex("""^(?:also\s+known\s+as|別名|别名|aka)\s*[:：]\s*""", RegexOption.IGNORE_CASE)
 private val ALIAS_SPLIT_REGEX = Regex("""[,，、､/|]+""")

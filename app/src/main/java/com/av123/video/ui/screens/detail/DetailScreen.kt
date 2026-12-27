@@ -94,7 +94,10 @@ import com.av123.video.data.playback.OfflineDownloadManager
 import com.av123.video.data.playback.OfflineDownloadMode
 import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
+import com.av123.video.data.source.StreamProtocol
+import com.av123.video.data.source.TpdbProfile
 import com.av123.video.data.source.VideoCodeNormalizer
+import com.av123.video.data.tpdb.WesternTpdbAutoEnricher
 import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.AppSnackbarHost
@@ -208,19 +211,31 @@ fun DetailScreen(
     val container = LocalAppContainer.current
     val appContext = LocalContext.current.applicationContext
     val resolvedSiteId = container.siteRegistry.normalizeSiteId(siteId)
+    val siteCapabilities = remember(resolvedSiteId) {
+        container.siteRegistry.capabilitiesFor(resolvedSiteId)
+    }
+    val siteWorkspace = remember(resolvedSiteId) {
+        container.workspaceForSite(resolvedSiteId)
+    }
+    val isProgressiveMp4 = siteCapabilities.streamProtocol == StreamProtocol.PROGRESSIVE_MP4
     val storageKey = remember(resolvedSiteId, videoId) {
         MediaCache.storageKey(resolvedSiteId, videoId)
     }
     val detailViewModel: DetailViewModel = viewModel(key = "$resolvedSiteId|$videoId") {
         DetailViewModel(
             videoRepository = container.videoRepository,
-            historyRepository = container.historyRepository,
-            favoriteRepository = container.favoriteRepository,
+            historyRepository = siteWorkspace.historyRepository,
+            favoriteRepository = siteWorkspace.favoriteRepository,
             videoId = videoId,
             appContext = appContext,
             onDiskCacheCommitted = { container.offlineDownloadManager.notifyCacheChanged() },
             siteId = resolvedSiteId,
-            manualCoverRepository = container.manualCoverRepository
+            manualCoverRepository = if (siteCapabilities.supportsCrossSite) container.manualCoverRepository else null,
+            westernTpdbEnricher = container.westernTpdbEnricherForSite(resolvedSiteId),
+            tpdbTokenProvider = { container.appSettingsState.value.settings.tpdbApiToken },
+            guruTpdbAutoEnrichEnabledProvider = {
+                container.appSettingsState.value.settings.guruTpdbAutoEnrichEnabled
+            }
         )
     }
     // 与 VideoPlayer 内部的 viewModel() 共用同一个 NavBackStackEntry 实例：
@@ -254,6 +269,7 @@ fun DetailScreen(
         appContext.registerComponentCallbacks(callbacks)
         onDispose { appContext.unregisterComponentCallbacks(callbacks) }
     }
+    val creatorGenders by detailViewModel.creatorGenders.collectAsStateWithLifecycle()
     val video by detailViewModel.video.collectAsStateWithLifecycle()
     val isLoading by detailViewModel.isLoading.collectAsStateWithLifecycle()
     val directResolvePending by detailViewModel.directResolvePending.collectAsStateWithLifecycle()
@@ -350,7 +366,8 @@ fun DetailScreen(
             localCoverageRefreshTick += 1L
         }
     }
-    LaunchedEffect(playback, selectedEpisodeIndex, video?.id, storageKey) {
+    LaunchedEffect(playback, selectedEpisodeIndex, video?.id, storageKey, isProgressiveMp4) {
+        if (isProgressiveMp4) return@LaunchedEffect
         val source = playback ?: return@LaunchedEffect
         val currentVideo = video
         val meta = MediaCacheVideoMeta(
@@ -379,7 +396,8 @@ fun DetailScreen(
             )
         }
     }
-    LaunchedEffect(playback, playbackStarted, startPositionMs, selectedEpisodeIndex, video?.id, storageKey) {
+    LaunchedEffect(playback, playbackStarted, startPositionMs, selectedEpisodeIndex, video?.id, storageKey, isProgressiveMp4) {
+        if (isProgressiveMp4) return@LaunchedEffect
         val source = playback ?: return@LaunchedEffect
         if (playbackStarted) return@LaunchedEffect
         val currentVideo = video
@@ -404,7 +422,8 @@ fun DetailScreen(
     LaunchedEffect(selectedEpisodeIndex) {
         nextEpisodePrefetchTarget = null
     }
-    LaunchedEffect(nextEpisodePrefetchTarget, playbackStarted, appSettings.autoPlayNext) {
+    LaunchedEffect(nextEpisodePrefetchTarget, playbackStarted, appSettings.autoPlayNext, isProgressiveMp4) {
+        if (isProgressiveMp4) return@LaunchedEffect
         val nextIdx = nextEpisodePrefetchTarget ?: return@LaunchedEffect
         if (!playbackStarted || !appSettings.autoPlayNext) return@LaunchedEffect
         val nextSource = container.videoRepository.getCachedPlayback(videoId, nextIdx, resolvedSiteId)
@@ -887,14 +906,22 @@ fun DetailScreen(
                         .padding(padding)
                         .fillMaxSize()
                 ) {
-                    val actressAvatarUrls = remember(currentVideo.infoRows) {
-                        extractVideoActressAvatarUrls(currentVideo)
+                    val actressAvatarUrls = remember(currentVideo.infoRows, creatorGenders, siteCapabilities.tpdbProfile) {
+                        if (siteCapabilities.tpdbProfile == TpdbProfile.WESTERN) {
+                            WesternTpdbAutoEnricher.extractConfirmedNonMaleAvatarUrls(
+                                video = currentVideo,
+                                gendersByPath = creatorGenders
+                            )
+                        } else {
+                            extractVideoActressAvatarUrls(currentVideo)
+                        }
                     }
                     val playerUiConfig = remember(
                         appSettings,
                         episodeCoverage.slots,
                         isCachePinned,
-                        actressAvatarUrls
+                        actressAvatarUrls,
+                        isProgressiveMp4
                     ) {
                         PlayerUiConfig(
                             pipEnabled = appSettings.pipEnabled,
@@ -920,13 +947,15 @@ fun DetailScreen(
                             actressAvatarUrls = actressAvatarUrls,
                             cachedSlots = episodeCoverage.slots,
                             isCachePinned = isCachePinned,
-                            memoryOnlySegmentCache = appSettings.memoryOnlySegmentCache
+                            memoryOnlySegmentCache = appSettings.memoryOnlySegmentCache,
+                            useMediaCache = !isProgressiveMp4
                         )
                     }
                     val playerUiCallbacks = PlayerUiCallbacks(
                         onFullscreenChange = requestFullscreen,
                         onPlaybackReady = detailViewModel::onPlaybackReady,
                         onPlaybackError = detailViewModel::onPlaybackError,
+                        onPlaybackErrorDetail = detailViewModel::onPlaybackError,
                         onReResolve = { detailViewModel.retryResolve() },
                         onSelectEpisode = requestEpisodeSwitch,
                         playbackEpoch = playbackEpoch,
@@ -1105,9 +1134,19 @@ fun DetailScreen(
                         episodeCoverage = episodeCoverage,
                         offlineTask = currentEpisodeTask,
                         onTogglePinCache = onTogglePinCache,
-                        onOpenOfflineSheet = { showOfflineSheet = true }
+                        onOpenOfflineSheet = { showOfflineSheet = true },
+                        supportsOfflineDownload = siteCapabilities.supportsOfflineDownload,
+                        onOfflineNotSupported = {
+                            scope.launch {
+                                snackbarHostState.showAppSnackbar(
+                                    resources.getString(R.string.detail_offline_not_supported)
+                                )
+                            }
+                        },
+                        onCreatorRowInteractingChange = detailViewModel::setCreatorRowInteracting
                     )
-                    if (!isLoading &&
+                    if (!isProgressiveMp4 &&
+                        !isLoading &&
                         !directResolvePending &&
                         !resolveFailed &&
                         (playback == null || silentBackgroundCapture)
@@ -1143,7 +1182,8 @@ fun DetailScreen(
                     }
                     // 相关推荐：详情就绪后另起一个无头 WebView 真渲染详情页，
                     // 提取前端动态渲染的 .card 推荐区；拿到结果后相关区显示、本组件卸载
-                    if (relatedLoading &&
+                    if (!isProgressiveMp4 &&
+                        relatedLoading &&
                         currentVideo.sourcePageUrl.isNotBlank() &&
                         (playback != null || resolveFailed)
                     ) {

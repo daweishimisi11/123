@@ -134,7 +134,10 @@ internal fun ActressHero(
     val followScope = rememberCoroutineScope()
     val followPickerLoadJob = remember { arrayOfNulls<Job>(1) }
     val followPath = actressPath?.substringBefore('?')
-    val followedActresses by container.followedActressRepository.actresses
+    val resolvedSiteId = pageSiteId?.takeIf { it.isNotBlank() }
+        ?: profile.siteId.ifBlank { DEFAULT_SITE_ID }
+    val siteWorkspace = remember(resolvedSiteId) { container.workspaceForSite(resolvedSiteId) }
+    val followedActresses by siteWorkspace.followedActressRepository.actresses
         .collectAsStateWithLifecycle()
     val followedMatch = remember(followedActresses, followPath, profile.japaneseName, profile.name) {
         followPath?.let { path ->
@@ -142,8 +145,6 @@ internal fun ActressHero(
         }
     }
     val isFollowed = followedMatch != null
-    val resolvedSiteId = pageSiteId?.takeIf { it.isNotBlank() }
-        ?: profile.siteId.ifBlank { DEFAULT_SITE_ID }
     val aliasEntries = remember(followedMatch, resolvedSiteId, followPath) {
         followedMatch?.let { buildFollowedAliasEntries(it, resolvedSiteId, followPath) }.orEmpty()
     }
@@ -182,7 +183,7 @@ internal fun ActressHero(
             val target = followPath ?: return@ActressHeroCard
             followPickerLoadJob[0]?.cancel()
             followPickerLoadJob[0] = followScope.launch {
-                pickerInitialGroups = container.followedActressRepository
+                pickerInitialGroups = siteWorkspace.followedActressRepository
                     .groupIdsForActress(target, profile.japaneseName, profile.name)
                 showGroupPicker = true
             }
@@ -211,16 +212,16 @@ internal fun ActressHero(
     )
 
     if (showGroupPicker && !followPath.isNullOrBlank()) {
-        val groups by container.followedActressRepository.groups
+        val groups by siteWorkspace.followedActressRepository.groups
             .collectAsStateWithLifecycle(initialValue = emptyList())
         FollowGroupPickerSheet(
             groups = groups,
             initialGroupIds = pickerInitialGroups,
             isFollowed = isFollowed,
-            createGroup = { name -> container.followedActressRepository.createGroup(name) },
+            createGroup = { name -> siteWorkspace.followedActressRepository.createGroup(name) },
             onConfirm = { targetGroupIds ->
                 followScope.launch {
-                    container.followedActressRepository.followWithGroups(
+                    siteWorkspace.followedActressRepository.followWithGroups(
                         actress = FollowedActress(
                             path = followPath,
                             name = profile.name,
@@ -239,7 +240,7 @@ internal fun ActressHero(
             },
             onUnfollow = {
                 followScope.launch {
-                    container.followedActressRepository.unfollow(followPath, profile.japaneseName, profile.name)
+                    siteWorkspace.followedActressRepository.unfollow(followPath, profile.japaneseName, profile.name)
                 }
             },
             onDismiss = { showGroupPicker = false }
@@ -258,7 +259,7 @@ internal fun ActressHero(
                 onOpenActressPath?.invoke(resolvedSiteId, targetPath)
             },
             onPromotePreferred = onPromotePreferredSitePath ?: { actress, siteId, preferred ->
-                container.followedActressRepository.promotePreferredSitePath(actress.path, siteId, preferred)
+                siteWorkspace.followedActressRepository.promotePreferredSitePath(actress.path, siteId, preferred)
             },
             onRemoveAlias = onRemoveAliasPath ?: { actress, siteId, alias ->
                 container.followedActressMergeService.removeAliasPath(actress.path, siteId, alias)

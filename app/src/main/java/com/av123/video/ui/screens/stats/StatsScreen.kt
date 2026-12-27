@@ -83,8 +83,12 @@ fun StatsScreen(
     onBack: () -> Unit
 ) {
     val container = LocalAppContainer.current
-    val viewModel: StatsViewModel = viewModel {
-        StatsViewModel(container.historyRepository)
+    val activeWorkspaceId by container.activeWorkspaceId.collectAsStateWithLifecycle()
+    val activeWorkspace = remember(activeWorkspaceId) {
+        container.workspaceManager.containerForWorkspace(activeWorkspaceId)
+    }
+    val viewModel: StatsViewModel = viewModel(key = "stats_$activeWorkspaceId") {
+        StatsViewModel(activeWorkspace.historyRepository)
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val haptics = rememberAppHaptics()

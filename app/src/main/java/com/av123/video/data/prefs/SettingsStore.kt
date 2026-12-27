@@ -416,6 +416,8 @@ data class AppSettings(
     val activeSiteId: String = DEFAULT_SITE_ID,
     /** 是否启用 TPDB 创作者资料补全高级功能（默认关闭） */
     val tpdbEnrichmentEnabled: Boolean = false,
+    /** Guru 等 WESTERN 站点新打开视频是否默认自动精确查询 TPDB（需已配置 Token；默认开启） */
+    val guruTpdbAutoEnrichEnabled: Boolean = true,
     /** 用户自备的 TPDB Bearer API Token（仅在用户主动勾选「导出密钥」时以明文写入备份） */
     val tpdbApiToken: String = "",
     /** 「我的关注」各筛选视图独立的优先显示站源（key = "all" / "ungrouped" / "group:<id>"，未设置时默认优先 LTX） */
@@ -556,6 +558,7 @@ class SettingsStore(context: Context) {
             memoryOnlySegmentCache = prefs[KEY_MEMORY_ONLY_SEGMENT_CACHE] ?: false,
             activeSiteId = prefs[KEY_ACTIVE_SITE_ID]?.trim()?.ifBlank { DEFAULT_SITE_ID } ?: DEFAULT_SITE_ID,
             tpdbEnrichmentEnabled = prefs[KEY_TPDB_ENRICHMENT_ENABLED] ?: false,
+            guruTpdbAutoEnrichEnabled = prefs[KEY_GURU_TPDB_AUTO_ENRICH_ENABLED] ?: true,
             tpdbApiToken = prefs[KEY_TPDB_API_TOKEN]?.trim().orEmpty(),
             followedViewSitePreferences = parseFollowedViewSitePreferences(prefs[KEY_FOLLOWED_VIEW_SITE_PREFS]),
             followedCardLayout = prefs[KEY_FOLLOWED_CARD_LAYOUT]
@@ -735,6 +738,10 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_TPDB_ENRICHMENT_ENABLED] = enabled }
     }
 
+    suspend fun setGuruTpdbAutoEnrichEnabled(enabled: Boolean) {
+        store.edit { it[KEY_GURU_TPDB_AUTO_ENRICH_ENABLED] = enabled }
+    }
+
     suspend fun setTpdbApiToken(token: String) {
         store.edit { it[KEY_TPDB_API_TOKEN] = token.trim() }
     }
@@ -851,6 +858,7 @@ class SettingsStore(context: Context) {
         val KEY_MEMORY_ONLY_SEGMENT_CACHE = booleanPreferencesKey("memory_only_segment_cache")
         val KEY_ACTIVE_SITE_ID = stringPreferencesKey("active_site_id")
         val KEY_TPDB_ENRICHMENT_ENABLED = booleanPreferencesKey("tpdb_enrichment_enabled")
+        val KEY_GURU_TPDB_AUTO_ENRICH_ENABLED = booleanPreferencesKey("guru_tpdb_auto_enrich_enabled")
         val KEY_TPDB_API_TOKEN = stringPreferencesKey("tpdb_api_token")
         val KEY_FOLLOWED_VIEW_SITE_PREFS = stringPreferencesKey("followed_view_site_prefs")
         val KEY_FOLLOWED_CARD_LAYOUT = stringPreferencesKey("followed_card_layout")

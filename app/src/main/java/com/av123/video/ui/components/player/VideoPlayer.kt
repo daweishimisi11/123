@@ -191,7 +191,8 @@ fun VideoPlayer(
             episodeIndex = episodeIndex,
             videoTitle = videoTitle,
             videoCode = videoCode,
-            videoCoverUrl = videoCoverUrl
+            videoCoverUrl = videoCoverUrl,
+            useMediaCache = uiConfig.useMediaCache
         )
     }
     LaunchedEffect(uiConfig.wifiBufferSize, uiConfig.cellularBufferSize) {
@@ -210,6 +211,7 @@ fun VideoPlayer(
     val episodeEndedCallback by rememberUpdatedState(uiCallbacks.onEpisodeEnded)
     val playbackReadyCallback by rememberUpdatedState(uiCallbacks.onPlaybackReady)
     val playbackErrorCallback by rememberUpdatedState(uiCallbacks.onPlaybackError)
+    val playbackErrorDetailCallback by rememberUpdatedState(uiCallbacks.onPlaybackErrorDetail)
     val fullscreenChangeCallback by rememberUpdatedState(uiCallbacks.onFullscreenChange)
     val abLoopChangedCallback by rememberUpdatedState(uiCallbacks.onAbLoopChanged)
 
@@ -593,7 +595,7 @@ fun VideoPlayer(
                         playbackUrl = url,
                         playbackHeaders = headers
                     )
-                    playbackErrorCallback()
+                    playbackErrorDetailCallback?.invoke(e) ?: playbackErrorCallback()
                 } else {
                     errorDiagnostic = null
                 }

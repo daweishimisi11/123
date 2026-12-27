@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -95,6 +97,7 @@ import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.playback.OfflineDownloadMode
 import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
+import com.av123.video.data.tpdb.WesternTpdbAutoEnricher
 import com.av123.video.ui.components.VideoGridCard
 import com.av123.video.ui.components.ZoomableCoverDialog
 import com.av123.video.ui.components.player.FullscreenSystemUiSync
@@ -123,7 +126,8 @@ internal fun RelatedSection(
     loading: Boolean,
     canLoadMore: Boolean,
     onLoadMore: () -> Unit,
-    onVideoClick: (siteId: String, videoId: String) -> Unit
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
+    coverAspectRatio: Float = CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO
 ) {
     val haptics = rememberAppHaptics()
     Text(
@@ -171,7 +175,10 @@ internal fun RelatedSection(
             repeat(2) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     repeat(2) {
-                        RelatedCardSkeleton(modifier = Modifier.weight(1f))
+                        RelatedCardSkeleton(
+                            modifier = Modifier.weight(1f),
+                            coverAspectRatio = coverAspectRatio
+                        )
                     }
                 }
             }
@@ -295,7 +302,8 @@ internal fun EpisodeSelector(
 internal fun MetaChip(
     text: String,
     avatarUrl: String = "",
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val haptics = rememberAppHaptics()
     val interaction = remember { MutableInteractionSource() }
@@ -320,7 +328,7 @@ internal fun MetaChip(
     var avatarLoadFailed by remember(avatarUrl) { mutableStateOf(false) }
     val showAvatar = !avatarLoadFailed && isUsableAvatarUrl(avatarUrl)
     Box(
-        modifier = Modifier
+        modifier = modifier
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -395,8 +403,13 @@ internal fun DetailInfoRow(
     row: VideoInfoRow,
     onChipClick: (InfoChip) -> Unit,
     /** 非 null 时该行的纯文本值支持长按（目前只有「代码」行传入） */
-    onValueLongPress: ((String) -> Unit)? = null
+    onValueLongPress: ((String) -> Unit)? = null,
+    /** 创作者行交互状态变化回调：滑动/拖拽期间延后重排防误触 */
+    onCreatorRowInteractingChange: ((Boolean) -> Unit)? = null
 ) {
+    val isCreatorRow = remember(row.label, row.chips) {
+        WesternTpdbAutoEnricher.isCreatorRow(row)
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = row.label,
@@ -424,6 +437,33 @@ internal fun DetailInfoRow(
                         }
                     )
             )
+        } else if (isCreatorRow) {
+            val listState = rememberLazyListState()
+            val isDragged by listState.interactionSource.collectIsDraggedAsState()
+            val isInteracting = listState.isScrollInProgress || isDragged
+            LaunchedEffect(isInteracting, onCreatorRowInteractingChange) {
+                onCreatorRowInteractingChange?.invoke(isInteracting)
+            }
+            LazyRow(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .align(Alignment.CenterVertically),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(
+                    items = row.chips,
+                    key = { chip -> chip.path.ifBlank { chip.text } }
+                ) { chip ->
+                    MetaChip(
+                        text = chip.displayText(),
+                        avatarUrl = chip.avatarUrl,
+                        onClick = { onChipClick(chip) },
+                        modifier = Modifier.animateItem()
+                    )
+                }
+            }
         } else {
             FlowRow(
                 modifier = Modifier
@@ -1045,7 +1085,9 @@ internal fun DetailCacheActionRow(
     onTogglePin: () -> Unit,
     onOpenOfflineSheet: () -> Unit,
     alternateVersions: List<VideoVersionLink> = emptyList(),
-    onSwitchVersion: (VideoVersionLink) -> Unit = {}
+    onSwitchVersion: (VideoVersionLink) -> Unit = {},
+    supportsOfflineDownload: Boolean = true,
+    onOfflineNotSupported: () -> Unit = {}
 ) {
     val uiState = remember(coverage, isPinned, offlineTask) {
         resolveDetailOfflineUiState(coverage, isPinned, offlineTask)
@@ -1065,6 +1107,8 @@ internal fun DetailCacheActionRow(
                 uiState = uiState,
                 isPinned = isPinned,
                 onTogglePin = onTogglePin,
+                supportsOfflineDownload = supportsOfflineDownload,
+                onOfflineNotSupported = onOfflineNotSupported,
                 modifier = Modifier.weight(1f)
             )
             DetailOfflineActionButton(
@@ -1072,6 +1116,8 @@ internal fun DetailCacheActionRow(
                 coverage = coverage,
                 offlineTask = offlineTask,
                 onOpenOfflineSheet = onOpenOfflineSheet,
+                supportsOfflineDownload = supportsOfflineDownload,
+                onOfflineNotSupported = onOfflineNotSupported,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -1205,11 +1251,36 @@ private fun DetailPinCacheActionButton(
     uiState: DetailOfflineUiState,
     isPinned: Boolean,
     onTogglePin: () -> Unit,
+    supportsOfflineDownload: Boolean = true,
+    onOfflineNotSupported: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberAppHaptics()
     val buttonModifier = modifier.height(DETAIL_ACTION_BUTTON_HEIGHT)
     when {
+        !supportsOfflineDownload -> {
+            OutlinedButton(
+                onClick = {
+                    haptics.tick()
+                    onOfflineNotSupported()
+                },
+                modifier = buttonModifier,
+                shape = AppShapes.Medium,
+                contentPadding = DETAIL_ACTION_BUTTON_PADDING,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                )
+            ) {
+                DetailActionButtonLabel(
+                    icon = AppIcons.LockOpen,
+                    text = stringResource(R.string.detail_pin_cache)
+                )
+            }
+        }
         uiState == DetailOfflineUiState.COMPLETED_FULL -> {
             OutlinedButton(
                 onClick = {},
@@ -1274,11 +1345,37 @@ private fun DetailOfflineActionButton(
     coverage: EpisodeCoverageInfo,
     offlineTask: OfflineDownloadTask?,
     onOpenOfflineSheet: () -> Unit,
+    supportsOfflineDownload: Boolean = true,
+    onOfflineNotSupported: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberAppHaptics()
     val pct = (offlineTask?.progress?.times(100f)?.toInt() ?: 0).coerceIn(0, 100)
     val buttonModifier = modifier.height(DETAIL_ACTION_BUTTON_HEIGHT)
+    if (!supportsOfflineDownload) {
+        OutlinedButton(
+            onClick = {
+                haptics.tick()
+                onOfflineNotSupported()
+            },
+            modifier = buttonModifier,
+            shape = AppShapes.Medium,
+            contentPadding = DETAIL_ACTION_BUTTON_PADDING,
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+            ),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+            )
+        ) {
+            DetailActionButtonLabel(
+                icon = AppIcons.FileDownload,
+                text = stringResource(R.string.detail_offline_cache)
+            )
+        }
+        return
+    }
     val onClick = {
         haptics.tick()
         onOpenOfflineSheet()

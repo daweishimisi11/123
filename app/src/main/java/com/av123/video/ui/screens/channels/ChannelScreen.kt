@@ -97,8 +97,9 @@ fun ChannelScreen(
 ) {
     val container = LocalAppContainer.current
     val resolvedSiteId = container.siteRegistry.normalizeSiteId(siteId)
+    val siteWorkspace = remember(resolvedSiteId) { container.workspaceForSite(resolvedSiteId) }
     val appSettings by container.appSettingsState.collectAsStateWithLifecycle()
-    val followedActresses by container.followedActressRepository.actresses
+    val followedActresses by siteWorkspace.followedActressRepository.actresses
         .collectAsStateWithLifecycle()
     val viewModel: ChannelViewModel = viewModel(key = "$resolvedSiteId|$path") {
         ChannelViewModel(
@@ -106,10 +107,10 @@ fun ChannelScreen(
             siteId = resolvedSiteId,
             path = path,
             label = title,
-            crossSiteActressResolver = container.crossSiteActressResolver,
-            followedActressRepository = container.followedActressRepository,
-            followedActressMergeService = container.followedActressMergeService,
-            actressOverrideRepository = container.actressOverrideRepository,
+            crossSiteActressResolver = if (siteWorkspace.supportsCrossSite) container.crossSiteActressResolver else null,
+            followedActressRepository = siteWorkspace.followedActressRepository,
+            followedActressMergeService = if (siteWorkspace.supportsCrossSite) container.followedActressMergeService else null,
+            actressOverrideRepository = if (siteWorkspace.supportsCrossSite) container.actressOverrideRepository else null,
             tpdbClient = container.tpdbClient,
             settingsStore = container.settingsStore,
             tokenProvider = { container.appSettingsState.value.settings.tpdbApiToken },
@@ -308,7 +309,7 @@ fun ChannelScreen(
                 onRequestFollowPicker = { target ->
                     followPickerLoadJob[0]?.cancel()
                     followPickerLoadJob[0] = followPickerScope.launch {
-                        val initialGroups = container.followedActressRepository
+                        val initialGroups = siteWorkspace.followedActressRepository
                             .groupIdsForActress(target.path, target.japaneseName, target.name)
                         followPickerState = FollowPickerState(
                             target = target,
@@ -343,7 +344,8 @@ fun ChannelScreen(
                             Modifier
                                 .fillMaxSize()
                                 .padding(top = headerTotalHeight),
-                            listLayout = listLayout
+                            listLayout = listLayout,
+                            coverAspectRatio = com.av123.video.data.playback.CoverUrlPolicy.aspectRatioForSite(resolvedSiteId)
                         )
                     state.error != null && state.videos.isEmpty() ->
                         ErrorState(
@@ -430,7 +432,8 @@ fun ChannelScreen(
             }
             state.isLoading && !hasContent -> LoadingState(
                 modifier = contentModifier.padding(top = headerTotalHeight),
-                listLayout = listLayout
+                listLayout = listLayout,
+                coverAspectRatio = com.av123.video.data.playback.CoverUrlPolicy.aspectRatioForSite(resolvedSiteId)
             )
             state.error != null && !hasContent ->
                 ErrorState(
@@ -826,7 +829,7 @@ fun ChannelScreen(
     followPickerState?.let { pickerState ->
         val target = pickerState.target
         val targetSiteId = target.siteId.ifBlank { resolvedSiteId }
-        val groups by container.followedActressRepository.groups
+        val groups by siteWorkspace.followedActressRepository.groups
             .collectAsStateWithLifecycle(initialValue = emptyList())
         val isTargetFollowed = remember(followedActresses, target.path, target.japaneseName, target.name) {
             followedActresses.any {
@@ -838,10 +841,10 @@ fun ChannelScreen(
                 groups = groups,
                 initialGroupIds = pickerState.initialGroupIds,
                 isFollowed = isTargetFollowed,
-                createGroup = { name -> container.followedActressRepository.createGroup(name) },
+                createGroup = { name -> siteWorkspace.followedActressRepository.createGroup(name) },
                 onConfirm = { targetGroupIds ->
                     followPickerScope.launch {
-                        container.followedActressRepository.followWithGroups(
+                        siteWorkspace.followedActressRepository.followWithGroups(
                             actress = FollowedActress(
                                 path = target.path,
                                 name = target.name,
@@ -857,7 +860,7 @@ fun ChannelScreen(
                 },
                 onUnfollow = {
                     followPickerScope.launch {
-                        container.followedActressRepository.unfollow(
+                        siteWorkspace.followedActressRepository.unfollow(
                             target.path,
                             target.japaneseName,
                             target.name

@@ -283,6 +283,12 @@ class VideoRepository(
     suspend fun resolveDirectPlayback(video: Video, episodeIndex: Int = 0): PlaybackSource? =
         detailRepository.resolveDirectPlayback(video, episodeIndex)
 
+    suspend fun resolveDirectPlaybackOrThrow(video: Video, episodeIndex: Int = 0): PlaybackSource? =
+        detailRepository.resolveDirectPlaybackOrThrow(video, episodeIndex)
+
+    fun capabilitiesFor(siteId: String?): com.av123.video.data.source.SiteCapabilities =
+        siteRegistry.capabilitiesFor(siteId)
+
     suspend fun getVideo(
         videoId: String,
         siteId: String = DEFAULT_SITE_ID

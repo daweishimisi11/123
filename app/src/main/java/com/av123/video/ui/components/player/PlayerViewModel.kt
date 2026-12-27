@@ -300,7 +300,8 @@ class PlayerViewModel : ViewModel() {
         episodeIndex: Int = 0,
         videoTitle: String = "",
         videoCode: String = "",
-        videoCoverUrl: String = ""
+        videoCoverUrl: String = "",
+        useMediaCache: Boolean = true
     ): ExoPlayer {
         updateBufferConfig(wifiBufferSize, cellularBufferSize)
         val key = MediaKey(videoId, url, headers.toMap())
@@ -366,12 +367,16 @@ class PlayerViewModel : ViewModel() {
             )
         }
         // 先读本地分片缓存，未命中回源并写回；
-        // 重复观看/ seek 已缓存区间时不再消耗流量，坏缓存自动忽略回源
-        val dataSourceFactory = MediaCache.cacheDataSourceFactory(
-            context = appContext,
-            upstreamFactory = httpDataSourceFactory,
-            videoMeta = videoMeta
-        )
+        // PROGRESSIVE_MP4 站点（如 Guru）暂绕过 HLS 分片缓存直接流式播放并跟随 302
+        val dataSourceFactory: DataSource.Factory = if (useMediaCache) {
+            MediaCache.cacheDataSourceFactory(
+                context = appContext,
+                upstreamFactory = httpDataSourceFactory,
+                videoMeta = videoMeta
+            )
+        } else {
+            httpDataSourceFactory
+        }
         val mediaSourceFactory = DefaultMediaSourceFactory(appContext)
             .setDataSourceFactory(dataSourceFactory)
             // 网络抖动/429/5xx 有限重试；403 等签名失效立即失败，交给抓流兜底

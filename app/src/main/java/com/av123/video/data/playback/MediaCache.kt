@@ -1687,7 +1687,7 @@ object MediaCache {
         headers: Map<String, String>,
         videoMeta: MediaCacheVideoMeta
     ): ResolvedHlsManifest? = withContext(Dispatchers.IO) {
-        if (url.isBlank()) return@withContext null
+        if (url.isBlank() || isProgressiveMp4HintUrl(url)) return@withContext null
         val resolved = fetchAndBuildManifest(url, headers, videoMeta) ?: return@withContext null
         memoryStaging.putManifest(videoMeta, resolved.snapshot)
         resolved
@@ -1703,7 +1703,7 @@ object MediaCache {
         headers: Map<String, String>,
         videoMeta: MediaCacheVideoMeta
     ): ResolvedHlsManifest? = withContext(Dispatchers.IO) {
-        if (url.isBlank()) return@withContext null
+        if (url.isBlank() || isProgressiveMp4HintUrl(url)) return@withContext null
         val appContext = context.applicationContext
         val store = getIndexStore(appContext)
         val resolved = fetchAndBuildManifest(url, headers, videoMeta) ?: return@withContext null
@@ -1788,7 +1788,7 @@ object MediaCache {
         maxBytes: Long = DEFAULT_PREFETCH_MAX_BYTES,
         videoMeta: MediaCacheVideoMeta? = null
     ) = withContext(Dispatchers.IO) {
-        if (url.isBlank() || maxSegments <= 0 || maxBytes <= 0L) return@withContext
+        if (url.isBlank() || isProgressiveMp4HintUrl(url) || maxSegments <= 0 || maxBytes <= 0L) return@withContext
         val appContext = context.applicationContext
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
@@ -2133,6 +2133,12 @@ object MediaCache {
         } else {
             memoryStaging.putChunk(chunk)
         }
+    }
+
+    private fun isProgressiveMp4HintUrl(url: String): Boolean {
+        if (url.contains(".m3u8", ignoreCase = true)) return false
+        val path = url.substringBefore('?').substringBefore('#').lowercase()
+        return path.endsWith(".mp4") || path.contains("/get_file/")
     }
 
     private fun readCachedPlaylistBytes(cache: SimpleCache, key: String): ByteArray? = runCatching {

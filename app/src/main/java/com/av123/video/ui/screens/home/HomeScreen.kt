@@ -149,16 +149,29 @@ fun HomeScreen(
     val pagerState = rememberSitePagerState(sites = sites, activeSiteId = activeSiteId)
     // “继续观看”：已达到 5 秒写入门槛且未播完（<95%）的最近 10 条历史（同步叠加本地 123av 封面）。
     // combine + distinctUntilChanged 必须 remember，否则每次重组都会新建 Flow，collect 反复重订阅
-    val continueWatchingFlow = remember(container.historyRepository, container.crossSiteCoverResolver) {
-        combine(
-            container.historyRepository.records,
+    val activeWorkspaceId by container.activeWorkspaceId.collectAsStateWithLifecycle()
+    val activeWorkspace = remember(activeWorkspaceId) {
+        container.workspaceManager.containerForWorkspace(activeWorkspaceId)
+    }
+    val continueWatchingFlow = remember(
+        activeWorkspace.historyRepository,
+        activeWorkspace.supportsCrossSite,
+        container.crossSiteCoverResolver
+    ) {
+        val coverRevision = if (activeWorkspace.supportsCrossSite) {
             container.crossSiteCoverResolver.mappingRevision
+        } else {
+            kotlinx.coroutines.flow.flowOf(0L)
+        }
+        combine(
+            activeWorkspace.historyRepository.records,
+            coverRevision
         ) { records, _ ->
             records
                 .filter { isContinueWatchingEligible(it.positionMs, it.durationMs, it.progress) }
                 .take(CONTINUE_WATCHING_MAX)
         }.map { slice ->
-            if (slice.isEmpty()) slice
+            if (slice.isEmpty() || !activeWorkspace.supportsCrossSite) slice
             else {
                 val upgraded = runCatching {
                     container.crossSiteCoverResolver.applyCachedCovers(slice.map { it.video })
@@ -229,7 +242,8 @@ fun HomeScreen(
                         Modifier
                             .fillMaxSize()
                             .padding(top = floatingHeaderTopInset()),
-                        listLayout = listLayout
+                        listLayout = listLayout,
+                        coverAspectRatio = com.av123.video.data.playback.CoverUrlPolicy.aspectRatioForSite(site.id)
                     )
                     HomeSurface.Error ->
                         ErrorState(
@@ -367,7 +381,7 @@ fun HomeScreen(
                         haptics.confirm()
                         pendingDeleteHistory = null
                         scope.launch {
-                            container.historyRepository.delete(record.video.id, record.video.siteId)
+                            activeWorkspace.historyRepository.delete(record.video.id, record.video.siteId)
                             container.cacheManager.clearUnlockedMediaVideo(
                                 MediaStorageKeys.storageKey(record.video.siteId, record.video.id)
                             )

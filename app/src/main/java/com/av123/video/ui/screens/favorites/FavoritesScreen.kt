@@ -135,9 +135,13 @@ fun FavoritesScreen(
     scrollToTopTick: Int = 0
 ) {
     val container = LocalAppContainer.current
-    val viewModel: FavoritesViewModel = viewModel {
+    val activeWorkspaceId by container.activeWorkspaceId.collectAsStateWithLifecycle()
+    val activeWorkspace = remember(activeWorkspaceId) {
+        container.workspaceManager.containerForWorkspace(activeWorkspaceId)
+    }
+    val viewModel: FavoritesViewModel = viewModel(key = "favorites_$activeWorkspaceId") {
         FavoritesViewModel(
-            favoriteRepository = container.favoriteRepository,
+            favoriteRepository = activeWorkspace.favoriteRepository,
             coverResolver = container.crossSiteCoverResolver
         )
     }

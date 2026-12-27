@@ -4,9 +4,12 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.diagnostics.DiagnosticLogStore
+import com.av123.video.data.diagnostics.DiagnosticStage
 import com.av123.video.data.runCatchingCancellable
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
@@ -30,9 +33,16 @@ import com.av123.video.data.repository.PlaybackSource
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.repository.mergePeerReleaseDateRow
 import com.av123.video.data.repository.watchDayKey
+import com.av123.video.data.source.GuruParsers
+import com.av123.video.data.source.GuruWrongIpException
+import com.av123.video.data.source.SiteCapabilities
+import com.av123.video.data.source.StreamProtocol
+import com.av123.video.data.source.TpdbProfile
 import com.av123.video.data.source.VideoCodeNormalizer
 import com.av123.video.data.source.isLtxActressAvatarUrl
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
+import com.av123.video.data.tpdb.TpdbGender
+import com.av123.video.data.tpdb.WesternTpdbAutoEnricher
 import com.av123.video.ui.util.AppLog
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -186,10 +196,19 @@ internal class DetailViewModel(
     private val siteId: String = DEFAULT_SITE_ID,
     private val progressSink: PlaybackProgressSink? = null,
     private val playbackValidator: suspend (url: String, headers: Map<String, String>) -> Boolean = { url, headers ->
-        PlaybackValidator.isPlayable(url, headers)
+        val caps = videoRepository.capabilitiesFor(siteId)
+        PlaybackValidator.isPlayable(
+            url = url,
+            headers = headers,
+            timeoutMs = caps.validationTimeoutMs,
+            streamProtocol = caps.streamProtocol
+        )
     },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val manualCoverRepository: ManualCoverRepository? = null
+    private val manualCoverRepository: ManualCoverRepository? = null,
+    private val westernTpdbEnricher: WesternTpdbAutoEnricher? = null,
+    private val tpdbTokenProvider: () -> String = { "" },
+    private val guruTpdbAutoEnrichEnabledProvider: () -> Boolean = { true }
 ) : ViewModel() {
 
     private data class PendingProgress(
@@ -203,7 +222,20 @@ internal class DetailViewModel(
     private val sink: PlaybackProgressSink =
         progressSink ?: DefaultPlaybackProgressSink(context, historyRepository)
     private val normalizedSiteId = siteId.trim().ifBlank { DEFAULT_SITE_ID }
+    val siteCapabilities: SiteCapabilities = videoRepository.capabilitiesFor(normalizedSiteId)
     private val storageVideoKey = MediaCache.storageKey(normalizedSiteId, videoId)
+
+    /** 独立空间 WESTERN 创作者性别判定表（key = chip.path）；未判定者不入进度条头像避免闪男性头像 */
+    private val _creatorGenders = MutableStateFlow<Map<String, TpdbGender>>(emptyMap())
+    val creatorGenders: StateFlow<Map<String, TpdbGender>> = _creatorGenders.asStateFlow()
+
+    @Volatile
+    private var creatorRowInteracting = false
+    @Volatile
+    private var pendingCreatorReorder = false
+    @Volatile
+    private var autoRefreshed403ThisAttempt = false
+    private var westernTpdbJob: Job? = null
 
     private val _video = MutableStateFlow<Video?>(null)
     val video: StateFlow<Video?> = _video.asStateFlow()
@@ -762,25 +794,94 @@ internal class DetailViewModel(
      */
     private fun applyDetail(result: DetailResult.Success) {
         val mergedInitial = mergePreserveEnrichedFields(result.video, _video.value)
-        _video.value = mergedInitial
+        val initialWithWesternCache = if (siteCapabilities.tpdbProfile == TpdbProfile.WESTERN &&
+            westernTpdbEnricher != null
+        ) {
+            val (cachedVideo, cachedGenders) = westernTpdbEnricher.applyLocalCache(mergedInitial)
+            if (cachedGenders.isNotEmpty()) {
+                _creatorGenders.value = _creatorGenders.value + cachedGenders
+            }
+            cachedVideo
+        } else {
+            mergedInitial
+        }
+        _video.value = initialWithWesternCache
         if (pendingHistoryCommit) commitHistoryNow()
         if (pendingDiskMetaUpdate) {
             pendingDiskMetaUpdate = false
             commitDiskCacheNow()
         }
-        preloadHighResCover(mergedInitial)
+        preloadHighResCover(initialWithWesternCache)
         if (result.relatedStatic.isNotEmpty()) {
             replaceRelated(result.relatedStatic, preserveExpanded = allRelated.isNotEmpty())
             finishRelatedLoading()
             AppLog.d(TAG_RELATED, "相关推荐就位 ${result.relatedStatic.size} 条")
-        } else if (mergedInitial.sourcePageUrl.isBlank()) {
-            // 无静态推荐且缺少详情页地址：无头 WebView 不会挂载，立即收尾避免骨架常驻
+        } else if (initialWithWesternCache.sourcePageUrl.isBlank() ||
+            siteCapabilities.streamProtocol == StreamProtocol.PROGRESSIVE_MP4
+        ) {
+            // 无静态推荐且缺少详情页地址或 MP4 站点无 WebView 兜底：立即收尾避免骨架常驻
             finishRelatedLoading()
-            AppLog.d(TAG_RELATED, "本次详情无静态推荐且无详情页地址，结束相关推荐加载")
+            AppLog.d(TAG_RELATED, "本次详情无静态推荐且无需 WebView 兜底，结束相关推荐加载")
         } else if (!relatedLoadFinished) {
             AppLog.d(TAG_RELATED, "本次详情无静态推荐，等待无头 WebView 兜底")
         }
-        scheduleCrossSiteEnrichment(mergedInitial, allRelated)
+        scheduleCrossSiteEnrichment(initialWithWesternCache, allRelated)
+        scheduleWesternTpdbEnrichment(initialWithWesternCache)
+    }
+
+    /** 创作者芯片栏交互态同步：用户滑动/点击期间只补头像不重排，结束后立即执行挂起重排 */
+    fun setCreatorRowInteracting(interacting: Boolean) {
+        creatorRowInteracting = interacting
+        if (!interacting && pendingCreatorReorder) {
+            pendingCreatorReorder = false
+            val current = _video.value ?: return
+            val genders = _creatorGenders.value
+            if (genders.isEmpty()) return
+            val reordered = WesternTpdbAutoEnricher.applyCreatorAvatarsAndOrder(
+                video = current,
+                avatarsByPath = emptyMap(),
+                gendersByPath = genders,
+                applyReorder = true
+            )
+            if (reordered != current) {
+                _video.value = reordered
+            }
+        }
+    }
+
+    private fun scheduleWesternTpdbEnrichment(video: Video) {
+        if (siteCapabilities.tpdbProfile != TpdbProfile.WESTERN) return
+        val enricher = westernTpdbEnricher ?: return
+        if (!guruTpdbAutoEnrichEnabledProvider()) return
+        val token = tpdbTokenProvider().trim()
+        if (token.isBlank()) return
+        westernTpdbJob?.cancel()
+        westernTpdbJob = viewModelScope.launch {
+            enricher.enrichMissingCreators(
+                video = video,
+                token = token
+            ) { batch ->
+                val nextGenders = if (batch.gendersByPath.isNotEmpty()) {
+                    (_creatorGenders.value + batch.gendersByPath).also { _creatorGenders.value = it }
+                } else {
+                    _creatorGenders.value
+                }
+                val current = _video.value ?: return@enrichMissingCreators
+                val canReorderNow = !creatorRowInteracting
+                if (!canReorderNow && nextGenders.isNotEmpty()) {
+                    pendingCreatorReorder = true
+                }
+                val updated = WesternTpdbAutoEnricher.applyCreatorAvatarsAndOrder(
+                    video = current,
+                    avatarsByPath = batch.avatarsByPath,
+                    gendersByPath = nextGenders,
+                    applyReorder = canReorderNow
+                )
+                if (updated != current) {
+                    _video.value = updated
+                }
+            }
+        }
     }
 
     /** 结束相关推荐加载态并标记完成，后续迟到回调一律幂等忽略 */
@@ -1154,18 +1255,61 @@ internal class DetailViewModel(
         _directResolvePending.value = true
         directResolveJob = viewModelScope.launch {
             try {
-                val direct = videoRepository.resolveDirectPlayback(video, episodeIndex)
+                val direct = videoRepository.resolveDirectPlaybackOrThrow(video, episodeIndex)
                 if (direct != null &&
                     isCaptureEpochCurrent(_captureEpoch.value, epoch) &&
                     _selectedEpisodeIndex.value == episodeIndex &&
                     _playback.value == null
                 ) {
                     onPlaybackCaptured(direct.url, direct.headers, epoch)
+                } else if (direct == null &&
+                    siteCapabilities.streamProtocol == StreamProtocol.PROGRESSIVE_MP4 &&
+                    isCaptureEpochCurrent(_captureEpoch.value, epoch) &&
+                    _selectedEpisodeIndex.value == episodeIndex &&
+                    _playback.value == null
+                ) {
+                    val entry = DiagnosticLogStore.record(
+                        stage = DiagnosticStage.PLAYBACK_WEBVIEW_CAPTURE,
+                        summary = "未获取到可用 MP4 播放地址，请重试或切换清晰度",
+                        siteId = normalizedSiteId,
+                        videoId = videoId,
+                        pageUrl = video.sourcePageUrl
+                    )
+                    onResolveFailed(entry, epoch)
+                }
+            } catch (wrongIp: GuruWrongIpException) {
+                if (isCaptureEpochCurrent(_captureEpoch.value, epoch) &&
+                    _selectedEpisodeIndex.value == episodeIndex
+                ) {
+                    reportWrongIpCircuitBreak(wrongIp.url, video.sourcePageUrl, epoch)
                 }
             } finally {
                 _directResolvePending.value = false
             }
         }
+    }
+
+    private fun reportWrongIpCircuitBreak(
+        requestUrl: String,
+        pageUrl: String,
+        epoch: Int
+    ) {
+        cachedPlaybackWatchdog?.cancel()
+        silentValidationJob?.cancel()
+        awaitingSilentReplacement = false
+        _silentBackgroundCapture.value = false
+        playbackFromCache = false
+        _playback.value = null
+        val entry = DiagnosticLogStore.record(
+            stage = DiagnosticStage.PLAYBACK_WEBVIEW_CAPTURE,
+            summary = "当前 IP 与视频链接授权不匹配，请尝试切换清晰度或网络环境",
+            siteId = normalizedSiteId,
+            videoId = videoId,
+            requestUrl = requestUrl,
+            pageUrl = pageUrl,
+            httpCode = 403
+        )
+        onResolveFailed(entry, epoch)
     }
 
     /**
@@ -1263,6 +1407,7 @@ internal class DetailViewModel(
             }
             _resolveFailed.value = false
             _resolveError.value = null
+            autoRefreshed403ThisAttempt = false
             cachedPlaybackWatchdog?.cancel()
             silentValidationJob?.cancel()
             awaitingSilentReplacement = false
@@ -1288,8 +1433,10 @@ internal class DetailViewModel(
     }
 
     private fun resolveInitialPlaybackSource(episodeIndex: Int): PlaybackSource? {
-        val onlineCached = videoRepository.getCachedPlayback(videoId, episodeIndex, normalizedSiteId)
-        if (onlineCached != null) return onlineCached
+        if (siteCapabilities.cachePlaybackSource) {
+            val onlineCached = videoRepository.getCachedPlayback(videoId, episodeIndex, normalizedSiteId)
+            if (onlineCached != null) return onlineCached
+        }
         val ctx = context ?: return null
         return MediaCache.getOfflinePlaybackSource(ctx, storageVideoKey, episodeIndex)
     }
@@ -1471,8 +1618,8 @@ internal class DetailViewModel(
 
         // 只校验「被采纳的那条地址」，迟到或次要的清单不参与缓存
         if (_playback.value?.url != url) return
+        if (!siteCapabilities.cachePlaybackSource) return
         viewModelScope.launch {
-            // 轻量校验：取清单前 2KB，200 + #EXTM3U 才算可用；不点播放也能缓存
             if (!playbackValidator(url, headers)) return@launch
             // 校验期间可能已切集、重试或换了地址，只在代次与当前地址仍匹配时落库
             if (!isCaptureEpochCurrent(_captureEpoch.value, capturedEpoch) ||
@@ -1499,27 +1646,55 @@ internal class DetailViewModel(
         // 地址已被播放器验证可用，缓存兜底计时作废；同时摘掉“来自缓存”标记，
         // 避免后续 markPlaybackStarted 再次按缓存地址启动看门狗把已验证缓存清掉。
         cachedPlaybackWatchdog?.cancel()
+        autoRefreshed403ThisAttempt = false
         val current = _playback.value ?: return
         playbackFromCache = false
-        videoRepository.savePlayback(
-            videoId,
-            _selectedEpisodeIndex.value,
-            PlaybackSource(current.url, current.headers),
-            normalizedSiteId
-        )
+        if (siteCapabilities.cachePlaybackSource) {
+            videoRepository.savePlayback(
+                videoId,
+                _selectedEpisodeIndex.value,
+                PlaybackSource(current.url, current.headers),
+                normalizedSiteId
+            )
+        }
     }
 
     /**
-     * ExoPlayer 播放出错。若当前用的是缓存地址（可能签名已过期），
-     * 剔除缓存并清空地址、优先直解或递增代次触发抓流 WebView 重新解析；
-     * 实时抓流得到的地址失败则不干预，由播放器自身的错误重试层处理。
+     * ExoPlayer 播放出错：
+     * - HTTP 403 且响应体包含 `'Wrong IP'`：立即熔断并提示切换清晰度或网络；
+     * - MP4 站点普通 HTTP 403：自动重拉一次详情刷新 `kt_acctoken` / `v-acctoken`；
+     * - 若当前用的是缓存地址（可能签名已过期），剔除缓存并重新解析。
      */
-    fun onPlaybackError() {
+    fun onPlaybackError() = onPlaybackError(null)
+
+    fun onPlaybackError(error: PlaybackException?) {
         cachedPlaybackWatchdog?.cancel()
         silentValidationJob?.cancel()
         val wasCached = playbackFromCache || awaitingSilentReplacement
         val failedUrl = _playback.value?.url
         val epIdx = _selectedEpisodeIndex.value
+        val httpError = findInvalidResponseCodeException(error)
+        if (httpError != null && httpError.responseCode == 403) {
+            val bodyPreview = runCatching {
+                httpError.responseBody.toString(Charsets.UTF_8)
+            }.getOrDefault("")
+            if (GuruParsers.isWrongIpResponse(403, bodyPreview)) {
+                reportWrongIpCircuitBreak(
+                    requestUrl = failedUrl.orEmpty(),
+                    pageUrl = _video.value?.sourcePageUrl.orEmpty(),
+                    epoch = _captureEpoch.value
+                )
+                return
+            }
+            if (siteCapabilities.streamProtocol == StreamProtocol.PROGRESSIVE_MP4 &&
+                !autoRefreshed403ThisAttempt
+            ) {
+                autoRefreshed403ThisAttempt = true
+                videoRepository.invalidatePlayback(videoId, epIdx, normalizedSiteId)
+                refreshDetailAndResolveOnce(epIdx)
+                return
+            }
+        }
         videoRepository.invalidatePlayback(videoId, epIdx, normalizedSiteId)
         if (wasCached && !fallbackToOfflinePlaybackIfPossible(epIdx, failedUrl)) {
             playbackFromCache = false
@@ -1531,6 +1706,48 @@ internal class DetailViewModel(
             _video.value?.let { tryResolveDirectPlayback(it, epIdx) }
             _captureEpoch.value += 1
         }
+    }
+
+    private fun refreshDetailAndResolveOnce(epIdx: Int) {
+        val nextEpoch = _captureEpoch.value + 1
+        _captureEpoch.value = nextEpoch
+        playbackFromCache = false
+        awaitingSilentReplacement = false
+        _silentBackgroundCapture.value = false
+        _playback.value = null
+        _resolveFailed.value = false
+        _resolveError.value = null
+        viewModelScope.launch {
+            when (val fresh = videoRepository.refreshDetail(
+                videoId,
+                reportFailureSnackbar = false,
+                siteId = normalizedSiteId
+            )) {
+                is DetailResult.Success -> applyDetail(fresh)
+                is DetailResult.Failure -> Unit
+            }
+            val current = _video.value
+            if (current != null &&
+                isCaptureEpochCurrent(_captureEpoch.value, nextEpoch) &&
+                _selectedEpisodeIndex.value == epIdx &&
+                _playback.value == null
+            ) {
+                tryResolveDirectPlayback(current, epIdx, nextEpoch)
+            }
+        }
+    }
+
+    private fun findInvalidResponseCodeException(
+        error: Throwable?
+    ): HttpDataSource.InvalidResponseCodeException? {
+        var cur = error
+        var depth = 0
+        while (cur != null && depth < 12) {
+            if (cur is HttpDataSource.InvalidResponseCodeException) return cur
+            cur = cur.cause
+            depth += 1
+        }
+        return null
     }
 
     /**
@@ -1596,6 +1813,7 @@ internal class DetailViewModel(
         _silentBackgroundCapture.value = false
         _resolveFailed.value = false
         _resolveError.value = null
+        autoRefreshed403ThisAttempt = false
         playbackFromCache = false
         _playback.value = null
         videoRepository.invalidatePlayback(videoId, _selectedEpisodeIndex.value, normalizedSiteId)

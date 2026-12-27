@@ -428,6 +428,15 @@ class AppContainer(context: Context) {
 
     /** 多空间注册表与懒加载隔离容器（default 复用既有 videohub.db，guru 独立 space_guru.db） */
     val workspaceRegistry: WorkspaceRegistry = WorkspaceRegistry(siteRegistry)
+    private val _activeWorkspaceId = kotlinx.coroutines.flow.MutableStateFlow(
+        workspaceRegistry.workspaceIdForSite(startupSettings.activeSiteId)
+    )
+    val activeWorkspaceId: StateFlow<String> = _activeWorkspaceId
+
+    private val backupRepositories = java.util.concurrent.ConcurrentHashMap<String, BackupRepository>()
+    private val westernTpdbCacheStores = java.util.concurrent.ConcurrentHashMap<String, com.av123.video.data.tpdb.WesternTpdbCacheStore>()
+    private val westernTpdbEnrichers = java.util.concurrent.ConcurrentHashMap<String, com.av123.video.data.tpdb.WesternTpdbAutoEnricher>()
+
     val workspaceManager: WorkspaceContainerManager by lazy {
         val defaultContainer = WorkspaceContainer(
             spec = WorkspaceRegistry.DEFAULT_SPEC,
@@ -447,6 +456,48 @@ class AppContainer(context: Context) {
         )
     }
 
+    fun workspaceForSite(siteId: String?): WorkspaceContainer =
+        workspaceManager.containerForSite(siteId)
+
+    fun activeWorkspace(): WorkspaceContainer =
+        workspaceManager.containerForWorkspace(_activeWorkspaceId.value)
+
+    fun backupRepositoryForWorkspace(workspaceId: String?): BackupRepository {
+        val spec = workspaceRegistry.specForWorkspace(workspaceId)
+        if (spec.workspaceId == com.av123.video.data.source.DEFAULT_WORKSPACE_ID) {
+            return backupRepository
+        }
+        return backupRepositories.getOrPut(spec.workspaceId) {
+            val ws = workspaceManager.containerForWorkspace(spec.workspaceId)
+            BackupRepository(ws.database, appContext, settingsStore)
+        }
+    }
+
+    fun westernTpdbEnricherForSite(siteId: String?): com.av123.video.data.tpdb.WesternTpdbAutoEnricher? {
+        val caps = siteRegistry.capabilitiesFor(siteId)
+        if (caps.tpdbProfile != com.av123.video.data.source.TpdbProfile.WESTERN) return null
+        val wsSpec = workspaceRegistry.specForSite(siteId)
+        return westernTpdbEnrichers.getOrPut(wsSpec.workspaceId) {
+            val cacheStore = westernTpdbCacheStores.getOrPut(wsSpec.workspaceId) {
+                com.av123.video.data.tpdb.WesternTpdbCacheStore(
+                    persistFile = java.io.File(
+                        appContext.filesDir,
+                        "tpdb_western_cache_${wsSpec.workspaceId}.json"
+                    )
+                )
+            }
+            com.av123.video.data.tpdb.WesternTpdbAutoEnricher(
+                cacheStore = cacheStore,
+                overrideDaoProvider = {
+                    workspaceManager.containerForWorkspace(wsSpec.workspaceId).database.actressOverrideDao()
+                },
+                searcher = { query, token ->
+                    tpdbClient.searchPerformersWestern(query, token)
+                }
+            )
+        }
+    }
+
     val dataSourceProbe: DataSourceProbe by lazy {
         DataSourceProbe(siteUrl = siteRegistry.siteConfig(DEFAULT_SITE_ID).baseUrl)
     }
@@ -456,6 +507,7 @@ class AppContainer(context: Context) {
 
     fun switchActiveSite(siteId: String) {
         val target = siteRegistry.normalizeSiteId(siteId)
+        _activeWorkspaceId.value = workspaceRegistry.workspaceIdForSite(target)
         videoRepository.switchActiveSite(target)
         appScope.launchStartupTask("switchActiveSite") {
             settingsStore.setActiveSiteId(target)

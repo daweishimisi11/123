@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": 4,
+  "version": 5,
   "sites": [
     {
       "schemaVersion": 2,
@@ -127,11 +127,11 @@
     {
       "schemaVersion": 2,
       "id": "guru",
-      "version": 1,
+      "version": 2,
       "displayName": "Guru",
       "shortBadge": "Guru",
       "parserKind": "guru",
-      "enabled": false,
+      "enabled": true,
       "capabilities": {
         "workspaceId": "guru",
         "streamProtocol": "PROGRESSIVE_MP4",

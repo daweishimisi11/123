@@ -5,26 +5,45 @@ import androidx.lifecycle.viewModelScope
 import com.av123.video.data.repository.SearchHistoryRepository
 import com.av123.video.data.repository.SearchState
 import com.av123.video.data.repository.VideoRepository
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SearchViewModel(
     private val repository: VideoRepository,
-    private val searchHistoryRepository: SearchHistoryRepository
+    private val searchHistoryProvider: (workspaceId: String) -> SearchHistoryRepository,
+    private val activeWorkspaceIdFlow: StateFlow<String> = MutableStateFlow("")
 ) : ViewModel() {
+
+    /** 兼容旧单仓库构造（供单元测试与既有调用方使用） */
+    constructor(
+        repository: VideoRepository,
+        searchHistoryRepository: SearchHistoryRepository
+    ) : this(
+        repository = repository,
+        searchHistoryProvider = { searchHistoryRepository },
+        activeWorkspaceIdFlow = MutableStateFlow("")
+    )
 
     init {
         repository.clearSearch()
         repository.switchSearchSite(repository.activeSiteId.value)
     }
 
+    private val activeSearchHistoryRepository: SearchHistoryRepository
+        get() = searchHistoryProvider(activeWorkspaceIdFlow.value)
+
     /** 搜索状态直接来自仓库：站点、关键词、结果列表、加载/错误标记 */
     val uiState: StateFlow<SearchState> = repository.searchState
 
-    /** 搜索历史（最近搜索在前，最多 20 条），未加载完成前先展示空列表 */
-    val history: StateFlow<List<String>> = searchHistoryRepository.keywords
+    /** 搜索历史（最近搜索在前，最多 20 条），随激活空间自动切换 */
+    val history: StateFlow<List<String>> = activeWorkspaceIdFlow
+        .flatMapLatest { workspaceId -> searchHistoryProvider(workspaceId).keywords }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),
@@ -41,19 +60,22 @@ class SearchViewModel(
         val state = repository.searchState.value
         if (kw.isBlank() || state.isLoading) return
         if (kw != state.keyword) {
-            viewModelScope.launch { searchHistoryRepository.add(kw) }
+            val targetRepo = activeSearchHistoryRepository
+            viewModelScope.launch { targetRepo.add(kw) }
         }
         repository.search(kw, page, state.siteId)
     }
 
     /** 删除单条搜索历史（chip 尾部 X） */
     fun deleteHistory(keyword: String) {
-        viewModelScope.launch { searchHistoryRepository.delete(keyword) }
+        val targetRepo = activeSearchHistoryRepository
+        viewModelScope.launch { targetRepo.delete(keyword) }
     }
 
     /** 清空全部搜索历史（弹窗确认后调用） */
     fun clearHistory() {
-        viewModelScope.launch { searchHistoryRepository.clear() }
+        val targetRepo = activeSearchHistoryRepository
+        viewModelScope.launch { targetRepo.clear() }
     }
 
     /** 清空输入与搜索结果，回到初始引导页（点击搜索框 X 时调用） */

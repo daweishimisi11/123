@@ -73,20 +73,33 @@ fun ProfileScreen(
     scrollToTopTick: Int = 0
 ) {
     val container = LocalAppContainer.current
+    val activeWorkspaceId by container.activeWorkspaceId.collectAsStateWithLifecycle()
+    val activeWorkspace = remember(activeWorkspaceId) {
+        container.workspaceManager.containerForWorkspace(activeWorkspaceId)
+    }
     val haptics = rememberAppHaptics()
-    val todayWatchMs by container.historyRepository.observeDayPlayMs()
+    val todayWatchMs by activeWorkspace.historyRepository.observeDayPlayMs()
         .collectAsStateWithLifecycle(initialValue = 0L)
-    val historyCount by container.historyRepository.recordCount
+    val historyCount by activeWorkspace.historyRepository.recordCount
         .collectAsStateWithLifecycle(initialValue = 0)
-    val followedCount by container.followedActressRepository.actressCount
+    val followedCount by activeWorkspace.followedActressRepository.actressCount
         .collectAsStateWithLifecycle(initialValue = 0)
-    val favoritesFlow = remember(container.favoriteRepository, container.crossSiteCoverResolver) {
-        combine(
-            container.favoriteRepository.favorites,
+    val favoritesFlow = remember(
+        activeWorkspace.favoriteRepository,
+        activeWorkspace.supportsCrossSite,
+        container.crossSiteCoverResolver
+    ) {
+        val coverRevision = if (activeWorkspace.supportsCrossSite) {
             container.crossSiteCoverResolver.mappingRevision
+        } else {
+            kotlinx.coroutines.flow.flowOf(0L)
+        }
+        combine(
+            activeWorkspace.favoriteRepository.favorites,
+            coverRevision
         ) { rawRecords, _ -> rawRecords }
             .map { rawRecords ->
-                if (rawRecords.isEmpty()) rawRecords
+                if (rawRecords.isEmpty() || !activeWorkspace.supportsCrossSite) rawRecords
                 else {
                     val upgraded = runCatchingCancellable {
                         container.crossSiteCoverResolver.applyCachedCovers(rawRecords.map { it.video })
@@ -103,9 +116,9 @@ fun ProfileScreen(
     }
     val favorites by favoritesFlow
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    val favoriteGroups by container.favoriteRepository.groups
+    val favoriteGroups by activeWorkspace.favoriteRepository.groups
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    val favoriteGroupItems by container.favoriteRepository.groupItems
+    val favoriteGroupItems by activeWorkspace.favoriteRepository.groupItems
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val offlineTasks by container.offlineDownloadManager.tasks.collectAsStateWithLifecycle()
     val offlineRevision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()

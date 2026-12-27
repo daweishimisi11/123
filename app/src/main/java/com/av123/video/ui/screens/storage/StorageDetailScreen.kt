@@ -161,7 +161,7 @@ fun StorageDetailScreen(
             val validKeys = items.map { it.cacheItemKey }.toSet()
             selectedItemKeys = selectedItemKeys.intersect(validKeys)
             if (items.isEmpty()) selectionMode = false
-            val records = runCatching { container.historyRepository.getAllRecords() }
+            val records = runCatching { container.activeWorkspace().historyRepository.getAllRecords() }
                 .getOrDefault(emptyList())
             val (computedPercents, computedEpisodeCounts, computedClearable) = withContext(Dispatchers.Default) {
                 val recordById = records.associateBy { MediaStorageKeys.storageKey(it.video.siteId, it.video.id) }
@@ -344,7 +344,7 @@ fun StorageDetailScreen(
     fun cleanFinishedVideos() {
         showCleanFinishedConfirm = false
         scope.launch {
-            val records = runCatching { container.historyRepository.getAllRecords() }
+            val records = runCatching { container.activeWorkspace().historyRepository.getAllRecords() }
                 .getOrDefault(emptyList())
             val res = runCatching {
                 container.cacheManager.clearCompletedMediaVideos(records)

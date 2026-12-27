@@ -192,6 +192,8 @@ object TpdbProfileMapper {
         val bio = firstNonBlankString(primary, fallback, "bio")
             .takeUnless { it.equals("null", ignoreCase = true) }
             .orEmpty()
+        val gender = firstNonBlankString(primaryExtras, fallbackExtras, "gender", "sex")
+            .ifBlank { firstNonBlankString(primary, fallback, "gender", "sex") }
 
         return TpdbPerformerCandidate(
             id = id,
@@ -206,7 +208,8 @@ object TpdbProfileMapper {
             debut = debut,
             nationality = nationality,
             aliases = cleanedAliases,
-            bio = bio
+            bio = bio,
+            gender = gender
         )
     }
 

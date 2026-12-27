@@ -101,7 +101,10 @@ internal fun DetailContent(
     episodeCoverage: EpisodeCoverageInfo = EpisodeCoverageInfo(),
     offlineTask: OfflineDownloadTask? = null,
     onTogglePinCache: () -> Unit = {},
-    onOpenOfflineSheet: () -> Unit = {}
+    onOpenOfflineSheet: () -> Unit = {},
+    supportsOfflineDownload: Boolean = true,
+    onOfflineNotSupported: () -> Unit = {},
+    onCreatorRowInteractingChange: ((Boolean) -> Unit)? = null
 ) {
     // 列表状态提升在全屏分支之外：进入全屏 LazyColumn 退出组合后，
     // 回到竖屏仍保持原滚动位置
@@ -174,7 +177,10 @@ internal fun DetailContent(
                         episodeCoverage = episodeCoverage,
                         offlineTask = offlineTask,
                         onTogglePinCache = onTogglePinCache,
-                        onOpenOfflineSheet = onOpenOfflineSheet
+                        onOpenOfflineSheet = onOpenOfflineSheet,
+                        supportsOfflineDownload = supportsOfflineDownload,
+                        onOfflineNotSupported = onOfflineNotSupported,
+                        onCreatorRowInteractingChange = onCreatorRowInteractingChange
                     )
                 }
             }
@@ -239,7 +245,10 @@ internal fun DetailBody(
     ),
     offlineTask: OfflineDownloadTask? = null,
     onTogglePinCache: () -> Unit = {},
-    onOpenOfflineSheet: () -> Unit = {}
+    onOpenOfflineSheet: () -> Unit = {},
+    supportsOfflineDownload: Boolean = true,
+    onOfflineNotSupported: () -> Unit = {},
+    onCreatorRowInteractingChange: ((Boolean) -> Unit)? = null
 ) {
     val detailTextMetrics = rememberDetailTextMetrics()
     Column(Modifier.padding(16.dp)) {
@@ -281,7 +290,9 @@ internal fun DetailBody(
             onTogglePin = onTogglePinCache,
             onOpenOfflineSheet = onOpenOfflineSheet,
             alternateVersions = video.alternateVersions,
-            onSwitchVersion = onSwitchVersion
+            onSwitchVersion = onSwitchVersion,
+            supportsOfflineDownload = supportsOfflineDownload,
+            onOfflineNotSupported = onOfflineNotSupported
         )
 
         Spacer(Modifier.height(20.dp))
@@ -322,7 +333,8 @@ internal fun DetailBody(
                         row = row,
                         onChipClick = onChipClick,
                         // 只有「代码」这一行支持长按复制
-                        onValueLongPress = if (isCodeInfoRowLabel(row.label)) onCopyValue else null
+                        onValueLongPress = if (isCodeInfoRowLabel(row.label)) onCopyValue else null,
+                        onCreatorRowInteractingChange = onCreatorRowInteractingChange
                     )
                 }
             }
@@ -338,7 +350,8 @@ internal fun DetailBody(
                 loading = relatedLoading,
                 canLoadMore = canLoadMoreRelated,
                 onLoadMore = onLoadMoreRelated,
-                onVideoClick = onVideoClick
+                onVideoClick = onVideoClick,
+                coverAspectRatio = com.av123.video.data.playback.CoverUrlPolicy.aspectRatioForSite(video.siteId)
             )
         }
     }

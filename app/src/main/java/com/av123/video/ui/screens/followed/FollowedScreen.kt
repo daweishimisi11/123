@@ -161,24 +161,28 @@ fun FollowedScreen(
     scrollToTopTick: Int = 0
 ) {
     val container = LocalAppContainer.current
+    val activeWorkspaceId by container.activeWorkspaceId.collectAsStateWithLifecycle()
+    val activeWorkspace = remember(activeWorkspaceId) {
+        container.workspaceManager.containerForWorkspace(activeWorkspaceId)
+    }
     val activeSiteId by container.videoRepository.activeSiteId.collectAsStateWithLifecycle()
     val appSettings by container.appSettingsState.collectAsStateWithLifecycle()
     val floatingNavBar = appSettings.settings.floatingNavBar
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val viewModel: FollowedViewModel = viewModel {
+    val viewModel: FollowedViewModel = viewModel(key = "followed_$activeWorkspaceId") {
         FollowedViewModel(
-            followedActressRepository = container.followedActressRepository,
+            followedActressRepository = activeWorkspace.followedActressRepository,
             siteRegistry = container.siteRegistry,
             preferredSiteId = container.videoRepository.activeSiteId.value,
-            coverResolver = container.crossSiteCoverResolver,
-            crossSiteActressResolver = container.crossSiteActressResolver,
-            actressOverrideDao = container.database.actressOverrideDao(),
-            actressMappingDao = container.database.actressMappingDao(),
+            coverResolver = if (activeWorkspace.supportsCrossSite) container.crossSiteCoverResolver else null,
+            crossSiteActressResolver = if (activeWorkspace.supportsCrossSite) container.crossSiteActressResolver else null,
+            actressOverrideDao = activeWorkspace.database.actressOverrideDao(),
+            actressMappingDao = if (activeWorkspace.supportsCrossSite) activeWorkspace.database.actressMappingDao() else null,
             sitePreferencesFlow = container.followedViewSitePreferencesState,
             onSaveSitePreference = container::setFollowedViewSitePreference,
             activeSiteIdFlow = container.videoRepository.activeSiteId,
-            followedActressMergeService = container.followedActressMergeService,
-            actressPageLoader = container.actressPageLoader
+            followedActressMergeService = if (activeWorkspace.supportsCrossSite) container.followedActressMergeService else null,
+            actressPageLoader = if (activeWorkspace.supportsCrossSite) container.actressPageLoader else null
         )
     }
     val actresses by viewModel.actresses.collectAsStateWithLifecycle()
@@ -599,7 +603,7 @@ fun FollowedScreen(
                     onOpenChannel(siteId, actress.japaneseName.ifBlank { actress.name }, targetPath)
                 },
                 onPromotePreferred = { target, site, preferred ->
-                    container.followedActressRepository.promotePreferredSitePath(
+                    activeWorkspace.followedActressRepository.promotePreferredSitePath(
                         target.path,
                         site,
                         preferred

@@ -127,7 +127,8 @@ fun SettingsCategoryScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             val result = runCatching {
-                val exported = container.backupRepository.exportBackup(selection)
+                val activeBackupRepo = container.backupRepositoryForWorkspace(container.activeWorkspaceId.value)
+                val exported = activeBackupRepo.exportBackup(selection)
                 val bytes = exported.json.toByteArray(Charsets.UTF_8)
                 withContext(Dispatchers.IO) {
                     // 使用 "wt" 模式确保覆盖同名旧备份文件时截断尾部，避免残留旧 JSON 导致导入解析失败
@@ -164,7 +165,8 @@ fun SettingsCategoryScreen(
                         it.readText()
                     } ?: error("无法读取文件")
                 }
-                text to container.backupRepository.previewBackupJson(text)
+                val activeBackupRepo = container.backupRepositoryForWorkspace(container.activeWorkspaceId.value)
+                text to activeBackupRepo.previewBackupJson(text)
             }.getOrElse {
                 snackbarHostState.showAppSnackbar(
                     message = resources.getString(R.string.profile_import_failed, it.message ?: "读取失败"),
@@ -320,7 +322,8 @@ fun SettingsCategoryScreen(
                     onExportData = {
                         scope.launch {
                             val counts = runCatching {
-                                container.backupRepository.inspectLocalBackup()
+                                val activeBackupRepo = container.backupRepositoryForWorkspace(container.activeWorkspaceId.value)
+                                activeBackupRepo.inspectLocalBackup()
                             }.getOrNull()
                             if (counts != null) {
                                 exportPreviewCounts = counts
@@ -561,7 +564,8 @@ fun SettingsCategoryScreen(
                 pendingImport = null
                 // 放在进程级 appScope 中执行：离开设置页不会取消导入并打断头像落盘与数据库事务的原子性
                 container.appScope.launch {
-                    when (val result = container.backupRepository.importJson(state.rawJson, selection)) {
+                    val activeBackupRepo = container.backupRepositoryForWorkspace(container.activeWorkspaceId.value)
+                    when (val result = activeBackupRepo.importJson(state.rawJson, selection)) {
                         is BackupImportResult.Success -> {
                             runCatchingCancellable {
                                 container.videoRepository.reapplyAllActressOverridesAfterImport()

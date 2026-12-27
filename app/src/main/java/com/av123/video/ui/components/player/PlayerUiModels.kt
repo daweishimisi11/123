@@ -35,7 +35,8 @@ data class PlayerUiConfig(
     val actressAvatarUrls: List<String> = emptyList(),
     val cachedSlots: List<SegmentCacheState> = emptyList(),
     val isCachePinned: Boolean = false,
-    val memoryOnlySegmentCache: Boolean = false
+    val memoryOnlySegmentCache: Boolean = false,
+    val useMediaCache: Boolean = true
 )
 
 /**
@@ -46,6 +47,7 @@ data class PlayerUiCallbacks(
     val onFullscreenChange: (Boolean) -> Unit = {},
     val onPlaybackReady: () -> Unit = {},
     val onPlaybackError: () -> Unit = {},
+    val onPlaybackErrorDetail: ((androidx.media3.common.PlaybackException) -> Unit)? = null,
     val onReResolve: (() -> Unit)? = null,
     val onSelectEpisode: (Int) -> Unit = {},
     /** 当前选集代次：随切集递增，播放器进度回调原样携带，供业务层拒绝旧实例迟到回调 */

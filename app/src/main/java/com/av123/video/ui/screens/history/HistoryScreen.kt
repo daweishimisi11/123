@@ -102,12 +102,16 @@ fun HistoryScreen(
     onBack: (() -> Unit)? = null
 ) {
     val container = LocalAppContainer.current
-    val viewModel: HistoryViewModel = viewModel {
+    val activeWorkspaceId by container.activeWorkspaceId.collectAsStateWithLifecycle()
+    val activeWorkspace = remember(activeWorkspaceId) {
+        container.workspaceManager.containerForWorkspace(activeWorkspaceId)
+    }
+    val viewModel: HistoryViewModel = viewModel(key = "history_$activeWorkspaceId") {
         HistoryViewModel(
-            historyRepository = container.historyRepository,
+            historyRepository = activeWorkspace.historyRepository,
             cacheManager = container.cacheManager,
             onCacheChanged = container.offlineDownloadManager::notifyCacheChanged,
-            coverResolver = container.crossSiteCoverResolver
+            coverResolver = if (activeWorkspace.supportsCrossSite) container.crossSiteCoverResolver else null
         )
     }
     val records by viewModel.records.collectAsStateWithLifecycle()

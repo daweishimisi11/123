@@ -1,0 +1,381 @@
+package com.av123.video.data.tpdb
+
+import com.av123.video.data.db.ActressOverrideDao
+import com.av123.video.data.db.ActressOverrideEntity
+import com.av123.video.data.model.InfoChip
+import com.av123.video.data.model.Video
+import com.av123.video.data.model.VideoInfoRow
+import com.av123.video.data.model.isUsableAvatarUrl
+import com.av123.video.data.repository.encodeTpdbAliases
+import com.av123.video.data.runCatchingCancellable
+import com.av123.video.data.source.extractActressSlugFromPath
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** 单次 WESTERN 自动补全批量结果：头像（path -> url）与性别分类（path -> gender） */
+data class WesternCreatorEnrichmentBatch(
+    val avatarsByPath: Map<String, String>,
+    val gendersByPath: Map<String, TpdbGender>,
+    val isFinalBatch: Boolean
+)
+
+/**
+ * 独立空间（Guru 等）`WESTERN` 模式 TPDB 自动精确补全器：
+ * - 共用 Bearer Token，直查 `/performers?q={name}`，不做日文/罗马音多轮变体；
+ * - 默认并发 `3`，一旦收到 `X-RateLimit-Remaining <= 2` 动态降级为串行；
+ * - 遇 `429/503` 按 `Retry-After` 或 `5s → 10s → 20s` 指数退避重试；
+ * - 仅接受规范化精确姓名/别名匹配；正缓存永久写入 [WesternTpdbCacheStore] 并同步至对应空间库
+ *   `actress_overrides` 表，无精确命中写入 21 天负缓存；
+ * - 仅在 [VideoInfoRow] 中对创作者行做「非男性在前、未知居中、男性在后」排序。
+ */
+class WesternTpdbAutoEnricher(
+    private val cacheStore: WesternTpdbCacheStore,
+    private val overrideDaoProvider: () -> ActressOverrideDao? = { null },
+    private val searcher: suspend (query: String, token: String) -> TpdbSearchResult,
+    private val delayFn: suspend (Long) -> Unit = { ms -> delay(ms) },
+    private val clockMs: () -> Long = System::currentTimeMillis,
+    private val maxConcurrency: Int = DEFAULT_CONCURRENCY,
+    private val batchFlushWindowMs: Long = DEFAULT_BATCH_FLUSH_WINDOW_MS
+) {
+    private val parallelSemaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
+    private val serialMutex = Mutex()
+    private val forceSerial = AtomicBoolean(false)
+
+    /** 零网络立即应用本地正缓存（头像与性别），供详情首屏直接渲染 */
+    fun applyLocalCache(video: Video): Pair<Video, Map<String, TpdbGender>> {
+        val chips = collectCreatorChips(video)
+        if (chips.isEmpty()) return video to emptyMap()
+        val avatars = linkedMapOf<String, String>()
+        val genders = linkedMapOf<String, TpdbGender>()
+        for (chip in chips) {
+            val hit = cacheStore.lookup(chip.text) as? WesternTpdbCacheLookup.Hit ?: continue
+            val avatar = hit.entry.avatarUrl.trim()
+            if (isUsableAvatarUrl(avatar)) {
+                avatars[chip.path] = avatar
+            }
+            val gender = hit.entry.genderClass
+            if (gender != TpdbGender.UNKNOWN) {
+                genders[chip.path] = gender
+            }
+        }
+        val updated = applyCreatorAvatarsAndOrder(
+            video = video,
+            avatarsByPath = avatars,
+            gendersByPath = genders,
+            applyReorder = genders.isNotEmpty()
+        )
+        return updated to genders
+    }
+
+    /**
+     * 针对尚未命中本地缓存（且不在负缓存冷却期内）的创作者执行 TPDB 精确查询。
+     * 按批次（或 ~1.2s 兜底窗口）通过 [onBatchReady] 一次性提交更新，减少多次跳动重排。
+     */
+    suspend fun enrichMissingCreators(
+        video: Video,
+        token: String,
+        onBatchReady: suspend (WesternCreatorEnrichmentBatch) -> Unit
+    ) {
+        val cleanToken = token.trim()
+        if (cleanToken.isBlank()) return
+        val uncachedChips = collectCreatorChips(video).filter { chip ->
+            cacheStore.lookup(chip.text) is WesternTpdbCacheLookup.Miss
+        }
+        if (uncachedChips.isEmpty()) return
+
+        val collectedAvatars = linkedMapOf<String, String>()
+        val collectedGenders = linkedMapOf<String, TpdbGender>()
+        val collectMutex = Mutex()
+        var lastEmitAtMs = clockMs()
+        var emittedPartial = false
+
+        coroutineScope {
+            val tasks = uncachedChips.map { chip ->
+                async {
+                    val resolved = fetchExactCandidateWithRateLimit(chip.text, cleanToken)
+                        ?: return@async
+                    val candidate = resolved.candidate
+                    if (candidate == null) {
+                        if (resolved.cacheNegative) {
+                            cacheStore.putNegative(chip.text)
+                        }
+                        return@async
+                    }
+                    cacheStore.putPositive(chip.text, candidate)
+                    persistToWorkspaceOverrideDao(video.siteId, chip, candidate)
+                    val avatar = candidate.avatarUrl.trim().takeIf(::isUsableAvatarUrl).orEmpty()
+                    val gender = classifyTpdbGender(candidate.gender)
+                    val partialToEmit = collectMutex.withLock {
+                        if (avatar.isNotBlank()) collectedAvatars[chip.path] = avatar
+                        collectedGenders[chip.path] = gender
+                        val elapsed = clockMs() - lastEmitAtMs
+                        if (elapsed >= batchFlushWindowMs) {
+                            lastEmitAtMs = clockMs()
+                            emittedPartial = true
+                            WesternCreatorEnrichmentBatch(
+                                avatarsByPath = collectedAvatars.toMap(),
+                                gendersByPath = collectedGenders.toMap(),
+                                isFinalBatch = false
+                            )
+                        } else {
+                            null
+                        }
+                    }
+                    if (partialToEmit != null) {
+                        onBatchReady(partialToEmit)
+                    }
+                }
+            }
+            tasks.awaitAll()
+        }
+
+        val finalBatch = collectMutex.withLock {
+            if (collectedAvatars.isEmpty() && collectedGenders.isEmpty() && !emittedPartial) {
+                null
+            } else {
+                WesternCreatorEnrichmentBatch(
+                    avatarsByPath = collectedAvatars.toMap(),
+                    gendersByPath = collectedGenders.toMap(),
+                    isFinalBatch = true
+                )
+            }
+        }
+        if (finalBatch != null) {
+            onBatchReady(finalBatch)
+        }
+    }
+
+    private data class ExactFetchOutcome(
+        val candidate: TpdbPerformerCandidate?,
+        val cacheNegative: Boolean
+    )
+
+    private suspend fun fetchExactCandidateWithRateLimit(
+        creatorName: String,
+        token: String
+    ): ExactFetchOutcome? {
+        val runBlock: suspend () -> ExactFetchOutcome? = {
+            executeWithBackoff(creatorName, token)
+        }
+        return if (forceSerial.get()) {
+            serialMutex.withLock { runBlock() }
+        } else {
+            parallelSemaphore.withPermit {
+                if (forceSerial.get()) {
+                    serialMutex.withLock { runBlock() }
+                } else {
+                    runBlock()
+                }
+            }
+        }
+    }
+
+    private suspend fun executeWithBackoff(
+        creatorName: String,
+        token: String
+    ): ExactFetchOutcome? {
+        var attempt = 0
+        while (attempt < MAX_RATE_LIMIT_RETRIES) {
+            val result = try {
+                searcher(creatorName, token)
+            } catch (rateLimited: TpdbApiException.RateLimited) {
+                forceSerial.set(true)
+                attempt += 1
+                if (attempt >= MAX_RATE_LIMIT_RETRIES) return null
+                val waitMs = computeBackoffMs(attempt, rateLimited.retryAfterSeconds)
+                delayFn(waitMs)
+                continue
+            } catch (_: TpdbApiException.Unauthorized) {
+                return null
+            } catch (_: Throwable) {
+                return null
+            }
+
+            result.rateLimitRemaining?.let { remaining ->
+                if (remaining <= SERIAL_DOWNGRADE_THRESHOLD) {
+                    forceSerial.set(true)
+                }
+            }
+
+            val exact = findExactPerformerMatch(creatorName, result.candidates)
+            return if (exact != null) {
+                ExactFetchOutcome(candidate = exact, cacheNegative = false)
+            } else {
+                ExactFetchOutcome(candidate = null, cacheNegative = true)
+            }
+        }
+        return null
+    }
+
+    private suspend fun persistToWorkspaceOverrideDao(
+        siteId: String,
+        chip: InfoChip,
+        candidate: TpdbPerformerCandidate
+    ) {
+        val dao = overrideDaoProvider() ?: return
+        val key = WesternTpdbCacheStore.normalizeWesternCreatorKey(chip.text)
+        if (key.isBlank()) return
+        val overrideKey = "$siteId:$key"
+        val now = clockMs()
+        runCatchingCancellable {
+            val existing = dao.getByKey(overrideKey)
+            val updated = (existing ?: ActressOverrideEntity(
+                overrideKey = overrideKey,
+                normalizedEnglishKey = key,
+                updatedAt = now
+            )).copy(
+                normalizedEnglishKey = key,
+                tpdbPerformerId = candidate.id,
+                tpdbName = candidate.name,
+                tpdbAvatarUrl = candidate.avatarUrl,
+                tpdbAge = candidate.age,
+                tpdbHeight = candidate.height,
+                tpdbMeasurements = candidate.measurements,
+                tpdbCup = candidate.cup,
+                tpdbDebut = candidate.debut,
+                tpdbAliasesJson = encodeTpdbAliases(candidate.aliases),
+                tpdbBio = candidate.bio,
+                updatedAt = now
+            )
+            dao.upsert(updated)
+        }
+    }
+
+    companion object {
+        const val DEFAULT_CONCURRENCY = 3
+        const val SERIAL_DOWNGRADE_THRESHOLD = 2
+        const val DEFAULT_BATCH_FLUSH_WINDOW_MS = 1_200L
+        const val MAX_RATE_LIMIT_RETRIES = 4
+        private const val MAX_BACKOFF_MS = 60_000L
+        private val BACKOFF_STEPS_MS = longArrayOf(5_000L, 10_000L, 20_000L)
+
+        internal fun computeBackoffMs(attempt: Int, retryAfterSeconds: Long?): Long {
+            if (retryAfterSeconds != null && retryAfterSeconds > 0L) {
+                return (retryAfterSeconds * 1_000L).coerceAtMost(MAX_BACKOFF_MS)
+            }
+            val idx = (attempt - 1).coerceIn(0, BACKOFF_STEPS_MS.lastIndex)
+            return BACKOFF_STEPS_MS[idx]
+        }
+
+        internal fun findExactPerformerMatch(
+            creatorName: String,
+            candidates: List<TpdbPerformerCandidate>
+        ): TpdbPerformerCandidate? {
+            val targetKey = WesternTpdbCacheStore.normalizeWesternCreatorKey(creatorName)
+            if (targetKey.isBlank()) return null
+            return candidates.firstOrNull { candidate ->
+                WesternTpdbCacheStore.normalizeWesternCreatorKey(candidate.name) == targetKey ||
+                    candidate.aliases.any { alias ->
+                        WesternTpdbCacheStore.normalizeWesternCreatorKey(alias) == targetKey
+                    }
+            }
+        }
+
+        internal fun isCreatorRow(row: VideoInfoRow): Boolean {
+            if (row.chips.isEmpty()) return false
+            val label = row.label.trim().lowercase()
+            if (label in CREATOR_ROW_LABELS) return true
+            return row.chips.any { chip ->
+                chip.path.startsWith("/models/", ignoreCase = true) &&
+                    extractActressSlugFromPath(chip.path) != null
+            }
+        }
+
+        internal fun collectCreatorChips(video: Video): List<InfoChip> =
+            video.infoRows.asSequence()
+                .filter(::isCreatorRow)
+                .flatMap { it.chips.asSequence() }
+                .filter { it.text.isNotBlank() && it.path.isNotBlank() }
+                .distinctBy { it.path }
+                .toList()
+
+        /**
+         * 将已解析头像与可选性别排序应用到创作者行：
+         * - [applyReorder] 为 `false` 时只补头像、不改顺序（用于用户正在交互创作者栏的防误触保护）；
+         * - [applyReorder] 为 `true` 时按 `NON_MALE → UNKNOWN → MALE` 稳定排序（保留同组原始顺序）。
+         */
+        internal fun applyCreatorAvatarsAndOrder(
+            video: Video,
+            avatarsByPath: Map<String, String>,
+            gendersByPath: Map<String, TpdbGender>,
+            applyReorder: Boolean
+        ): Video {
+            if (avatarsByPath.isEmpty() && (!applyReorder || gendersByPath.isEmpty())) return video
+            var changed = false
+            val updatedRows = video.infoRows.map { row ->
+                if (!isCreatorRow(row)) return@map row
+                var rowChanged = false
+                val avatarUpdated = row.chips.map { chip ->
+                    val nextAvatar = avatarsByPath[chip.path]
+                    if (!nextAvatar.isNullOrBlank() &&
+                        isUsableAvatarUrl(nextAvatar) &&
+                        nextAvatar != chip.avatarUrl
+                    ) {
+                        rowChanged = true
+                        chip.copy(avatarUrl = nextAvatar)
+                    } else {
+                        chip
+                    }
+                }
+                val finalChips = if (applyReorder && gendersByPath.isNotEmpty()) {
+                    val sorted = avatarUpdated.withIndex()
+                        .sortedWith(
+                            compareBy<IndexedValue<InfoChip>>(
+                                { iv ->
+                                    when (gendersByPath[iv.value.path] ?: TpdbGender.UNKNOWN) {
+                                        TpdbGender.NON_MALE -> 0
+                                        TpdbGender.UNKNOWN -> 1
+                                        TpdbGender.MALE -> 2
+                                    }
+                                },
+                                { it.index }
+                            )
+                        )
+                        .map { it.value }
+                    if (sorted != avatarUpdated) rowChanged = true
+                    sorted
+                } else {
+                    avatarUpdated
+                }
+                if (rowChanged) {
+                    changed = true
+                    row.copy(chips = finalChips)
+                } else {
+                    row
+                }
+            }
+            return if (changed) video.copy(infoRows = updatedRows) else video
+        }
+
+        /**
+         * 进度条头像安全过滤：仅透出已明确判定为 `NON_MALE` 的创作者头像 URL；
+         * 未判定或判定为 `MALE` 的创作者一律剔除，避免默认圆点闪出男性头像。
+         */
+        internal fun extractConfirmedNonMaleAvatarUrls(
+            video: Video,
+            gendersByPath: Map<String, TpdbGender>
+        ): List<String> =
+            video.infoRows.asSequence()
+                .filter(::isCreatorRow)
+                .flatMap { it.chips.asSequence() }
+                .filter { chip ->
+                    gendersByPath[chip.path] == TpdbGender.NON_MALE &&
+                        isUsableAvatarUrl(chip.avatarUrl)
+                }
+                .map { it.avatarUrl.trim() }
+                .distinct()
+                .toList()
+
+        private val CREATOR_ROW_LABELS = setOf(
+            "models", "model", "performers", "performer", "pornstars", "pornstar", "cast",
+            "演员", "创作者", "女優", "actresses", "actress"
+        )
+    }
+}

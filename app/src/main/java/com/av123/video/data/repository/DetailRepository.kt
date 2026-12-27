@@ -137,6 +137,21 @@ class DetailRepository(
             siteProvider(normalizeSiteId(video.siteId)).resolveDirectPlayback(video, episodeIndex)
         }.getOrNull()
 
+    /**
+     * 与 [resolveDirectPlayback] 相同，但保留 [com.av123.video.data.source.GuruWrongIpException]
+     * 供详情页状态机直接熔断并提示用户切换清晰度或网络。
+     */
+    suspend fun resolveDirectPlaybackOrThrow(video: Video, episodeIndex: Int = 0): PlaybackSource? =
+        try {
+            siteProvider(normalizeSiteId(video.siteId)).resolveDirectPlayback(video, episodeIndex)
+        } catch (wrongIp: com.av123.video.data.source.GuruWrongIpException) {
+            throw wrongIp
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            null
+        }
+
     suspend fun getVideo(
         videoId: String,
         siteId: String = DEFAULT_SITE_ID

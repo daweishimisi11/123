@@ -63,22 +63,24 @@ class SiteCapabilitiesAndWorkspaceTest {
     }
 
     @Test
-    fun `bundled site-config reserves guru as disabled with required mediaHosts and validates`() {
+    fun `bundled site-config enables guru with required mediaHosts and validates`() {
         val file = File("src/main/assets/site-config.json")
         assertTrue("缺少内置站点配置: ${file.absolutePath}", file.isFile)
         val bundle = SiteConfigLoader.decodeBundle(file.readText())
         assertTrue(SiteConfigLoader.validateBundle(bundle).isEmpty())
 
         val registry = SiteRegistry(bundleProvider = { bundle })
-        // UI 默认可见站点仍保持 [123av, ltxjav]，确保 Batch 1 零回归
-        assertEquals(listOf(DEFAULT_SITE_ID, LTXJAV_SITE_ID), registry.allConfigs().map { it.id })
-        assertFalse(registry.hasSite(GURU_SITE_ID))
+        assertEquals(
+            listOf(DEFAULT_SITE_ID, LTXJAV_SITE_ID, GURU_SITE_ID),
+            registry.allConfigs().map { it.id }
+        )
+        assertTrue(registry.hasSite(GURU_SITE_ID))
         assertTrue(registry.hasConfiguredSite(GURU_SITE_ID))
 
         val guruConfig = registry.allConfiguredConfigs().firstOrNull { it.id == GURU_SITE_ID }
         assertNotNull(guruConfig)
         guruConfig!!
-        assertFalse(guruConfig.enabled)
+        assertTrue(guruConfig.enabled)
         assertTrue(guruConfig.mediaHosts.contains("img.guru.porn"))
         assertTrue(guruConfig.mediaHosts.contains("cast.guru.porn"))
         assertTrue(guruConfig.mediaHosts.contains("*.fpvcdn.com"))
