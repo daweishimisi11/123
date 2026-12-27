@@ -59,9 +59,72 @@ class GuruBatch4Test {
         assertEquals("女性", GuruParsers.localizeGuruOptionLabel("Female"))
         assertEquals("男性", GuruParsers.localizeGuruOptionLabel("Male"))
         assertEquals("名称", GuruParsers.localizeGuruOptionLabel("Alphabetically"))
+        assertEquals("名称 A-Z", GuruParsers.localizeGuruOptionLabel("Alphabetically A-Z"))
+        assertEquals("名称 Z-A", GuruParsers.localizeGuruOptionLabel("Alphabetically Z-A"))
         assertEquals("视频数", GuruParsers.localizeGuruOptionLabel("Total Videos"))
+        assertEquals("视频数", GuruParsers.localizeGuruOptionLabel("Many Videos"))
         assertTrue(SiteCapabilities.GURU.supportsSearchSuggestions)
         assertFalse(SiteCapabilities.DEFAULT_JAV.supportsSearchSuggestions)
+    }
+
+    @Test
+    fun liveGuruFixes_alphabetLabelActiveSortRetainedTitleSanitizedAndAssetConfigSuggestionsEnabled() {
+        // 1. 线上 /models/total-videos/ 下拉中移除了当前选中的 total-videos，且字母行 label 为 Alphabet
+        val liveModelsHtml = """
+            <div class="filters-container-models">
+              <div class="form">
+                <div class="form-row">
+                  <label>Sort</label>
+                  <div class="select sort-wrap">
+                    <div class="select__label sort-btn"><div class="label">Total Videos</div></div>
+                    <div class="select__list sort-list">
+                      <ul>
+                        <li><a href="https://www.guru.porn/models/top-rated/">Top Rated</a></li>
+                        <li><a href="https://www.guru.porn/models/title/">Alphabetically</a></li>
+                        <li><a href="https://www.guru.porn/models/">Most Viewed</a></li>
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <label>Alphabet</label>
+                  <div class="select sort-wrap">
+                    <div class="select__list sort-list alphabet-list">
+                      <ul class="alphabet">
+                        <li><a href="https://www.guru.porn/models/?section=A" data-section="A">A</a></li>
+                        <li><a href="https://www.guru.porn/models/?section=B" data-section="B">B</a></li>
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+        """.trimIndent()
+        val modelsPage = GuruParsers.parseModelsIndex(liveModelsHtml, "https://www.guru.porn/", "/models/total-videos/")
+        val sortGroup = modelsPage.filters.first { it.key == "sort" }
+        assertEquals("total-videos", sortGroup.selectedValue)
+        assertEquals("视频数", sortGroup.selectedLabel)
+        assertEquals(listOf("", "title", "total-videos"), sortGroup.options.map { it.value })
+        assertTrue(modelsPage.filters.any { it.key == "section" && it.label == "字母" })
+
+        // 2. 清理搜索标题偶发泄漏的 <v> / </v> 标签
+        assertEquals(
+            "[Studio] - Sample Title - Replaced with Next Scene",
+            GuruParsers.sanitizeVideoTitle("[Studio] - Sample Title</v> - Replaced with <v>Next Scene")
+        )
+
+        // 3. 验证 assets/site-config.json 显式开启 guru 搜索联想能力（防止反序列化默认为 false）
+        val assetFile = listOf(
+            java.io.File("src/main/assets/site-config.json"),
+            java.io.File("app/src/main/assets/site-config.json")
+        ).first { it.isFile }
+        val bundle = SiteConfigLoader.siteConfigJson.decodeFromString(
+            SiteConfigBundle.serializer(),
+            assetFile.readText()
+        )
+        val guru = bundle.sites.firstOrNull { it.id == GURU_SITE_ID }
+        assertNotNull(guru)
+        assertTrue(guru!!.effectiveCapabilities().supportsSearchSuggestions)
     }
 
     @Test

@@ -213,6 +213,18 @@ internal fun EntriesGrid(
                         .padding(bottom = 4.dp),
                     placeholder = { Text(stringResource(R.string.channel_filter_hint)) },
                     leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(
+                                    imageVector = AppIcons.Close,
+                                    contentDescription = stringResource(R.string.search_clear)
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
                     singleLine = true,
                     shape = AppShapes.Medium
                 )

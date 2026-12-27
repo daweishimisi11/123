@@ -75,7 +75,7 @@ object SiteConfigLoader {
     val fallbackGuru: SiteConfig = SiteConfig(
         schemaVersion = CURRENT_SCHEMA_VERSION,
         id = GURU_SITE_ID,
-        version = 2,
+        version = 3,
         displayName = "Guru",
         shortBadge = "Guru",
         parserKind = GURU_SITE_ID,
@@ -103,7 +103,7 @@ object SiteConfigLoader {
 
     val fallbackBundle: SiteConfigBundle = SiteConfigBundle(
         schemaVersion = CURRENT_SCHEMA_VERSION,
-        version = 5,
+        version = 6,
         sites = listOf(fallback123av, fallbackLtxJav, fallbackGuru)
     )
 

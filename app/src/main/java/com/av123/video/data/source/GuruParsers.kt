@@ -582,7 +582,7 @@ internal object GuruParsers {
                             sorts += GuruIndexFilterOption(sortSeg, optionLabel, path)
                         }
                     }
-                    "letter" -> {
+                    "letter", "alphabet" -> {
                         val value = a.attr("data-section").trim()
                             .ifBlank { SiteUrls.queryParameter(SiteUrls.resolve(baseUrl, path), "section").orEmpty() }
                             .uppercase(Locale.ROOT)
@@ -646,9 +646,15 @@ internal object GuruParsers {
                     key = "sort",
                     label = "排序",
                     options = buildList {
+                        // 原站下拉会隐藏当前已选中的排序项，这里固定补齐全部有效排序，避免切换后顶栏胶囊文案回落为首项
                         add(FilterOption(value = "", label = localizeGuruOptionLabel("Date of Update")))
-                        sortOptions.forEach {
-                            add(FilterOption(value = it.sortKey, label = localizeGuruOptionLabel(it.label)))
+                        add(FilterOption(value = "title-az", label = localizeGuruOptionLabel("Alphabetically A-Z")))
+                        add(FilterOption(value = "title-za", label = localizeGuruOptionLabel("Alphabetically Z-A")))
+                        add(FilterOption(value = "total-videos", label = localizeGuruOptionLabel("Many Videos")))
+                        sortOptions.forEach { opt ->
+                            if (none { it.value == opt.sortKey }) {
+                                add(FilterOption(value = opt.sortKey, label = localizeGuruOptionLabel(opt.label)))
+                            }
                         }
                     },
                     selectedValue = currentSort
@@ -703,10 +709,12 @@ internal object GuruParsers {
         val jsonLd = parseJsonLdFromHtml(html)
         val qualitySources = parseQualitySources(doc, baseUrl)
         val relatedLoadMeta = parseRelatedLoadMeta(doc)
-        val title = doc.selectFirst(".video-info h1")?.text()?.trim().orEmpty()
-            .ifBlank { doc.selectFirst("h1")?.text()?.trim().orEmpty() }
-            .ifBlank { jsonLd?.name.orEmpty() }
-            .ifBlank { reference?.title.orEmpty() }
+        val title = sanitizeVideoTitle(
+            doc.selectFirst(".video-info h1")?.text()?.trim().orEmpty()
+                .ifBlank { doc.selectFirst("h1")?.text()?.trim().orEmpty() }
+                .ifBlank { jsonLd?.name.orEmpty() }
+                .ifBlank { reference?.title.orEmpty() }
+        )
 
         if (title.isBlank() && qualitySources.isEmpty()) {
             return GuruDetailParseResult(video = null, notFoundKind = GuruNotFoundKind.HARD_404)
@@ -1046,10 +1054,11 @@ internal object GuruParsers {
         val detailPath = normalizeEnglishPath(href, baseUrl)
         val sourcePageUrl = SiteUrls.resolve(baseUrl, detailPath)
 
-        val title = item.selectFirst(".item-info a.thumb_title")?.text()?.trim().orEmpty()
+        val rawTitle = item.selectFirst(".item-info a.thumb_title")?.text()?.trim().orEmpty()
             .ifBlank { item.selectFirst(".item-info > a[href*=\"/videos/\"]")?.text()?.trim().orEmpty() }
             .ifBlank { videoLink.attr("title").trim() }
             .ifBlank { item.selectFirst("img[alt]")?.attr("alt")?.trim().orEmpty() }
+        val title = sanitizeVideoTitle(rawTitle)
 
         val coverUrl = extractCoverUrl(item.selectFirst(".thumb-img img") ?: item.selectFirst("img"), baseUrl)
         val previewUrl = extractUsableUrl(item.selectFirst(".thumb-img")?.attr("data-preview"), baseUrl)
@@ -1161,10 +1170,10 @@ internal object GuruParsers {
             "most viewed", "most popular", "popular", "views" -> "热门"
             "top rated", "rating" -> "高分"
             "longest", "duration" -> "最长"
-            "title a-z", "a-z" -> "A-Z"
-            "title z-a", "z-a" -> "Z-A"
+            "title a-z", "alphabetically a-z", "a-z" -> "名称 A-Z"
+            "title z-a", "alphabetically z-a", "z-a" -> "名称 Z-A"
             "title", "alphabetically" -> "名称"
-            "total videos", "videos", "most videos" -> "视频数"
+            "total videos", "many videos", "videos", "most videos" -> "视频数"
             "female" -> "女性"
             "male" -> "男性"
             "all" -> "全部"
@@ -1262,8 +1271,17 @@ internal object GuruParsers {
                 FilterGroup(
                     key = "sort",
                     label = "排序",
-                    options = listOf(FilterOption("", localizeGuruOptionLabel("Most Viewed"))) +
-                        parsed.sorts.map { FilterOption(it.value, localizeGuruOptionLabel(it.label)) },
+                    options = buildList {
+                        // 原站下拉在选中 total-videos / title 时会从 ul 中移除该项，固定补齐全部有效排序保证选中标签一致
+                        add(FilterOption("", localizeGuruOptionLabel("Most Viewed")))
+                        add(FilterOption("title", localizeGuruOptionLabel("Alphabetically")))
+                        add(FilterOption("total-videos", localizeGuruOptionLabel("Total Videos")))
+                        parsed.sorts.forEach { opt ->
+                            if (none { it.value == opt.value }) {
+                                add(FilterOption(opt.value, localizeGuruOptionLabel(opt.label)))
+                            }
+                        }
+                    },
                     selectedValue = selected
                 )
             )
@@ -1380,6 +1398,13 @@ internal object GuruParsers {
         if (isBlockedAdUrl(resolved)) return ""
         return resolved
     }
+
+    private val rawHtmlTagRegex = Regex("""</?[a-zA-Z][a-zA-Z0-9]*[^>]*>""")
+
+    /** 清理原站标题中偶发泄漏的伪/残缺 HTML 标签（如 `</v> - Replaced with <v>`） */
+    internal fun sanitizeVideoTitle(raw: String): String =
+        if ('<' !in raw) raw.trim()
+        else raw.replace(rawHtmlTagRegex, " ").replace(whitespaceRegex, " ").trim()
 
     fun cleanDurationText(raw: String): String =
         raw.replace(whitespaceRegex, " ")

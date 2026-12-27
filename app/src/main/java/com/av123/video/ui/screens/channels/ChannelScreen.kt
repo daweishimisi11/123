@@ -260,6 +260,12 @@ fun ChannelScreen(
                         stringResource(R.string.channel_actress_exact_count, count)
                     isActressesIndexPath(path) ->
                         stringResource(R.string.channel_actress_count, count)
+                    path.substringBefore('?').trimEnd('/').endsWith("/tags", ignoreCase = true) ->
+                        "${java.text.NumberFormat.getIntegerInstance().format(count)} 个标签"
+                    isSitesIndexPath(path) ->
+                        "${java.text.NumberFormat.getIntegerInstance().format(count)} 个厂牌"
+                    isGenresIndexPath(path) ->
+                        "${java.text.NumberFormat.getIntegerInstance().format(count)} 个分类"
                     else ->
                         stringResource(R.string.channel_video_count, count)
                 }

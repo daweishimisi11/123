@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": 5,
+  "version": 6,
   "sites": [
     {
       "schemaVersion": 2,
@@ -127,7 +127,7 @@
     {
       "schemaVersion": 2,
       "id": "guru",
-      "version": 2,
+      "version": 3,
       "displayName": "Guru",
       "shortBadge": "Guru",
       "parserKind": "guru",
@@ -142,6 +142,7 @@
         "validationTimeoutMs": 25000,
         "ephemeralQueryParams": ["v-acctoken"],
         "cachePlaybackSource": false,
+        "supportsSearchSuggestions": true,
         "displayQualityMap": {
           "2160p": "1080p"
         }
