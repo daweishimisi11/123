@@ -33,6 +33,8 @@
     <string name="actress_stat_views">观看</string>
     <string name="actress_stat_followers">关注者</string>
     <string name="actress_stat_debut">出道</string>
+    <string name="actress_stat_career">生涯</string>
+    <string name="actress_stat_rating">评分</string>
 
     <!-- 首页 -->
     <string name="home_section_hot">热门排行</string>

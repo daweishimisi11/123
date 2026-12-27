@@ -82,6 +82,8 @@ import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.hasJapaneseScript
 import com.av123.video.data.source.isDefaultClusterSite
 import com.av123.video.data.source.normalizeJapaneseKana
+import com.av123.video.data.tpdb.astrologyToEmoji
+import com.av123.video.data.tpdb.countryCodeToFlagEmoji
 import com.av123.video.ui.components.ActressAvatar
 import com.av123.video.ui.components.PaginationBar
 import com.av123.video.ui.components.SnackbarTone
@@ -403,6 +405,15 @@ internal fun ActressHeroCard(
                             onCopy = onCopyName
                         )
                     }
+                    if (profile.aliases.isNotEmpty()) {
+                        Text(
+                            text = "aka  ${profile.aliases.joinToString(" · ")}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 if (showMoreMenu) {
                     Box(modifier = Modifier.align(Alignment.Top)) {
@@ -539,8 +550,49 @@ internal fun ActressHeroCard(
                     }
                 }
             }
-            // 属性标签整卡宽度排布，自动换行；不再挤在名字下面的一行里
-            if (metaTokens.isNotEmpty()) {
+            // 属性与 TPDB 扩展标签整卡宽度排布，自动换行（空值与 no/null 不占位）
+            val extraProfileChips = remember(
+                profile.birthplace,
+                profile.birthplaceCode,
+                profile.nationality,
+                profile.astrology,
+                profile.weight,
+                profile.hairColour,
+                profile.eyeColour,
+                profile.tattoos,
+                profile.piercings
+            ) {
+                buildList {
+                    val flag = countryCodeToFlagEmoji(profile.birthplaceCode)
+                    if (profile.birthplace.isNotBlank()) {
+                        add(if (flag.isNotBlank()) "$flag ${profile.birthplace}" else profile.birthplace)
+                    }
+                    if (profile.nationality.isNotBlank()) {
+                        add("国籍 ${profile.nationality}")
+                    }
+                    if (profile.astrology.isNotBlank()) {
+                        val signEmoji = astrologyToEmoji(profile.astrology)
+                        add(if (signEmoji.isNotBlank()) "$signEmoji ${profile.astrology}" else profile.astrology)
+                    }
+                    if (profile.weight.isNotBlank()) {
+                        add(profile.weight)
+                    }
+                    if (profile.hairColour.isNotBlank()) {
+                        add("发色 ${profile.hairColour}")
+                    }
+                    if (profile.eyeColour.isNotBlank()) {
+                        add("瞳色 ${profile.eyeColour}")
+                    }
+                    if (profile.tattoos.isNotBlank()) {
+                        add("纹身 ${profile.tattoos}")
+                    }
+                    if (profile.piercings.isNotBlank()) {
+                        add("穿孔 ${profile.piercings}")
+                    }
+                }
+            }
+            val allChips = metaTokens + extraProfileChips
+            if (allChips.isNotEmpty()) {
                 FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -548,7 +600,7 @@ internal fun ActressHeroCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    metaTokens.forEach { token ->
+                    allChips.forEach { token ->
                         Surface(
                             shape = AppShapes.Small,
                             color = MaterialTheme.colorScheme.surfaceContainerHighest
@@ -558,41 +610,30 @@ internal fun ActressHeroCard(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                maxLines = 1
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
             }
 
-            if (profile.aliases.isNotEmpty()) {
-                FlowRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = if (metaTokens.isNotEmpty()) 8.dp else 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    profile.aliases.forEach { alias ->
-                        Surface(
-                            shape = AppShapes.Small,
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
-                        ) {
-                            Text(
-                                text = alias,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 视频 / 观看 / 关注者 / 出道：123av 等宽四列；其他无关注人数/出道的站点按实际非空字段展示
+            // 视频 / 观看 / 关注者 / 评分 / 出道（有结束年份则切为「生涯」并展示 xxxx-xxxx）
             val showFollowersStat = profile.followers.isNotBlank() || profile.siteId == DEFAULT_SITE_ID
-            val showDebutStat = profile.debut.isNotBlank() || isDefaultClusterSite(profile.siteId)
+            val showCareerOrDebutStat = profile.debut.isNotBlank() ||
+                profile.careerEndYear.isNotBlank() ||
+                isDefaultClusterSite(profile.siteId)
+            val careerValue = when {
+                profile.debut.isNotBlank() && profile.careerEndYear.isNotBlank() ->
+                    "${profile.debut}-${profile.careerEndYear}"
+                profile.careerEndYear.isNotBlank() -> profile.careerEndYear
+                else -> profile.debut
+            }
+            val careerLabel = if (profile.careerEndYear.isNotBlank()) {
+                stringResource(R.string.actress_stat_career)
+            } else {
+                stringResource(R.string.actress_stat_debut)
+            }
             val stats = buildList {
                 if (profile.videos.isNotBlank() || isDefaultClusterSite(profile.siteId)) {
                     add(profile.videos to stringResource(R.string.actress_stat_videos))
@@ -603,8 +644,11 @@ internal fun ActressHeroCard(
                 if (showFollowersStat) {
                     add(profile.followers to stringResource(R.string.actress_stat_followers))
                 }
-                if (showDebutStat) {
-                    add(profile.debut to stringResource(R.string.actress_stat_debut))
+                if (profile.rating.isNotBlank()) {
+                    add("★ ${profile.rating}" to stringResource(R.string.actress_stat_rating))
+                }
+                if (showCareerOrDebutStat) {
+                    add(careerValue to careerLabel)
                 }
             }
             Row(
