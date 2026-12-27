@@ -22,12 +22,15 @@ import com.av123.video.data.source.normalizeActressMatchKey
 import com.av123.video.data.source.normalizeEnglishActressKey
 import com.av123.video.data.source.normalizeJapaneseKana
 import com.av123.video.data.tpdb.TpdbPerformerCandidate
+import com.av123.video.data.tpdb.TpdbProfileMapper
 import com.av123.video.data.tpdb.WesternTpdbCacheStore
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import java.net.URI
+import java.time.LocalDate
 
 private val ALIASES_LIST_SERIALIZER = ListSerializer(String.serializer())
+private val BIRTHDAY_TOKEN_REGEX = Regex("""\b\d{4}-\d{2}-\d{2}\b""")
 private val AGE_TOKEN_REGEX = Regex("""\d+\s*[岁歳]|^(?:age|年龄)\s*:""", RegexOption.IGNORE_CASE)
 private val HEIGHT_TOKEN_REGEX = Regex("""\d+\s*cm\b|^(?:height|身高)\s*:""", RegexOption.IGNORE_CASE)
 private val MEAS_TOKEN_REGEX = Regex("""\d{2,3}\s*[-/]\s*\d{2,3}\s*[-/]\s*\d{2,3}|^(?:measurements|三围|bwh)\s*:""", RegexOption.IGNORE_CASE)
@@ -67,6 +70,7 @@ internal fun ActressOverrideEntity.hasTpdbData(): Boolean =
         tpdbJapaneseName.isNotBlank() ||
         tpdbAvatarUrl.isNotBlank() ||
         tpdbAge.isNotBlank() ||
+        tpdbBirthday.isNotBlank() ||
         tpdbHeight.isNotBlank() ||
         tpdbMeasurements.isNotBlank() ||
         tpdbCup.isNotBlank() ||
@@ -107,7 +111,8 @@ fun resolveOverrideAvatarUrl(
 fun mergeActressProfileWithOverride(
     profile: ActressProfile,
     override: ActressOverrideEntity?,
-    ltxBaseUrl: String = ""
+    ltxBaseUrl: String = "",
+    today: LocalDate = LocalDate.now()
 ): ActressProfile {
     if (override == null || override.isEmptyOverride()) return profile
 
@@ -135,13 +140,22 @@ fun mergeActressProfileWithOverride(
     val existingMetaTokens = profile.meta.split('·', '・', '•')
         .map { it.trim() }
         .filter { it.isNotBlank() }
+    val hasBirthday = existingMetaTokens.any { BIRTHDAY_TOKEN_REGEX.containsMatchIn(it) }
     val hasAge = existingMetaTokens.any { AGE_TOKEN_REGEX.containsMatchIn(it) }
     val hasHeight = existingMetaTokens.any { HEIGHT_TOKEN_REGEX.containsMatchIn(it) }
     val hasMeasurements = existingMetaTokens.any { MEAS_TOKEN_REGEX.containsMatchIn(it) }
     val hasCup = existingMetaTokens.any { CUP_TOKEN_REGEX.containsMatchIn(it) }
 
+    val normalizedBirthday = TpdbProfileMapper.normalizeBirthdayDate(override.tpdbBirthday)
+    val computedAge = if (normalizedBirthday.isNotBlank()) {
+        TpdbProfileMapper.calculateAgeFromBirthday(normalizedBirthday, today)
+    } else {
+        ""
+    }
     val extraMetaTokens = buildList {
-        if (!hasAge && override.tpdbAge.isNotBlank()) add(override.tpdbAge.trim())
+        if (!hasBirthday && normalizedBirthday.isNotBlank()) add(normalizedBirthday)
+        val resolvedAge = computedAge.ifBlank { override.tpdbAge.trim() }
+        if (!hasAge && resolvedAge.isNotBlank()) add(resolvedAge)
         if (!hasHeight && override.tpdbHeight.isNotBlank()) add(override.tpdbHeight.trim())
         if (!hasMeasurements && override.tpdbMeasurements.isNotBlank()) add(override.tpdbMeasurements.trim())
         if (!hasCup && override.tpdbCup.isNotBlank()) add(override.tpdbCup.trim())
@@ -571,6 +585,7 @@ class ActressOverrideRepository(
                 tpdbAvatarUrl = candidate.avatarUrl,
                 forceUseTpdbAvatar = forceUseTpdbAvatar,
                 tpdbAge = candidate.age,
+                tpdbBirthday = candidate.birthday,
                 tpdbHeight = candidate.height,
                 tpdbMeasurements = candidate.measurements,
                 tpdbCup = candidate.cup,
@@ -615,6 +630,7 @@ class ActressOverrideRepository(
                     tpdbAvatarUrl = "",
                     forceUseTpdbAvatar = false,
                     tpdbAge = "",
+                    tpdbBirthday = "",
                     tpdbHeight = "",
                     tpdbMeasurements = "",
                     tpdbCup = "",
@@ -734,6 +750,7 @@ class ActressOverrideRepository(
                         tpdbAvatarUrl = tpdbDonor.tpdbAvatarUrl,
                         forceUseTpdbAvatar = tpdbDonor.forceUseTpdbAvatar,
                         tpdbAge = tpdbDonor.tpdbAge,
+                        tpdbBirthday = tpdbDonor.tpdbBirthday,
                         tpdbHeight = tpdbDonor.tpdbHeight,
                         tpdbMeasurements = tpdbDonor.tpdbMeasurements,
                         tpdbCup = tpdbDonor.tpdbCup,

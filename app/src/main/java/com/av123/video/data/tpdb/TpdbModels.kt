@@ -14,6 +14,7 @@ data class TpdbPerformerCandidate(
     val name: String,
     val japaneseName: String = "",
     val avatarUrl: String = "",
+    val birthday: String = "",
     val age: String = "",
     val height: String = "",
     val measurements: String = "",
@@ -24,16 +25,24 @@ data class TpdbPerformerCandidate(
     val bio: String = "",
     val gender: String = ""
 ) {
-    /** 用于候选列表展示的紧凑摘要行（仅拼接非空维度） */
+    /** 用于候选列表展示的紧凑摘要行（仅拼接非空维度；生日与周岁并列展示） */
     val summaryLine: String
-        get() = listOf(
-            nationality.takeIf { it.isNotBlank() },
-            age.takeIf { it.isNotBlank() },
-            height.takeIf { it.isNotBlank() },
-            measurements.takeIf { it.isNotBlank() },
-            cup.takeIf { it.isNotBlank() },
-            debut.takeIf { it.isNotBlank() }?.let { "${it}出道" }
-        ).filterNotNull().joinToString(" · ")
+        get() {
+            val birthAge = when {
+                birthday.isNotBlank() && age.isNotBlank() -> "$birthday ($age)"
+                birthday.isNotBlank() -> birthday
+                age.isNotBlank() -> age
+                else -> null
+            }
+            return listOf(
+                nationality.takeIf { it.isNotBlank() },
+                birthAge,
+                height.takeIf { it.isNotBlank() },
+                measurements.takeIf { it.isNotBlank() },
+                cup.takeIf { it.isNotBlank() },
+                debut.takeIf { it.isNotBlank() }?.let { "${it}出道" }
+            ).filterNotNull().joinToString(" · ")
+        }
 }
 
 /** 创作者性别归类（供 Guru 创作者排序与进度条头像防闪使用） */

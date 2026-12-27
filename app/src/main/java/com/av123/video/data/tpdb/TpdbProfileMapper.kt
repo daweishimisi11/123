@@ -151,7 +151,8 @@ object TpdbProfileMapper {
             fallbackExtras,
             "birthday"
         ).ifBlank { firstNonBlankString(primary, fallback, "birthday") }
-        val age = calculateAgeFromBirthday(birthdayRaw, today)
+        val birthday = normalizeBirthdayDate(birthdayRaw)
+        val age = calculateAgeFromBirthday(birthday, today)
 
         val heightRaw = firstNonBlankString(
             primaryExtras,
@@ -201,6 +202,7 @@ object TpdbProfileMapper {
             name = name,
             japaneseName = japaneseName,
             avatarUrl = avatarUrl,
+            birthday = birthday,
             age = age,
             height = height,
             measurements = measurements,
@@ -271,11 +273,16 @@ object TpdbProfileMapper {
         return formattedMeas to formattedCup
     }
 
+    internal fun normalizeBirthdayDate(birthdayRaw: String): String {
+        val dateStr = BIRTHDAY_DATE_REGEX.find(birthdayRaw.trim())?.groupValues?.get(1) ?: return ""
+        return runCatching { LocalDate.parse(dateStr) }.getOrNull()?.toString().orEmpty()
+    }
+
     internal fun calculateAgeFromBirthday(
         birthdayRaw: String,
         today: LocalDate = LocalDate.now()
     ): String {
-        val dateStr = BIRTHDAY_DATE_REGEX.find(birthdayRaw.trim())?.groupValues?.get(1) ?: return ""
+        val dateStr = normalizeBirthdayDate(birthdayRaw).ifBlank { return "" }
         val birthDate = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: return ""
         val years = Period.between(birthDate, today).years
         return if (years in 18..99) "${years}岁" else ""

@@ -614,7 +614,7 @@ interface ActressOverrideDao {
     @Query(
         "UPDATE actress_overrides SET " +
             "tpdbPerformerId = '', tpdbName = '', tpdbJapaneseName = '', tpdbAvatarUrl = '', " +
-            "forceUseTpdbAvatar = 0, tpdbAge = '', tpdbHeight = '', tpdbMeasurements = '', " +
+            "forceUseTpdbAvatar = 0, tpdbAge = '', tpdbBirthday = '', tpdbHeight = '', tpdbMeasurements = '', " +
             "tpdbCup = '', tpdbDebut = '', tpdbAliasesJson = '', tpdbBio = '', updatedAt = :updatedAt " +
             "WHERE overrideKey = :overrideKey"
     )

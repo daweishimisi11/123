@@ -184,6 +184,45 @@ class ActressOverrideRepositoryTest {
     }
 
     @Test
+    fun mergeActressProfileWithOverride_computesDynamicAgeFromBirthday() {
+        val base = ActressProfile(
+            name = "Kelly Collins",
+            meta = "",
+            siteId = "guru"
+        )
+        val override = ActressOverrideEntity(
+            overrideKey = "guru:kelly collins",
+            tpdbPerformerId = "tpdb-kelly",
+            tpdbName = "Kelly Collins",
+            tpdbAge = "20岁",
+            tpdbBirthday = "1999-08-15",
+            tpdbHeight = "165cm",
+            updatedAt = 1L
+        )
+        val beforeBirthday = mergeActressProfileWithOverride(
+            profile = base,
+            override = override,
+            today = java.time.LocalDate.of(2026, 8, 14)
+        )
+        assertEquals("1999-08-15 · 26岁 · 165cm", beforeBirthday.meta)
+
+        val onBirthday = mergeActressProfileWithOverride(
+            profile = base,
+            override = override,
+            today = java.time.LocalDate.of(2026, 8, 15)
+        )
+        assertEquals("1999-08-15 · 27岁 · 165cm", onBirthday.meta)
+
+        // 若旧记录已有 `tpdbBirthday` 但原站已提供年龄，则只补出生日期不重复追加年龄
+        val existingAge = mergeActressProfileWithOverride(
+            profile = base.copy(meta = "27岁"),
+            override = override,
+            today = java.time.LocalDate.of(2026, 12, 28)
+        )
+        assertEquals("27岁 · 1999-08-15 · 165cm", existingAge.meta)
+    }
+
+    @Test
     fun saveAndClearCustomAvatarAndTpdb_sharesAcrossSitesAndSyncsFollowed() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {

@@ -246,6 +246,7 @@ class WesternTpdbAutoEnricher(
                 tpdbName = candidate.name,
                 tpdbAvatarUrl = candidate.avatarUrl,
                 tpdbAge = candidate.age,
+                tpdbBirthday = candidate.birthday,
                 tpdbHeight = candidate.height,
                 tpdbMeasurements = candidate.measurements,
                 tpdbCup = candidate.cup,

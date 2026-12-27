@@ -362,6 +362,8 @@ data class ActressOverrideEntity(
     val tpdbAvatarUrl: String = "",
     val forceUseTpdbAvatar: Boolean = false,
     val tpdbAge: String = "",
+    @ColumnInfo(defaultValue = "''")
+    val tpdbBirthday: String = "",
     val tpdbHeight: String = "",
     val tpdbMeasurements: String = "",
     val tpdbCup: String = "",
