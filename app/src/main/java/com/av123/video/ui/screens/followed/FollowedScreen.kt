@@ -77,6 +77,7 @@ import com.av123.video.ui.components.GLASS_GROUP_ITEM_SIZE
 import com.av123.video.ui.components.GlassButtonGroup
 import com.av123.video.ui.components.GlassGroupIconButton
 import com.av123.video.ui.components.GlassIconButton
+import com.av123.video.ui.components.WorkspaceSwitcherChip
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.appOverlayTextShadow
 import com.av123.video.ui.components.elasticPress
@@ -487,19 +488,26 @@ fun FollowedScreen(
                             }
                         }
                     }
-                } else if (actresses.isNotEmpty()) {
-                    GlassIconButton(
-                        onClick = {
-                            haptics.confirm()
-                            viewModel.refresh(actresses, filter = FollowedFilter.All)
-                        },
+                } else {
+                    WorkspaceSwitcherChip(
+                        activeWorkspaceId = activeWorkspaceId,
                         hazeState = pageHazeState,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    ) {
-                        Icon(
-                            AppIcons.Refresh,
-                            contentDescription = stringResource(R.string.followed_refresh)
-                        )
+                        onSelectWorkspace = container::switchActiveWorkspace
+                    )
+                    if (actresses.isNotEmpty()) {
+                        GlassIconButton(
+                            onClick = {
+                                haptics.confirm()
+                                viewModel.refresh(actresses, filter = FollowedFilter.All)
+                            },
+                            hazeState = pageHazeState,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        ) {
+                            Icon(
+                                AppIcons.Refresh,
+                                contentDescription = stringResource(R.string.followed_refresh)
+                            )
+                        }
                     }
                 }
             }

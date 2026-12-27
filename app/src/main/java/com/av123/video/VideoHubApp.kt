@@ -507,13 +507,31 @@ class AppContainer(context: Context) {
     fun dataSourceProbeFor(siteId: String): DataSourceProbe =
         DataSourceProbe(siteUrl = siteRegistry.siteConfig(siteId).baseUrl)
 
+    private val lastSiteByWorkspace = java.util.concurrent.ConcurrentHashMap<String, String>().apply {
+        val initialSite = siteRegistry.normalizeSiteId(startupSettings.activeSiteId)
+        put(workspaceRegistry.workspaceIdForSite(initialSite), initialSite)
+    }
+
     fun switchActiveSite(siteId: String) {
         val target = siteRegistry.normalizeSiteId(siteId)
-        _activeWorkspaceId.value = workspaceRegistry.workspaceIdForSite(target)
+        val targetWorkspaceId = workspaceRegistry.workspaceIdForSite(target)
+        lastSiteByWorkspace[targetWorkspaceId] = target
+        _activeWorkspaceId.value = targetWorkspaceId
         videoRepository.switchActiveSite(target)
         appScope.launchStartupTask("switchActiveSite") {
             settingsStore.setActiveSiteId(target)
         }
+    }
+
+    /** 切换当前激活空间，并优先恢复该空间上次访问的站点 */
+    fun switchActiveWorkspace(workspaceId: String) {
+        val spec = workspaceRegistry.specForWorkspace(workspaceId)
+        val sitesInSpace = workspaceRegistry.siteIdsInWorkspace(spec.workspaceId)
+            .filter { siteRegistry.hasSite(it) }
+        if (sitesInSpace.isEmpty()) return
+        val remembered = lastSiteByWorkspace[spec.workspaceId]?.takeIf { it in sitesInSpace }
+        val targetSite = remembered ?: sitesInSpace.first()
+        switchActiveSite(targetSite)
     }
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     val offlineDownloadManager: OfflineDownloadManager by lazy {

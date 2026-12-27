@@ -37,6 +37,7 @@ import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.FloatingHeaderTitle
 import com.av123.video.ui.components.GlassIconButton
+import com.av123.video.ui.components.WorkspaceSwitcherChip
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.screens.settings.SettingsDivider
 import com.av123.video.ui.screens.settings.SettingsItem
@@ -340,6 +341,11 @@ fun ProfileScreen(
                 FloatingHeaderTitle(text = stringResource(R.string.profile_title))
             },
             actions = {
+                WorkspaceSwitcherChip(
+                    activeWorkspaceId = activeWorkspaceId,
+                    hazeState = pageHazeState,
+                    onSelectWorkspace = container::switchActiveWorkspace
+                )
                 GlassIconButton(
                     onClick = {
                         haptics.tick()
