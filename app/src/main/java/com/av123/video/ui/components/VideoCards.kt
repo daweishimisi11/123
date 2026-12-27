@@ -218,24 +218,31 @@ fun VideoCover(
     }
 }
 
-/** 封面上的清晰度角标（如 1080p）：右上角紧凑深色半透徽章，与右下时长角标呼应 */
+/**
+ * 封面上的清晰度角标：
+ * - `"1080p"` / `"HD"` 紧凑显示为仿原版金色比例的静态 `HD` 徽章（纯色圆角矩形 + 2 个字符，
+ *   无模糊/着色器/动画，与右下角时长角标同圆角同高，渲染开销与文字角标几乎相同）；
+ * - 其他文本原样渲染。
+ */
 @Composable
 fun QualityBadge(text: String, modifier: Modifier = Modifier) {
+    val isHdBadge = text.equals("1080p", ignoreCase = true) ||
+        text.equals("HD", ignoreCase = true)
+    val label = if (isHdBadge) "HD" else text
+    val bgColor = if (isHdBadge) Color(0xD9F5B82E) else Color.Black.copy(alpha = 0.55f)
+    val fgColor = if (isHdBadge) Color(0xFF1F1600) else Color.White
     Text(
-        text = text,
+        text = label,
         style = MaterialTheme.typography.labelSmall.copy(
-            fontSize = 10.sp,
-            lineHeight = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.2.sp
+            fontWeight = if (isHdBadge) FontWeight.ExtraBold else FontWeight.SemiBold,
+            letterSpacing = if (isHdBadge) 0.4.sp else 0.sp
         ),
-        color = Color.White,
+        color = fgColor,
         maxLines = 1,
         modifier = modifier
             .clip(AppShapes.Small)
-            .background(Color.Black.copy(alpha = 0.62f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.24f), AppShapes.Small)
-            .padding(horizontal = 5.dp, vertical = 2.dp)
+            .background(bgColor)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
     )
 }
 
@@ -459,16 +466,17 @@ fun VideoCompactCard(
 @Composable
 internal fun VideoMetaLine(video: Video) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (video.viewsDisplay.isNotBlank()) {
+        val viewsText = video.viewsCompactDisplay
+        if (viewsText.isNotBlank()) {
             MetaIcon(AppIcons.VisibilityOutline)
             Spacer(Modifier.width(3.dp))
-            MetaText(video.viewsDisplay)
+            MetaText(viewsText)
         }
         val timeText = video.publishedAgo.ifBlank {
             if (video.year > 0) video.year.toString() else ""
         }
         if (timeText.isNotBlank()) {
-            if (video.viewsDisplay.isNotBlank()) {
+            if (viewsText.isNotBlank()) {
                 Spacer(Modifier.width(6.dp))
                 MetaText("·")
                 Spacer(Modifier.width(6.dp))

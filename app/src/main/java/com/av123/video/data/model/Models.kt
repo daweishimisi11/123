@@ -69,6 +69,10 @@ data class Video(
     /** 观看数展示文本：统一补齐「次观看」单位（兼容旧缓存与无后缀站点） */
     val viewsDisplay: String
         get() = formatViewsDisplay(viewsText, views)
+
+    /** 观看数紧凑文本：去除冗余「次观看」/「views」单位，供小眼睛图标旁展示（三站统一） */
+    val viewsCompactDisplay: String
+        get() = formatViewsCompact(viewsText, views)
 }
 
 /**
@@ -97,6 +101,17 @@ data class Episode(
 )
 
 private val ENGLISH_VIEWS_SUFFIX_REGEX = Regex("""\s*views?\s*$""", RegexOption.IGNORE_CASE)
+private val CHINESE_VIEWS_SUFFIX_REGEX = Regex("""\s*次?\s*(?:观看|觀看)\s*$""")
+
+/** 统一观看数紧凑文案：移除「次观看」/「views」后缀，供小眼睛图标旁展示 */
+fun formatViewsCompact(viewsText: String, views: Long): String {
+    val raw = viewsText.trim().ifBlank { if (views > 0L) formatViewCount(views) else "" }
+    if (raw.isBlank()) return ""
+    return raw
+        .replace(ENGLISH_VIEWS_SUFFIX_REGEX, "")
+        .replace(CHINESE_VIEWS_SUFFIX_REGEX, "")
+        .trim()
+}
 
 /** 统一观看数展示文案：确保 123/LTX/Guru 与旧缓存都带上「次观看」单位 */
 fun formatViewsDisplay(viewsText: String, views: Long): String {

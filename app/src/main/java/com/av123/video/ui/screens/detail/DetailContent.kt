@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +28,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,6 +57,7 @@ import com.av123.video.data.playback.OfflineDownloadTask
 import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.player.PlayerUiCallbacks
 import com.av123.video.ui.components.player.PlayerUiConfig
+import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.Motion
 
@@ -269,23 +272,54 @@ internal fun DetailBody(
         )
         Spacer(Modifier.height(10.dp))
 
-        // 元信息：时长 / 观看 / 发布（仅在缺少相对发布时间时用年份兜底，避免重复）。
+        // 元信息：时长 / 小眼睛观看数 / 时钟发布时间（三站统一图标语言，去除冗余「次观看」文字）。
         // 编号与分类在下方「详情」表里已有对应行，顶栏也显示编号，这里不再重复
-        val secondaryMeta = buildList {
-            if (video.durationText.isNotBlank()) add(video.durationText)
-            if (video.viewsDisplay.isNotBlank()) add(video.viewsDisplay)
-            if (video.publishedAgo.isNotBlank()) {
-                add(video.publishedAgo)
-            } else if (video.year > 0) {
-                add(video.year.toString())
-            }
+        val durationMeta = video.durationText.trim()
+        val viewsMeta = video.viewsCompactDisplay
+        val timeMeta = video.publishedAgo.ifBlank {
+            if (video.year > 0) video.year.toString() else ""
         }
-        if (secondaryMeta.isNotEmpty()) {
-            Text(
-                text = secondaryMeta.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        if (durationMeta.isNotBlank() || viewsMeta.isNotBlank() || timeMeta.isNotBlank()) {
+            val metaColor = MaterialTheme.colorScheme.onSurfaceVariant
+            val metaStyle = MaterialTheme.typography.bodySmall
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                var needSeparator = false
+                if (durationMeta.isNotBlank()) {
+                    Text(text = durationMeta, style = metaStyle, color = metaColor)
+                    needSeparator = true
+                }
+                if (viewsMeta.isNotBlank()) {
+                    if (needSeparator) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(text = "·", style = metaStyle, color = metaColor)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Icon(
+                        imageVector = AppIcons.VisibilityOutline,
+                        contentDescription = null,
+                        tint = metaColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(text = viewsMeta, style = metaStyle, color = metaColor)
+                    needSeparator = true
+                }
+                if (timeMeta.isNotBlank()) {
+                    if (needSeparator) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(text = "·", style = metaStyle, color = metaColor)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Icon(
+                        imageVector = AppIcons.ScheduleOutline,
+                        contentDescription = null,
+                        tint = metaColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(text = timeMeta, style = metaStyle, color = metaColor)
+                }
+            }
         }
 
         Spacer(Modifier.height(16.dp))

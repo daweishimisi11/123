@@ -1,5 +1,6 @@
 package com.av123.video.data.model
 
+import com.av123.video.data.repository.SearchHistoryRepository
 import com.av123.video.data.source.GURU_SITE_ID
 import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.data.source.LTXJAV_SITE_ID
@@ -18,6 +19,23 @@ class ViewsDisplayAndSearchSitesTest {
         assertEquals("1,234 次观看", formatViewsDisplay("1,234 次观看", 1234L))
         assertEquals("1.5M 次观看", formatViewsDisplay("", 1_500_000L))
         assertEquals("1,234次观看", formatViewsDisplay("1,234次观看", 1234L))
+    }
+
+    @Test
+    fun formatViewsCompact_stripsChineseAndEnglishUnitSuffixes() {
+        assertEquals("", formatViewsCompact("", 0L))
+        assertEquals("340", formatViewsCompact("340", 340L))
+        assertEquals("20K", formatViewsCompact("20K", 20_000L))
+        assertEquals("98.4K", formatViewsCompact("98.4K views", 98_400L))
+        assertEquals("1,234", formatViewsCompact("1,234 次观看", 1234L))
+        assertEquals("1,234", formatViewsCompact("1,234次观看", 1234L))
+        assertEquals("5.8K", formatViewsCompact("5.8K 觀看", 5800L))
+        assertEquals("1.5M", formatViewsCompact("", 1_500_000L))
+    }
+
+    @Test
+    fun searchHistoryLimit_isExpandedTo100() {
+        assertEquals(100, SearchHistoryRepository.MAX_HISTORY)
     }
 
     @Test

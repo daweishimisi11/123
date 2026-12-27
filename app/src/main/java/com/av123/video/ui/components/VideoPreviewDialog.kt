@@ -360,7 +360,7 @@ fun VideoPreviewDialog(
                                 text = buildList {
                                     if (video.code.isNotBlank()) add(video.code)
                                     if (video.durationText.isNotBlank()) add(video.durationText)
-                                    if (video.viewsDisplay.isNotBlank()) add(video.viewsDisplay)
+                                    if (video.viewsCompactDisplay.isNotBlank()) add(video.viewsCompactDisplay)
                                 }.joinToString("  ·  "),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
