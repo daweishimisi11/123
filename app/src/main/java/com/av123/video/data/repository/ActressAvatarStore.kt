@@ -110,9 +110,13 @@ object ActressAvatarStore {
     }
 
     /** 仅在备份导出时按需读取本地裁剪 JPG 并编码为 Base64（平时不保存 Base64）。 */
-    fun encodeLocalAvatarBase64(context: Context, rawUrl: String): String? {
+    fun encodeLocalAvatarBase64(
+        context: Context,
+        rawUrl: String,
+        dirOverride: File? = null
+    ): String? {
         val path = resolveFilePath(rawUrl) ?: return null
-        val dirCanonical = runCatching { avatarDir(context).canonicalFile }.getOrNull() ?: return null
+        val dirCanonical = runCatching { (dirOverride ?: avatarDir(context)).canonicalFile }.getOrNull() ?: return null
         val target = runCatching { File(path).canonicalFile }.getOrNull() ?: return null
         val dirPath = dirCanonical.path.trimEnd(File.separatorChar) + File.separator
         if (!target.path.startsWith(dirPath) || !target.isFile || target.length() <= 0L) return null
@@ -127,7 +131,8 @@ object ActressAvatarStore {
         context: Context,
         keyHint: String,
         base64: String,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        dirOverride: File? = null
     ): String? {
         val clean = base64.trim()
         if (clean.isBlank()) return null
@@ -135,7 +140,7 @@ object ActressAvatarStore {
         if (bytes.isEmpty() || bytes.size > MAX_BACKUP_DECODED_BYTES) return null
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
         return try {
-            saveCroppedAvatar(context, keyHint, decoded, nowMs)
+            saveCroppedAvatar(context, keyHint, decoded, nowMs, dirOverride)
         } finally {
             decoded.recycle()
         }

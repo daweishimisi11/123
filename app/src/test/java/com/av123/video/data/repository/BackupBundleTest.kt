@@ -1,0 +1,188 @@
+package com.av123.video.data.repository
+
+import com.av123.video.data.db.HistoryEntity
+import com.av123.video.data.db.SearchKeywordEntity
+import com.av123.video.data.db.WatchDailyEntity
+import com.av123.video.data.prefs.BackupPrefType
+import com.av123.video.data.prefs.BackupPrefValue
+import com.av123.video.data.prefs.BackupSecrets
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BackupBundleTest {
+
+    private fun history(id: String) = HistoryEntity(
+        videoId = id,
+        videoJson = "{}",
+        positionMs = 100L,
+        durationMs = 1_000L,
+        watchedAt = 1L,
+        episodeIndex = 0
+    )
+
+    @Test
+    fun bundleJson_roundTripsBothSpacesAndGlobalSettings() {
+        val bundle = BackupBundle(
+            exportedAt = 1_700_000_000_000L,
+            spaces = linkedMapOf(
+                "default" to BackupData(
+                    exportedAt = 1_700_000_000_000L,
+                    history = listOf(history("v1")),
+                    searchKeywords = listOf(SearchKeywordEntity("测试", 42))
+                ),
+                "guru" to BackupData(
+                    exportedAt = 1_700_000_000_000L,
+                    history = listOf(history("g1")),
+                    watchDaily = listOf(WatchDailyEntity("2026-12-28", 60_000L, 1L))
+                )
+            ),
+            appSettings = mapOf(
+                "dynamic_color" to BackupPrefValue(BackupPrefType.BOOLEAN, "true")
+            ),
+            secrets = BackupSecrets(tpdbApiToken = "tok_123")
+        )
+
+        val json = encodeBackupBundle(bundle)
+        assertTrue("bundleVersion 应显式写入 JSON", json.contains("\"bundleVersion\": 1"))
+        val decoded = decodeBackupBundle(json)
+
+        assertEquals(BACKUP_BUNDLE_VERSION, decoded.bundleVersion)
+        assertEquals(1_700_000_000_000L, decoded.exportedAt)
+        assertEquals(setOf("default", "guru"), decoded.spaces.keys)
+        assertEquals(listOf("v1"), decoded.spaces.getValue("default").history.map { it.videoId })
+        assertEquals(listOf("g1"), decoded.spaces.getValue("guru").history.map { it.videoId })
+        assertEquals(60_000L, decoded.spaces.getValue("guru").watchDaily.single().playMs)
+        assertEquals(bundle.appSettings, decoded.appSettings)
+        assertEquals(bundle.secrets, decoded.secrets)
+        // 外层合并备份中，空间内部不再重复保存设置与密钥
+        assertNull(decoded.spaces.getValue("default").appSettings)
+        assertNull(decoded.spaces.getValue("default").secrets)
+    }
+
+    @Test
+    fun decodeEnvelope_legacySingleJson_mapsToDefaultWorkspace() {
+        val legacyJson = """
+            {
+              "schemaVersion": 1,
+              "exportedAt": 1700000000000,
+              "history": [
+                {"videoId": "legacy-v1", "videoJson": "{}", "positionMs": 5, "durationMs": 50, "watchedAt": 30, "episodeIndex": 0}
+              ],
+              "watchDaily": [
+                {"day": "2026-12-27", "playMs": 120000, "updatedAt": 1}
+              ],
+              "appSettings": {
+                "dynamic_color": {"type": "BOOLEAN", "value": "true"}
+              },
+              "secrets": {"tpdbApiToken": "legacy-token"}
+            }
+        """.trimIndent()
+
+        val decoded = decodeBackupEnvelope(legacyJson)
+        assertTrue(decoded is DecodedBackupEnvelope.Success)
+        val envelope = (decoded as DecodedBackupEnvelope.Success).envelope
+
+        assertTrue(envelope.legacy)
+        assertEquals(setOf("default"), envelope.spaces.keys)
+        assertEquals(listOf("legacy-v1"), envelope.spaces.getValue("default").history.map { it.videoId })
+        assertEquals(120_000L, envelope.spaces.getValue("default").watchDaily.single().playMs)
+        assertEquals("true", envelope.appSettings?.get("dynamic_color")?.value)
+        assertEquals("legacy-token", envelope.secrets?.tpdbApiToken)
+        // 空间内部不应保留旧版顶层设置/密钥
+        assertNull(envelope.spaces.getValue("default").appSettings)
+        assertNull(envelope.spaces.getValue("default").secrets)
+    }
+
+    @Test
+    fun decodeEnvelope_bundle_aggregatesSpaceCounts() {
+        val bundle = BackupBundle(
+            exportedAt = 99L,
+            spaces = linkedMapOf(
+                "default" to BackupData(
+                    history = listOf(history("v1"), history("v2")),
+                    searchKeywords = listOf(SearchKeywordEntity("a", 1))
+                ),
+                "guru" to BackupData(
+                    history = listOf(history("g1")),
+                    watchDaily = listOf(WatchDailyEntity("2026-12-28", 1_000L, 1L))
+                )
+            ),
+            appSettings = mapOf(
+                "dynamic_color" to BackupPrefValue(BackupPrefType.BOOLEAN, "true")
+            )
+        )
+
+        val decoded = decodeBackupEnvelope(encodeBackupBundle(bundle))
+        val envelope = (decoded as DecodedBackupEnvelope.Success).envelope
+        assertFalse(envelope.legacy)
+        assertEquals(setOf("default", "guru"), envelope.spaces.keys)
+
+        val spaceCounts = envelope.spaces.mapValues { (_, data) -> backupDataCounts(data) }
+        val merged = mergeBackupCounts(
+            spaceCounts = spaceCounts.values.toList(),
+            includesSettings = envelope.appSettings != null,
+            settingsFieldCount = envelope.appSettings?.size ?: 0,
+            includesSecrets = false
+        )
+        assertEquals(3, merged.history)
+        assertEquals(1, merged.searchKeywords)
+        assertEquals(1, merged.watchDays)
+        assertTrue(merged.includesSettings)
+        assertEquals(1, merged.settingsFieldCount)
+        assertEquals(2, spaceCounts.getValue("default").history)
+        assertEquals(1, spaceCounts.getValue("guru").history)
+    }
+
+    @Test
+    fun decodeEnvelope_rejectsNewerBundleOrSpaceVersion() {
+        val newerBundle = encodeBackupBundle(
+            BackupBundle(bundleVersion = BACKUP_BUNDLE_VERSION + 1)
+        )
+        val bundleResult = decodeBackupEnvelope(newerBundle)
+        assertTrue(bundleResult is DecodedBackupEnvelope.Failure)
+        assertTrue((bundleResult as DecodedBackupEnvelope.Failure).message.contains("版本过新"))
+
+        val newerSpace = encodeBackupBundle(
+            BackupBundle(
+                spaces = mapOf(
+                    "default" to BackupData(schemaVersion = BACKUP_SCHEMA_VERSION + 1)
+                )
+            )
+        )
+        val spaceResult = decodeBackupEnvelope(newerSpace)
+        assertTrue(spaceResult is DecodedBackupEnvelope.Failure)
+        assertTrue((spaceResult as DecodedBackupEnvelope.Failure).message.contains("版本过新"))
+    }
+
+    @Test
+    fun decodeEnvelope_rejectsBlankAndMalformedJson() {
+        assertTrue(decodeBackupEnvelope("   ") is DecodedBackupEnvelope.Failure)
+        assertTrue(decodeBackupEnvelope("not-json") is DecodedBackupEnvelope.Failure)
+    }
+
+    @Test
+    fun backupDataCounts_countsMatchedLocalAvatarsOnly() {
+        val data = BackupData(
+            history = listOf(history("v1")),
+            actressOverrides = listOf(
+                com.av123.video.data.db.ActressOverrideEntity(
+                    overrideKey = "path:/a",
+                    tpdbName = "A",
+                    updatedAt = 1L
+                ),
+                com.av123.video.data.db.ActressOverrideEntity(
+                    overrideKey = "path:/b",
+                    tpdbName = "B",
+                    updatedAt = 1L
+                )
+            ),
+            localAvatarData = mapOf("path:/a" to "AAECAw==")
+        )
+        val counts = backupDataCounts(data)
+        assertEquals(2, counts.actressOverrides)
+        assertEquals(1, counts.localAvatars)
+    }
+}

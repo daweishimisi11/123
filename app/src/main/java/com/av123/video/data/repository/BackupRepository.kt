@@ -27,6 +27,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.io.File
 
 private const val TAG = "BackupRepository"
 internal const val BACKUP_SCHEMA_VERSION = 1
@@ -154,7 +155,11 @@ data class BackupPreview(
     val fileSizeBytes: Long,
     val exportedAt: Long,
     val schemaVersion: Int,
-    val counts: BackupCounts
+    val counts: BackupCounts,
+    /** 各空间独立计数（新版合并备份用于展示包含空间，旧版单库备份为空） */
+    val spaceCounts: Map<String, BackupCounts> = emptyMap(),
+    /** 是否为新版双空间合并备份 */
+    val isBundle: Boolean = false
 )
 
 sealed interface BackupPreviewResult {
@@ -177,7 +182,7 @@ sealed interface BackupImportResult {
 /** 备份文件大小的可读格式（B / KB / MB / GB） */
 fun formatBackupSize(bytes: Long): String = formatCacheSize(bytes.coerceAtLeast(0L))
 
-private val BackupJson = Json {
+internal val BackupJson = Json {
     prettyPrint = true
     ignoreUnknownKeys = true
     encodeDefaults = false
@@ -312,7 +317,9 @@ internal fun normalizeImportedFollowedActresses(
 class BackupRepository(
     private val database: VideoHubDatabase,
     private val appContext: Context? = null,
-    private val settingsStore: SettingsStore? = null
+    private val settingsStore: SettingsStore? = null,
+    /** 独立空间的本地头像目录（如 `avatars/space_guru/`）；null 表示默认空间 `avatars/` */
+    private val avatarDir: File? = null
 ) {
 
     /**
@@ -416,7 +423,8 @@ class BackupRepository(
                         if (selection.effectiveLocalAvatars && appContext != null) {
                             val base64 = ActressAvatarStore.encodeLocalAvatarBase64(
                                 appContext,
-                                entity.customAvatarUrl
+                                entity.customAvatarUrl,
+                                avatarDir
                             )
                             if (!base64.isNullOrBlank()) {
                                 localAvatarData[entity.overrideKey] = base64
@@ -701,7 +709,8 @@ class BackupRepository(
                                     ActressAvatarStore.decodeBackupAvatarToLocalFile(
                                         context = appContext,
                                         keyHint = keyHint,
-                                        base64 = payload
+                                        base64 = payload,
+                                        dirOverride = avatarDir
                                     )?.also { decodedPath ->
                                         if (decodedPath.isNotBlank()) {
                                             newlyDecodedLocalFiles += decodedPath
@@ -814,7 +823,7 @@ class BackupRepository(
             withContext(NonCancellable) {
                 if (appContext != null) {
                     cleanupUncommittedDecodedAvatars(roomCommitted, newlyDecodedLocalFiles) { newUrl ->
-                        ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, newUrl)
+                        ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, newUrl, avatarDir)
                     }
                 }
             }
@@ -826,7 +835,7 @@ class BackupRepository(
         return withContext(Dispatchers.IO + NonCancellable) {
             if (appContext != null) {
                 cleanupReplacedOldAvatars(pendingOldLocalDeletes, newlyDecodedLocalFiles) { oldUrl ->
-                    ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, oldUrl)
+                    ActressAvatarStore.deleteLocalAvatarIfOwned(appContext, oldUrl, avatarDir)
                 }
             }
 

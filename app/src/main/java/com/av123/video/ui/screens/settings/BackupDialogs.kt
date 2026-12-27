@@ -175,6 +175,7 @@ internal fun BackupSelectionDialog(
     counts: BackupCounts,
     fileSizeBytes: Long? = null,
     exportedAt: Long = 0L,
+    bundleNote: String? = null,
     onDismiss: () -> Unit,
     onConfirm: (BackupSelection) -> Unit
 ) {
@@ -231,6 +232,14 @@ internal fun BackupSelectionDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (!bundleNote.isNullOrBlank()) {
+                    Text(
+                        text = bundleNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,

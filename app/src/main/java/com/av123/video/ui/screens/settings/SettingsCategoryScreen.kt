@@ -127,8 +127,7 @@ fun SettingsCategoryScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             val result = runCatching {
-                val activeBackupRepo = container.backupRepositoryForWorkspace(container.activeWorkspaceId.value)
-                val exported = activeBackupRepo.exportBackup(selection)
+                val exported = container.backupBundleRepository.exportBackup(selection)
                 val bytes = exported.json.toByteArray(Charsets.UTF_8)
                 withContext(Dispatchers.IO) {
                     // 使用 "wt" 模式确保覆盖同名旧备份文件时截断尾部，避免残留旧 JSON 导致导入解析失败
@@ -165,8 +164,7 @@ fun SettingsCategoryScreen(
                         it.readText()
                     } ?: error("无法读取文件")
                 }
-                val activeBackupRepo = container.backupRepositoryForWorkspace(container.activeWorkspaceId.value)
-                text to activeBackupRepo.previewBackupJson(text)
+                text to container.backupBundleRepository.previewBackupJson(text)
             }.getOrElse {
                 snackbarHostState.showAppSnackbar(
                     message = resources.getString(R.string.profile_import_failed, it.message ?: "读取失败"),
@@ -322,8 +320,7 @@ fun SettingsCategoryScreen(
                     onExportData = {
                         scope.launch {
                             val counts = runCatching {
-                                val activeBackupRepo = container.backupRepositoryForWorkspace(container.activeWorkspaceId.value)
-                                activeBackupRepo.inspectLocalBackup()
+                                container.backupBundleRepository.inspectLocalBackup()
                             }.getOrNull()
                             if (counts != null) {
                                 exportPreviewCounts = counts
@@ -544,6 +541,7 @@ fun SettingsCategoryScreen(
         BackupSelectionDialog(
             mode = BackupSelectionMode.EXPORT,
             counts = counts,
+            bundleNote = resources.getString(R.string.backup_export_all_spaces_note),
             onDismiss = { exportPreviewCounts = null },
             onConfirm = { selection ->
                 exportPreviewCounts = null
@@ -554,18 +552,33 @@ fun SettingsCategoryScreen(
     }
 
     pendingImport?.let { state ->
+        val importNote = if (state.preview.isBundle) {
+            val names = state.preview.spaceCounts.keys
+                .sortedBy { if (it == com.av123.video.data.source.DEFAULT_WORKSPACE_ID) 0 else 1 }
+                .map { workspaceId ->
+                    if (workspaceId == com.av123.video.data.source.GURU_WORKSPACE_ID) {
+                        stringResource(R.string.workspace_guru_name)
+                    } else {
+                        stringResource(R.string.workspace_default_name)
+                    }
+                }
+                .joinToString("、")
+            stringResource(R.string.backup_import_bundle_spaces, names)
+        } else {
+            stringResource(R.string.backup_import_legacy_note)
+        }
         BackupSelectionDialog(
             mode = BackupSelectionMode.IMPORT,
             counts = state.preview.counts,
             fileSizeBytes = state.preview.fileSizeBytes,
             exportedAt = state.preview.exportedAt,
+            bundleNote = importNote,
             onDismiss = { pendingImport = null },
             onConfirm = { selection ->
                 pendingImport = null
                 // 放在进程级 appScope 中执行：离开设置页不会取消导入并打断头像落盘与数据库事务的原子性
                 container.appScope.launch {
-                    val activeBackupRepo = container.backupRepositoryForWorkspace(container.activeWorkspaceId.value)
-                    when (val result = activeBackupRepo.importJson(state.rawJson, selection)) {
+                    when (val result = container.backupBundleRepository.importJson(state.rawJson, selection)) {
                         is BackupImportResult.Success -> {
                             runCatchingCancellable {
                                 container.videoRepository.reapplyAllActressOverridesAfterImport()

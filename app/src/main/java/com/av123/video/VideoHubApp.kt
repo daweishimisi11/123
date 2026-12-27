@@ -388,6 +388,18 @@ class AppContainer(context: Context) {
     val backupRepository: BackupRepository by lazy {
         BackupRepository(database, appContext, settingsStore)
     }
+    /** 双空间合并备份协调器（自动兼容旧版单库 JSON 导入到 default 空间） */
+    val backupBundleRepository: com.av123.video.data.repository.BackupBundleRepository by lazy {
+        com.av123.video.data.repository.BackupBundleRepository(
+            workspaceIdsProvider = {
+                (listOf(com.av123.video.data.source.DEFAULT_WORKSPACE_ID) +
+                    workspaceRegistry.allSpecs().map { it.workspaceId })
+                    .distinct()
+            },
+            repositoryProvider = { workspaceId -> backupRepositoryForWorkspace(workspaceId) },
+            settingsStore = settingsStore
+        )
+    }
     val cacheManager: CacheManager = CacheManager(
         appContext,
         pageCacheStore,
@@ -487,7 +499,7 @@ class AppContainer(context: Context) {
         }
         return backupRepositories.getOrPut(spec.workspaceId) {
             val ws = workspaceManager.containerForWorkspace(spec.workspaceId)
-            BackupRepository(ws.database, appContext, settingsStore)
+            BackupRepository(ws.database, appContext, settingsStore, ws.avatarDir)
         }
     }
 
