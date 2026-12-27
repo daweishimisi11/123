@@ -54,7 +54,8 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.av123.video"
+        // 独立共存包名：可与正式包 com.av123.video 同机安装、互不覆盖
+        applicationId = "com.av123.video.glass"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = appVersionCode
