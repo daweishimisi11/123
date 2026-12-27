@@ -615,7 +615,10 @@ interface ActressOverrideDao {
         "UPDATE actress_overrides SET " +
             "tpdbPerformerId = '', tpdbName = '', tpdbJapaneseName = '', tpdbAvatarUrl = '', " +
             "forceUseTpdbAvatar = 0, tpdbAge = '', tpdbBirthday = '', tpdbHeight = '', tpdbMeasurements = '', " +
-            "tpdbCup = '', tpdbDebut = '', tpdbAliasesJson = '', tpdbBio = '', updatedAt = :updatedAt " +
+            "tpdbCup = '', tpdbDebut = '', tpdbCareerEndYear = '', tpdbRating = '', " +
+            "tpdbBirthplace = '', tpdbBirthplaceCode = '', tpdbNationality = '', " +
+            "tpdbAstrology = '', tpdbHairColour = '', tpdbEyeColour = '', tpdbWeight = '', " +
+            "tpdbTattoos = '', tpdbPiercings = '', tpdbAliasesJson = '', tpdbBio = '', updatedAt = :updatedAt " +
             "WHERE overrideKey = :overrideKey"
     )
     suspend fun clearTpdbFields(overrideKey: String, updatedAt: Long)

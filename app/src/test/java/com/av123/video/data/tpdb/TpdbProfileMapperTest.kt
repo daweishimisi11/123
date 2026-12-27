@@ -2,6 +2,7 @@ package com.av123.video.data.tpdb
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
@@ -128,5 +129,63 @@ class TpdbProfileMapperTest {
         assertEquals("89-58-86", p.measurements)
         assertEquals("E罩杯", p.cup)
         assertNull(TpdbProfileMapper.parseSinglePerformerResponse("{}"))
+    }
+
+    @Test
+    fun parseExtendedWesternFields_filtersPlaceholdersAndMapsEmojis() {
+        val json = """
+            {
+              "data": {
+                "id": "kelly-uuid",
+                "slug": "kelly-collins",
+                "name": "Kelly Collins",
+                "rating": 4.717391304347826,
+                "extras": {
+                  "birthday": "1999-08-15",
+                  "birthplace": "Russian Federation",
+                  "birthplace_code": "RU",
+                  "nationality": "Russian",
+                  "astrology": "Leo",
+                  "hair_colour": "Blonde",
+                  "eye_colour": "Green",
+                  "weight": "43kg",
+                  "height": "165cm",
+                  "measurements": "34C-24-33",
+                  "cupsize": "34C",
+                  "tattoos": "Left lower arm",
+                  "piercings": "No Piercings",
+                  "career_start_year": 2022,
+                  "career_end_year": 2025
+                }
+              }
+            }
+        """.trimIndent()
+        val p = TpdbProfileMapper.parseSinglePerformerResponse(json, fixedToday)!!
+        assertEquals("4.72", p.rating)
+        assertEquals("1999-08-15", p.birthday)
+        assertEquals("Russian Federation", p.birthplace)
+        assertEquals("RU", p.birthplaceCode)
+        assertEquals("Russian", p.nationality)
+        assertEquals("Leo", p.astrology)
+        assertEquals("Blonde", p.hairColour)
+        assertEquals("Green", p.eyeColour)
+        assertEquals("43kg", p.weight)
+        assertEquals("Left lower arm", p.tattoos)
+        assertEquals("", p.piercings)
+        assertEquals("2022", p.debut)
+        assertEquals("2025", p.careerEndYear)
+        assertEquals("🇷🇺", countryCodeToFlagEmoji("RU"))
+        assertEquals("🇺🇦", countryCodeToFlagEmoji("ua"))
+        assertEquals("", countryCodeToFlagEmoji("USA"))
+        assertEquals("♌", astrologyToEmoji("Leo"))
+        assertEquals("♏", astrologyToEmoji("scorpio"))
+        assertEquals("", astrologyToEmoji("unknown"))
+        assertEquals("", TpdbProfileMapper.sanitizeBodyModText("No"))
+        assertEquals("", TpdbProfileMapper.sanitizeBodyModText("null"))
+        assertEquals("", TpdbProfileMapper.sanitizeBodyModText("-"))
+        assertEquals("43kg", TpdbProfileMapper.normalizeWeightText("95lb"))
+        assertTrue(p.summaryLine.contains("2022-2025"))
+        assertTrue(p.summaryLine.contains("🇷🇺 Russian"))
+        assertTrue(p.summaryLine.contains("★ 4.72"))
     }
 }

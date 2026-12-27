@@ -32,7 +32,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PeerVideoHintEntity::class,
         ActressAvatarNegativeEntity::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = true
 )
 abstract class VideoHubDatabase : RoomDatabase() {
@@ -706,6 +706,31 @@ abstract class VideoHubDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v17 -> v18：`actress_overrides` 新增 TPDB 扩展资料列（评分/出生地/国家码/国籍/星座/发色/瞳色/体重/纹身/穿孔/生涯结束年）。
+         */
+        private val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                listOf(
+                    "tpdbCareerEndYear",
+                    "tpdbRating",
+                    "tpdbBirthplace",
+                    "tpdbBirthplaceCode",
+                    "tpdbNationality",
+                    "tpdbAstrology",
+                    "tpdbHairColour",
+                    "tpdbEyeColour",
+                    "tpdbWeight",
+                    "tpdbTattoos",
+                    "tpdbPiercings"
+                ).forEach { column ->
+                    db.execSQL(
+                        "ALTER TABLE `actress_overrides` ADD COLUMN `$column` TEXT NOT NULL DEFAULT ''"
+                    )
+                }
+            }
+        }
+
         private const val DATABASE_NAME = "videohub.db"
 
         /**
@@ -734,7 +759,8 @@ abstract class VideoHubDatabase : RoomDatabase() {
                     MIGRATION_13_14,
                     MIGRATION_14_15,
                     MIGRATION_15_16,
-                    MIGRATION_16_17
+                    MIGRATION_16_17,
+                    MIGRATION_17_18
                 )
                 .build()
 

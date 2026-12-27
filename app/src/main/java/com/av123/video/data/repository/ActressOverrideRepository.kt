@@ -75,6 +75,17 @@ internal fun ActressOverrideEntity.hasTpdbData(): Boolean =
         tpdbMeasurements.isNotBlank() ||
         tpdbCup.isNotBlank() ||
         tpdbDebut.isNotBlank() ||
+        tpdbCareerEndYear.isNotBlank() ||
+        tpdbRating.isNotBlank() ||
+        tpdbBirthplace.isNotBlank() ||
+        tpdbBirthplaceCode.isNotBlank() ||
+        tpdbNationality.isNotBlank() ||
+        tpdbAstrology.isNotBlank() ||
+        tpdbHairColour.isNotBlank() ||
+        tpdbEyeColour.isNotBlank() ||
+        tpdbWeight.isNotBlank() ||
+        tpdbTattoos.isNotBlank() ||
+        tpdbPiercings.isNotBlank() ||
         tpdbAliasesJson.isNotBlank() ||
         tpdbBio.isNotBlank()
 
@@ -195,6 +206,21 @@ fun mergeActressProfileWithOverride(
         japaneseName = resolvedJapaneseName,
         meta = resolvedMeta,
         debut = resolvedDebut,
+        careerEndYear = profile.careerEndYear.ifBlank { override.tpdbCareerEndYear.trim() },
+        rating = profile.rating.ifBlank { override.tpdbRating.trim() },
+        birthplace = profile.birthplace.ifBlank { override.tpdbBirthplace.trim() },
+        birthplaceCode = profile.birthplaceCode.ifBlank { override.tpdbBirthplaceCode.trim() },
+        nationality = profile.nationality.ifBlank { override.tpdbNationality.trim() },
+        astrology = profile.astrology.ifBlank { override.tpdbAstrology.trim() },
+        hairColour = profile.hairColour.ifBlank { override.tpdbHairColour.trim() },
+        eyeColour = profile.eyeColour.ifBlank { override.tpdbEyeColour.trim() },
+        weight = profile.weight.ifBlank { override.tpdbWeight.trim() },
+        tattoos = profile.tattoos.ifBlank {
+            com.av123.video.data.tpdb.TpdbProfileMapper.sanitizeBodyModText(override.tpdbTattoos)
+        },
+        piercings = profile.piercings.ifBlank {
+            com.av123.video.data.tpdb.TpdbProfileMapper.sanitizeBodyModText(override.tpdbPiercings)
+        },
         aliases = resolvedAliases,
         bio = resolvedBio,
         hasCustomAvatar = hasCustomAvatar,
@@ -590,6 +616,17 @@ class ActressOverrideRepository(
                 tpdbMeasurements = candidate.measurements,
                 tpdbCup = candidate.cup,
                 tpdbDebut = candidate.debut,
+                tpdbCareerEndYear = candidate.careerEndYear,
+                tpdbRating = candidate.rating,
+                tpdbBirthplace = candidate.birthplace,
+                tpdbBirthplaceCode = candidate.birthplaceCode,
+                tpdbNationality = candidate.nationality,
+                tpdbAstrology = candidate.astrology,
+                tpdbHairColour = candidate.hairColour,
+                tpdbEyeColour = candidate.eyeColour,
+                tpdbWeight = candidate.weight,
+                tpdbTattoos = candidate.tattoos,
+                tpdbPiercings = candidate.piercings,
                 tpdbAliasesJson = encodeTpdbAliases(candidate.aliases),
                 tpdbBio = candidate.bio,
                 updatedAt = now
@@ -635,6 +672,17 @@ class ActressOverrideRepository(
                     tpdbMeasurements = "",
                     tpdbCup = "",
                     tpdbDebut = "",
+                    tpdbCareerEndYear = "",
+                    tpdbRating = "",
+                    tpdbBirthplace = "",
+                    tpdbBirthplaceCode = "",
+                    tpdbNationality = "",
+                    tpdbAstrology = "",
+                    tpdbHairColour = "",
+                    tpdbEyeColour = "",
+                    tpdbWeight = "",
+                    tpdbTattoos = "",
+                    tpdbPiercings = "",
                     tpdbAliasesJson = "",
                     tpdbBio = "",
                     updatedAt = now
@@ -755,6 +803,17 @@ class ActressOverrideRepository(
                         tpdbMeasurements = tpdbDonor.tpdbMeasurements,
                         tpdbCup = tpdbDonor.tpdbCup,
                         tpdbDebut = tpdbDonor.tpdbDebut,
+                        tpdbCareerEndYear = tpdbDonor.tpdbCareerEndYear,
+                        tpdbRating = tpdbDonor.tpdbRating,
+                        tpdbBirthplace = tpdbDonor.tpdbBirthplace,
+                        tpdbBirthplaceCode = tpdbDonor.tpdbBirthplaceCode,
+                        tpdbNationality = tpdbDonor.tpdbNationality,
+                        tpdbAstrology = tpdbDonor.tpdbAstrology,
+                        tpdbHairColour = tpdbDonor.tpdbHairColour,
+                        tpdbEyeColour = tpdbDonor.tpdbEyeColour,
+                        tpdbWeight = tpdbDonor.tpdbWeight,
+                        tpdbTattoos = tpdbDonor.tpdbTattoos,
+                        tpdbPiercings = tpdbDonor.tpdbPiercings,
                         tpdbAliasesJson = tpdbDonor.tpdbAliasesJson,
                         tpdbBio = tpdbDonor.tpdbBio
                     )

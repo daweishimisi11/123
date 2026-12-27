@@ -20,12 +20,22 @@ data class TpdbPerformerCandidate(
     val measurements: String = "",
     val cup: String = "",
     val debut: String = "",
+    val careerEndYear: String = "",
+    val rating: String = "",
+    val birthplace: String = "",
+    val birthplaceCode: String = "",
     val nationality: String = "",
+    val astrology: String = "",
+    val hairColour: String = "",
+    val eyeColour: String = "",
+    val weight: String = "",
+    val tattoos: String = "",
+    val piercings: String = "",
     val aliases: List<String> = emptyList(),
     val bio: String = "",
     val gender: String = ""
 ) {
-    /** 用于候选列表展示的紧凑摘要行（仅拼接非空维度；生日与周岁并列展示） */
+    /** 用于候选列表展示的紧凑摘要行（仅拼接非空维度；生日与周岁并列，完结生涯展示为 xxxx-xxxx） */
     val summaryLine: String
         get() {
             val birthAge = when {
@@ -34,15 +44,55 @@ data class TpdbPerformerCandidate(
                 age.isNotBlank() -> age
                 else -> null
             }
+            val flag = countryCodeToFlagEmoji(birthplaceCode)
+            val regionLabel = nationality.ifBlank { birthplace }.takeIf { it.isNotBlank() }?.let {
+                if (flag.isNotBlank()) "$flag $it" else it
+            }
+            val careerLabel = when {
+                debut.isNotBlank() && careerEndYear.isNotBlank() -> "$debut-$careerEndYear"
+                debut.isNotBlank() -> "${debut}出道"
+                careerEndYear.isNotBlank() -> "止于$careerEndYear"
+                else -> null
+            }
             return listOf(
-                nationality.takeIf { it.isNotBlank() },
+                rating.takeIf { it.isNotBlank() }?.let { "★ $it" },
+                regionLabel,
                 birthAge,
                 height.takeIf { it.isNotBlank() },
+                weight.takeIf { it.isNotBlank() },
                 measurements.takeIf { it.isNotBlank() },
                 cup.takeIf { it.isNotBlank() },
-                debut.takeIf { it.isNotBlank() }?.let { "${it}出道" }
+                careerLabel
             ).filterNotNull().joinToString(" · ")
         }
+}
+
+/** 将两位 ISO 国家/地区码转为国旗 Emoji（如 `RU` -> `🇷🇺`），非法输入返回空串 */
+fun countryCodeToFlagEmoji(rawCode: String): String {
+    val clean = rawCode.trim().uppercase()
+    if (clean.length != 2 || !clean.all { it in 'A'..'Z' }) return ""
+    val base = 0x1F1E6
+    return buildString(4) {
+        appendCodePoint(base + (clean[0] - 'A'))
+        appendCodePoint(base + (clean[1] - 'A'))
+    }
+}
+
+/** 将英文星座名称映射为对应 Emoji 图标（如 `Leo` -> `♌`），未知返回空串 */
+fun astrologyToEmoji(rawSign: String): String = when (rawSign.trim().lowercase()) {
+    "aries" -> "♈"
+    "taurus" -> "♉"
+    "gemini" -> "♊"
+    "cancer" -> "♋"
+    "leo" -> "♌"
+    "virgo" -> "♍"
+    "libra" -> "♎"
+    "scorpio" -> "♏"
+    "sagittarius" -> "♐"
+    "capricorn" -> "♑"
+    "aquarius" -> "♒"
+    "pisces" -> "♓"
+    else -> ""
 }
 
 /** 创作者性别归类（供 Guru 创作者排序与进度条头像防闪使用） */

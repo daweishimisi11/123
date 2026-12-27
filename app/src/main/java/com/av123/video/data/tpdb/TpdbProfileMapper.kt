@@ -13,6 +13,7 @@ import kotlinx.serialization.json.contentOrNull
 import java.net.URLDecoder
 import java.time.LocalDate
 import java.time.Period
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -36,6 +37,12 @@ object TpdbProfileMapper {
     private val INCH_HINT_REGEX = Regex("""["”]|\bin\b|\binch(?:es)?\b""", RegexOption.IGNORE_CASE)
     private val BIRTHDAY_DATE_REGEX = Regex("""^(\d{4}-\d{2}-\d{2})""")
     private val YEAR_REGEX = Regex("""^(\d{4})""")
+    private val WEIGHT_KG_REGEX = Regex("""(\d{2,3}(?:\.\d+)?)\s*(?:kg)?$""", RegexOption.IGNORE_CASE)
+    private val WEIGHT_LB_REGEX = Regex("""(\d{2,3}(?:\.\d+)?)\s*(?:lbs?|pounds?)$""", RegexOption.IGNORE_CASE)
+    private val EMPTY_BODY_MOD_VALUES = setOf(
+        "no", "none", "null", "n/a", "na", "-", "--", "unknown",
+        "no tattoo", "no tattoos", "no piercing", "no piercings", "none known"
+    )
     private val JA_WIKI_REGEX = Regex("""^https?://ja\.wikipedia\.org/wiki/([^?#]+)""", RegexOption.IGNORE_CASE)
     private val WIKI_DISAMBIG_SUFFIX = Regex("""\s*[（(][^()（）]+[）)]$""")
 
@@ -183,13 +190,41 @@ object TpdbProfileMapper {
             "debut"
         ).ifBlank { firstNonBlankString(primary, fallback, "career_start_year", "debut_year") }
         val debut = normalizeDebutYear(debutRaw, today)
+        val careerEndRaw = firstNonBlankString(
+            primaryExtras,
+            fallbackExtras,
+            "career_end_year"
+        ).ifBlank { firstNonBlankString(primary, fallback, "career_end_year") }
+        val careerEndYear = normalizeDebutYear(careerEndRaw, today)
 
+        val ratingRaw = firstNonBlankString(primary, fallback, "rating")
+        val rating = normalizeRatingText(ratingRaw)
+
+        val birthplace = firstNonBlankString(
+            primaryExtras,
+            fallbackExtras,
+            "birthplace"
+        ).ifBlank { firstNonBlankString(primary, fallback, "birthplace") }
+        val birthplaceCode = firstNonBlankString(
+            primaryExtras,
+            fallbackExtras,
+            "birthplace_code"
+        ).ifBlank { firstNonBlankString(primary, fallback, "birthplace_code") }
+            .uppercase(Locale.ROOT)
+            .takeIf { it.length == 2 && it.all { ch -> ch in 'A'..'Z' } }
+            .orEmpty()
         val nationality = firstNonBlankString(
             primaryExtras,
             fallbackExtras,
-            "nationality",
-            "birthplace_code"
+            "nationality"
         )
+        val astrology = firstNonBlankString(primaryExtras, fallbackExtras, "astrology")
+        val hairColour = firstNonBlankString(primaryExtras, fallbackExtras, "hair_colour", "haircolor")
+        val eyeColour = firstNonBlankString(primaryExtras, fallbackExtras, "eye_colour", "eyecolor")
+        val weightRaw = firstNonBlankString(primaryExtras, fallbackExtras, "weight")
+        val weight = normalizeWeightText(weightRaw)
+        val tattoos = sanitizeBodyModText(firstNonBlankString(primaryExtras, fallbackExtras, "tattoos"))
+        val piercings = sanitizeBodyModText(firstNonBlankString(primaryExtras, fallbackExtras, "piercings"))
         val bio = firstNonBlankString(primary, fallback, "bio")
             .takeUnless { it.equals("null", ignoreCase = true) }
             .orEmpty()
@@ -208,7 +243,17 @@ object TpdbProfileMapper {
             measurements = measurements,
             cup = cup,
             debut = debut,
+            careerEndYear = careerEndYear,
+            rating = rating,
+            birthplace = birthplace,
+            birthplaceCode = birthplaceCode,
             nationality = nationality,
+            astrology = astrology,
+            hairColour = hairColour,
+            eyeColour = eyeColour,
+            weight = weight,
+            tattoos = tattoos,
+            piercings = piercings,
             aliases = cleanedAliases,
             bio = bio,
             gender = gender
@@ -303,6 +348,35 @@ object TpdbProfileMapper {
         val yearStr = YEAR_REGEX.find(raw.trim())?.groupValues?.get(1) ?: return ""
         val year = yearStr.toIntOrNull() ?: return ""
         return if (year in 1950..(today.year + 1)) year.toString() else ""
+    }
+
+    internal fun normalizeRatingText(raw: String): String {
+        val value = raw.trim().toDoubleOrNull() ?: return ""
+        if (value <= 0.0 || value > 5.0) return ""
+        return String.format(Locale.US, "%.2f", value)
+    }
+
+    internal fun normalizeWeightText(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank() || trimmed.equals("null", ignoreCase = true) || trimmed == "0") return ""
+        WEIGHT_KG_REGEX.matchEntire(trimmed)?.let { m ->
+            val kg = m.groupValues[1].toDoubleOrNull()?.roundToInt() ?: return ""
+            return if (kg in 30..200) "${kg}kg" else ""
+        }
+        WEIGHT_LB_REGEX.matchEntire(trimmed)?.let { m ->
+            val lb = m.groupValues[1].toDoubleOrNull() ?: return ""
+            val kg = (lb * 0.45359237).roundToInt()
+            return if (kg in 30..200) "${kg}kg" else ""
+        }
+        return ""
+    }
+
+    /** 清洗纹身/穿孔字段：过滤 `no`、`none`、`null`、`no tattoos`、`no piercings`、`-` 等无实质内容占位 */
+    internal fun sanitizeBodyModText(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        val lower = trimmed.lowercase(Locale.ROOT)
+        return if (lower in EMPTY_BODY_MOD_VALUES) "" else trimmed
     }
 
     private fun unwrapAttributes(obj: JsonObject): JsonObject {

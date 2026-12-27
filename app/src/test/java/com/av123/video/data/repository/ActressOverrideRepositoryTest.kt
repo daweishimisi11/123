@@ -223,6 +223,42 @@ class ActressOverrideRepositoryTest {
     }
 
     @Test
+    fun mergeActressProfileWithOverride_mergesExtendedTpdbFieldsAndDropsNoPlaceholders() {
+        val base = ActressProfile(name = "Kama Oxi", siteId = "guru")
+        val override = ActressOverrideEntity(
+            overrideKey = "guru:kama oxi",
+            tpdbPerformerId = "tpdb-kama",
+            tpdbName = "Kama Oxi",
+            tpdbRating = "4.63",
+            tpdbBirthplace = "Kiev, Ukraine",
+            tpdbBirthplaceCode = "UA",
+            tpdbNationality = "Ukrainian",
+            tpdbAstrology = "Scorpio",
+            tpdbHairColour = "Black",
+            tpdbEyeColour = "Hazel",
+            tpdbWeight = "45kg",
+            tpdbTattoos = "No",
+            tpdbPiercings = "No Piercings",
+            tpdbDebut = "2022",
+            tpdbCareerEndYear = "2026",
+            updatedAt = 1L
+        )
+        val merged = mergeActressProfileWithOverride(base, override)
+        assertEquals("4.63", merged.rating)
+        assertEquals("Kiev, Ukraine", merged.birthplace)
+        assertEquals("UA", merged.birthplaceCode)
+        assertEquals("Ukrainian", merged.nationality)
+        assertEquals("Scorpio", merged.astrology)
+        assertEquals("Black", merged.hairColour)
+        assertEquals("Hazel", merged.eyeColour)
+        assertEquals("45kg", merged.weight)
+        assertEquals("", merged.tattoos)
+        assertEquals("", merged.piercings)
+        assertEquals("2022", merged.debut)
+        assertEquals("2026", merged.careerEndYear)
+    }
+
+    @Test
     fun saveAndClearCustomAvatarAndTpdb_sharesAcrossSitesAndSyncsFollowed() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
