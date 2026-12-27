@@ -26,6 +26,6 @@ sealed interface CategoryFilter {
 
         /** 站点解析出的分类名转成类型化筛选；“全部”是唯一哨兵 */
         fun fromLabel(label: String): CategoryFilter =
-            if (label == ALL_LABEL) All else Named(label)
+            if (label == ALL_LABEL || label.equals("All", ignoreCase = true)) All else Named(label)
     }
 }

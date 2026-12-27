@@ -410,14 +410,21 @@ internal fun DetailInfoRow(
     val isCreatorRow = remember(row.label, row.chips) {
         WesternTpdbAutoEnricher.isCreatorRow(row)
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    val isWrappedChips = row.chips.isNotEmpty() && !isCreatorRow
+    Row(verticalAlignment = if (isWrappedChips) Alignment.Top else Alignment.CenterVertically) {
         Text(
             text = row.label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .width(72.dp)
-                .align(Alignment.CenterVertically)
+                .then(
+                    if (isWrappedChips) {
+                        Modifier.padding(top = 6.dp)
+                    } else {
+                        Modifier.align(Alignment.CenterVertically)
+                    }
+                )
         )
         if (row.chips.isEmpty()) {
             Text(

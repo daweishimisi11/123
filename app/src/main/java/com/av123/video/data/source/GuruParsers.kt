@@ -308,10 +308,19 @@ internal object GuruParsers {
         val doc = Jsoup.parse(html, baseUrl)
 
         // 仅读侧边主导航，忽略 `.after-header__nav` 推广横条
+        val baseHost = SiteUrls.host(baseUrl)
         val navChannels = doc.select("nav.sidebar__nav a.nav__item[href]")
             .mapNotNull { link ->
                 val href = link.attr("href").trim()
                 if (href.isBlank() || isBlockedAdUrl(href)) return@mapNotNull null
+                if (href.startsWith("http://", ignoreCase = true) ||
+                    href.startsWith("https://", ignoreCase = true)
+                ) {
+                    val linkHost = SiteUrls.host(href)
+                    if (linkHost == null || (baseHost != null && !linkHost.equals(baseHost, ignoreCase = true))) {
+                        return@mapNotNull null
+                    }
+                }
                 val path = normalizeEnglishPath(href, baseUrl)
                 if (isBrokenRoutePath(path)) return@mapNotNull null
                 val label = link.text().trim()

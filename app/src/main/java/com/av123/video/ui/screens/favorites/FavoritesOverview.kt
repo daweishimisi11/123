@@ -286,7 +286,7 @@ private fun UngroupedRow(
                                     record = record,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
+                                        .aspectRatio(CoverUrlPolicy.aspectRatioForSite(record.video.siteId))
                                         .clip(AppShapes.Small)
                                 )
                             } else {

@@ -231,11 +231,22 @@ fun ProfileScreen(
         ) {
             // 1. 空间概览融合卡片（B-3 弥散光晕 + 光学毛玻璃 + 滚动微视差）
             item {
+                val workspaceName = if (activeWorkspaceId == com.av123.video.data.source.GURU_WORKSPACE_ID) {
+                    stringResource(R.string.workspace_guru_name)
+                } else {
+                    stringResource(R.string.workspace_default_name)
+                }
+                val workspaceBadges = remember(activeWorkspaceId) {
+                    container.workspaceRegistry.siteIdsInWorkspace(activeWorkspaceId)
+                        .map { container.siteRegistry.shortBadge(it) }
+                        .filter { it.isNotBlank() }
+                        .ifEmpty { listOf("123", "LTX") }
+                }
                 WorkspaceOverviewCard(
-                    workspaceId = "default",
-                    workspaceName = stringResource(R.string.workspace_default_name),
+                    workspaceId = activeWorkspaceId,
+                    workspaceName = workspaceName,
                     workspaceSubtitle = stringResource(R.string.workspace_default_subtitle),
-                    siteBadges = listOf("123", "LTX"),
+                    siteBadges = workspaceBadges,
                     todayWatchMs = todayWatchMs,
                     historyCount = historyCount,
                     followedCount = followedCount,

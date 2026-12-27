@@ -590,10 +590,13 @@ private fun HistoryItem(
         record.video.durationText.isNotBlank() -> record.video.durationText
         else -> ""
     }
-    val episodeText = if (record.video.episodeCount > 1) {
-        stringResource(R.string.history_episode_badge, record.episodeIndex + 1)
-    } else {
-        ""
+    val isProgressiveMp4 = com.av123.video.data.source.SiteCapabilities
+        .defaultFor(record.video.siteId).streamProtocol ==
+        com.av123.video.data.source.StreamProtocol.PROGRESSIVE_MP4
+    val episodeText = when {
+        record.video.episodeCount <= 1 -> ""
+        isProgressiveMp4 -> record.video.episodes.getOrNull(record.episodeIndex)?.name?.trim().orEmpty()
+        else -> stringResource(R.string.history_episode_badge, record.episodeIndex + 1)
     }
     val timeText = formatRelativeDayTimestamp(record.watchedAt, today)
     val metaText = if (record.video.category.isBlank()) {
@@ -659,7 +662,7 @@ private fun HistoryItem(
             Box(
                 modifier = Modifier
                     .width(124.dp)
-                    .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
+                    .aspectRatio(CoverUrlPolicy.aspectRatioForSite(record.video.siteId))
                     .clip(AppShapes.Compact)
                     .then(
                         when {
