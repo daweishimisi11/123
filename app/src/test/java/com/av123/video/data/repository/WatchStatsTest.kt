@@ -217,4 +217,59 @@ class WatchStatsTest {
             stats.categories.map { it.category to it.count }
         )
     }
+
+    @Test
+    fun combinedStats_sumsSameDayAcrossWorkspacesAndMergesRecords() {
+        val snapshots = listOf(
+            WorkspaceStatsSnapshot(
+                workspaceId = "default",
+                daily = listOf(
+                    daily("2025-03-09", 2_000L),
+                    daily("2025-03-10", 4_000L)
+                ),
+                records = listOf(
+                    record("a", "剧情", positionMs = 100_000L, durationMs = 100_000L),
+                    record("b", "动作", positionMs = 10_000L, durationMs = 100_000L)
+                )
+            ),
+            WorkspaceStatsSnapshot(
+                workspaceId = "guru",
+                daily = listOf(
+                    daily("2025-03-10", 6_000L),
+                    daily("2025-03-08", 1_000L)
+                ),
+                records = listOf(
+                    record("g1", "剧情", positionMs = 50_000L, durationMs = 100_000L)
+                )
+            )
+        )
+
+        val stats = buildCombinedWatchStats(snapshots, today)
+
+        assertEquals(10_000L, stats.todayMs)
+        assertEquals(13_000L, stats.last7DaysMs)
+        assertEquals(13_000L, stats.totalMs)
+        assertEquals(3, stats.activeDays)
+        assertEquals(3, stats.streakDays)
+        assertEquals(3, stats.longestStreak)
+        assertEquals(3, stats.totalVideos)
+        assertEquals(1, stats.finishedVideos)
+        assertEquals(2, stats.continueWatching)
+        assertEquals(
+            listOf("剧情" to 2, "动作" to 1),
+            stats.categories.map { it.category to it.count }
+        )
+        assertEquals(
+            listOf(0L, 0L, 0L, 0L, 1_000L, 2_000L, 10_000L),
+            stats.week7.map { it.playMs }
+        )
+    }
+
+    @Test
+    fun combinedStats_emptySnapshotsMatchesEmptyStats() {
+        val stats = buildCombinedWatchStats(emptyList(), today)
+        assertEquals(0L, stats.totalMs)
+        assertEquals(0, stats.totalVideos)
+        assertEquals(HEATMAP_DAYS, stats.heatmap.size)
+    }
 }

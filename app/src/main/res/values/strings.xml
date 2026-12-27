@@ -462,6 +462,13 @@
     <string name="stats_heatmap_more">多</string>
     <string name="stats_unit_days">%1$d 天</string>
     <string name="stats_empty_title">还没有观看记录</string>
+    <string name="stats_empty_current_title">当前空间还没有观看记录</string>
+    <string name="stats_empty_current_subtitle">可切换到「全部空间」查看其他空间的观看统计</string>
+    <string name="stats_scope_all">全部空间</string>
+    <string name="stats_scope_current">当前空间</string>
+    <string name="stats_total_label_all">累计观看 · 全部空间</string>
+    <string name="stats_workspace_breakdown">各空间明细</string>
+    <string name="stats_workspace_row_sub">今日 %1$s · 近 7 天 %2$s</string>
     <string name="profile_watch_stats">观看统计</string>
     <string name="profile_watch_stats_subtitle">今日 %1$s</string>
     <!-- 应用锁 -->

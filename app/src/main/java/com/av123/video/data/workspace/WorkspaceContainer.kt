@@ -68,6 +68,18 @@ class WorkspaceContainerManager(
     fun containerForSite(siteId: String?): WorkspaceContainer =
         containerForWorkspace(registry.workspaceIdForSite(siteId))
 
+    /**
+     * 仅返回已加载或磁盘上已存在的空间容器（不主动创建空库文件），
+     * 供跨空间统计总览等只读聚合场景使用。
+     */
+    fun containerForWorkspaceIfExists(workspaceId: String?): WorkspaceContainer? {
+        val spec = registry.specForWorkspace(workspaceId)
+        containers[spec.workspaceId]?.let { return it }
+        if (spec.workspaceId == DEFAULT_WORKSPACE_ID) return defaultContainer()
+        if (!appContext.getDatabasePath(spec.databaseName).exists()) return null
+        return containerForWorkspace(spec.workspaceId)
+    }
+
     fun loadedWorkspaceIds(): Set<String> = containers.keys.toSet()
 
     private fun createIsolatedContainer(spec: WorkspaceSpec): WorkspaceContainer {

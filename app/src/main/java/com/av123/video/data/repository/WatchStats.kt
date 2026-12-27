@@ -52,6 +52,43 @@ data class WatchStats(
         get() = if (totalVideos == 0) 0f else finishedVideos.toFloat() / totalVideos
 }
 
+/** 单个空间的统计原始快照（每日时长行 + 观看历史记录），供跨空间总览聚合。 */
+data class WorkspaceStatsSnapshot(
+    val workspaceId: String,
+    val daily: List<WatchDailyEntity>,
+    val records: List<WatchRecord>
+)
+
+/**
+ * 跨空间统计总览：并行读取各空间快照后合并计算。
+ * - 同一日期在多个空间产生的 `watch_daily` 时长按天相加；
+ * - 观看历史记录直接拼接（不同空间主键隔离，不会重复）；
+ * - 其余指标（连续天数、完成度、分类偏好、热力图）复用 [buildWatchStats] 统一口径。
+ */
+fun buildCombinedWatchStats(
+    snapshots: List<WorkspaceStatsSnapshot>,
+    today: LocalDate
+): WatchStats {
+    if (snapshots.isEmpty()) return buildWatchStats(emptyList(), emptyList(), today)
+    val mergedDaily = LinkedHashMap<String, WatchDailyEntity>()
+    val mergedRecords = ArrayList<WatchRecord>()
+    for (snapshot in snapshots) {
+        for (row in snapshot.daily) {
+            val existing = mergedDaily[row.day]
+            mergedDaily[row.day] = if (existing == null) {
+                row
+            } else {
+                existing.copy(
+                    playMs = existing.playMs + row.playMs,
+                    updatedAt = maxOf(existing.updatedAt, row.updatedAt)
+                )
+            }
+        }
+        mergedRecords += snapshot.records
+    }
+    return buildWatchStats(mergedDaily.values.toList(), mergedRecords, today)
+}
+
 /** 看完判定阈值：保存的播放进度达到时长 90% 视为看完 */
 const val FINISHED_THRESHOLD = 0.9f
 

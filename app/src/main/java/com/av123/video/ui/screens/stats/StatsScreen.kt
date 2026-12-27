@@ -9,9 +9,12 @@ import dev.chrisbanes.haze.rememberHazeState
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.util.rememberAppHaptics
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,7 +45,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +59,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -63,6 +73,7 @@ import com.av123.video.R
 import com.av123.video.data.repository.CategoryStat
 import com.av123.video.data.repository.DayWatch
 import com.av123.video.data.repository.WatchStats
+import com.av123.video.data.source.GURU_WORKSPACE_ID
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.shimmerPlaceholder
 import com.av123.video.ui.theme.AppShapes
@@ -73,8 +84,9 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * 观看统计页：累计时长 + 今日/近 7 天、近 7 天柱图（数值/均值/最佳）、
- * 完成度环、分类偏好占比、最近 12 周热力图。
+ * 观看统计页：支持「全部空间总览」与「当前空间」切换，累计时长 + 今日/近 7 天、
+ * 近 7 天柱图（数值/均值/最佳）、完成度环、分类偏好占比、最近 12 周热力图。
+ * 总览并行聚合 `videohub.db` 与 `space_guru.db` 等已存在空间的 `watch_daily` 与历史记录。
  * 全部数据为本机 Room 聚合，页面进入时一次性快照，右上角可手动刷新。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,34 +96,27 @@ fun StatsScreen(
 ) {
     val container = LocalAppContainer.current
     val activeWorkspaceId by container.activeWorkspaceId.collectAsStateWithLifecycle()
-    val activeWorkspace = remember(activeWorkspaceId) {
-        container.workspaceManager.containerForWorkspace(activeWorkspaceId)
-    }
     val viewModel: StatsViewModel = viewModel(key = "stats_$activeWorkspaceId") {
-        StatsViewModel(activeWorkspace.historyRepository)
+        StatsViewModel(
+            activeWorkspaceId = activeWorkspaceId,
+            workspaceSourcesProvider = { container.statsWorkspaceSources() }
+        )
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val haptics = rememberAppHaptics()
+    var scopeName by rememberSaveable { mutableStateOf(StatsScope.ALL.name) }
+    val scope = remember(scopeName) {
+        runCatching { StatsScope.valueOf(scopeName) }.getOrDefault(StatsScope.ALL)
+    }
 
     val pageHazeState = rememberHazeState()
     Box(modifier = Modifier.fillMaxSize()) {
-        val stats = uiState.stats
+        val stats = if (scope == StatsScope.ALL) uiState.overview else uiState.current
         when {
             // 首屏加载中：骨架卡，避免整页转圈
-            uiState.loading && stats == null ->
+            uiState.loading && uiState.overview == null ->
                 StatsSkeleton(
                     Modifier
-                        .fillMaxSize()
-                        .hazeSource(state = pageHazeState, zIndex = 0f)
-                        .padding(top = floatingHeaderTopInset())
-                )
-
-            // 完全没有观看历史：空态只留标题
-            stats != null && stats.totalVideos == 0 ->
-                EmptyState(
-                    icon = AppIcons.QueryStatsOutline,
-                    title = stringResource(R.string.stats_empty_title),
-                    modifier = Modifier
                         .fillMaxSize()
                         .hazeSource(state = pageHazeState, zIndex = 0f)
                         .padding(top = floatingHeaderTopInset())
@@ -120,6 +125,15 @@ fun StatsScreen(
             stats != null ->
                 StatsContent(
                     stats = stats,
+                    scope = scope,
+                    onSelectScope = { next ->
+                        if (next != scope) {
+                            haptics.tick()
+                            scopeName = next.name
+                        }
+                    },
+                    perWorkspace = uiState.perWorkspace,
+                    hasOverviewData = (uiState.overview?.totalVideos ?: 0) > 0,
                     modifier = Modifier
                         .fillMaxSize()
                         .hazeSource(state = pageHazeState, zIndex = 0f)
@@ -168,6 +182,10 @@ fun StatsScreen(
 @Composable
 private fun StatsContent(
     stats: WatchStats,
+    scope: StatsScope,
+    onSelectScope: (StatsScope) -> Unit,
+    perWorkspace: List<WorkspaceStatsSummary>,
+    hasOverviewData: Boolean,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -180,7 +198,36 @@ private fun StatsContent(
         ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item { HeroCard(stats = stats) }
+        item {
+            StatsScopeSwitcher(
+                selected = scope,
+                onSelect = onSelectScope
+            )
+        }
+        if (stats.totalVideos == 0) {
+            item {
+                EmptyState(
+                    icon = AppIcons.QueryStatsOutline,
+                    title = stringResource(
+                        if (scope == StatsScope.ALL || !hasOverviewData) R.string.stats_empty_title
+                        else R.string.stats_empty_current_title
+                    ),
+                    subtitle = if (scope == StatsScope.CURRENT && hasOverviewData) {
+                        stringResource(R.string.stats_empty_current_subtitle)
+                    } else {
+                        null
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(300.dp)
+                )
+            }
+            return@LazyColumn
+        }
+        item { HeroCard(stats = stats, scope = scope) }
+        if (scope == StatsScope.ALL && perWorkspace.size > 1) {
+            item { WorkspaceBreakdownCard(perWorkspace = perWorkspace) }
+        }
         item { WeekChartCard(week7 = stats.week7, last7DaysMs = stats.last7DaysMs) }
         item { CompletionCard(stats = stats) }
         if (stats.categories.isNotEmpty()) {
@@ -190,9 +237,137 @@ private fun StatsContent(
     }
 }
 
+/** 统计范围切换胶囊：全部空间总览 / 当前空间明细 */
+@Composable
+private fun StatsScopeSwitcher(
+    selected: StatsScope,
+    onSelect: (StatsScope) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(50))
+            .background(colorScheme.surfaceContainerHigh)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        StatsScope.entries.forEach { scope ->
+            val isSelected = scope == selected
+            val background by animateColorAsState(
+                targetValue = if (isSelected) colorScheme.primaryContainer else Color.Transparent,
+                label = "statsScopeBg"
+            )
+            val foreground by animateColorAsState(
+                targetValue = if (isSelected) {
+                    colorScheme.onPrimaryContainer
+                } else {
+                    colorScheme.onSurfaceVariant
+                },
+                label = "statsScopeFg"
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(50))
+                    .background(background)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onSelect(scope) }
+                    )
+                    .semantics {
+                        role = Role.Tab
+                        this.selected = isSelected
+                    }
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(
+                        if (scope == StatsScope.ALL) R.string.stats_scope_all
+                        else R.string.stats_scope_current
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = foreground
+                )
+            }
+        }
+    }
+}
+
+/** 总览页各空间明细：每个空间一行，展示累计 / 今日 / 近 7 天 */
+@Composable
+private fun WorkspaceBreakdownCard(perWorkspace: List<WorkspaceStatsSummary>) {
+    val colorScheme = MaterialTheme.colorScheme
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = AppShapes.Large,
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = appCardContainerColor()
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(Modifier.padding(18.dp)) {
+            Text(
+                text = stringResource(R.string.stats_workspace_breakdown),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(14.dp))
+            perWorkspace.forEachIndexed { index, item ->
+                if (index > 0) {
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(colorScheme.onSurface.copy(alpha = 0.08f))
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = workspaceDisplayName(item.workspaceId),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.stats_workspace_row_sub,
+                                formatWatchDurationMs(item.stats.todayMs),
+                                formatWatchDurationMs(item.stats.last7DaysMs)
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = formatWatchDurationMs(item.stats.totalMs),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun workspaceDisplayName(workspaceId: String): String = when (workspaceId) {
+    GURU_WORKSPACE_ID -> stringResource(R.string.workspace_guru_name)
+    else -> stringResource(R.string.workspace_default_name)
+}
+
 /** 累计时长主卡：累计 + 今日/7 天 + 连续/活跃/活跃日均 */
 @Composable
-private fun HeroCard(stats: WatchStats) {
+private fun HeroCard(stats: WatchStats, scope: StatsScope) {
     val colorScheme = MaterialTheme.colorScheme
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -202,7 +377,10 @@ private fun HeroCard(stats: WatchStats) {
     ) {
         Column(Modifier.padding(20.dp)) {
             Text(
-                text = stringResource(R.string.stats_total_label),
+                text = stringResource(
+                    if (scope == StatsScope.ALL) R.string.stats_total_label_all
+                    else R.string.stats_total_label
+                ),
                 style = MaterialTheme.typography.labelLarge,
                 color = colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
             )

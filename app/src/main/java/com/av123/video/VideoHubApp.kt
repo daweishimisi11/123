@@ -464,6 +464,22 @@ class AppContainer(context: Context) {
     fun activeWorkspace(): WorkspaceContainer =
         workspaceManager.containerForWorkspace(_activeWorkspaceId.value)
 
+    /**
+     * 统计总览可聚合的空间数据源：默认空间 + 已配置/已加载且磁盘存在数据库的空间。
+     * 不主动创建尚未使用的空间库文件。
+     */
+    fun statsWorkspaceSources(): List<Pair<String, HistoryRepository>> {
+        val ids = LinkedHashSet<String>().apply {
+            add(com.av123.video.data.source.DEFAULT_WORKSPACE_ID)
+            workspaceRegistry.allSpecs().forEach { add(it.workspaceId) }
+            workspaceManager.loadedWorkspaceIds().forEach { add(it) }
+            add(_activeWorkspaceId.value)
+        }
+        return ids.mapNotNull { id ->
+            workspaceManager.containerForWorkspaceIfExists(id)?.let { id to it.historyRepository }
+        }
+    }
+
     fun backupRepositoryForWorkspace(workspaceId: String?): BackupRepository {
         val spec = workspaceRegistry.specForWorkspace(workspaceId)
         if (spec.workspaceId == com.av123.video.data.source.DEFAULT_WORKSPACE_ID) {

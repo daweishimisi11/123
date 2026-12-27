@@ -128,10 +128,16 @@ class HistoryRepository(
         externalScope.launch { addPlayTime(day, deltaMs) }
     }
 
+    suspend fun getWatchStatsSnapshot(workspaceId: String = ""): WorkspaceStatsSnapshot =
+        WorkspaceStatsSnapshot(
+            workspaceId = workspaceId,
+            daily = dailyDao.all(),
+            records = historyDao.getAll().map { it.toRecord() }
+        )
+
     suspend fun getWatchStats(today: LocalDate = LocalDate.now()): WatchStats {
-        val daily = dailyDao.all()
-        val records = historyDao.getAll().map { it.toRecord() }
-        return buildWatchStats(daily, records, today)
+        val snapshot = getWatchStatsSnapshot()
+        return buildWatchStats(snapshot.daily, snapshot.records, today)
     }
 
     suspend fun getAllRecords(): List<WatchRecord> =
