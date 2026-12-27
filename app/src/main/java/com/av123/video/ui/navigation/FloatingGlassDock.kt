@@ -33,10 +33,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +58,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -67,6 +70,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -84,6 +88,24 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+/** 底栏透镜绘制矩形（像素），在布局/绘制阶段按动画状态实时计算，避免组合期逐帧读取 Animatable */
+private data class DockLensGeometry(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val centerX: Float,
+    val centerY: Float
+) {
+    val width: Float get() = (right - left).coerceAtLeast(1f)
+    val height: Float get() = (bottom - top).coerceAtLeast(1f)
+    val cornerRadius: Float get() = height / 2f
+}
+
+/** 稳定化目的地列表包装：避免不稳定 List 参数导致底栏图标/文字行在动画帧重组时无法跳过 */
+@androidx.compose.runtime.Immutable
+private class DockDestinations(val items: List<TopLevelDestination>)
 
 /**
  * 悬浮液态玻璃底栏（1:1 复刻 FlClash NavigationDock 视觉与手感）：
@@ -105,6 +127,7 @@ internal fun FloatingGlassDock(
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.5f
     val glassMode = LocalLiquidGlassMode.current
+    val stableDestinations = remember(destinations) { DockDestinations(destinations) }
     val pillGlassStyle = GlassStyles.pillStyle(mode = glassMode)
     val lensGlassStyle = GlassStyles.lensStyle(mode = glassMode)
     val lensContentGlassStyle = GlassStyles.lensContentStyle(mode = glassMode)
@@ -216,50 +239,36 @@ internal fun FloatingGlassDock(
         lastHapticSlot = selectedIndex
     }
 
-    val currentLensBounds = layout.lensBounds(
-        centerX = lensCenterX.value,
-        baseWidthPx = baseIndicatorWidthPx,
-        baseVerticalPadPx = baseVerticalPadPx,
-        lift = lift.value,
-        maxOutsetPx = maxOutsetPx
-    )
-
-    // 拉伸后的透镜绘制矩形（围绕中心应用果冻形变）
-    val stretchedHalfW = (currentLensBounds.width * jellyScaleX.value) / 2f
-    val stretchedHalfH = (currentLensBounds.height * jellyScaleY.value) / 2f
-    val visualLensLeft = currentLensBounds.centerX - stretchedHalfW
-    val visualLensTop = currentLensBounds.centerY - stretchedHalfH
-    val visualLensRight = currentLensBounds.centerX + stretchedHalfW
-    val visualLensBottom = currentLensBounds.centerY + stretchedHalfH
-    val visualLensWidthPx = (visualLensRight - visualLensLeft).coerceAtLeast(1f)
-    val visualLensHeightPx = (visualLensBottom - visualLensTop).coerceAtLeast(1f)
-    val visualLensCornerPx = visualLensHeightPx / 2f
-
-    val lensPath = remember(
-        visualLensLeft,
-        visualLensTop,
-        visualLensRight,
-        visualLensBottom,
-        visualLensCornerPx
-    ) {
-        Path().apply {
-            addRoundRect(
-                RoundRect(
-                    left = visualLensLeft,
-                    top = visualLensTop,
-                    right = visualLensRight,
-                    bottom = visualLensBottom,
-                    cornerRadius = CornerRadius(visualLensCornerPx, visualLensCornerPx)
-                )
-            )
-        }
+    // 透镜几何只在布局/绘制/图层阶段读取动画状态（Animatable），组合期不读取以避免动画帧整树重组
+    fun computeLensGeometry(): DockLensGeometry {
+        val bounds = layout.lensBounds(
+            centerX = lensCenterX.value,
+            baseWidthPx = baseIndicatorWidthPx,
+            baseVerticalPadPx = baseVerticalPadPx,
+            lift = lift.value,
+            maxOutsetPx = maxOutsetPx
+        )
+        val halfW = (bounds.width * jellyScaleX.value) / 2f
+        val halfH = (bounds.height * jellyScaleY.value) / 2f
+        return DockLensGeometry(
+            left = bounds.centerX - halfW,
+            top = bounds.centerY - halfH,
+            right = bounds.centerX + halfW,
+            bottom = bounds.centerY + halfH,
+            centerX = bounds.centerX,
+            centerY = bounds.centerY
+        )
     }
 
-    val pillStretch = computePillStretch(
-        rawOvershootPx = pillOvershootPx.value,
-        pillWidthPx = widthPx,
-        maxOvershootPx = rubberLimitPx
-    )
+    val outerLensPath = remember { Path() }
+    val innerLensPath = remember { Path() }
+    // 仅按阈值切换玻璃层是否存在（与原先 >0.02 / >0.05 条件等价），透明度在图层阶段读取
+    val lensGlassVisible by produceState(false, lift) {
+        snapshotFlow { lift.value > 0.02f }.collect { value = it }
+    }
+    val lensContentVisible by produceState(false, lift) {
+        snapshotFlow { lift.value > 0.05f }.collect { value = it }
+    }
 
     val pointerModifier = Modifier.pointerInput(layout.slotCount, layout.widthPx) {
         awaitEachGesture {
@@ -401,9 +410,14 @@ internal fun FloatingGlassDock(
             .width(barWidth)
             .height(barHeight)
             .graphicsLayer {
-                scaleX = pillScale.value * pillStretch.scaleX
-                scaleY = pillScale.value * pillStretch.scaleY
-                translationX = pillStretch.translationX
+                val stretch = computePillStretch(
+                    rawOvershootPx = pillOvershootPx.value,
+                    pillWidthPx = widthPx,
+                    maxOvershootPx = rubberLimitPx
+                )
+                scaleX = pillScale.value * stretch.scaleX
+                scaleY = pillScale.value * stretch.scaleY
+                translationX = stretch.translationX
             }
             .then(pointerModifier),
         contentAlignment = Alignment.Center
@@ -442,15 +456,15 @@ internal fun FloatingGlassDock(
             ) {}
         }
 
-        // 指尖径向高光（仅按下/拖拽期间激活，不引发静止帧重绘）
-        val glowAlpha = lift.value
-        if (glowAlpha > 0.01f) {
-            val glowColor = if (isDark) Color.White else scheme.primary
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(pillShape)
-                    .drawBehind {
+        // 指尖径向高光（仅按下/拖拽期间激活；在绘制阶段读取 lift，避免动画帧重组底栏）
+        val glowColor = if (isDark) Color.White else scheme.primary
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(pillShape)
+                .drawBehind {
+                    val glowAlpha = lift.value
+                    if (glowAlpha > 0.01f) {
                         val radius = size.height * 1.1f
                         drawCircle(
                             brush = Brush.radialGradient(
@@ -465,54 +479,61 @@ internal fun FloatingGlassDock(
                             center = fingerPosition
                         )
                     }
-            )
-        }
+                }
+        )
 
         // 2. 选中项指示器 / 抬升透明液态透镜：
         //    - 静止态渲染为圆润丝滑的半透明主题色胶囊，避免 hazeGlass 描边在宽胶囊上产生棱角切面；
         //    - 抬升/点击切页/拖拽期间平滑淡入透明液态折射透镜（四边外扩 8dp + 柔阴影）。
-        val visualLensWidthDp = with(density) { visualLensWidthPx.toDp() }
-        val visualLensHeightDp = with(density) { visualLensHeightPx.toDp() }
         val lensShape = RoundedCornerShape(percent = 50)
-        val lensLiftFraction = lift.value
-        val lensShadowElevation = lerp(0f, if (isDark) 12f else 10f, lensLiftFraction).dp
 
         Box(modifier = Modifier.fillMaxSize()) {
             val lensBoxModifier = Modifier
                 .offset {
-                    IntOffset(
-                        x = visualLensLeft.roundToInt(),
-                        y = visualLensTop.roundToInt()
-                    )
+                    val geometry = computeLensGeometry()
+                    IntOffset(x = geometry.left.roundToInt(), y = geometry.top.roundToInt())
                 }
-                .width(visualLensWidthDp)
-                .height(visualLensHeightDp)
-                .shadow(
-                    elevation = lensShadowElevation,
-                    shape = lensShape,
-                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.36f else 0.14f),
-                    spotColor = Color.Black.copy(alpha = if (isDark) 0.44f else 0.18f)
-                )
+                .layout { measurable, constraints ->
+                    val geometry = computeLensGeometry()
+                    val width = geometry.width.roundToInt().coerceAtLeast(1)
+                    val height = geometry.height.roundToInt().coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(width, height))
+                    layout(width, height) {
+                        placeable.place(0, 0)
+                    }
+                }
+                .graphicsLayer {
+                    shadowElevation = lerp(
+                        0f,
+                        if (isDark) 12f else 10f,
+                        lift.value
+                    ).dp.toPx()
+                    shape = lensShape
+                    ambientShadowColor = Color.Black.copy(alpha = if (isDark) 0.36f else 0.14f)
+                    spotShadowColor = Color.Black.copy(alpha = if (isDark) 0.44f else 0.18f)
+                }
                 .clip(lensShape)
 
-            // 静止态丝滑圆润底色胶囊，抬升时柔和退去化为通透透镜
+            // 静止态丝滑圆润底色胶囊，抬升时柔和退去化为通透透镜（透明度在绘制阶段读取）
             Box(
-                modifier = lensBoxModifier.background(
-                    scheme.primaryContainer.copy(
-                        alpha = lerp(
-                            if (isDark) 0.62f else 0.78f,
-                            if (glassMode == LiquidGlassMode.NONE) 0.72f else 0.08f,
-                            lensLiftFraction
+                modifier = lensBoxModifier.drawBehind {
+                    drawRect(
+                        color = scheme.primaryContainer.copy(
+                            alpha = lerp(
+                                if (isDark) 0.62f else 0.78f,
+                                if (glassMode == LiquidGlassMode.NONE) 0.72f else 0.08f,
+                                lift.value
+                            )
                         )
                     )
-                )
+                }
             )
 
             // 仅抬升/滑动期间叠入液态玻璃折射透镜层
-            if (glassMode != LiquidGlassMode.NONE && hazeState != null && lensLiftFraction > 0.02f) {
+            if (glassMode != LiquidGlassMode.NONE && hazeState != null && lensGlassVisible) {
                 Box(
                     modifier = lensBoxModifier
-                        .graphicsLayer { alpha = lensLiftFraction }
+                        .graphicsLayer { alpha = lift.value }
                         .hazeGlass(
                             input = HazeInput.Sources(hazeState),
                             style = lensGlassStyle
@@ -534,13 +555,24 @@ internal fun FloatingGlassDock(
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithContent {
-                    clipPath(path = lensPath, clipOp = ClipOp.Difference) {
+                    val geometry = computeLensGeometry()
+                    outerLensPath.reset()
+                    outerLensPath.addRoundRect(
+                        RoundRect(
+                            left = geometry.left,
+                            top = geometry.top,
+                            right = geometry.right,
+                            bottom = geometry.bottom,
+                            cornerRadius = CornerRadius(geometry.cornerRadius, geometry.cornerRadius)
+                        )
+                    )
+                    clipPath(path = outerLensPath, clipOp = ClipOp.Difference) {
                         this@drawWithContent.drawContent()
                     }
                 }
         ) {
             DockItemsRow(
-                destinations = destinations,
+                destinations = stableDestinations,
                 currentRoute = currentRoute,
                 tint = scheme.onSurface,
                 boldWhenSelected = false,
@@ -554,34 +586,46 @@ internal fun FloatingGlassDock(
         }
 
         //    - 内层（inside）：裁剪进透镜路径，全部使用 primary 色并随 lift 放大至 1.16×
-        val contentScale = lerp(1f, DockPhysicsDefaults.LENS_SCALE_FACTOR, lift.value)
-        val pivotX = if (widthPx > 0f) (currentLensBounds.centerX / widthPx).coerceIn(0f, 1f) else 0.5f
-        val pivotY = if (heightPx > 0f) (currentLensBounds.centerY / heightPx).coerceIn(0f, 1f) else 0.5f
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithContent {
-                    clipPath(path = lensPath, clipOp = ClipOp.Intersect) {
+                    val geometry = computeLensGeometry()
+                    innerLensPath.reset()
+                    innerLensPath.addRoundRect(
+                        RoundRect(
+                            left = geometry.left,
+                            top = geometry.top,
+                            right = geometry.right,
+                            bottom = geometry.bottom,
+                            cornerRadius = CornerRadius(geometry.cornerRadius, geometry.cornerRadius)
+                        )
+                    )
+                    clipPath(path = innerLensPath, clipOp = ClipOp.Intersect) {
                         this@drawWithContent.drawContent()
                     }
                 }
         ) {
             // ULTRA 档透镜内部的微折射玻璃层：保持在透镜裁剪内，但绘制在图标/文字下方，
             // 避免把采样画面盖在文字上冲淡对比度；全部光学参数保持不变。
-            if (glassMode == LiquidGlassMode.ULTRA && hazeState != null && lensLiftFraction > 0.05f) {
+            if (glassMode == LiquidGlassMode.ULTRA && hazeState != null && lensContentVisible) {
                 Box(
                     modifier = Modifier
                         .offset {
-                            IntOffset(
-                                x = visualLensLeft.roundToInt(),
-                                y = visualLensTop.roundToInt()
-                            )
+                            val geometry = computeLensGeometry()
+                            IntOffset(x = geometry.left.roundToInt(), y = geometry.top.roundToInt())
                         }
-                        .width(visualLensWidthDp)
-                        .height(visualLensHeightDp)
+                        .layout { measurable, constraints ->
+                            val geometry = computeLensGeometry()
+                            val width = geometry.width.roundToInt().coerceAtLeast(1)
+                            val height = geometry.height.roundToInt().coerceAtLeast(1)
+                            val placeable = measurable.measure(Constraints.fixed(width, height))
+                            layout(width, height) {
+                                placeable.place(0, 0)
+                            }
+                        }
                         .clip(lensShape)
-                        .graphicsLayer { alpha = lensLiftFraction * 0.65f }
+                        .graphicsLayer { alpha = lift.value * 0.65f }
                         .hazeGlass(
                             input = HazeInput.Sources(hazeState),
                             style = lensContentGlassStyle
@@ -593,13 +637,17 @@ internal fun FloatingGlassDock(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
+                        val geometry = computeLensGeometry()
+                        val contentScale = lerp(1f, DockPhysicsDefaults.LENS_SCALE_FACTOR, lift.value)
+                        val pivotX = if (widthPx > 0f) (geometry.centerX / widthPx).coerceIn(0f, 1f) else 0.5f
+                        val pivotY = if (heightPx > 0f) (geometry.centerY / heightPx).coerceIn(0f, 1f) else 0.5f
                         transformOrigin = TransformOrigin(pivotX, pivotY)
                         scaleX = contentScale
                         scaleY = contentScale
                     }
             ) {
                 DockItemsRow(
-                    destinations = destinations,
+                    destinations = stableDestinations,
                     currentRoute = currentRoute,
                     tint = scheme.primary,
                     boldWhenSelected = true,
@@ -613,7 +661,7 @@ internal fun FloatingGlassDock(
 
 @Composable
 private fun DockItemsRow(
-    destinations: List<TopLevelDestination>,
+    destinations: DockDestinations,
     currentRoute: String?,
     tint: Color,
     boldWhenSelected: Boolean,
@@ -622,7 +670,7 @@ private fun DockItemsRow(
     onAccessibleClick: ((TopLevelDestination) -> Unit)?
 ) {
     Row(modifier = Modifier.fillMaxSize()) {
-        destinations.forEach { destination ->
+        destinations.items.forEach { destination ->
             val isSelected = currentRoute == destination.route
             Box(
                 modifier = Modifier

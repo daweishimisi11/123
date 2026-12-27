@@ -17,8 +17,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.zIndex
 import com.av123.video.LocalTabActive
 import com.av123.video.data.prefs.TabAnimationMode
 import com.av123.video.ui.components.LocalInWindowOverlayController
@@ -169,9 +173,13 @@ internal fun TopLevelTabHost(
         )
     }
     var lastStableRoute by remember { mutableStateOf(activeRoute) }
+    // 过渡进行中标记：仅在过渡开始/结束时翻转，避免在组合期逐帧读取 progress.value
+    // 导致每次动画帧都重组整个 Tab 宿主及其两页内容（首页/我的等整树重组）。
+    var transitionRunning by remember { mutableStateOf(false) }
 
     LaunchedEffect(activeRoute, orderedRoutes, animationMode) {
         if (activeRoute == lastStableRoute) {
+            transitionRunning = false
             currentSpec = resolveTabTransition(orderedRoutes, null, activeRoute)
             progress.snapTo(1f)
             return@LaunchedEffect
@@ -183,8 +191,10 @@ internal fun TopLevelTabHost(
         )
         progress.snapTo(0f)
         currentSpec = spec
+        transitionRunning = spec.direction != TabSlideDirection.NONE
         lastStableRoute = activeRoute
         if (spec.direction == TabSlideDirection.NONE) {
+            transitionRunning = false
             progress.snapTo(1f)
             return@LaunchedEffect
         }
@@ -204,6 +214,7 @@ internal fun TopLevelTabHost(
                 )
             )
         }
+        transitionRunning = false
     }
 
     // 同步推导当前帧过渡计划与进度，避免 activeRoute 变化首帧闪烁目标页
@@ -213,9 +224,9 @@ internal fun TopLevelTabHost(
     } else {
         currentSpec
     }
-    val effectiveProgress = if (hasPendingTransition) 0f else progress.value
-    val isTransitioning = effectiveSpec.direction != TabSlideDirection.NONE && effectiveProgress < 0.999f
-    val routesToMount = if (isTransitioning) {
+    val isTransitioning = effectiveSpec.direction != TabSlideDirection.NONE &&
+        (hasPendingTransition || transitionRunning)
+    val visibleRoutes = if (isTransitioning) {
         if (animationMode == TabAnimationMode.FADE) {
             // 退场页始终垫底，进场页绘制在上层并从 0 → 1 淡入，零透底、零白屏
             listOf(effectiveSpec.fromRoute, effectiveSpec.toRoute)
@@ -225,16 +236,25 @@ internal fun TopLevelTabHost(
     } else {
         listOf(activeRoute)
     }
+    // 一级 Tab 常驻：访问过的页面保留组合与状态，仅将非可见页以 0 尺寸不放置隐藏（不绘制/不命中），
+    // 返回已访问 Tab 时无需重建整页组合与列表项。
+    val mountedRoutes = remember { mutableListOf<String>() }
+    if (activeRoute !in mountedRoutes) {
+        mountedRoutes.add(activeRoute)
+    }
 
     Box(modifier = modifier.fillMaxSize().background(pageBackground)) {
-        routesToMount.forEach { route ->
+        mountedRoutes.forEach { route ->
             androidx.compose.runtime.key(route) {
+                val visible = route in visibleRoutes
+                val visibleIndex = visibleRoutes.indexOf(route)
                 val isEntering = route == effectiveSpec.toRoute
                 val role = if (isEntering) TabLayerRole.ENTERING else TabLayerRole.EXITING
                 val isTabActive = route == activeRoute && !hasOverlay
 
+                // SLIDE 过渡：位移在绘制阶段平移画布（不改变页面布局坐标），
+                // 页面内 Haze 玻璃节点几何保持稳定，避免每帧重算几何/重配 RenderEffect。
                 val motionModifier = Modifier.graphicsLayer {
-                    val p = if (hasPendingTransition) 0f else progress.value
                     when {
                         !isTransitioning -> {
                             translationX = 0f
@@ -242,16 +262,12 @@ internal fun TopLevelTabHost(
                             compositingStrategy = CompositingStrategy.Auto
                         }
                         animationMode == TabAnimationMode.SLIDE -> {
-                            translationX = computeTabSlideOffsetPx(
-                                role = role,
-                                direction = effectiveSpec.direction,
-                                progress = p,
-                                widthPx = size.width
-                            )
+                            translationX = 0f
                             alpha = 1f
                             compositingStrategy = CompositingStrategy.Auto
                         }
                         else -> {
+                            val p = if (hasPendingTransition) 0f else progress.value
                             translationX = 0f
                             // 退场页保持不透明垫底，进场页柔和淡入覆盖，消除白屏/黑屏凹陷
                             alpha = if (isEntering) p.coerceIn(0f, 1f) else 1f
@@ -266,8 +282,35 @@ internal fun TopLevelTabHost(
 
                 Box(
                     modifier = Modifier
+                        .then(
+                            if (visible) {
+                                Modifier.zIndex(visibleIndex.toFloat())
+                            } else {
+                                // 不放置子节点：不参与绘制/命中/无障碍，但保留测量与组合状态
+                                Modifier.layout { measurable, constraints ->
+                                    measurable.measure(constraints)
+                                    layout(0, 0) {}
+                                }
+                            }
+                        )
                         .fillMaxSize()
                         .then(motionModifier)
+                        .drawWithContent {
+                            if (isTransitioning && animationMode == TabAnimationMode.SLIDE) {
+                                val p = if (hasPendingTransition) 0f else progress.value
+                                val offsetX = computeTabSlideOffsetPx(
+                                    role = role,
+                                    direction = effectiveSpec.direction,
+                                    progress = p,
+                                    widthPx = size.width
+                                )
+                                translate(left = offsetX) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            } else {
+                                drawContent()
+                            }
+                        }
                         .background(pageBackground)
                 ) {
                     saveableHolder.SaveableStateProvider(key = route) {

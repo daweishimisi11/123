@@ -167,15 +167,21 @@ fun ProfileScreen(
         if (cacheSizeBytes != null) {
             delay(300L)
         }
-        cacheSizeBytes = runCatching { container.cacheManager.sizeBytes() }.getOrNull()
-        // 与「离线与下载 → 已离线」口径保持一致：合并手动下载(kind=download)与钉住/普通离线缓存
-        offlineCompletedCount = (
-            runCatching { container.cacheManager.mediaVideos() }.getOrDefault(emptyList()) +
-                runCatching { container.cacheManager.manualDownloadVideos() }.getOrDefault(emptyList())
-            )
-            .filter { it.isPinned || it.offlineBytes > 0L }
-            .distinctBy { it.cacheItemKey }
-            .size
+        // 磁盘统计/缓存索引读取放到 IO 线程，避免切到「我的」首帧阻塞主线程
+        val (sizeBytes, completedCount) = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            val size = runCatching { container.cacheManager.sizeBytes() }.getOrNull()
+            // 与「离线与下载 → 已离线」口径保持一致：合并手动下载(kind=download)与钉住/普通离线缓存
+            val count = (
+                runCatching { container.cacheManager.mediaVideos() }.getOrDefault(emptyList()) +
+                    runCatching { container.cacheManager.manualDownloadVideos() }.getOrDefault(emptyList())
+                )
+                .filter { it.isPinned || it.offlineBytes > 0L }
+                .distinctBy { it.cacheItemKey }
+                .size
+            size to count
+        }
+        cacheSizeBytes = sizeBytes
+        offlineCompletedCount = completedCount
     }
     val cacheSummary = cacheSizeBytes?.let { formatCacheSize(it) }
 

@@ -198,7 +198,8 @@ internal fun FollowedSplitContent(
     onRetry: (String) -> Unit,
     onLoadMore: (FollowedActress) -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
-    contentAlpha: Float,
+    contentAlpha: () -> Float,
+    contentAlphaActive: Boolean = true,
     topInset: Dp = 0.dp,
     scrollToTopTick: Int = 0
 ) {
@@ -329,7 +330,13 @@ internal fun FollowedSplitContent(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .graphicsLayer { alpha = contentAlpha }
+                .then(
+                    if (contentAlphaActive) {
+                        Modifier.graphicsLayer { alpha = contentAlpha() }
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
             when {
                 effectiveSelection is FollowedRailSelection.AllUpdates -> {

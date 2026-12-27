@@ -242,17 +242,17 @@ fun AppDialog(
     val targetScrimAlpha = if (isFullscreen) 0f else if (isDark) 0.48f else 0.36f
     var appeared by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { appeared = true }
-    val scrimAlpha by animateFloatAsState(
+    val scrimAlpha = animateFloatAsState(
         targetValue = if (appeared) targetScrimAlpha else 0f,
         animationSpec = Motion.Overlay,
         label = "appDialogScrim"
     )
-    val contentAlpha by animateFloatAsState(
+    val contentAlpha = animateFloatAsState(
         targetValue = if (appeared) 1f else 0f,
         animationSpec = Motion.Overlay,
         label = "appDialogAlpha"
     )
-    val contentScale by animateFloatAsState(
+    val contentScale = animateFloatAsState(
         targetValue = if (appeared) 1f else if (isFullscreen) 1f else 1.2f,
         animationSpec = DialogEnterSpring,
         label = "appDialogScale"
@@ -262,7 +262,8 @@ fun AppDialog(
         type = InWindowOverlayType.DIALOG,
         dismissOnBackPress = properties.dismissOnBackPress,
         dismissOnClickOutside = properties.dismissOnClickOutside,
-        scrimColor = Color.Black.copy(alpha = scrimAlpha),
+        scrimColor = { Color.Black.copy(alpha = scrimAlpha.value) },
+        hasScrim = targetScrimAlpha > 0f,
         consumeAllBackgroundInput = true,
         blocksBackgroundAccessibility = true,
         onDismissRequest = onDismissRequest
@@ -289,9 +290,9 @@ fun AppDialog(
             Box(
                 modifier = Modifier
                     .graphicsLayer {
-                        alpha = contentAlpha
-                        scaleX = contentScale
-                        scaleY = contentScale
+                        alpha = contentAlpha.value
+                        scaleX = contentScale.value
+                        scaleY = contentScale.value
                     }
                     .then(
                         if (isFullscreen) {
@@ -337,17 +338,17 @@ fun AppAlertDialog(
 
     var appeared by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { appeared = true }
-    val scrimAlpha by animateFloatAsState(
+    val scrimAlpha = animateFloatAsState(
         targetValue = if (appeared) targetScrimAlpha else 0f,
         animationSpec = Motion.Overlay,
         label = "alertScrim"
     )
-    val contentAlpha by animateFloatAsState(
+    val contentAlpha = animateFloatAsState(
         targetValue = if (appeared) 1f else 0f,
         animationSpec = Motion.Overlay,
         label = "alertAlpha"
     )
-    val contentScale by animateFloatAsState(
+    val contentScale = animateFloatAsState(
         targetValue = if (appeared) 1f else 1.2f,
         animationSpec = DialogEnterSpring,
         label = "alertScale"
@@ -357,7 +358,8 @@ fun AppAlertDialog(
         type = InWindowOverlayType.DIALOG,
         dismissOnBackPress = properties.dismissOnBackPress,
         dismissOnClickOutside = properties.dismissOnClickOutside,
-        scrimColor = Color.Black.copy(alpha = scrimAlpha),
+        scrimColor = { Color.Black.copy(alpha = scrimAlpha.value) },
+        hasScrim = true,
         consumeAllBackgroundInput = true,
         blocksBackgroundAccessibility = true,
         onDismissRequest = onDismissRequest
@@ -443,9 +445,9 @@ fun AppAlertDialog(
             val cardBaseModifier = modifier
                 .widthIn(min = DIALOG_MIN_WIDTH, max = DIALOG_MAX_WIDTH)
                 .graphicsLayer {
-                    alpha = contentAlpha
-                    scaleX = contentScale
-                    scaleY = contentScale
+                    alpha = contentAlpha.value
+                    scaleX = contentScale.value
+                    scaleY = contentScale.value
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -588,9 +590,12 @@ fun AppModalBottomSheet(
         }
     }
 
-    val effectiveScrimAlpha = (scrimColor.alpha * enterProgress.value *
-        if (sheetHeightPx > 0) (1f - (dragOffsetY.value / sheetHeightPx.toFloat()).coerceIn(0f, 1f)) else 1f)
-        .coerceIn(0f, 1f)
+    val scrimColorProvider: () -> Color = {
+        val effectiveScrimAlpha = (scrimColor.alpha * enterProgress.value *
+            if (sheetHeightPx > 0) (1f - (dragOffsetY.value / sheetHeightPx.toFloat()).coerceIn(0f, 1f)) else 1f)
+            .coerceIn(0f, 1f)
+        scrimColor.copy(alpha = effectiveScrimAlpha)
+    }
 
     val resolvedInsets = contentWindowInsets().union(WindowInsets.navigationBars).union(WindowInsets.ime)
 
@@ -598,7 +603,8 @@ fun AppModalBottomSheet(
         type = InWindowOverlayType.SHEET,
         dismissOnBackPress = properties.shouldDismissOnBackPress,
         dismissOnClickOutside = true,
-        scrimColor = scrimColor.copy(alpha = effectiveScrimAlpha),
+        scrimColor = scrimColorProvider,
+        hasScrim = scrimColor.alpha > 0f,
         consumeAllBackgroundInput = true,
         blocksBackgroundAccessibility = true,
         onDismissRequest = onDismissRequest
@@ -780,7 +786,7 @@ fun AppDropdownMenu(
         type = InWindowOverlayType.MENU,
         dismissOnBackPress = properties.dismissOnBackPress,
         dismissOnClickOutside = properties.dismissOnClickOutside,
-        scrimColor = Color.Transparent,
+        scrimColor = { Color.Transparent },
         consumeAllBackgroundInput = properties.focusable,
         blocksBackgroundAccessibility = properties.focusable,
         onDismissRequest = onDismissRequest
@@ -906,7 +912,7 @@ fun AppPopup(
         type = InWindowOverlayType.POPUP,
         dismissOnBackPress = properties.dismissOnBackPress && onDismissRequest != null,
         dismissOnClickOutside = properties.dismissOnClickOutside && onDismissRequest != null,
-        scrimColor = Color.Transparent,
+        scrimColor = { Color.Transparent },
         consumeAllBackgroundInput = properties.focusable,
         blocksBackgroundAccessibility = properties.focusable,
         onDismissRequest = onDismissRequest

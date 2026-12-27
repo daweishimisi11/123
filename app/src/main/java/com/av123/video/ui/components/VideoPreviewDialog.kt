@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -201,7 +202,7 @@ fun VideoPreviewDialog(
         label = "previewAlpha"
     )
     val scrimBase = if (isDarkTheme) 0.44f else 0.34f
-    val scrimAlpha by animateFloatAsState(
+    val scrimAlpha = animateFloatAsState(
         targetValue = if (appeared) scrimBase else 0f,
         animationSpec = Motion.Overlay,
         label = "previewScrim"
@@ -374,7 +375,12 @@ fun VideoPreviewDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = scrimAlpha))
+                .drawBehind {
+                    val alpha = scrimAlpha.value
+                    if (alpha > 0f) {
+                        drawRect(color = Color.Black.copy(alpha = alpha))
+                    }
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,

@@ -194,16 +194,27 @@ fun ChannelScreen(
     // 下拉刷新完成后的瞬间反馈：内容快速压暗再淡入（约 380ms），
     // 即使网页数据没变化，用户也能明确感知“刷新过了”
     val refreshAlpha = remember { Animatable(1f) }
+    // 仅刷新压暗动画期间挂载整页 alpha 图层，静止时避免常驻全屏离屏层（视觉完全一致）
+    var refreshDimActive by remember { mutableStateOf(false) }
     LaunchedEffect(refreshTick) {
         if (refreshTick > 0L) {
-            refreshAlpha.snapTo(Motion.REFRESH_DIM)
-            refreshAlpha.animateTo(
-                targetValue = 1f,
-                animationSpec = Motion.Refresh
-            )
+            refreshDimActive = true
+            try {
+                refreshAlpha.snapTo(Motion.REFRESH_DIM)
+                refreshAlpha.animateTo(
+                    targetValue = 1f,
+                    animationSpec = Motion.Refresh
+                )
+            } finally {
+                refreshDimActive = false
+            }
         }
     }
-    val refreshFlashModifier = Modifier.graphicsLayer { alpha = refreshAlpha.value }
+    val refreshFlashModifier = if (refreshDimActive) {
+        Modifier.graphicsLayer { alpha = refreshAlpha.value }
+    } else {
+        Modifier
+    }
 
     // 长按封面弹出的预览视频；null 表示弹窗关闭
     var previewVideo by remember { mutableStateOf<Video?>(null) }

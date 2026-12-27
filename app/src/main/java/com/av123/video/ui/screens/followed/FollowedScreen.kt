@@ -258,13 +258,20 @@ fun FollowedScreen(
     }
 
     val refreshAlpha = remember { Animatable(1f) }
+    // 仅刷新压暗动画期间挂载右侧内容区 alpha 图层，避免动画期逐帧重组整页
+    var refreshDimActive by remember { mutableStateOf(false) }
     LaunchedEffect(refreshTick) {
         if (refreshTick > 0L) {
-            refreshAlpha.snapTo(Motion.REFRESH_DIM)
-            refreshAlpha.animateTo(
-                targetValue = 1f,
-                animationSpec = Motion.Refresh
-            )
+            refreshDimActive = true
+            try {
+                refreshAlpha.snapTo(Motion.REFRESH_DIM)
+                refreshAlpha.animateTo(
+                    targetValue = 1f,
+                    animationSpec = Motion.Refresh
+                )
+            } finally {
+                refreshDimActive = false
+            }
         }
     }
 
@@ -377,7 +384,8 @@ fun FollowedScreen(
                         onRetry = { path -> viewModel.retry(path, filter = currentDest.filter) },
                         onLoadMore = { actress -> viewModel.loadMore(actress, filter = currentDest.filter) },
                         onVideoClick = onVideoClick,
-                        contentAlpha = refreshAlpha.value,
+                        contentAlpha = { refreshAlpha.value },
+                        contentAlphaActive = refreshDimActive,
                         topInset = floatingHeaderTopInset(),
                         scrollToTopTick = scrollToTopTick
                     )

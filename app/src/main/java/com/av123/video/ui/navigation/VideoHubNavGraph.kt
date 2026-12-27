@@ -7,6 +7,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.State
 import androidx.compose.ui.unit.IntOffset
 import androidx.navigation.NavBackStackEntry
@@ -122,6 +123,29 @@ internal fun NavGraphBuilder.listDestinations(
     onPlayVideoClick: (siteId: String, videoId: String) -> Unit = onVideoClick
 ) {
     composable(Routes.TOP_LEVEL_HOST) {
+        // 稳定化一级页回调：Tab 宿主过渡重组时不再因新建 lambda 触发整页重组
+        val openSearch: () -> Unit = remember(navController) { { navController.navigate(Routes.SEARCH) } }
+        val openChannels: () -> Unit = remember(navController) { { navController.navigate(Routes.CHANNELS) } }
+        val openSectionMore: (String, String, String) -> Unit = remember(navController) {
+            { siteId, title, path ->
+                navController.navigate(Routes.channel(title, path, siteId, autoRefresh = true))
+            }
+        }
+        val openFollowedChannel: (String, String, String) -> Unit = remember(navController) {
+            { siteId, title, channelPath ->
+                navController.navigate(Routes.channel(title, channelPath, siteId))
+            }
+        }
+        val openSettings: () -> Unit = remember(navController) { { navController.navigate(Routes.SETTINGS) } }
+        val openFollowedSub: () -> Unit = remember(navController) { { navController.navigate(Routes.FOLLOWED_SUB) } }
+        val openFavorites: (String?, Long?) -> Unit = remember(navController) {
+            { filter, groupId -> navController.navigate(Routes.favorites(filter, groupId)) }
+        }
+        val openHistory: () -> Unit = remember(navController) { { navController.navigate(Routes.HISTORY) } }
+        val openDownloads: () -> Unit = remember(navController) { { navController.navigate(Routes.DOWNLOADS) } }
+        val openStats: () -> Unit = remember(navController) { { navController.navigate(Routes.STATS) } }
+        val openDiagnostics: () -> Unit = remember(navController) { { navController.navigate(Routes.DIAGNOSTICS) } }
+        val openStorage: () -> Unit = remember(navController) { { navController.navigate(Routes.STORAGE) } }
         // 必须在此 Composable 内读取 State.value，避免 NavGraph builder 仅执行一次导致捕获旧值
         TopLevelTabHost(
             destinations = bottomBarDestinationsState.value,
@@ -131,18 +155,14 @@ internal fun NavGraphBuilder.listDestinations(
             when (tabRoute) {
                 Routes.HOME -> HomeScreen(
                     onVideoClick = onVideoClick,
-                    onSearchClick = { navController.navigate(Routes.SEARCH) },
-                    onSectionMore = { siteId, title, path ->
-                        navController.navigate(Routes.channel(title, path, siteId, autoRefresh = true))
-                    },
-                    onOpenChannels = { navController.navigate(Routes.CHANNELS) },
+                    onSearchClick = openSearch,
+                    onSectionMore = openSectionMore,
+                    onOpenChannels = openChannels,
                     scrollToTopTick = scrollToTopTicks[Routes.HOME] ?: 0
                 )
                 Routes.FOLLOWED -> FollowedScreen(
                     onVideoClick = onVideoClick,
-                    onOpenChannel = { siteId, title, channelPath ->
-                        navController.navigate(Routes.channel(title, channelPath, siteId))
-                    },
+                    onOpenChannel = openFollowedChannel,
                     onBack = null,
                     scrollToTopTick = scrollToTopTicks[Routes.FOLLOWED] ?: 0
                 )
@@ -157,16 +177,14 @@ internal fun NavGraphBuilder.listDestinations(
                     scrollToTopTick = scrollToTopTicks[Routes.TAB_FAVORITES] ?: 0
                 )
                 Routes.PROFILE -> ProfileScreen(
-                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                    onOpenFollowed = { navController.navigate(Routes.FOLLOWED_SUB) },
-                    onOpenFavorites = { filter, groupId ->
-                        navController.navigate(Routes.favorites(filter, groupId))
-                    },
-                    onOpenHistory = { navController.navigate(Routes.HISTORY) },
-                    onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
-                    onOpenStats = { navController.navigate(Routes.STATS) },
-                    onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
-                    onOpenStorage = { navController.navigate(Routes.STORAGE) },
+                    onOpenSettings = openSettings,
+                    onOpenFollowed = openFollowedSub,
+                    onOpenFavorites = openFavorites,
+                    onOpenHistory = openHistory,
+                    onOpenDownloads = openDownloads,
+                    onOpenStats = openStats,
+                    onOpenDiagnostics = openDiagnostics,
+                    onOpenStorage = openStorage,
                     scrollToTopTick = scrollToTopTicks[Routes.PROFILE] ?: 0
                 )
             }

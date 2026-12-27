@@ -1,7 +1,6 @@
 package com.av123.video.ui.components
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -21,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
@@ -118,7 +118,8 @@ internal class OverlayEntry(
     val type: InWindowOverlayType,
     dismissOnBackPress: Boolean,
     dismissOnClickOutside: Boolean,
-    scrimColor: Color,
+    val hasScrim: Boolean,
+    scrimColor: () -> Color,
     consumeAllBackgroundInput: Boolean,
     blocksBackgroundAccessibility: Boolean,
     onDismissRequest: (() -> Unit)?,
@@ -126,7 +127,8 @@ internal class OverlayEntry(
 ) {
     var dismissOnBackPress by mutableStateOf(dismissOnBackPress)
     var dismissOnClickOutside by mutableStateOf(dismissOnClickOutside)
-    var scrimColor by mutableStateOf(scrimColor)
+    // 遮罩颜色由绘制阶段按需读取（可安全读取动画 State），避免动画期间逐帧重组宿主
+    var scrimColor: () -> Color = scrimColor
     var consumeAllBackgroundInput by mutableStateOf(consumeAllBackgroundInput)
     var blocksBackgroundAccessibility by mutableStateOf(blocksBackgroundAccessibility)
     var onDismissRequest by mutableStateOf(onDismissRequest)
@@ -168,7 +170,8 @@ class InWindowOverlayController {
         type: InWindowOverlayType,
         dismissOnBackPress: Boolean,
         dismissOnClickOutside: Boolean,
-        scrimColor: Color,
+        hasScrim: Boolean,
+        scrimColor: () -> Color,
         consumeAllBackgroundInput: Boolean,
         blocksBackgroundAccessibility: Boolean,
         onDismissRequest: (() -> Unit)?,
@@ -181,6 +184,7 @@ class InWindowOverlayController {
             type = type,
             dismissOnBackPress = dismissOnBackPress,
             dismissOnClickOutside = dismissOnClickOutside,
+            hasScrim = hasScrim,
             scrimColor = scrimColor,
             consumeAllBackgroundInput = consumeAllBackgroundInput,
             blocksBackgroundAccessibility = blocksBackgroundAccessibility,
@@ -330,8 +334,13 @@ fun InWindowOverlayHost(
                     val scrimModifier = Modifier
                         .fillMaxSize()
                         .then(
-                            if (entry.scrimColor.alpha > 0f) {
-                                Modifier.background(entry.scrimColor)
+                            if (entry.hasScrim) {
+                                Modifier.drawBehind {
+                                    val scrim = entry.scrimColor()
+                                    if (scrim.alpha > 0f) {
+                                        drawRect(color = scrim)
+                                    }
+                                }
                             } else {
                                 Modifier
                             }
@@ -388,7 +397,7 @@ fun InWindowOverlayHost(
                         )
                         .clearAndSetSemantics {}
 
-                    if (entry.consumeAllBackgroundInput || entry.dismissOnClickOutside || entry.scrimColor.alpha > 0f) {
+                    if (entry.hasScrim || entry.consumeAllBackgroundInput || entry.dismissOnClickOutside) {
                         Box(modifier = scrimModifier)
                     }
 
@@ -417,7 +426,8 @@ internal fun RegisterInWindowOverlay(
     type: InWindowOverlayType,
     dismissOnBackPress: Boolean,
     dismissOnClickOutside: Boolean,
-    scrimColor: Color,
+    scrimColor: () -> Color,
+    hasScrim: Boolean = false,
     consumeAllBackgroundInput: Boolean,
     blocksBackgroundAccessibility: Boolean = true,
     onDismissRequest: (() -> Unit)?,
@@ -429,6 +439,7 @@ internal fun RegisterInWindowOverlay(
             type = type,
             dismissOnBackPress = dismissOnBackPress,
             dismissOnClickOutside = dismissOnClickOutside,
+            hasScrim = hasScrim,
             scrimColor = scrimColor,
             consumeAllBackgroundInput = consumeAllBackgroundInput,
             blocksBackgroundAccessibility = blocksBackgroundAccessibility,

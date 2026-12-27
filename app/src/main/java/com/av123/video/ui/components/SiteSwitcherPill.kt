@@ -97,6 +97,10 @@ internal fun siteSwitcherLabel(site: JsoupSiteConfig): String {
     }
 }
 
+/** 稳定化站点列表包装：避免不稳定 List 参数导致胶囊文字层在动画帧重组时无法跳过 */
+@androidx.compose.runtime.Immutable
+private class SwitcherSites(val items: List<JsoupSiteConfig>)
+
 /**
  * 外部切站横滑（SiteHorizontalPager 的连续 selectionFraction）驱动抬起透镜的强度：
  * 停在整槽位时为 0，离开槽位后快速升到 1（透镜外扩并透明化），回弹到整槽位时平滑落回 0。
@@ -132,6 +136,7 @@ fun SiteSwitcherPill(
     val scope = rememberCoroutineScope()
 
     val count = sites.size
+    val stableSites = remember(sites) { SwitcherSites(sites) }
     val selectedIndex = sites.indexOfFirst { it.id == activeSiteId }.coerceAtLeast(0)
     val clampedFraction = selectionFraction?.coerceIn(0f, (count - 1).coerceAtLeast(0).toFloat())
 
@@ -525,7 +530,7 @@ fun SiteSwitcherPill(
                 }
         ) {
             SiteLabelsRow(
-                sites = sites,
+                sites = stableSites,
                 activeSiteId = activeSiteId,
                 tint = scheme.onSurface,
                 fontWeight = FontWeight.Medium,
@@ -575,7 +580,7 @@ fun SiteSwitcherPill(
                     }
             ) {
                 SiteLabelsRow(
-                    sites = sites,
+                    sites = stableSites,
                     activeSiteId = activeSiteId,
                     tint = activeTextColor,
                     fontWeight = FontWeight.Bold,
@@ -590,7 +595,7 @@ fun SiteSwitcherPill(
 
 @Composable
 private fun SiteLabelsRow(
-    sites: List<JsoupSiteConfig>,
+    sites: SwitcherSites,
     activeSiteId: String,
     tint: Color,
     fontWeight: FontWeight,
@@ -599,7 +604,7 @@ private fun SiteLabelsRow(
     onAccessibleSelect: ((String) -> Unit)?
 ) {
     Row(modifier = Modifier.fillMaxSize()) {
-        sites.forEach { site ->
+        sites.items.forEach { site ->
             val isSelected = site.id == activeSiteId
             Box(
                 modifier = Modifier

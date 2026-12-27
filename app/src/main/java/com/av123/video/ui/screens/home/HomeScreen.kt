@@ -198,13 +198,20 @@ fun HomeScreen(
             val pageRefreshTick = refreshTicksBySite[site.id] ?: 0L
             // 下拉刷新完成后的瞬间反馈：内容快速压暗再淡入，即使网页数据没变化也能明确感知刷新完成
             val refreshAlpha = remember(site.id) { Animatable(1f) }
+            // 仅刷新压暗动画期间挂载整页 alpha 图层，静止时避免常驻全屏离屏层（视觉完全一致）
+            var refreshDimActive by remember(site.id) { mutableStateOf(false) }
             LaunchedEffect(pageRefreshTick) {
                 if (pageRefreshTick > 0L) {
-                    refreshAlpha.snapTo(Motion.REFRESH_DIM)
-                    refreshAlpha.animateTo(
-                        targetValue = 1f,
-                        animationSpec = Motion.Refresh
-                    )
+                    refreshDimActive = true
+                    try {
+                        refreshAlpha.snapTo(Motion.REFRESH_DIM)
+                        refreshAlpha.animateTo(
+                            targetValue = 1f,
+                            animationSpec = Motion.Refresh
+                        )
+                    } finally {
+                        refreshDimActive = false
+                    }
                 }
             }
             val surface = when {
@@ -271,7 +278,13 @@ fun HomeScreen(
                                 onSectionMore = onSectionMore,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .graphicsLayer { alpha = refreshAlpha.value }
+                                    .then(
+                                        if (refreshDimActive) {
+                                            Modifier.graphicsLayer { alpha = refreshAlpha.value }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
                             )
                         }
                     }
@@ -655,7 +668,14 @@ private fun CategoryChips(
             .excludeFromSiteSwipe(swipeGuard) {
                 chipListState.canScrollForward || chipListState.canScrollBackward
             }
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .graphicsLayer {
+                // 仅当存在右侧渐隐遮罩（可继续右滑）时才启用离屏合成，静止/不可滚动时避免整行离屏层
+                compositingStrategy = if (chipListState.canScrollForward) {
+                    CompositingStrategy.Offscreen
+                } else {
+                    CompositingStrategy.Auto
+                }
+            }
             .drawWithContent {
                 drawContent()
                 if (chipListState.canScrollForward) {
