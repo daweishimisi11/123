@@ -58,7 +58,8 @@ internal object GuruParsers {
         "s.smartfloralab.com",
         "smartfloralab.com",
         "track.lovescape.link",
-        "lovescape.link"
+        "lovescape.link",
+        "theporndude.com"
     )
 
     /** 失效的 `/latest-updates/` 时间筛选路径段（实测 5 个窗口 25/25 相同） */
@@ -292,6 +293,27 @@ internal object GuruParsers {
         "/get_related_videos.php?id=${encodeQuery(videoId.trim())}&count=${count.coerceAtLeast(1)}&offset=${offset.coerceAtLeast(0)}"
     )
 
+    /** 清洗 Guru 首页缓存中的旧版外链/首页占位导航项（如升级前落盘的 ThePornDude） */
+    fun sanitizeHomeFeedNav(feed: HomeFeed): HomeFeed {
+        if (feed.siteId != GURU_SITE_ID) return feed
+        val cleanGroups = feed.navGroups.mapNotNull { group ->
+            val filtered = group.channels.filterNot { ch ->
+                ch.path == "/" ||
+                    ch.name.contains("theporndude", ignoreCase = true) ||
+                    isBlockedAdUrl(ch.path)
+            }
+            if (filtered.isEmpty()) null else group.copy(channels = filtered)
+        }
+        val cleanCategories = feed.categories.filterNot { cat ->
+            cat.contains("theporndude", ignoreCase = true)
+        }
+        return if (cleanGroups == feed.navGroups && cleanCategories == feed.categories) {
+            feed
+        } else {
+            feed.copy(navGroups = cleanGroups, categories = cleanCategories)
+        }
+    }
+
     /** 构造 `/search_suggestion.php` 请求地址（固定英文） */
     fun buildSearchSuggestionUrl(
         baseUrl: String,
@@ -313,18 +335,16 @@ internal object GuruParsers {
             .mapNotNull { link ->
                 val href = link.attr("href").trim()
                 if (href.isBlank() || isBlockedAdUrl(href)) return@mapNotNull null
-                if (href.startsWith("http://", ignoreCase = true) ||
-                    href.startsWith("https://", ignoreCase = true)
-                ) {
-                    val linkHost = SiteUrls.host(href)
-                    if (linkHost == null || (baseHost != null && !linkHost.equals(baseHost, ignoreCase = true))) {
-                        return@mapNotNull null
-                    }
+                val resolvedHref = SiteUrls.resolve(baseUrl, href)
+                if (isBlockedAdUrl(resolvedHref)) return@mapNotNull null
+                val linkHost = SiteUrls.host(resolvedHref)
+                if (baseHost != null && (linkHost == null || !linkHost.equals(baseHost, ignoreCase = true))) {
+                    return@mapNotNull null
                 }
                 val path = normalizeEnglishPath(href, baseUrl)
-                if (isBrokenRoutePath(path)) return@mapNotNull null
+                if (path == "/" || isBrokenRoutePath(path)) return@mapNotNull null
                 val label = link.text().trim()
-                if (label.isBlank()) return@mapNotNull null
+                if (label.isBlank() || label.contains("theporndude", ignoreCase = true)) return@mapNotNull null
                 NavChannel(name = label, path = path)
             }
             .distinctBy { it.path }

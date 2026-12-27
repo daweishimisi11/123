@@ -104,6 +104,30 @@ class GuruParsersTest {
     }
 
     @Test
+    fun sanitizeHomeFeedNav_dropsStaleExternalAndRootEntries() {
+        val dirty = com.av123.video.data.model.HomeFeed(
+            categories = listOf("All", "Top Rated", "ThePornDude"),
+            featured = emptyList(),
+            hot = emptyList(),
+            latest = emptyList(),
+            byCategory = emptyMap(),
+            navGroups = listOf(
+                com.av123.video.data.model.NavChannelGroup(
+                    title = null,
+                    channels = listOf(
+                        com.av123.video.data.model.NavChannel("Top Rated", "/top-rated/"),
+                        com.av123.video.data.model.NavChannel("ThePornDude", "/")
+                    )
+                )
+            ),
+            siteId = GURU_SITE_ID
+        )
+        val clean = GuruParsers.sanitizeHomeFeedNav(dirty)
+        assertEquals(listOf("All", "Top Rated"), clean.categories)
+        assertEquals(listOf("/top-rated/"), clean.navGroups.single().channels.map { it.path })
+    }
+
+    @Test
     fun parseCategoriesIndex_disablesFakePagination() {
         val page = GuruParsers.parseCategoriesIndex(readFixture("category-list.html"), baseUrl)
 

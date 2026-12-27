@@ -144,7 +144,8 @@ class FeedRepository(
             }.getOrNull() ?: return@forEach
             val resolvedSiteId = decoded.siteId.ifBlank { DEFAULT_SITE_ID }
             val normalizedFeed = if (decoded.siteId.isBlank()) decoded.copy(siteId = resolvedSiteId) else decoded
-            feedsBySite[resolvedSiteId] = normalizedFeed
+            val sanitizedFeed = com.av123.video.data.source.GuruParsers.sanitizeHomeFeedNav(normalizedFeed)
+            feedsBySite[resolvedSiteId] = sanitizedFeed
             cachedAtBySite[resolvedSiteId] = entity.cachedAt
         }
     }
