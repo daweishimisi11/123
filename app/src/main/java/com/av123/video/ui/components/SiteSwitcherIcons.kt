@@ -134,7 +134,7 @@ private fun DrawScope.drawSiteIcon(
             // 宽椭圆 G：与 123 / LTX 视觉宽度对齐（约 16dp）
             val centerX = 13.0f
             val centerY = 8.0f
-            val radiusX = 7.10f
+            val radiusX = 7.80f
             val radiusY = 4.60f
             drawArc(
                 color = color,
