@@ -60,14 +60,15 @@ class SearchRepository(
     private var coverJob: Job? = null
     private var inFlightSignature: Triple<String, String, Int>? = null
 
-    fun switchSite(siteId: String) {
+    fun switchSite(siteId: String, autoSearch: Boolean = true) {
         val targetSite = siteId.trim().ifBlank { DEFAULT_SITE_ID }
         val current = _state.value
         if (current.siteId == targetSite) return
         searchJob?.cancel()
         coverJob?.cancel()
-        if (current.keyword.isBlank()) {
-            _state.update { it.copy(siteId = targetSite, error = null) }
+        inFlightSignature = null
+        if (current.keyword.isBlank() || !autoSearch) {
+            _state.update { SearchState(siteId = targetSite) }
         } else {
             search(keyword = current.keyword, page = 1, siteId = targetSite)
         }

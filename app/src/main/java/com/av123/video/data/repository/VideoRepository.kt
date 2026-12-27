@@ -235,8 +235,8 @@ class VideoRepository(
         searchRepository.search(keyword, page, siteId)
     }
 
-    fun switchSearchSite(siteId: String) {
-        searchRepository.switchSite(siteRegistry.normalizeSiteId(siteId))
+    fun switchSearchSite(siteId: String, autoSearch: Boolean = true) {
+        searchRepository.switchSite(siteRegistry.normalizeSiteId(siteId), autoSearch = autoSearch)
     }
 
     fun clearSearch() {

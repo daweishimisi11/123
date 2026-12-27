@@ -28,6 +28,7 @@ class SearchRepositoryTest {
     private class FakeSite : VideoSite {
         var searchPage = CategoryPage(emptyList())
         var failSearch = false
+        var searchCalls = 0
 
         override suspend fun fetchHomeFeed(): HomeFeed = throw RuntimeException("not used")
 
@@ -45,6 +46,7 @@ class SearchRepositoryTest {
             throw NotImplementedError()
 
         override suspend fun search(keyword: String, page: Int): CategoryPage {
+            searchCalls += 1
             if (failSearch) throw IOException("boom")
             return searchPage
         }
@@ -156,5 +158,38 @@ class SearchRepositoryTest {
         repository.clear()
 
         assertEquals(SearchState(), repository.state.value)
+    }
+
+    @Test
+    fun switchSite_withoutAutoSearch_resetsResultsWithoutQuerying() {
+        site.searchPage = CategoryPage(
+            videos = listOf(Video(id = "v1", title = "one", category = "cat"))
+        )
+        repository.search("one")
+        val callsBefore = site.searchCalls
+
+        repository.switchSite("guru", autoSearch = false)
+
+        val state = repository.state.value
+        assertEquals("guru", state.siteId)
+        assertEquals("", state.keyword)
+        assertTrue(state.videos.isEmpty())
+        assertEquals(callsBefore, site.searchCalls)
+    }
+
+    @Test
+    fun switchSite_withAutoSearch_queriesTargetSite() {
+        site.searchPage = CategoryPage(
+            videos = listOf(Video(id = "v1", title = "one", category = "cat"))
+        )
+        repository.search("one")
+        val callsBefore = site.searchCalls
+
+        repository.switchSite("ltxjav", autoSearch = true)
+
+        val state = repository.state.value
+        assertEquals("ltxjav", state.siteId)
+        assertEquals("one", state.keyword)
+        assertEquals(callsBefore + 1, site.searchCalls)
     }
 }

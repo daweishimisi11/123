@@ -88,9 +88,9 @@ class SearchViewModel(
     private var suggestionJob: Job? = null
     private var suggestionQuerySignature: String = ""
 
-    fun switchSite(siteId: String) {
+    fun switchSite(siteId: String, autoSearch: Boolean = true) {
         clearSuggestions()
-        repository.switchSearchSite(siteId)
+        repository.switchSearchSite(siteId, autoSearch = autoSearch)
     }
 
     /** 输入变化时按需触发防抖搜索联想（仅支持联想的站点发起请求） */

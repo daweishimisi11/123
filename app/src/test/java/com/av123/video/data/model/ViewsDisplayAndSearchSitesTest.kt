@@ -39,29 +39,27 @@ class ViewsDisplayAndSearchSitesTest {
     }
 
     @Test
-    fun resolveVisibleSearchSites_allowsAllBeforeSearchAndRestrictsAfterSearch() {
+    fun resolveVisibleSearchSites_alwaysReturnsAllSites() {
         val site123 = JsoupSiteConfig(id = DEFAULT_SITE_ID, displayName = "123av", shortBadge = "123")
         val siteLtx = JsoupSiteConfig(id = LTXJAV_SITE_ID, displayName = "LtxJav", shortBadge = "LTX")
         val siteGuru = JsoupSiteConfig(id = GURU_SITE_ID, displayName = "Guru", shortBadge = "Guru")
         val all = listOf(site123, siteLtx, siteGuru)
 
-        // 搜索前：全部三站可切换
+        // 搜索前与搜索后均展示全部三站切换胶囊
         assertEquals(
             listOf(DEFAULT_SITE_ID, LTXJAV_SITE_ID, GURU_SITE_ID),
             resolveVisibleSearchSites(all, GURU_SITE_ID, hasActiveQuery = false).map { it.id }
         )
-        // 搜索后（123 / LTX）：仅保留默认聚类内部切换
         assertEquals(
-            listOf(DEFAULT_SITE_ID, LTXJAV_SITE_ID),
+            listOf(DEFAULT_SITE_ID, LTXJAV_SITE_ID, GURU_SITE_ID),
             resolveVisibleSearchSites(all, DEFAULT_SITE_ID, hasActiveQuery = true).map { it.id }
         )
         assertEquals(
-            listOf(DEFAULT_SITE_ID, LTXJAV_SITE_ID),
+            listOf(DEFAULT_SITE_ID, LTXJAV_SITE_ID, GURU_SITE_ID),
             resolveVisibleSearchSites(all, LTXJAV_SITE_ID, hasActiveQuery = true).map { it.id }
         )
-        // 搜索后（Guru）：仅保留自身，禁止跨无重合站点切换
         assertEquals(
-            listOf(GURU_SITE_ID),
+            listOf(DEFAULT_SITE_ID, LTXJAV_SITE_ID, GURU_SITE_ID),
             resolveVisibleSearchSites(all, GURU_SITE_ID, hasActiveQuery = true).map { it.id }
         )
     }

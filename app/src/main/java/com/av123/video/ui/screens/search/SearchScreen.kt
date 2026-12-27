@@ -143,24 +143,15 @@ private fun sanitizeSearchInput(text: String): String {
 }
 
 /**
- * 计算搜索页当前允许展示和横滑切换的站点列表：
- * - 搜索前（未提交关键词）：保留全部站点（如 `[123 | LTX | Guru]`），方便选定搜索目标；
- * - 搜索后（已有关键词）：
- *   - 若当前属于默认聚类（123 / LTX），仅保留聚类内部互切；
- *   - 若当前属于独立站点（Guru），仅保留当前站，禁止跨无重合数据的站点互切。
+ * 计算搜索页当前允许展示的站点列表：
+ * 搜索前与搜索结果页均保留全部已启用站点（如 `[123 | LTX | Guru]`），
+ * 切换胶囊仅切换目标站点，不自动重新发起搜索，需用户点击搜索按钮确认。
  */
 internal fun resolveVisibleSearchSites(
     allSites: List<JsoupSiteConfig>,
-    activeSiteId: String,
-    hasActiveQuery: Boolean
-): List<JsoupSiteConfig> {
-    if (!hasActiveQuery || allSites.size <= 1) return allSites
-    return if (isDefaultClusterSite(activeSiteId)) {
-        allSites.filter { isDefaultClusterSite(it.id) }.ifEmpty { allSites }
-    } else {
-        allSites.filter { it.id == activeSiteId }.ifEmpty { listOfNotNull(allSites.firstOrNull()) }
-    }
-}
+    @Suppress("UNUSED_PARAMETER") activeSiteId: String,
+    @Suppress("UNUSED_PARAMETER") hasActiveQuery: Boolean
+): List<JsoupSiteConfig> = allSites
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -171,21 +162,15 @@ fun SearchScreen(
 ) {
     val container = LocalAppContainer.current
     val allSites = container.siteRegistry.allConfigs()
-    val workspaceIds = remember(allSites) {
-        allSites.map { container.workspaceRegistry.workspaceIdForSite(it.id) }.distinct()
-    }
+    // 搜索历史统一使用单一列表（主库 videohub.db，三站共享，最多 100 条）
     val viewModel: SearchViewModel = viewModel {
         SearchViewModel(
             repository = container.videoRepository,
-            searchHistoryProvider = { wsId ->
-                container.workspaceManager.containerForWorkspace(wsId).searchHistoryRepository
-            },
-            activeWorkspaceIdFlow = container.activeWorkspaceId,
-            workspaceIds = workspaceIds
+            searchHistoryRepository = container.searchHistoryRepository
         )
     }
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
-    val historyByWorkspace by viewModel.historyByWorkspace.collectAsStateWithLifecycle()
+    val history by viewModel.history.collectAsStateWithLifecycle()
     val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
     val suggestionsLoading by viewModel.suggestionsLoading.collectAsStateWithLifecycle()
     val visibleSites = remember(allSites, ui.siteId, ui.keyword) {
@@ -195,11 +180,13 @@ fun SearchScreen(
             hasActiveQuery = ui.keyword.isNotBlank()
         )
     }
-    val activeWorkspaceId by container.activeWorkspaceId.collectAsStateWithLifecycle()
-    val activeHistory = historyByWorkspace[activeWorkspaceId].orEmpty()
     val switchSearchSite: (String) -> Unit = { targetSite ->
         container.switchActiveSite(targetSite)
-        viewModel.switchSite(targetSite)
+        viewModel.switchSite(targetSite, autoSearch = false)
+    }
+    val switchAndSearchSite: (String) -> Unit = { targetSite ->
+        container.switchActiveSite(targetSite)
+        viewModel.switchSite(targetSite, autoSearch = true)
     }
     val appSettings by container.appSettingsState.collectAsStateWithLifecycle()
     val listLayout = appSettings.settings.videoLayout == VideoLayout.LIST
@@ -299,11 +286,11 @@ fun SearchScreen(
                             error = ui.error
                         )
 
-                    // 尚未发起搜索：顶部提供全部站点切换胶囊；下方展示搜索联想与本空间搜索历史
+                    // 尚未发起搜索：顶部提供全部站点切换胶囊；下方展示搜索联想与统一搜索历史
                     SearchSurface.Idle -> {
                         SearchIdlePageContent(
                             query = input.trim(),
-                            history = activeHistory,
+                            history = history,
                             suggestions = if (activeSupportsSuggestions) suggestions else emptyList(),
                             suggestionsLoading = activeSupportsSuggestions && suggestionsLoading,
                             onSuggestionClick = handleSuggestionClick,
@@ -337,7 +324,7 @@ fun SearchScreen(
                             },
                             onAction = {
                                 if (canSwitchPeer) {
-                                    switchSearchSite(peerSiteId)
+                                    switchAndSearchSite(peerSiteId)
                                 } else {
                                     input = ""
                                     viewModel.clear()
