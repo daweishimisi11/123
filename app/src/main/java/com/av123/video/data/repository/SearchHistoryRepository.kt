@@ -52,8 +52,8 @@ class SearchHistoryRepository(
         searchKeywordDao.clear()
     }
 
-    private companion object {
-        const val MAX_HISTORY = 20
-        val WHITESPACE = Regex("\\s+")
+    companion object {
+        const val MAX_HISTORY = 100
+        private val WHITESPACE = Regex("\\s+")
     }
 }

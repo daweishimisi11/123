@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -90,9 +92,6 @@ import com.av123.video.ui.components.GlassButtonGroup
 import com.av123.video.ui.components.GlassGroupIconButton
 import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.PaginationBar
-import com.av123.video.ui.components.SiteHorizontalPager
-import com.av123.video.ui.components.rememberSitePagerState
-import com.av123.video.ui.components.sitePagerSelectionFraction
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import com.av123.video.ui.components.SiteSwitcherPill
@@ -196,7 +195,8 @@ fun SearchScreen(
             hasActiveQuery = ui.keyword.isNotBlank()
         )
     }
-    val visibleSiteKey = remember(visibleSites) { visibleSites.joinToString("|") { it.id } }
+    val activeWorkspaceId by container.activeWorkspaceId.collectAsStateWithLifecycle()
+    val activeHistory = historyByWorkspace[activeWorkspaceId].orEmpty()
     val switchSearchSite: (String) -> Unit = { targetSite ->
         container.switchActiveSite(targetSite)
         viewModel.switchSite(targetSite)
@@ -257,150 +257,111 @@ fun SearchScreen(
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val inputGlassStyle = GlassStyles.buttonStyle(mode = glassMode)
     Box(modifier = Modifier.fillMaxSize()) {
-        androidx.compose.runtime.key(visibleSiteKey) {
-            val pagerState = rememberSitePagerState(sites = visibleSites, activeSiteId = ui.siteId)
-            SiteHorizontalPager(
-                sites = visibleSites,
-                activeSiteId = ui.siteId,
-                onSwitchSite = switchSearchSite,
-                pagerState = pagerState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .hazeSource(state = pageHazeState, zIndex = 0f)
-            ) { pageSite, _ ->
-            val isActivePage = pageSite.id == ui.siteId
-            val pageWorkspaceId = container.workspaceRegistry.workspaceIdForSite(pageSite.id)
-            val pageHistory = historyByWorkspace[pageWorkspaceId].orEmpty()
-            val selectionFraction = sitePagerSelectionFraction(pagerState, visibleSites.size)
-            if (!isActivePage) {
-                if (ui.keyword.isBlank()) {
-                    // 未搜索态：每一页直接渲染自己空间的搜索历史，避免横滑切换时历史突然跳出或消失
-                    SearchIdlePageContent(
-                        query = input.trim(),
-                        history = pageHistory,
-                        sites = visibleSites,
-                        activeSiteId = ui.siteId,
-                        selectionFraction = selectionFraction,
-                        hazeState = pageHazeState,
-                        onSelectSite = switchSearchSite,
-                        onKeywordClick = { keyword ->
-                            input = keyword
-                            submitSearch(keyword)
-                        },
-                        onDeleteKeyword = { keyword -> viewModel.deleteHistory(keyword) },
-                        onClearAll = { showClearHistoryDialog = true }
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = floatingHeaderTopInset()),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                }
-            } else {
-                Crossfade(
-                    targetState = when {
-                        ui.isLoading && ui.videos.isEmpty() -> SearchSurface.Loading
-                        ui.error != null && ui.videos.isEmpty() -> SearchSurface.Error
-                        ui.keyword.isBlank() -> SearchSurface.Idle
-                        ui.videos.isEmpty() -> SearchSurface.Empty
-                        else -> SearchSurface.Results
-                    },
-                    animationSpec = Motion.FadeThrough,
-                    label = "searchSurface_${pageSite.id}"
-                ) { surface ->
-                    when (surface) {
-                        // 首次搜索：居中加载
-                        SearchSurface.Loading ->
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .padding(top = floatingHeaderTopInset()),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator()
-                            }
-
-                        // 搜索失败且无内容可展示。
-                        // Crossfade 淡出期间 error 可能已清空，这里不能强解包
-                        SearchSurface.Error ->
-                            ErrorState(
-                                message = ui.error?.let { appErrorText(it) }.orEmpty(),
-                                onRetry = { viewModel.search(ui.keyword, ui.page) },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(top = floatingHeaderTopInset()),
-                                error = ui.error
-                            )
-
-                        // 尚未发起搜索：顶部提供全部站点切换胶囊；下方展示搜索联想与本空间搜索历史
-                        SearchSurface.Idle -> {
-                            SearchIdlePageContent(
-                                query = input.trim(),
-                                history = pageHistory,
-                                suggestions = if (activeSupportsSuggestions) suggestions else emptyList(),
-                                suggestionsLoading = activeSupportsSuggestions && suggestionsLoading,
-                                onSuggestionClick = handleSuggestionClick,
-                                sites = visibleSites,
-                                activeSiteId = ui.siteId,
-                                selectionFraction = selectionFraction,
-                                hazeState = pageHazeState,
-                                onSelectSite = switchSearchSite,
-                                onKeywordClick = { keyword ->
-                                    input = keyword
-                                    submitSearch(keyword)
-                                },
-                                onDeleteKeyword = { keyword -> viewModel.deleteHistory(keyword) },
-                                onClearAll = { showClearHistoryDialog = true }
-                            )
+        // 移除整页横滑切换：仅保留 SiteSwitcherPill 按钮自身滑动动画，
+        // 同时保持单一 Crossfade 树，彻底消除 LTX ↔ Guru 切换时搜索历史闪现/重挂载。
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = pageHazeState, zIndex = 0f)
+        ) {
+            Crossfade(
+                targetState = when {
+                    ui.isLoading && ui.videos.isEmpty() -> SearchSurface.Loading
+                    ui.error != null && ui.videos.isEmpty() -> SearchSurface.Error
+                    ui.keyword.isBlank() -> SearchSurface.Idle
+                    ui.videos.isEmpty() -> SearchSurface.Empty
+                    else -> SearchSurface.Results
+                },
+                animationSpec = Motion.FadeThrough,
+                label = "searchSurface"
+            ) { surface ->
+                when (surface) {
+                    // 首次搜索：居中加载
+                    SearchSurface.Loading ->
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(top = floatingHeaderTopInset()),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator()
                         }
 
-                        // 搜索完成但无结果
-                        SearchSurface.Empty -> {
-                            val peerSiteId = defaultClusterPeerSiteId(ui.siteId)
-                            val canSwitchPeer = peerSiteId != null && container.siteRegistry.hasSite(peerSiteId)
-                            val peerBadge = if (canSwitchPeer) container.siteRegistry.shortBadge(peerSiteId) else ""
-                            EmptyState(
-                                icon = AppIcons.SearchOffOutline,
-                                title = stringResource(R.string.search_empty_title),
-                                subtitle = stringResource(R.string.search_empty_subtitle, ui.keyword),
-                                actionText = if (canSwitchPeer) {
-                                    "在 $peerBadge 搜索"
-                                } else {
-                                    stringResource(R.string.action_clear_search)
-                                },
-                                onAction = {
-                                    if (canSwitchPeer) {
-                                        switchSearchSite(peerSiteId)
-                                    } else {
-                                        input = ""
-                                        viewModel.clear()
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(top = floatingHeaderTopInset())
-                            )
-                        }
+                    // 搜索失败且无内容可展示。
+                    // Crossfade 淡出期间 error 可能已清空，这里不能强解包
+                    SearchSurface.Error ->
+                        ErrorState(
+                            message = ui.error?.let { appErrorText(it) }.orEmpty(),
+                            onRetry = { viewModel.search(ui.keyword, ui.page) },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = floatingHeaderTopInset()),
+                            error = ui.error
+                        )
 
-                        // 结果网格
-                        SearchSurface.Results -> SearchResults(
-                            ui = ui,
+                    // 尚未发起搜索：顶部提供全部站点切换胶囊；下方展示搜索联想与本空间搜索历史
+                    SearchSurface.Idle -> {
+                        SearchIdlePageContent(
+                            query = input.trim(),
+                            history = activeHistory,
+                            suggestions = if (activeSupportsSuggestions) suggestions else emptyList(),
+                            suggestionsLoading = activeSupportsSuggestions && suggestionsLoading,
+                            onSuggestionClick = handleSuggestionClick,
                             sites = visibleSites,
-                            onSwitchSite = switchSearchSite,
-                            selectionFraction = selectionFraction,
-                            listLayout = listLayout,
+                            activeSiteId = ui.siteId,
+                            selectionFraction = null,
                             hazeState = pageHazeState,
-                            onPreview = { previewVideo = it },
-                            onVideoClick = onVideoClick,
-                            onPageSelected = { page -> viewModel.search(ui.keyword, page) }
+                            onSelectSite = switchSearchSite,
+                            onKeywordClick = { keyword ->
+                                input = keyword
+                                submitSearch(keyword)
+                            },
+                            onDeleteKeyword = { keyword -> viewModel.deleteHistory(keyword) },
+                            onClearAll = { showClearHistoryDialog = true }
                         )
                     }
+
+                    // 搜索完成但无结果
+                    SearchSurface.Empty -> {
+                        val peerSiteId = defaultClusterPeerSiteId(ui.siteId)
+                        val canSwitchPeer = peerSiteId != null && container.siteRegistry.hasSite(peerSiteId)
+                        val peerBadge = if (canSwitchPeer) container.siteRegistry.shortBadge(peerSiteId) else ""
+                        EmptyState(
+                            icon = AppIcons.SearchOffOutline,
+                            title = stringResource(R.string.search_empty_title),
+                            subtitle = stringResource(R.string.search_empty_subtitle, ui.keyword),
+                            actionText = if (canSwitchPeer) {
+                                "在 $peerBadge 搜索"
+                            } else {
+                                stringResource(R.string.action_clear_search)
+                            },
+                            onAction = {
+                                if (canSwitchPeer) {
+                                    switchSearchSite(peerSiteId)
+                                } else {
+                                    input = ""
+                                    viewModel.clear()
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = floatingHeaderTopInset())
+                        )
+                    }
+
+                    // 结果网格
+                    SearchSurface.Results -> SearchResults(
+                        ui = ui,
+                        sites = visibleSites,
+                        onSwitchSite = switchSearchSite,
+                        selectionFraction = null,
+                        listLayout = listLayout,
+                        hazeState = pageHazeState,
+                        onPreview = { previewVideo = it },
+                        onVideoClick = onVideoClick,
+                        onPageSelected = { page -> viewModel.search(ui.keyword, page) }
+                    )
                 }
-            }
             }
         }
 
@@ -807,12 +768,14 @@ private fun SearchHistoryPanel(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .navigationBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(
                 start = 16.dp,
                 end = 16.dp,
                 top = 4.dp,
-                bottom = 12.dp
+                bottom = 24.dp
             )
     ) {
         Row(

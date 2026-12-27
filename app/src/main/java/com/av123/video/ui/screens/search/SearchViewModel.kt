@@ -70,7 +70,7 @@ class SearchViewModel(
         )
     }
 
-    /** 当前激活空间的搜索历史（最近搜索在前，最多 20 条），随激活空间自动切换 */
+    /** 当前激活空间的搜索历史（最近搜索在前，最多 100 条），随激活空间自动切换 */
     val history: StateFlow<List<String>> = activeWorkspaceIdFlow
         .flatMapLatest { workspaceId -> searchHistoryProvider(workspaceId).keywords }
         .stateIn(
