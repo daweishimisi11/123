@@ -147,72 +147,74 @@ internal fun OfflineCacheSheet(
                 }
             }
 
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                shape = AppShapes.Medium,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            if (!(isProgressiveMp4 && uiState == DetailOfflineUiState.COMPLETED_FULL)) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    shape = AppShapes.Medium,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (isProgressiveMp4) {
-                        val mp4Task = offlineTask?.takeIf { it.status != OfflineDownloadStatus.CANCELLED }
-                        val summaryText = when {
-                            mp4Task == null -> stringResource(R.string.detail_offline_mp4_summary_empty)
-                            mp4Task.status == OfflineDownloadStatus.COMPLETED -> {
-                                val size = mp4Task.totalBytes.coerceAtLeast(mp4Task.bytesDownloaded)
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isProgressiveMp4) {
+                            val mp4Task = offlineTask?.takeIf { it.status != OfflineDownloadStatus.CANCELLED }
+                            val summaryText = when {
+                                mp4Task == null -> stringResource(R.string.detail_offline_mp4_summary_empty)
+                                mp4Task.status == OfflineDownloadStatus.COMPLETED -> {
+                                    val size = mp4Task.totalBytes.coerceAtLeast(mp4Task.bytesDownloaded)
+                                    stringResource(
+                                        R.string.detail_offline_mp4_completed_desc,
+                                        formatCacheSize(size)
+                                    )
+                                }
+                                mp4Task.totalBytes > 0L -> stringResource(
+                                    R.string.detail_offline_mp4_summary_progress,
+                                    formatCacheSize(mp4Task.bytesDownloaded),
+                                    formatCacheSize(mp4Task.totalBytes),
+                                    (mp4Task.progress * 100f).toInt().coerceIn(0, 100)
+                                )
+                                mp4Task.bytesDownloaded > 0L -> stringResource(
+                                    R.string.detail_offline_mp4_summary_progress_unknown,
+                                    formatCacheSize(mp4Task.bytesDownloaded)
+                                )
+                                else -> stringResource(R.string.detail_offline_mp4_summary_empty)
+                            }
+                            Text(
+                                text = summaryText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (coverage.totalSegments > 0) {
+                            val summaryText = if (coverage.cachedBytes > 0L) {
                                 stringResource(
-                                    R.string.detail_offline_mp4_completed_desc,
-                                    formatCacheSize(size)
+                                    R.string.detail_offline_coverage_summary_size,
+                                    coverage.coveragePercent,
+                                    coverage.cachedSegments,
+                                    coverage.totalSegments,
+                                    formatCacheSize(coverage.cachedBytes)
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.detail_offline_coverage_summary,
+                                    coverage.coveragePercent,
+                                    coverage.cachedSegments,
+                                    coverage.totalSegments
                                 )
                             }
-                            mp4Task.totalBytes > 0L -> stringResource(
-                                R.string.detail_offline_mp4_summary_progress,
-                                formatCacheSize(mp4Task.bytesDownloaded),
-                                formatCacheSize(mp4Task.totalBytes),
-                                (mp4Task.progress * 100f).toInt().coerceIn(0, 100)
+                            Text(
+                                text = summaryText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            mp4Task.bytesDownloaded > 0L -> stringResource(
-                                R.string.detail_offline_mp4_summary_progress_unknown,
-                                formatCacheSize(mp4Task.bytesDownloaded)
-                            )
-                            else -> stringResource(R.string.detail_offline_mp4_summary_empty)
-                        }
-                        Text(
-                            text = summaryText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else if (coverage.totalSegments > 0) {
-                        val summaryText = if (coverage.cachedBytes > 0L) {
-                            stringResource(
-                                R.string.detail_offline_coverage_summary_size,
-                                coverage.coveragePercent,
-                                coverage.cachedSegments,
-                                coverage.totalSegments,
-                                formatCacheSize(coverage.cachedBytes)
-                            )
+                            SegmentCoverageBar(slots = coverage.slots)
                         } else {
-                            stringResource(
-                                R.string.detail_offline_coverage_summary,
-                                coverage.coveragePercent,
-                                coverage.cachedSegments,
-                                coverage.totalSegments
+                            Text(
+                                text = stringResource(R.string.detail_offline_no_manifest),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Text(
-                            text = summaryText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        SegmentCoverageBar(slots = coverage.slots)
-                    } else {
-                        Text(
-                            text = stringResource(R.string.detail_offline_no_manifest),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }

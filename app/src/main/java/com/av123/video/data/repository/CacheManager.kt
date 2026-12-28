@@ -22,6 +22,7 @@ import com.av123.video.data.prefs.MIN_IMAGE_CACHE_MB
 import com.av123.video.data.prefs.clampMediaCacheLimitBytes
 import com.av123.video.data.prefs.clampPageCacheMaxEntries
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -335,6 +336,10 @@ class CacheManager(
     suspend fun clearUnlockedMediaVideo(videoId: String): Boolean = withContext(Dispatchers.IO) {
         MediaCache.clearUnlockedAutoVideo(context, videoId)
     }
+
+    val activePlaybackRevision: StateFlow<Long>
+        @androidx.annotation.OptIn(UnstableApi::class)
+        get() = MediaCache.activePlaybackRevision
 
     @androidx.annotation.OptIn(UnstableApi::class)
     fun isMediaVideoActive(videoId: String): Boolean = MediaCache.isVideoPlaybackActive(videoId)

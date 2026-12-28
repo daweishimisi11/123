@@ -430,8 +430,9 @@ internal class DetailViewModel(
 
     init {
         val listCached = videoRepository.getCachedVideo(videoId, normalizedSiteId)
+        val initialMp4Fallback = offlineMp4SnapshotProvider?.invoke(storageVideoKey)
         val offlineSnapshot = context?.let { MediaCache.getOfflineVideoSnapshot(it, storageVideoKey) }
-            ?: offlineMp4SnapshotProvider?.invoke(storageVideoKey)?.second
+            ?: initialMp4Fallback?.second
         val initialVideo = if (listCached == null) {
             offlineSnapshot
         } else {
@@ -452,10 +453,22 @@ internal class DetailViewModel(
             }
         }
         val initialPlayback = resolveInitialPlaybackSource(episodeIndex = 0)
+            ?: initialMp4Fallback?.let { (mp4EpIdx, _) ->
+                offlineMp4SourceProvider?.invoke(storageVideoKey, mp4EpIdx)?.also {
+                    episodeSwitchState.switchEpisode(
+                        targetEpisodeIndex = mp4EpIdx,
+                        episodeCount = maxOf(initialVideo?.episodes?.size ?: 0, mp4EpIdx + 1),
+                        reportCurrentProgress = {}
+                    ) {
+                        _selectedEpisodeIndex.value = mp4EpIdx
+                        _playbackEpoch.value = episodeSwitchState.currentEpoch
+                    }
+                }
+            }
         initialPlayback?.let { cached ->
             _playback.value = cached
             playbackFromCache = true
-            scheduleSilentCacheValidation(episodeIndex = 0, source = cached)
+            scheduleSilentCacheValidation(episodeIndex = _selectedEpisodeIndex.value, source = cached)
         }
         viewModelScope.launch {
             val saved = historyRepository.getSavedProgress(videoId, normalizedSiteId)

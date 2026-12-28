@@ -118,7 +118,11 @@ fun StorageDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val resumeTick = rememberResumeTick()
     val revision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()
+    val activePlaybackRevision by container.cacheManager.activePlaybackRevision.collectAsStateWithLifecycle()
     val mappingRevision by container.crossSiteCoverResolver.mappingRevision.collectAsStateWithLifecycle()
+    val isVideoActive: (String) -> Boolean = remember(activePlaybackRevision) {
+        { videoId -> container.cacheManager.isMediaVideoActive(videoId) }
+    }
     val appSettingsState by container.appSettingsState.collectAsStateWithLifecycle()
     val appSettings = appSettingsState.settings
     var breakdown by remember { mutableStateOf<CacheBreakdown?>(null) }
@@ -391,7 +395,7 @@ fun StorageDetailScreen(
             }
             if (kind == CacheKind.MEDIA || kind == CacheKind.DOWNLOADS) {
                 val selectableKeys = if (kind == CacheKind.DOWNLOADS) {
-                    mediaVideos.filterNot { container.cacheManager.isMediaVideoActive(it.videoId) }
+                    mediaVideos.filterNot { isVideoActive(it.videoId) }
                         .map { it.cacheItemKey }
                         .toSet()
                 } else {
@@ -406,9 +410,7 @@ fun StorageDetailScreen(
                         completedClearableCount = completedClearable.size,
                         deletingVideoKey = deletingVideoKey,
                         pinningVideoKey = pinningVideoKey,
-                        isVideoActive = { videoId ->
-                            container.cacheManager.isMediaVideoActive(videoId)
-                        },
+                        isVideoActive = isVideoActive,
                         onCleanFinishedClick = {
                             haptics.confirm()
                             showCleanFinishedConfirm = true
@@ -452,7 +454,7 @@ fun StorageDetailScreen(
                             null
                         },
                         onToggleSelectItem = { item ->
-                            if (!container.cacheManager.isMediaVideoActive(item.videoId)) {
+                            if (!isVideoActive(item.videoId)) {
                                 haptics.tick()
                                 selectedItemKeys = if (item.cacheItemKey in selectedItemKeys) {
                                     selectedItemKeys - item.cacheItemKey
@@ -571,7 +573,10 @@ fun StorageDetailScreen(
         )
         val displayTitle = if (confirmTarget.isKnownVideo) {
             if (confirmEpCount > 1 || confirmTarget.episodeIndex > 0) {
-                "${confirmTarget.title}（${stringResource(R.string.history_episode_badge, confirmTarget.episodeIndex + 1)}）"
+                val epLabel = confirmTarget.episodeLabel.ifBlank {
+                    stringResource(R.string.history_episode_badge, confirmTarget.episodeIndex + 1)
+                }
+                "${confirmTarget.title}（$epLabel）"
             } else {
                 confirmTarget.title
             }

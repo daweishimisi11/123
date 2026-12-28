@@ -128,7 +128,11 @@ fun DownloadsScreen(
     val mp4TasksMap by container.mp4DownloadManager.tasks.collectAsStateWithLifecycle()
     val tasksMap = remember(hlsTasksMap, mp4TasksMap) { hlsTasksMap + mp4TasksMap }
     val revision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()
+    val activePlaybackRevision by container.cacheManager.activePlaybackRevision.collectAsStateWithLifecycle()
     val mappingRevision by container.crossSiteCoverResolver.mappingRevision.collectAsStateWithLifecycle()
+    val isMediaVideoActive: (String) -> Boolean = remember(activePlaybackRevision) {
+        { videoId -> container.cacheManager.isMediaVideoActive(videoId) }
+    }
 
     val rawActiveTasks = remember(tasksMap) {
         tasksMap.values
@@ -321,7 +325,7 @@ fun DownloadsScreen(
             offlineVideos = offlineVideos,
             watchPercents = watchPercents,
             episodeCounts = episodeCounts,
-            isMediaVideoActive = { videoId -> container.cacheManager.isMediaVideoActive(videoId) },
+            isMediaVideoActive = isMediaVideoActive,
             deletingVideoKey = deletingVideoKey,
             pinningVideoKey = pinningVideoKey,
             initialPage = if (activeTasks.isNotEmpty()) 0 else 1,
@@ -472,7 +476,10 @@ fun DownloadsScreen(
         )
         val displayTitle = if (confirmTarget.isKnownVideo) {
             if (confirmEpCount > 1 || confirmTarget.episodeIndex > 0) {
-                "${confirmTarget.title}（${stringResource(R.string.history_episode_badge, confirmTarget.episodeIndex + 1)}）"
+                val epLabel = confirmTarget.episodeLabel.ifBlank {
+                    stringResource(R.string.history_episode_badge, confirmTarget.episodeIndex + 1)
+                }
+                "${confirmTarget.title}（$epLabel）"
             } else {
                 confirmTarget.title
             }

@@ -35,6 +35,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -101,6 +105,10 @@ object MediaCache {
 
     /** 当前正在播放的 videoId 引用计数，供按视频单独清理时避让播放中的影片 */
     private val activeVideoCounts = ConcurrentHashMap<String, Int>()
+
+    /** 活跃播放状态修订号：创建或释放播放器时递增，供 UI 实时刷新「播放中」状态 */
+    private val _activePlaybackRevision = MutableStateFlow(0L)
+    val activePlaybackRevision: StateFlow<Long> = _activePlaybackRevision.asStateFlow()
 
     /** 播放中解除锁定时暂存待从 `offline-media` 移除的 key，等播放器释放后再实际删盘 */
     private val pendingOfflineUnpinKeys = ConcurrentHashMap<String, MutableSet<String>>()
@@ -223,6 +231,7 @@ object MediaCache {
         if (videoId.isNotBlank()) {
             activeVideoCounts.compute(videoId) { _, count -> (count ?: 0) + 1 }
         }
+        _activePlaybackRevision.update { it + 1L }
     }
 
     fun onPlayerReleased(videoId: String = "") {
@@ -231,6 +240,7 @@ object MediaCache {
                 if (count <= 1) null else count - 1
             }
         }
+        _activePlaybackRevision.update { it + 1L }
         val releasedUnpinKeys = if (videoId.isNotBlank() && (activeVideoCounts[videoId] ?: 0) == 0) {
             drainPendingKeys(pendingOfflineUnpinKeys, videoId)
         } else {
