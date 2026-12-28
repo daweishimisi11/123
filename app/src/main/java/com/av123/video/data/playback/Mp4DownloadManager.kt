@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -261,6 +262,18 @@ class Mp4DownloadManager(
         return PlaybackSource(url = file.toURI().toString())
     }
 
+    /** 返回该视频任意已完成离线下载的 MP4 条目（优先最新更新时间），供断网兜底打开详情页 */
+    fun getAnyCompletedEntry(storageKey: String): Mp4DownloadEntry? {
+        val prefix = "$storageKey#"
+        return entriesMap.values
+            .filter {
+                it.taskKey.startsWith(prefix) &&
+                    it.status == OfflineDownloadStatus.COMPLETED &&
+                    store.finalFileOf(it.fileName).let { f -> f.isFile && f.length() > 0L }
+            }
+            .maxByOrNull { it.updatedAtMs }
+    }
+
     fun listCompletedAsCachedMedia(): List<CachedVideoMedia> =
         entriesMap.values
             .filter { it.status == OfflineDownloadStatus.COMPLETED }
@@ -329,10 +342,37 @@ class Mp4DownloadManager(
 
             var refreshed403Once = false
             var resetFromZeroOnce = false
+            var consecutiveIoRetries = 0
+            var totalIoRetries = 0
 
             while (isCurrent(handle)) {
                 currentCoroutineContext().ensureActive()
-                when (val result = executeDownloadAttempt(handle, initialEntry.taskKey, activeSource)) {
+                val beforeBytes = store.partFileOf(initialEntry.fileName)
+                    .let { if (it.isFile) it.length() else 0L }
+                val result = try {
+                    executeDownloadAttempt(handle, initialEntry.taskKey, activeSource)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (ioe: IOException) {
+                    if (!isCurrent(handle)) throw CancellationException("MP4 下载已暂停或取消", ioe)
+                    val afterBytes = store.partFileOf(initialEntry.fileName)
+                        .let { if (it.isFile) it.length() else 0L }
+                    if (afterBytes - beforeBytes >= IO_RETRY_PROGRESS_RESET_BYTES) {
+                        consecutiveIoRetries = 0
+                    }
+                    if (consecutiveIoRetries < MAX_CONSECUTIVE_IO_RETRIES &&
+                        totalIoRetries < MAX_TOTAL_IO_RETRIES
+                    ) {
+                        val backoffMs = IO_RETRY_BACKOFFS_MS
+                            .getOrElse(consecutiveIoRetries) { IO_RETRY_BACKOFFS_MS.last() }
+                        consecutiveIoRetries++
+                        totalIoRetries++
+                        delay(backoffMs)
+                        continue
+                    }
+                    throw ioe
+                }
+                when (result) {
                     AttemptResult.Completed -> {
                         markCompleted(handle)
                         return
@@ -692,6 +732,25 @@ class Mp4DownloadManager(
         private const val MAX_ERROR_SNIPPET_BYTES = 2048L
         private const val CONNECT_TIMEOUT_SECONDS = 25L
         private const val READ_TIMEOUT_SECONDS = 30L
+        private const val MAX_CONSECUTIVE_IO_RETRIES = 2
+        private const val MAX_TOTAL_IO_RETRIES = 6
+        private const val IO_RETRY_PROGRESS_RESET_BYTES = 64L * 1024L
+        private val IO_RETRY_BACKOFFS_MS = longArrayOf(1_000L, 2_000L)
+
+        /**
+         * 构造大文件 MP4 下载专用 OkHttpClient：
+         * 必须显式关闭继承自 `HttpClient.client` 的 `callTimeout(30s)`，否则任何超过 30 秒的整片下载
+         * 都会被强制重置中断（HTTP/2 报 `stream was reset: CANCEL`）。
+         * 保留 `connectTimeout` / `readTimeout` 以检测建连与读流卡死。
+         */
+        internal fun buildDownloadHttpClient(baseClient: OkHttpClient = HttpClient.client): OkHttpClient =
+            baseClient.newBuilder()
+                .callTimeout(0L, TimeUnit.SECONDS)
+                .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .build()
 
         @androidx.annotation.OptIn(UnstableApi::class)
         fun create(
@@ -701,12 +760,7 @@ class Mp4DownloadManager(
             onRevisionChanged: () -> Unit
         ): Mp4DownloadManager {
             val appContext = context.applicationContext
-            val downloadClient = HttpClient.client.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .followRedirects(true)
-                .followSslRedirects(true)
-                .build()
+            val downloadClient = buildDownloadHttpClient()
             return Mp4DownloadManager(
                 baseDir = File(appContext.filesDir, MP4_DOWNLOAD_DIR_NAME),
                 scope = scope,

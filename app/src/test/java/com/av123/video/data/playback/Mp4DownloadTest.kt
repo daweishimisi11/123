@@ -425,6 +425,72 @@ class Mp4DownloadTest {
         }
     }
 
+    @Test
+    fun `buildDownloadHttpClient disables inherited callTimeout while keeping connect and read timeouts`() {
+        val base = OkHttpClient.Builder()
+            .callTimeout(30L, TimeUnit.SECONDS)
+            .connectTimeout(10L, TimeUnit.SECONDS)
+            .readTimeout(10L, TimeUnit.SECONDS)
+            .build()
+        val download = Mp4DownloadManager.buildDownloadHttpClient(base)
+        assertEquals(0, download.callTimeoutMillis)
+        assertEquals(25_000, download.connectTimeoutMillis)
+        assertEquals(30_000, download.readTimeoutMillis)
+        assertTrue(download.followRedirects)
+        assertTrue(download.followSslRedirects)
+    }
+
+    @Test
+    fun `transient mid-stream IO drop auto-resumes via Range and completes`() = runBlocking {
+        val dir = Files.createTempDirectory("mp4-dl-io-retry").toFile()
+        val payload = ByteArray(128 * 1024) { idx -> ((idx * 7) % 241).toByte() }
+        val attemptCount = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/flaky.mp4") { exchange ->
+            val attempt = attemptCount.incrementAndGet()
+            val range = exchange.requestHeaders.getFirst("Range")
+            if (attempt == 1) {
+                // 声明完整长度但只发前 32 KB 后直接断开，触发客户端重连续传
+                exchange.sendResponseHeaders(200, payload.size.toLong())
+                exchange.responseBody.use { out ->
+                    out.write(payload, 0, 32 * 1024)
+                }
+            } else {
+                val start = range?.removePrefix("bytes=")?.substringBefore('-')?.toIntOrNull() ?: 0
+                val remaining = payload.size - start
+                exchange.responseHeaders.add("Content-Range", "bytes $start-${payload.size - 1}/${payload.size}")
+                exchange.sendResponseHeaders(206, remaining.toLong())
+                exchange.responseBody.use { out ->
+                    out.write(payload, start, remaining)
+                }
+            }
+        }
+        server.start()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val video = sampleGuruVideo("vid-flaky")
+            val storageKey = MediaStorageKeys.storageKey(GURU_SITE_ID, video.id)
+            val key = OfflineDownloadManager.taskKey(storageKey, 0)
+            val manager = Mp4DownloadManager(
+                baseDir = dir,
+                scope = scope,
+                httpClient = OkHttpClient()
+            )
+            manager.startDownload(video, 0, PlaybackSource("http://127.0.0.1:${server.address.port}/flaky.mp4"))
+            withTimeout(15_000L) {
+                manager.tasks.first { it[key]?.status == OfflineDownloadStatus.COMPLETED }
+            }
+            assertTrue("Expected retry attempt >= 2, got ${attemptCount.get()}", attemptCount.get() >= 2)
+            val finalFile = manager.getCompletedFile(storageKey, 0)
+            assertNotNull(finalFile)
+            assertArrayEquals(payload, finalFile!!.readBytes())
+        } finally {
+            scope.cancel()
+            server.stop(0)
+            dir.deleteRecursively()
+        }
+    }
+
     private fun sampleGuruVideo(id: String): Video = Video(
         id = id,
         title = "Sample $id",
