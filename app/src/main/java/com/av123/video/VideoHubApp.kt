@@ -271,6 +271,9 @@ class AppContainer(context: Context) {
     /** 多站点注册中心 */
     val siteRegistry: SiteRegistry = SiteRegistry(siteConfigStore).also { registry ->
         HttpClient.siteHeaderRouter = { url -> registry.routeHeadersForUrl(url) }
+        MediaCache.siteEphemeralParamsRouter = { siteId, url ->
+            registry.ephemeralQueryParamsFor(siteId, url)
+        }
     }
 
     /** 兼容旧调用的默认站点配置与地址 */

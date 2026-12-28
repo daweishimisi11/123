@@ -12,6 +12,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -19,6 +20,7 @@ import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.av123.video.data.net.HttpClient
 import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaCacheVideoMeta
+import com.av123.video.data.playback.isLocalFilePlaybackUrl
 import com.av123.video.data.prefs.VideoBackBufferSize
 import com.av123.video.data.prefs.VideoBufferSize
 import com.av123.video.data.source.isLtxTokenPlaylistUrl
@@ -367,15 +369,17 @@ class PlayerViewModel : ViewModel() {
             )
         }
         // 先读本地分片缓存，未命中回源并写回；
-        // PROGRESSIVE_MP4 站点（如 Guru）暂绕过 HLS 分片缓存直接流式播放并跟随 302
-        val dataSourceFactory: DataSource.Factory = if (useMediaCache) {
-            MediaCache.cacheDataSourceFactory(
+        // PROGRESSIVE_MP4 站点（如 Guru）暂绕过 HLS 分片缓存直接流式播放并跟随 302，
+        // 若为本地已下载 MP4（file://），经 DefaultDataSource 直接走 FileDataSource 离线播放。
+        val isLocalFile = isLocalFilePlaybackUrl(url)
+        val dataSourceFactory: DataSource.Factory = when {
+            isLocalFile -> DefaultDataSource.Factory(appContext, httpDataSourceFactory)
+            useMediaCache -> MediaCache.cacheDataSourceFactory(
                 context = appContext,
                 upstreamFactory = httpDataSourceFactory,
                 videoMeta = videoMeta
             )
-        } else {
-            httpDataSourceFactory
+            else -> DefaultDataSource.Factory(appContext, httpDataSourceFactory)
         }
         val mediaSourceFactory = DefaultMediaSourceFactory(appContext)
             .setDataSourceFactory(dataSourceFactory)

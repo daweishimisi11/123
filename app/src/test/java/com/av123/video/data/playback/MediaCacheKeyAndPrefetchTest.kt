@@ -207,4 +207,37 @@ class MediaCacheKeyAndPrefetchTest {
             )
         )
     }
+
+    @Test
+    fun `buildMediaCacheKey strips site-level extra ephemeral query params case-insensitively`() {
+        val urlA = "https://www.guru.porn/get_file/0/abc.mp4/?v-acctoken=tok1&q=720p"
+        val urlB = "https://www.guru.porn/get_file/0/abc.mp4/?V-AccToken=tok2&q=720p"
+        val keyA = buildMediaCacheKey(
+            uriString = urlA,
+            videoScope = "guru:sample-slug#1",
+            extraEphemeralQueryParams = setOf("v-acctoken")
+        )
+        val keyB = buildMediaCacheKey(
+            uriString = urlB,
+            videoScope = "guru:sample-slug#1",
+            extraEphemeralQueryParams = setOf("v-acctoken")
+        )
+        assertEquals("guru:sample-slug#1:/get_file/0/abc.mp4/?q=720p", keyA)
+        assertEquals(keyA, keyB)
+
+        // 未传入站点级参数时不剥离 v-acctoken
+        val keyWithoutExtra = buildMediaCacheKey(
+            uriString = urlA,
+            videoScope = "guru:sample-slug#1"
+        )
+        assertEquals("guru:sample-slug#1:/get_file/0/abc.mp4/?v-acctoken=tok1&q=720p", keyWithoutExtra)
+    }
+
+    @Test
+    fun `isLocalFilePlaybackUrl recognizes file scheme urls only`() {
+        assertTrue(isLocalFilePlaybackUrl("file:///data/user/0/pkg/files/offline-mp4/abc.mp4"))
+        assertTrue(isLocalFilePlaybackUrl("  FILE:///sdcard/video.mp4"))
+        assertFalse(isLocalFilePlaybackUrl("https://www.guru.porn/get_file/0/abc.mp4/"))
+        assertFalse(isLocalFilePlaybackUrl(""))
+    }
 }

@@ -154,4 +154,23 @@ class SiteCapabilitiesAndWorkspaceTest {
         assertEquals(GURU_SITE_ID, site.siteId)
         assertTrue(site is GuruVideoDataSource)
     }
+
+    @Test
+    fun `SiteRegistry ephemeralQueryParamsFor resolves site params without leaking across sites`() {
+        val registry = SiteRegistry(bundleProvider = { SiteConfigLoader.fallbackBundle })
+        assertEquals(
+            setOf("v-acctoken"),
+            registry.ephemeralQueryParamsFor(GURU_SITE_ID, "https://cdn.example.com/v.mp4")
+        )
+        assertEquals(
+            setOf("v-acctoken"),
+            registry.ephemeralQueryParamsFor(null, "https://www.guru.porn/get_file/0/x.mp4/")
+        )
+        assertTrue(
+            registry.ephemeralQueryParamsFor(DEFAULT_SITE_ID, "https://cdn.example.com/seg.ts").isEmpty()
+        )
+        assertTrue(
+            registry.ephemeralQueryParamsFor(LTXJAV_SITE_ID, "https://media7.ltxjav.com/s/tok/seg.ts").isEmpty()
+        )
+    }
 }

@@ -46,9 +46,17 @@ private val EPHEMERAL_AUTH_QUERY_PREFIXES = listOf(
     "q-sign-", "q-ak", "q-key-time", "q-header-list", "q-url-param-list", "q-signature"
 )
 
-private fun isEphemeralAuthQueryParam(nameLowercase: String): Boolean =
+private fun isEphemeralAuthQueryParam(
+    nameLowercase: String,
+    extraEphemeralParamsLowercase: Set<String> = emptySet()
+): Boolean =
     nameLowercase in EPHEMERAL_AUTH_QUERY_PARAMS ||
+        nameLowercase in extraEphemeralParamsLowercase ||
         EPHEMERAL_AUTH_QUERY_PREFIXES.any { prefix -> nameLowercase.startsWith(prefix) }
+
+/** 判断是否为本地文件播放地址（如已离线下载的整片 MP4） */
+internal fun isLocalFilePlaybackUrl(url: String): Boolean =
+    url.trimStart().startsWith("file://", ignoreCase = true)
 
 /** 判断 URI 是否为播放列表（`.m3u8` 或 LTX 新版 `/p/{token}`），避免分片失败误回退 m3u8 文本 */
 internal fun isPlaylistFallbackUri(uri: String): Boolean {
@@ -128,7 +136,8 @@ internal fun resolveAutoOriginalsRemovalAction(
 internal fun buildMediaCacheKey(
     uriString: String,
     explicitKey: String? = null,
-    videoScope: String? = null
+    videoScope: String? = null,
+    extraEphemeralQueryParams: Set<String> = emptySet()
 ): String {
     if (!explicitKey.isNullOrBlank()) return explicitKey
     val hashIdx = uriString.indexOf('#')
@@ -140,6 +149,14 @@ internal fun buildMediaCacheKey(
     val pathPart = parsedUri?.rawPath ?: base
     if (pathPart.endsWith(".m3u8", ignoreCase = true) || isLtxTokenPlaylistUrl(uriString)) return uriString
 
+    val normalizedExtraParams = if (extraEphemeralQueryParams.isEmpty()) {
+        emptySet()
+    } else {
+        extraEphemeralQueryParams.mapTo(HashSet(extraEphemeralQueryParams.size)) {
+            it.trim().lowercase(Locale.ROOT)
+        }
+    }
+
     val keptQuery = if (qIdx >= 0) {
         val rawQuery = withoutFragment.substring(qIdx + 1)
         if (rawQuery.isEmpty()) {
@@ -150,7 +167,7 @@ internal fun buildMediaCacheKey(
                 val name = (if (eqIdx >= 0) part.substring(0, eqIdx) else part).lowercase(Locale.ROOT)
                 val value = if (eqIdx >= 0) part.substring(eqIdx + 1) else ""
                 name.isNotEmpty() &&
-                    !isEphemeralAuthQueryParam(name) &&
+                    !isEphemeralAuthQueryParam(name, normalizedExtraParams) &&
                     !isLtxEphemeralVParam(parsedUri?.host, name, value)
             }
             if (kept.isEmpty()) "" else "?${kept.joinToString("&")}"

@@ -132,6 +132,19 @@ object MediaCache {
     @Volatile
     private var memoryOnlySegmentCacheEnabled: Boolean = false
 
+    /** 站点级时效 Query 参数路由器（由 Application 接入 SiteRegistry.ephemeralQueryParamsFor） */
+    @Volatile
+    internal var siteEphemeralParamsRouter: ((siteId: String?, uriString: String) -> Set<String>)? = null
+
+    private fun resolveExtraEphemeralParams(videoScope: String?, uriString: String): Set<String> {
+        val router = siteEphemeralParamsRouter ?: return emptySet()
+        val siteId = videoScope
+            ?.substringBefore('#')
+            ?.takeIf { it.isNotBlank() }
+            ?.let { MediaStorageKeys.parseStorageKey(it).first }
+        return router.invoke(siteId, uriString)
+    }
+
     fun setMemoryOnlySegmentCache(enabled: Boolean) {
         memoryOnlySegmentCacheEnabled = enabled
     }
@@ -1444,12 +1457,16 @@ object MediaCache {
     }
 
     /** 计算某个 HLS DataSpec 在双池中使用的统一缓存 key（与下载工厂的 keyFactory 完全一致） */
-    internal fun mediaCacheKeyFor(videoMeta: MediaCacheVideoMeta, spec: DataSpec): String =
-        buildMediaCacheKey(
-            uriString = spec.uri.toString(),
+    internal fun mediaCacheKeyFor(videoMeta: MediaCacheVideoMeta, spec: DataSpec): String {
+        val scope = videoMeta.cacheScope.takeIf { it.isNotBlank() }
+        val uriString = spec.uri.toString()
+        return buildMediaCacheKey(
+            uriString = uriString,
             explicitKey = spec.key,
-            videoScope = videoMeta.cacheScope.takeIf { it.isNotBlank() }
+            videoScope = scope,
+            extraEphemeralQueryParams = resolveExtraEphemeralParams(scope, uriString)
         )
+    }
 
     /**
      * 分片已成功写入离线池后，删除自动池中的同一分片，避免双份占空间。
@@ -1534,10 +1551,12 @@ object MediaCache {
     private fun buildPureKeyFactory(videoMeta: MediaCacheVideoMeta?): CacheKeyFactory {
         val scope = videoMeta?.cacheScope?.takeIf { it.isNotBlank() }
         return CacheKeyFactory { dataSpec ->
+            val uriString = dataSpec.uri.toString()
             buildMediaCacheKey(
-                uriString = dataSpec.uri.toString(),
+                uriString = uriString,
                 explicitKey = dataSpec.key,
-                videoScope = scope
+                videoScope = scope,
+                extraEphemeralQueryParams = resolveExtraEphemeralParams(scope, uriString)
             )
         }
     }
@@ -1548,10 +1567,12 @@ object MediaCache {
     ): CacheKeyFactory {
         val scope = videoMeta?.cacheScope?.takeIf { it.isNotBlank() }
         return CacheKeyFactory { dataSpec ->
+            val uriString = dataSpec.uri.toString()
             val key = buildMediaCacheKey(
-                uriString = dataSpec.uri.toString(),
+                uriString = uriString,
                 explicitKey = dataSpec.key,
-                videoScope = scope
+                videoScope = scope,
+                extraEphemeralQueryParams = resolveExtraEphemeralParams(scope, uriString)
             )
             if (videoMeta != null) {
                 store.record(key, videoMeta)
@@ -1746,7 +1767,12 @@ object MediaCache {
         val segments = mediaPlaylist.segments
         val segmentKeys = segments.map { seg ->
             val segUri = UriUtil.resolveToUri(mediaPlaylist.baseUri, seg.url)
-            buildMediaCacheKey(segUri.toString(), videoScope = scope)
+            val uriString = segUri.toString()
+            buildMediaCacheKey(
+                uriString = uriString,
+                videoScope = scope,
+                extraEphemeralQueryParams = resolveExtraEphemeralParams(scope, uriString)
+            )
         }
         val auxiliaryKeys = collectHlsAuxiliaryKeys(
             baseUri = mediaPlaylist.baseUri,
@@ -1856,10 +1882,12 @@ object MediaCache {
                     }
                     totalPrefetched += currentSpecNewBytes
                 } else {
+                    val specUriString = spec.uri.toString()
                     val key = buildMediaCacheKey(
-                        uriString = spec.uri.toString(),
+                        uriString = specUriString,
                         explicitKey = spec.key,
-                        videoScope = scope
+                        videoScope = scope,
+                        extraEphemeralQueryParams = resolveExtraEphemeralParams(scope, specUriString)
                     )
                     if (memoryStaging.hasExactChunk(key, spec.position, spec.length)) continue
                     var specBytes = 0L
@@ -2037,9 +2065,15 @@ object MediaCache {
                 var matchedKeys: List<String> = emptyList()
                 var bestHits = 0
                 for (epIdx in candidateEpisodes) {
+                    val epScope = "$videoId#$epIdx"
                     val scopedKeys = parsed.segments.map { seg ->
                         val segUri = UriUtil.resolveToUri(parsed.baseUri, seg.url)
-                        buildMediaCacheKey(segUri.toString(), videoScope = "$videoId#$epIdx")
+                        val uriString = segUri.toString()
+                        buildMediaCacheKey(
+                            uriString = uriString,
+                            videoScope = epScope,
+                            extraEphemeralQueryParams = resolveExtraEphemeralParams(epScope, uriString)
+                        )
                     }
                     val hits = scopedKeys.count { it in allLiveKeys }
                     if (hits > bestHits) {
@@ -2051,7 +2085,12 @@ object MediaCache {
                 if (matchedEpisode == null) {
                     val unscopedKeys = parsed.segments.map { seg ->
                         val segUri = UriUtil.resolveToUri(parsed.baseUri, seg.url)
-                        buildMediaCacheKey(segUri.toString(), videoScope = null)
+                        val uriString = segUri.toString()
+                        buildMediaCacheKey(
+                            uriString = uriString,
+                            videoScope = null,
+                            extraEphemeralQueryParams = resolveExtraEphemeralParams(null, uriString)
+                        )
                     }
                     val unscopedHits = unscopedKeys.count { it in allLiveKeys }
                     if (unscopedHits > 0) {
@@ -2105,11 +2144,21 @@ object MediaCache {
         for (seg in segments) {
             seg.initializationSegment?.let { initSeg ->
                 val initUri = UriUtil.resolveToUri(baseUri, initSeg.url)
-                aux += buildMediaCacheKey(initUri.toString(), videoScope = videoScope)
+                val uriString = initUri.toString()
+                aux += buildMediaCacheKey(
+                    uriString = uriString,
+                    videoScope = videoScope,
+                    extraEphemeralQueryParams = resolveExtraEphemeralParams(videoScope, uriString)
+                )
             }
             seg.fullSegmentEncryptionKeyUri?.let { keyUriStr ->
                 val keyUri = UriUtil.resolveToUri(baseUri, keyUriStr)
-                aux += buildMediaCacheKey(keyUri.toString(), videoScope = videoScope)
+                val uriString = keyUri.toString()
+                aux += buildMediaCacheKey(
+                    uriString = uriString,
+                    videoScope = videoScope,
+                    extraEphemeralQueryParams = resolveExtraEphemeralParams(videoScope, uriString)
+                )
             }
         }
         return aux.toList()

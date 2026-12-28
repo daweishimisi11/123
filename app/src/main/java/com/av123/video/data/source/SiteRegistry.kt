@@ -50,6 +50,26 @@ class SiteRegistry(
         return configured?.effectiveCapabilities() ?: SiteCapabilities.defaultFor(cleanId)
     }
 
+    /**
+     * 解析媒体缓存键需要剥离的站点级时效 Query 参数：
+     * 优先按显式 [siteId] 查站点能力；若结果为空且 [url] 命中某已配置站点域名，则按域名补查。
+     */
+    fun ephemeralQueryParamsFor(siteId: String?, url: String): Set<String> {
+        val cleanSiteId = siteId?.trim().orEmpty()
+        if (cleanSiteId.isNotEmpty()) {
+            val bySite = capabilitiesFor(cleanSiteId).ephemeralQueryParams
+            if (bySite.isNotEmpty()) return bySite
+        }
+        val host = SiteUrls.host(url) ?: return emptySet()
+        val matched = allConfiguredConfigs().firstOrNull { cfg ->
+            val baseHost = SiteUrls.host(cfg.baseUrl)
+            (baseHost != null && host.equals(baseHost, ignoreCase = true)) ||
+                HostAllowlist.matchesHostPatterns(cfg.embedHosts, host) ||
+                HostAllowlist.matchesHostPatterns(cfg.mediaHosts, host)
+        } ?: return emptySet()
+        return matched.effectiveCapabilities().ephemeralQueryParams
+    }
+
     fun normalizeSiteId(siteId: String?): String {
         val trimmed = siteId?.trim().orEmpty()
         if (trimmed.isBlank()) return DEFAULT_SITE_ID
