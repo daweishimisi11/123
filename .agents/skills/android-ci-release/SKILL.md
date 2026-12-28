@@ -78,7 +78,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 2. **核对当前分支并按独立目的分批提交，随后强制 `HTTP/1.1` 推送**（避免 Windows 下 HTTP/2 断连及凭据弹窗挂起；若目标是将改动推往 `main` 而当前在其他分支，先确认再切换或同步）：
    - 先用 `git status --short --branch` 与 `git diff` 梳理全部改动并规划分组，严格遵守 `AGENTS.md`「提交拆分与原子性规范」。
-   - 不同目的的改动（如不同功能、无关 Bug 修复、UI 微调、重构拆分、文档/规则更新）**必须拆分为多笔独立 `git commit`**，禁止 `git add -A` / `git add .` 或混装无关 scope（如 `fix(a,b,c): ...`）；同一文件内混杂不同目的改动时，按 hunk 分片暂存（交互环境用 `git add -p`，非交互环境用 `git apply --cached`）。
+   - 不同目的的改动（如不同功能、无关 Bug 修复、UI 微调、重构拆分、文档/规则更新）**必须拆分为多笔独立 `git commit`**，禁止 `git add -A` / `git add .` 或混装无关 scope（如 `fix(a,b,c): ...`）；优先按文件路径精确暂存，避免非必要的 `git apply --cached` 手工 hunk 分片（同一文件内低风险小微调可直接并入并在正文简述，仅当混杂需单独回滚的独立逻辑时再按 hunk 分片暂存）。
    - 有依赖关系时按「前置重构/拆分 → 数据/核心逻辑 → UI 接入 → 测试/文档」顺序提交，每笔使用单一准确的简体中文 Conventional Commits 标题并保持独立可编译/可测试。
 
    ```powershell
