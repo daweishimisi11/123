@@ -18,6 +18,7 @@ import com.av123.video.ui.screens.profile.FavoritesShelfMode
 import com.av123.video.ui.screens.profile.resolveFavoritesShelfMode
 import com.av123.video.ui.screens.profile.resolveHeroMetricNumberSizeSp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -249,6 +250,23 @@ class SettingsAndProfileLogicTest {
             ),
             rows
         )
+
+        val exportRows = buildBackupSummaryRows(
+            counts = BackupCounts(
+                history = 12,
+                favorites = 8,
+                favoriteGroups = 2,
+                favoriteGroupItems = 5,
+                followedActresses = 6,
+                searchKeywords = 10,
+                watchDays = 4
+            ),
+            fileSizeBytes = 2048L,
+            selection = BackupSelection(searchKeywords = false),
+            labels = labels,
+            includeSearchKeywords = false
+        )
+        assertFalse(exportRows.any { it.label == "搜索记录" })
     }
 
     @Test

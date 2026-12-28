@@ -74,6 +74,7 @@ class BackupBundleRepository(
         for (workspaceId in workspaceIds) {
             val isDefault = workspaceId == DEFAULT_WORKSPACE_ID
             val spaceSelection = selection.copy(
+                searchKeywords = false,
                 appSettings = selection.appSettings && isDefault,
                 secrets = selection.secrets && isDefault
             )
@@ -109,6 +110,7 @@ class BackupBundleRepository(
             sizeBytes = json.toByteArray(Charsets.UTF_8).size.toLong(),
             counts = counts,
             selection = selection.copy(
+                searchKeywords = false,
                 appSettings = appSettings != null,
                 secrets = hasSecrets
             )

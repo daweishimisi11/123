@@ -112,7 +112,7 @@ data class BackupSelection(
             followedActresses = counts.followedActresses > 0 ||
                 counts.followedActressGroups > 0 ||
                 counts.followedActressGroupItems > 0,
-            searchKeywords = counts.searchKeywords > 0,
+            searchKeywords = false,
             watchDaily = counts.watchDays > 0,
             actressOverrides = counts.actressOverrides > 0,
             localAvatars = counts.actressOverrides > 0 && counts.localAvatars > 0,
@@ -472,11 +472,8 @@ class BackupRepository(
             } else {
                 emptyList()
             }
-            val searchKeywords = if (selection.searchKeywords) {
-                database.searchKeywordDao().getAll()
-            } else {
-                emptyList()
-            }
+            // 导出备份不包含搜索历史（导入旧版备份时仍兼容还原已有 searchKeywords）
+            val searchKeywords = emptyList<com.av123.video.data.db.SearchKeywordEntity>()
             val watchDaily = if (selection.watchDaily) database.watchDailyDao().all() else emptyList()
             val manualActressMappings = if (selection.manualActressMappings) {
                 database.actressMappingDao().getManualBindings()
@@ -525,6 +522,7 @@ class BackupRepository(
                 sizeBytes = sizeBytes,
                 counts = counts,
                 selection = selection.copy(
+                    searchKeywords = false,
                     appSettings = appSettingsBackup != null,
                     secrets = secretsBackup != null
                 )

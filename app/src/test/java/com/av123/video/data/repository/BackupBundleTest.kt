@@ -291,4 +291,19 @@ class BackupBundleTest {
         val preview = buildBackupPreview(envelope, rawSizeBytes = 10L, allowedWorkspaceIds = setOf("default"))
         assertFalse(preview.counts.includesSecrets)
     }
+
+    @Test
+    fun backupSelection_exportExcludesSearchHistoryWhileImportKeepsLegacyCompat() {
+        val counts = BackupCounts(
+            history = 2,
+            favorites = 1,
+            favoriteGroups = 0,
+            favoriteGroupItems = 0,
+            followedActresses = 1,
+            searchKeywords = 15,
+            watchDays = 3
+        )
+        assertFalse(BackupSelection.defaultForExport(counts).searchKeywords)
+        assertTrue(BackupSelection.allForImport(counts).searchKeywords)
+    }
 }
