@@ -129,6 +129,7 @@ import com.av123.video.ui.components.sitePagerSelectionFraction
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.ScrollToTopOnChangeEffect
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
+import com.av123.video.ui.util.formatDuration
 import com.av123.video.ui.util.rememberAppHaptics
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -762,8 +763,15 @@ private fun ContinueWatchingSection(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(records, key = { "${it.video.siteId}:${it.video.id}" }) { record ->
+                val cardVideo = remember(record.video, record.durationMs) {
+                    if (record.video.durationText.isNotBlank() || record.durationMs <= 0L) {
+                        record.video
+                    } else {
+                        record.video.copy(durationText = formatDuration(record.durationMs))
+                    }
+                }
                 VideoCompactCard(
-                    video = record.video,
+                    video = cardVideo,
                     onClick = { onVideoClick(record.video.siteId, record.video.id) },
                     onLongClick = { onRecordLongClick(record) },
                     progress = record.progress
