@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,7 +59,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -218,46 +221,104 @@ fun VideoCover(
     }
 }
 
+/** 角标专用紧凑圆角与配色（HD 仿 Guru 网页 `.k4` 比例；时长胶囊沿用 `AppShapes.Small` 保持圆润） */
+private val QualityBadgeShape = RoundedCornerShape(2.5.dp)
+private val DurationBadgeShape = AppShapes.Small
+private val QualityBadgeBorderColor = Color(0xFFFFCB00)
+private val QualityBadgeBgColor = Color(0xFF262626)
+private val QualityBadgeTextColor = Color(0xFFFFDD55)
+private val OverlayBadgeBgColor = Color.Black.copy(alpha = 0.60f)
+
 /**
  * 封面上的清晰度角标：
- * - `"1080p"` / `"HD"` 紧凑显示为仿原版金色比例的静态 `HD` 徽章（纯色圆角矩形 + 2 个字符，
- *   无模糊/着色器/动画，与右下角时长角标同圆角同高，渲染开销与文字角标几乎相同）；
- * - 其他文本原样渲染。
+ * - `"1080p"` / `"HD"` 仿 Guru 网页 `.k4` 样式（深炭底 + 明黄描边 + 明黄加粗 `HD` 文字，
+ *   纯静态布局无模糊/着色器/动画，整体尺寸收紧至约 20.5×13.5dp，比例贴合原站 49:32）；
+ * - 其他文本沿用与时长角标一致的深色半透小角标。
  */
 @Composable
 fun QualityBadge(text: String, modifier: Modifier = Modifier) {
     val isHdBadge = text.equals("1080p", ignoreCase = true) ||
         text.equals("HD", ignoreCase = true)
-    val label = if (isHdBadge) "HD" else text
-    val bgColor = if (isHdBadge) Color(0xD9F5B82E) else Color.Black.copy(alpha = 0.55f)
-    val fgColor = if (isHdBadge) Color(0xFF1F1600) else Color.White
-    Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontWeight = if (isHdBadge) FontWeight.ExtraBold else FontWeight.SemiBold,
-            letterSpacing = if (isHdBadge) 0.4.sp else 0.sp
-        ),
-        color = fgColor,
-        maxLines = 1,
-        modifier = modifier
-            .clip(AppShapes.Small)
-            .background(bgColor)
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    )
+    if (isHdBadge) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .defaultMinSize(minWidth = 20.5.dp, minHeight = 13.5.dp)
+                .clip(QualityBadgeShape)
+                .background(QualityBadgeBgColor)
+                .border(1.1.dp, QualityBadgeBorderColor, QualityBadgeShape)
+                .padding(horizontal = 3.5.dp, vertical = 1.5.dp)
+        ) {
+            Text(
+                text = "HD",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 8.5.sp,
+                    lineHeight = 9.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.2.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    lineHeightStyle = LineHeightStyle(
+                        alignment = LineHeightStyle.Alignment.Center,
+                        trim = LineHeightStyle.Trim.Both
+                    )
+                ),
+                color = QualityBadgeTextColor,
+                maxLines = 1
+            )
+        }
+    } else {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .clip(DurationBadgeShape)
+                .background(OverlayBadgeBgColor)
+                .padding(horizontal = 4.5.dp, vertical = 2.5.dp)
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    lineHeight = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    lineHeightStyle = LineHeightStyle(
+                        alignment = LineHeightStyle.Alignment.Center,
+                        trim = LineHeightStyle.Trim.Both
+                    )
+                ),
+                color = Color.White,
+                maxLines = 1
+            )
+        }
+    }
 }
 
-/** 封面上的时长角标（网页列表常见样式） */
+/** 封面上的时长角标（三站统一紧凑深色半透样式，与右上角 HD 徽章视觉高度协调） */
 @Composable
 fun DurationBadge(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = Color.White,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
-            .clip(AppShapes.Small)
-            .background(Color.Black.copy(alpha = 0.55f))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    )
+            .clip(DurationBadgeShape)
+            .background(OverlayBadgeBgColor)
+            .padding(horizontal = 4.5.dp, vertical = 2.5.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                lineHeight = 10.sp,
+                fontWeight = FontWeight.Medium,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                lineHeightStyle = LineHeightStyle(
+                    alignment = LineHeightStyle.Alignment.Center,
+                    trim = LineHeightStyle.Trim.Both
+                )
+            ),
+            color = Color.White,
+            maxLines = 1
+        )
+    }
 }
 
 /** 带按压缩放反馈的卡片外壳；[onLongClick] 非空时长按卡片触发（用于封面预览） */

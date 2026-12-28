@@ -66,6 +66,7 @@ import com.av123.video.data.model.WatchRecord
 import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.MediaStorageKeys
+import com.av123.video.ui.components.DurationBadge
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.FloatingGlassHeader
@@ -723,16 +724,11 @@ private fun HistoryItem(
                     )
                 }
                 if (durationText.isNotEmpty()) {
-                    Text(
+                    DurationBadge(
                         text = durationText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(5.dp)
-                            .clip(AppShapes.Small)
-                            .background(Color.Black.copy(alpha = 0.62f))
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
                     )
                 }
                 if (showProgress) {
