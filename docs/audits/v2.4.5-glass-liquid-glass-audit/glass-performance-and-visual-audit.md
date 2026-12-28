@@ -41,7 +41,7 @@
   - `app/build.gradle.kts` 已有 `benchmark` buildType（`initWith(release)`、debug 签名、`isDebuggable = false`）；支线已补充独立包名 `com.av123.video.glass.benchmark`、版本后缀 `-benchmark` 与 `BENCHMARK_BUILD` 开关，可与正式包、调试包同机共存。
   - `benchmark/` 模块仅有 `StartupBenchmark`（`StartupTimingMetric` + `COLD` + `pressHome`，3 轮 + `CompilationMode.None`），**只测冷启动，不测滚动/动画帧耗时**；`PACKAGE_NAME` 已改为 `com.av123.video.glass.benchmark`。
   - 全仓库无 `baseline-prof.txt` 或 Baseline Profile 生成配置；CI 的 `release.yml` / `ci.yml` 不跑 benchmark，`device-tests.yml` 仅手动触发且在模拟器运行。
-  - 原本地 `gfxinfo` 采集脚本已不在 `.workbuddy-ai/`；后续复测需恢复脚本并把包名改为 `com.av123.video.glass.benchmark`。
+  - 原本地 `gfxinfo` 采集脚本已不在 `.workbuddy-ai/`，当前仓库内没有现成的帧率采集脚本。
 
 ### 1.2 `hazeSource` 子树内含持续动画（确认存在）
 
@@ -74,7 +74,7 @@
 
 ### 1.5 Style 构造与重组（部分存在）
 
-- `GlassStyles.kt` 八个工厂均在 `remember` 内构建最终样式，但每个工厂都在 `remember` 外先调用 `GlassStyle.regular.material3(...)` / `GlassStyle.clear.material3(...)` 生成 `base` 并作为 key（`:119`、`:204`、`:294`、`:383`、`:467`、`:516`、`:603`、`:684`）；`SiteSwitcherPill.kt:150` 同样在 `remember` 外构造 `liftedLensBase`。若 `GlassStyle` 未实现结构相等，会导致 remember 每次失效重建。
+- `GlassStyles.kt` 八个工厂均在 `remember` 内构建最终样式，但每个工厂都在 `remember` 外先调用 `GlassStyle.regular.material3(...)` / `GlassStyle.clear.material3(...)` 生成 `base` 并作为 key（`:119`、`:204`、`:294`、`:383`、`:467`、`:516`、`:603`、`:684`）；`SiteSwitcherPill.kt:150` 同样在 `remember` 外构造 `liftedLensBase`。Haze 2.3 文档明确“Style 按 identity 比较，每次组合都新建 Style 会导致每个表面都被替换”，而 `material3()` 每次调用都会生成新的派生 Style，因此 `base` 每次重组都使 `remember` 失效，最终 `GlassStyle` 实际每次重组都会重建（已确认，不再只是“若未实现结构相等”的风险）。
 - `ProfileComponents.kt:1044` 收藏角标 `HazeBlurStyle` 直接内联在组合中，未 `remember`，每次重组新建。
 - 滚动状态读取：`ProfileScreen.kt:197-198` 的 `firstVisibleItemScrollOffset` 仅在 lambda 内读取、由绘制阶段调用，未在父容器组合阶段直接读取；`TopLevelTabHost` 切页重组已在此前优化中收敛。
 
@@ -111,17 +111,9 @@
 
 ---
 
-## 4. 建议优先级
+## 4. 方案
 
-| 优先级 | 事项 | 说明 |
-| --- | --- | --- |
-| P0 | 用 `com.av123.video.glass.benchmark` 包复测同一套 `gfxinfo` 场景 | 恢复已遗失的采集脚本并改包名；全新安装默认值与正式版一致（悬浮底栏开启、ULTRA、SLIDE、GRID，深色跟随系统），需在设备切深色后测；先确认 release/AOT 下掉帧剩余量，再决定是否做视觉取舍 |
-| P1 | 将加载骨架、进度条、刷新指示器移出 `hazeSource` 子树 | 重点：Home / Search / Channels / Channel / Diagnostics；评估根源 `InWindowOverlayHost` 在浮层打开时避免录制背后动画与页面级玻璃（可考虑缩小根源范围或仅对非动画层采样） |
-| P1 | 合并相邻玻璃与规范样式缓存 | 频道筛选行、顶栏选站胶囊 + 按钮组、关注页偏好切换 + 按钮组统一纳入 `hazeGlassContainer`；`GlassStyle.regular.material3(...)` 与内联 `HazeBlurStyle` 移入 `remember` |
-| P2 | 落地 `GlassSurfaces.kt` 收口组件与形状规范 | 收敛为 `AppGlassBar` / `AppGlassPill` / `AppGlassSheet` 三类；统一圆角（明确连续圆角或普通圆角口径）并减少外部 `border` / `background` 叠在玻璃上；统一 tint 透明度档位 |
-| P2 | 补充帧率基准与 Baseline Profile | 在 `benchmark/` 增加基于 `FrameTimingMetric` 的滚动/切页场景（需稳定 UI 场景与真机验证）；评估 Baseline Profile 生成，改善冷启动与长滑组合尖峰 |
-
-> 注意：性能文档红线明确“不削弱液态玻璃观感、不做默认滚动期降级、不删层/降 blur/透明度/折射/色散、关闭 noise”，若后续优化必然改变默认观感，需先附 A/B 截图与数据确认。
+> 以上问题的处理方向待结合 Haze 2.3 文档与真机基准结果再评估。
 
 ---
 
@@ -131,7 +123,7 @@
 - `data/prefs/SettingsStore.kt`：`DEFAULT_SECURE_SCREEN_ENABLED = !BuildConfig.DEBUG && !BuildConfig.BENCHMARK_BUILD`，release 仍默认开启防截屏，debug 与 benchmark 默认关闭。
 - `benchmark/StartupBenchmark.kt`：`PACKAGE_NAME` 改为 `com.av123.video.glass.benchmark`。
 - 核对结果：`floatingNavBar=true`、`liquidGlassMode=ULTRA`、`tabAnimationMode=SLIDE`、`videoLayout=GRID` 为默认值，benchmark 全新安装默认与正式版一致；`darkMode=SYSTEM` 跟随系统，测试时设备切深色即可。
-- 遗留：本次未跑 Gradle 构建（避免与主线程抢 Daemon）；冷启动用例仍不测滚动/动画帧耗时；本地 `gfxinfo` 脚本已不在 `.workbuddy-ai/`，后续复测需恢复并改包名。
+- 遗留：本次未跑 Gradle 构建（避免与主线程抢 Daemon）；冷启动用例仍不测滚动/动画帧耗时；本地 `gfxinfo` 脚本已不在 `.workbuddy-ai/`。
 
 ---
 
@@ -164,21 +156,19 @@
    - `HomeScreen.kt:306` 与 `ChannelsScreen.kt:293` 在组合中直接调用 `sitePagerSelectionFraction(pagerState, sites.size)`，该函数读取 `pagerState.currentPage + pagerState.currentPageOffsetFraction`（`SiteSwipeGesture.kt:143`）；横向切站跟手滑动时每帧触发调用方重组。
    - `SiteSwitcherPill.kt:369-404` 在组合体直接读取 `lift.value`、`lensCenterX.value`、`jellyScaleX.value`、`jellyScaleY.value`、`pillOvershootPx.value`，且 `lensPath`（`:389`）以这些动画值为 `remember` key 每帧重建；与 `FloatingGlassDock.kt:242` 已改为布局/绘制/图层阶段读取的做法不一致。按压、拖拽、切站动画期间整个胶囊（含两个 `hazeGlass` 节点）逐帧重组。
    - `SiteSwitcherPill.kt:247` 的 `LaunchedEffect(selectedIndex, clampedFraction, isDragging, layout.widthPx)` 在跟随 Pager 时因 `clampedFraction` 每帧变化反复重启。
-   - 建议：选站胶囊的透镜几何改在 `offset {}` / `layout {}` / `graphicsLayer {}` / `drawBehind {}` 阶段读取动画值；Pager 进度改为在 `LaunchedEffect` / `snapshotFlow` 或绘制阶段读取，避免每帧驱动组合。
 
 2. **顶栏“自身渐进模糊 + 内部多个独立玻璃控件”叠层是普遍结构，不限于频道筛选行**
    - `FloatingGlassHeader.kt:225-237` 的 `hazeBlur` 覆盖整条顶栏（含标题与操作区），而 `SiteSwitcherPill`（`:439/:478`）、`GlassButtonGroup`（`:391`）、`GlassIconButton`（`:327`）又各自 `hazeGlass` 采样同一个 `hazeState`；同一区域同时存在顶栏渐进模糊与控件级折射/模糊。首页、频道、关注、历史、收藏、我的等所有接入顶栏的页面都存在该结构，第 6 节第 5 条仅列了频道页特例。
 
 3. **浮层内容 lambda 作为宿主级 state，更新会带动整个浮层栈重组**
    - `InWindowOverlayHost.kt:139` 将 `OverlayEntry.content` 声明为 `mutableStateOf`；`RegisterInWindowOverlay`（`:459`）在每次调用方重组时通过 `SideEffect` 写入新的内容 lambda。宿主在 `entries.forEachIndexed` 中读取 `entry.content`，因此单个浮层的内容更新会触发宿主整体重组并重新调用所有活跃浮层的内容；多层浮层叠加或浮层内高频状态更新（输入、拖拽、滚动、弹窗内列表）时成本被放大。
-   - 建议评估按 entry 隔离重组（例如将内容 holder 的读取收敛到各自的子组合，或避免把 lambda 直接作为宿主级 state）。
 
 4. **常驻一级 Tab 的隐藏页仍保留组合与数据订阅，且 `mountedRoutes` 在组合期被修改**
    - `TopLevelTabHost.kt:239-243` 在组合体内直接 `mountedRoutes.add(activeRoute)`（普通 `mutableListOf`，非 Snapshot state），属于组合期副作用；当前依赖 `activeRoute` 变化触发重组才能稳定工作。
-   - 隐藏页仅通过 0 尺寸 `layout { layout(0, 0) {} }` 不绘制（`:283-290`），但组合树与数据流订阅仍在；`LocalTabActive` 目前仅 `HomeScreen.kt:789` 的轮播读取，其他页面若处于加载骨架 shimmer（`shimmerPlaceholder` 无限动画）或下拉刷新状态，切走后动画与重组仍会继续调度，消耗 CPU/电量。建议在 `!isTabActive` 时统一暂停无限动画、降低后台数据订阅频率。
+   - 隐藏页仅通过 0 尺寸 `layout { layout(0, 0) {} }` 不绘制（`:283-290`），但组合树与数据流订阅仍在；`LocalTabActive` 目前仅 `HomeScreen.kt:789` 的轮播读取，其他页面若处于加载骨架 shimmer（`shimmerPlaceholder` 无限动画）或下拉刷新状态，切走后动画与重组仍会继续调度，消耗 CPU/电量。
 
 5. **底栏“贴底 ↔ 悬浮”形变在 `morph >= 0.98` 处由实色 `Surface` 突切到玻璃 Dock**
-   - `AppBottomBar.kt:167-176` 在 `clampedMorph >= 0.98f` 时才切换到 `FloatingGlassDock`，此前一直用 `Surface(color = surfaceContainerHigh)` 形变。切换「悬浮底栏」设置时，morph 动画前 98% 是实色胶囊，最后 2% 突然换成玻璃材质（反向关闭时玻璃在 0.98 处突然消失），存在可见的材质跳变；建议在形变过程交叉淡入玻璃层或提前挂载玻璃 Dock。
+   - `AppBottomBar.kt:167-176` 在 `clampedMorph >= 0.98f` 时才切换到 `FloatingGlassDock`，此前一直用 `Surface(color = surfaceContainerHigh)` 形变。切换「悬浮底栏」设置时，morph 动画前 98% 是实色胶囊，最后 2% 突然换成玻璃材质（反向关闭时玻璃在 0.98 处突然消失），存在可见的材质跳变。
 
 6. **关注页的 `hazeSource` 子树同样包含骨架 shimmer 与下拉刷新指示器（补齐第 1 节清单）**
    - `FollowedSplitContent.kt:369/471` 的 `rightPaneHazeState` 源包住 `PullToRefreshBox` 与右侧列表，列表加载骨架 `CompactRowSkeleton` / `LargeCardSkeleton`（`:1171-1230`）使用 `shimmerPlaceholder()` 无限动画；`FollowedScreen.kt:290` 的 `AnimatedContent` 源还包含页面切换动画与骨架 shimmer。此前第 1 节只列了 Home / Search / Channels / Channel / Diagnostics / Profile / InWindowOverlayHost，这里补齐关注页。
@@ -205,4 +195,46 @@
    - `VideoHubNavigation.kt:191`：悬浮底栏把**整个 `NavHost`** 设为 `hazeSource`（`state = hazeState`），首页轮播自动翻页（每 5 秒）、骨架 shimmer、下拉刷新、页面过渡等任意页面动画都会触发底栏玻璃重采样，即使动画区域并不在底栏后方。
 
 3. **下拉菜单液滴展开的“锚点比例起点”实际不生效（低优先级视觉）**
-   - `AppModalOverlays.kt:759-783` 的 `startScaleX` / `startScaleY` 依赖 `contentSize` 与 `anchorBoundsInRoot` 计算，但 `animateFloatAsState` 在首次组合时 `contentSize == IntSize.Zero`，初始值被固定为回退值 `0.72f / 0.56f`；`onSizeChanged { contentSize = it }`（`:815`）触发重组时 `appeared` 已为 `true`、目标值已是 `1f`，`animateFloatAsState` 不会重新取起点。实际展开起点恒为回退值，与注释“以锚点实际宽高比为起点”不符。建议在测量完成后用 `Animatable` 启动或按测量结果重置初始值。
+   - `AppModalOverlays.kt:759-783` 的 `startScaleX` / `startScaleY` 依赖 `contentSize` 与 `anchorBoundsInRoot` 计算，但 `animateFloatAsState` 在首次组合时 `contentSize == IntSize.Zero`，初始值被固定为回退值 `0.72f / 0.56f`；`onSizeChanged { contentSize = it }`（`:815`）触发重组时 `appeared` 已为 `true`、目标值已是 `1f`，`animateFloatAsState` 不会重新取起点。实际展开起点恒为回退值，与注释“以锚点实际宽高比为起点”不符。
+
+---
+
+## 9. 对照 Haze 2.3 文档核查的不规范用法
+
+依据 Haze 2.3.0 官方文档（`docs/core-concepts.md`、`docs/effects/glass/index.md`、`docs/effects/glass/containers.md`、`docs/blur/usage.md`、`docs/performance.md`）逐项核对，补充以下与文档约定不一致或未接入的用法：
+
+1. **未使用 `GlassStyle.shape()`，默认 16dp 连续圆角与外部 `clip` 冲突**
+   - 文档：`GlassStyle` 默认形状为 `GlassDefaults.continuousShape`（16dp 连续圆角）；`shape()` 支持 `RoundedCornerShape` / `CircleShape` / `ContinuousRoundedCornerShape`；外层 `Modifier.clip()` 会裁剪 Glass outline，仅在子内容需要裁剪时添加且应使用同一 shape；内置 rim / edge 按 shape 绘制；`GlassDefaults.shape` 已弃用。
+   - 项目：全仓库 `shape(` 0 处、`ContinuousRoundedCornerShape` 0 处、`GlassDefaults` 0 处；所有玻璃靠外部 `.clip(AppShapes.*)` / 手写 `RoundedCornerShape` 定义轮廓，`GlassStyles.kt` 手动设置 `surfaceProfile` 并把 `rimHighlight` / `edgeOutline` / `specularIntensity` 清零以规避深色白边，再用外部 `.border` 补描边。默认 16dp 连续圆角轮廓与实际裁剪形状（`AppShapes` 8/10/12/16/20/28、`RoundedCornerShape(14.dp)`、`RoundedCornerShape(16.dp)`、`RoundedCornerShape(50)` 等）不一致，第 8 节第 1 条的 `buttonStyle(Circle)` + `RoundedCornerShape(16.dp)` 即由此产生。
+
+2. **Style 按 identity 比较，但多个样式未 `remember` / 提升**
+   - 文档：`GlassStyle` “Style 按 identity 比较，因此应 `remember` 或提升；每次组合都新建 Style 会导致每个表面都被替换”；`HazeBlurStyle` “Styles you build compare by identity, so `remember` or hoist them; built-in presets compare by value”。
+   - 项目：`GlassStyles.kt` 八个工厂均在 `remember` 外构造 `GlassStyle.regular/clear.material3(...)` 作为 `base` 并放进 `remember` key，每次重组都会生成新的派生 Style 并使 `remember` 失效；`SiteSwitcherPill.kt:150` 同样在 `remember` 外构造 `liftedLensBase`；`ProfileComponents.kt:1044` 内联 `HazeBlurStyle` 未 `remember`（详见 1.5）。
+
+3. **全部使用 `HazeInput.Sources`，未使用文档推荐的 `HazeInput.Backdrop`，且未配置 `retention`**
+   - 文档：普通内置 Blur / Glass 表面推荐 `HazeInput.Backdrop(hazeState)`；`HazeInput.Sources` 用于需要精确 source 选择、跨窗口对齐或对实际输入应用保留策略的场景。`HazeInput.Sources` 默认 `HazeSourceRetention.KeepLastFrame`：源消失时继续绘制上次输出，可能短暂显示已移除内容像素，隐私敏感内容建议 `ClearWhenUnavailable`。
+   - 项目：`HazeInput.Backdrop` 0 处，`HazeInput.Sources` 19 处，`HazeSourceRetention` 0 处；所有页面顶栏/底栏/浮层/卡片玻璃均为 source-backed，且未评估 `KeepLastFrame` 在应用锁、防截屏等场景下的残留表现。
+
+4. **未启用或评估 `inputSharing`（默认 `Never`），同源多效果逐效果重放源**
+   - 文档：默认每个通过 `HazeInput.Sources` 采样某源的效果在源内容变化时都会重放源内容；实验性的 `HazeInputSharing.Auto` / `Always`（仅 Android 复用渲染）可把源只渲染一次到离屏图层并复用，但需考虑裁剪/outsets、每个活跃全屏共享源约 25–33 MiB 峰值 GPU 内存、`Auto` 每次绘制重新判定等代价。
+   - 项目：`inputSharing` / `HazeInputSharing` 0 处；同源多效果普遍存在（如 `pageHazeState` 同时被顶栏 `hazeBlur`、`SiteSwitcherPill`、`GlassButtonGroup` / `GlassIconButton` 采样；`rootHazeState` 被多层浮层采样；`cardHazeState` 被 `ProfileComponents` 两处 `hazeBlur` 采样；`FloatingGlassDock` 外层胶囊与透镜采样同一 `hazeState`），所有源变化都会按消费者数量逐个重放。
+
+5. **精化 `HazeSourceSelection` 每次调用新建，未 hoist / `remember`**
+   - 文档：精化 selection 按 base selection 与 predicate 比较，只有同一 lambda 实例或相等的函数引用才相等；两个函数体相同的 `where { }` 字面量并不相等，多个效果共享时应 hoist 或 `remember`；容器成员合并也要求相同 selection。
+   - 项目：`InWindowOverlayHost.kt:225-232` 的 `overlayHazeInput()` 每次调用都新建 `HazeSourceSelection.Behind.where { meta -> ... }`，而该函数在 `AppModalOverlays` / `VideoPreviewDialog` 每次组合时被调用，未 `remember` / 提升，多个浮层之间也不共享同一 selection 实例。
+
+6. **`hazeGlassContainer` 用法与文档不一致：单成员容器，真正相邻的玻璃未入容器**
+   - 文档：容器用于把相邻的多个 `hazeGlass` 成员合并为一个形状；成员需共享相同 input / selection / optics / surfaceProfile / performance mode / `expandLayerBounds`（Regular 与 Clear 永不合并），每簇最多 4 个成员；Lazy 布局需在容器前加 `clipToBounds()` 并传 `scrollState`；容器统一使用最大最短边作为光学尺寸，且密集网格下容器有明显 CPU/GPU 成本。
+   - 项目：仅 `FloatingGlassHeader.kt:383` 一处 `hazeGlassContainer`，包裹的 `Row` 自身只有一个 `hazeGlass`，不存在多个成员互相合并；真正相邻的玻璃（`ChannelFilterComponents` 筛选行多个 `FilterDropdown` 各自 `hazeGlass`、`SiteSwitcherPill` 与 `GlassButtonGroup`、`FollowedScreen` 的 `FollowedSitePreferenceToggle` 与 `GlassButtonGroup`）均未放入容器。
+
+7. **未接入 Glass 无障碍设置**
+   - 文档：Haze 不读取平台无障碍设置，需要把 `reduceTransparency` / `increaseContrast` / `showBorders` 映射为 `GlassAccessibilitySettings` 并通过 `LocalGlassAccessibilitySettings` 提供；`reducedTransparencyFallbackColor` 等也需自行配置。
+   - 项目：`GlassAccessibilitySettings` / `LocalGlassAccessibilitySettings` 0 处，玻璃表面不响应系统“减弱透明度 / 增强对比度 / 显示边框”等设置。
+
+8. **顶栏 Progressive Blur 未按文档评估 `mask` 替代**
+   - 文档：若只是淡出效果不透明度，用 `mask` 代替 progressive blur 通常更省；progressive blur 只用于模糊强度本身需跨表面变化的场景；Android 13+ progressive 每侧最多采样 150px。
+   - 项目：`FloatingGlassHeader.kt:207-214` 使用 `HazeProgressive.verticalGradient(startIntensity = 1f, endIntensity = 0f)`，同一节点 `:225-237` 又叠 8 阶 `fadeBrush` 渐变遮罩；全项目 `mask(` 0 处。
+
+9. **未使用 `GlassStyle` 交互响应与 style 块内 Snapshot 状态更新路径**
+   - 文档：Glass 交互为 opt-in 视觉响应（`pressed` / `hovered` / `focused` 写在 `GlassStyle` 中，`interactionSource` 传给 `hazeGlass`）；Style 块在表面解析时运行并处于 snapshot 观察下，读取动画值可在下一帧直接更新节点而无需重组 `hazeGlass` 调用点。
+   - 项目：`GlassStyles.kt` 无 `pressed` / `hovered` / `focused` 块，所有 `hazeGlass` 调用均未传 `interactionSource`；按压/抬起/切站反馈由 `elasticPress`、`graphicsLayer`、外部 `.background` 和组合期状态读取实现（如第 7 节 `SiteSwitcherPill`），文档提供的无重组更新路径未使用。
