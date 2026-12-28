@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -45,6 +47,7 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import com.av123.video.R
 import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
 import dev.chrisbanes.haze.HazeState
@@ -60,8 +63,7 @@ enum class TopLevelDestination(
     val unselectedIcon: ImageVector
 ) {
     HOME(Routes.HOME, R.string.tab_home, AppIcons.Home, AppIcons.HomeOutline),
-    CHANNELS(Routes.CHANNELS, R.string.tab_channels, AppIcons.Category, AppIcons.CategoryOutline),
-    HISTORY(Routes.HISTORY, R.string.tab_history, AppIcons.History, AppIcons.HistoryOutline),
+    FOLLOWED(Routes.FOLLOWED, R.string.tab_followed, AppIcons.Stars, AppIcons.Stars),
     PROFILE(Routes.PROFILE, R.string.tab_profile, AppIcons.Person, AppIcons.PersonOutline);
 
     companion object {
@@ -71,7 +73,8 @@ enum class TopLevelDestination(
 
 /**
  * 单一底栏：在“贴底满宽”和“悬浮胶囊”之间按 [morph] 形变。
- * morph = 0 贴底（80dp、满宽、不透明），morph = 1 悬浮（64dp、24dp 边距、32dp 圆角、Haze 模糊）。
+ * morph = 0 贴底（80dp、满宽、不透明）；morph = 1 悬浮（64dp、20dp 边距、32dp 圆角、Haze 模糊，宽度上限 336dp）。
+ * 三 Tab 下选中胶囊限制最大宽度并水平居中于当前槽位，避免宽扁呆板。
  */
 @Composable
 internal fun MorphingAppBottomBar(
@@ -82,25 +85,30 @@ internal fun MorphingAppBottomBar(
     morph: Float
 ) {
     val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(32.dp * morph)
+    val clampedMorph = morph.coerceIn(0f, 1f)
+    val shape = RoundedCornerShape(32.dp * clampedMorph)
+    // 贴底时宽度不设上限（满宽）；切到悬浮时最大宽度收敛到 336dp，平板宽槽位也不拉伸
+    val maxBarWidth = (1000f + (336f - 1000f) * clampedMorph).dp
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp * morph, vertical = 10.dp * morph)
+            .padding(horizontal = 20.dp * clampedMorph, vertical = 10.dp * clampedMorph),
+        contentAlignment = Alignment.BottomCenter
     ) {
         Surface(
             modifier = Modifier
+                .widthIn(max = maxBarWidth)
                 .fillMaxWidth()
-                .height(80.dp - 16.dp * morph)
+                .height(80.dp - 16.dp * clampedMorph)
                 .border(
                     width = 1.dp,
-                    color = scheme.outlineVariant.copy(alpha = 0.4f * morph),
+                    color = scheme.outlineVariant.copy(alpha = 0.4f * clampedMorph),
                     shape = shape
                 ),
             shape = shape,
-            color = scheme.surfaceContainerHigh.copy(alpha = 1f - morph),
-            shadowElevation = 8.dp * morph
+            color = scheme.surfaceContainerHigh.copy(alpha = 1f - clampedMorph),
+            shadowElevation = 8.dp * clampedMorph
         ) {
             Box(
                 Modifier
@@ -130,19 +138,22 @@ internal fun MorphingAppBottomBar(
                     val selectedIndex = TopLevelDestination.entries
                         .indexOfFirst { it.route == currentRoute }
                         .coerceAtLeast(0)
-                    val indicatorOffset by animateDpAsState(
-                        targetValue = itemWidth * selectedIndex,
+                    // 选中胶囊在条目内居中，宽度上限 88dp，保证 3 Tab 下比例紧凑饱满
+                    val indicatorWidth = minOf(itemWidth - 16.dp, 88.dp)
+                    val targetIndicatorOffset =
+                        itemWidth * selectedIndex + (itemWidth - indicatorWidth) / 2
+                    val animatedIndicatorOffset by animateDpAsState(
+                        targetValue = targetIndicatorOffset,
                         animationSpec = Motion.pageEnter<Dp>(),
-                        label = "tabIndicator"
+                        label = "tabIndicatorOffset"
                     )
-                    // 选中胶囊铺满条目，并在条目之间滑动
                     Box(
                         Modifier
-                            .offset { IntOffset((indicatorOffset + 4.dp).roundToPx(), 0) }
-                            .width(itemWidth - 8.dp)
+                            .offset { IntOffset(animatedIndicatorOffset.roundToPx(), 0) }
+                            .width(indicatorWidth)
                             .fillMaxHeight()
                             .padding(vertical = 6.dp)
-                            .clip(RoundedCornerShape(24.dp))
+                            .clip(AppShapes.Pill)
                             .background(scheme.primaryContainer)
                     )
                     val haptics = rememberAppHaptics()
@@ -160,7 +171,7 @@ internal fun MorphingAppBottomBar(
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .padding(horizontal = 4.dp, vertical = 6.dp)
-                                    .clip(RoundedCornerShape(24.dp))
+                                    .clip(AppShapes.Pill)
                                     .clickable {
                                         // 底栏属应用外壳：切换与重复点回顶都给一次轻反馈
                                         haptics.tick()
@@ -202,6 +213,7 @@ internal fun MorphingAppBottomBar(
                                     Text(
                                         text = stringResource(destination.labelRes),
                                         style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                         color = tint,
                                         maxLines = 1
                                     )

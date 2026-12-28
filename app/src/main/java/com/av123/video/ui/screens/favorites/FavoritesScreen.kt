@@ -93,7 +93,9 @@ private val FavoritesDestinationSaver = Saver<FavoritesDestination, String>(
 @Composable
 fun FavoritesScreen(
     onBack: () -> Unit,
-    onVideoClick: (siteId: String, videoId: String) -> Unit
+    onVideoClick: (siteId: String, videoId: String) -> Unit,
+    initialFilter: String? = null,
+    initialGroupId: Long? = null
 ) {
     val container = LocalAppContainer.current
     val viewModel: FavoritesViewModel = viewModel {
@@ -114,7 +116,9 @@ fun FavoritesScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var destination by rememberSaveable(stateSaver = FavoritesDestinationSaver) {
-        mutableStateOf<FavoritesDestination>(FavoritesDestination.Overview)
+        mutableStateOf<FavoritesDestination>(
+            initialFavoritesDestination(initialFilter, initialGroupId)
+        )
     }
     var showClearDialog by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }

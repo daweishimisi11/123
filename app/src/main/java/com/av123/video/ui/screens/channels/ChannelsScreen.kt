@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +27,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -68,6 +72,7 @@ import com.av123.video.ui.components.rememberSitePagerState
 import com.av123.video.ui.components.sitePagerSelectionFraction
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
+import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -151,7 +156,8 @@ private enum class ChannelsSurface { Loading, Error, Empty, Content }
 @Composable
 fun ChannelsScreen(
     onChannelClick: (siteId: String, title: String, path: String) -> Unit,
-    scrollToTopTick: Int = 0
+    scrollToTopTick: Int = 0,
+    onBack: (() -> Unit)? = null
 ) {
     val container = LocalAppContainer.current
     val viewModel: ChannelsViewModel = viewModel { ChannelsViewModel(container.videoRepository) }
@@ -159,6 +165,8 @@ fun ChannelsScreen(
     val siteUiStates by viewModel.siteUiStates.collectAsStateWithLifecycle()
     val sites = container.siteRegistry.allConfigs()
     val pagerState = rememberSitePagerState(sites = sites, activeSiteId = activeSiteId)
+    val haptics = rememberAppHaptics()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Scaffold(
         topBar = {
@@ -166,9 +174,32 @@ fun ChannelsScreen(
                 title = {
                     Text(
                         text = stringResource(R.string.channels_title),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
+                        style = if (onBack == null) {
+                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                        } else {
+                            MaterialTheme.typography.titleLarge
+                        },
+                        color = if (onBack == null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
                     )
+                },
+                navigationIcon = {
+                    if (onBack != null) {
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
+                                onBack()
+                            }
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.ArrowBack,
+                                contentDescription = stringResource(R.string.common_back)
+                            )
+                        }
+                    }
                 },
                 actions = {
                     SiteSwitcherPill(
@@ -238,7 +269,7 @@ fun ChannelsScreen(
                                 start = 16.dp,
                                 end = 16.dp,
                                 top = 16.dp,
-                                bottom = 16.dp + LocalBottomBarInset.current
+                                bottom = 16.dp + LocalBottomBarInset.current + navBarBottom
                             ),
                             verticalArrangement = Arrangement.spacedBy(20.dp)
                         ) {

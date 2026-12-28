@@ -10,152 +10,195 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.av123.video.R
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.util.rememberAppHaptics
 
-/** 头部用户卡片：头像 + 名称 + 数据统计（三格均可点） */
+/** 区块标题 + 可选右侧文字入口（统一字重与留白节奏） */
 @Composable
-internal fun ProfileHeader(
-    historyCount: Int,
-    favoriteCount: Int,
-    followedCount: Int,
-    onOpenHistory: () -> Unit,
-    onOpenFavorites: () -> Unit,
-    onOpenFollowed: () -> Unit,
-    modifier: Modifier = Modifier
+internal fun ProfileSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    Card(
+    val scheme = MaterialTheme.colorScheme
+    val haptics = rememberAppHaptics()
+    Row(
         modifier = modifier.fillMaxWidth(),
-        shape = AppShapes.Hero,
-        colors = CardDefaults.cardColors(containerColor = colorScheme.primaryContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.padding(22.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(colorScheme.primary),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = AppIcons.Person,
-                        contentDescription = null,
-                        tint = colorScheme.onPrimary,
-                        modifier = Modifier.size(40.dp)
-                    )
-                }
-                Spacer(Modifier.width(18.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.profile_user_name),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onPrimaryContainer
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.profile_user_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
-                    )
-                }
-            }
-            Spacer(Modifier.height(22.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = scheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        if (actionLabel != null && onAction != null) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .clip(AppShapes.Pill)
+                    .clickable {
+                        haptics.tick()
+                        onAction()
+                    }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                HeaderStat(
-                    label = stringResource(R.string.profile_stats_history),
-                    value = stringResource(R.string.profile_stats_history_value, historyCount),
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenHistory
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.primary
                 )
-                HeaderStatDivider()
-                HeaderStat(
-                    label = stringResource(R.string.profile_stats_favorites),
-                    value = stringResource(R.string.profile_stats_history_value, favoriteCount),
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenFavorites
-                )
-                HeaderStatDivider()
-                HeaderStat(
-                    label = stringResource(R.string.profile_stats_followed),
-                    value = stringResource(R.string.profile_stats_followed_value, followedCount),
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenFollowed
+                Icon(
+                    imageVector = AppIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
     }
 }
 
+/** 一行 4 快捷入口：单色图标 + 中性 tonal 圆底，仅在下载有进行中/失败任务时展示状态角标 */
 @Composable
-private fun HeaderStatDivider() {
-    Box(
-        modifier = Modifier
-            .width(1.dp)
-            .height(36.dp)
-            .background(MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f))
-    )
+internal fun ProfileQuickActions(
+    downloadsBadge: DownloadsBadge,
+    onOpenHistory: () -> Unit,
+    onOpenFavorites: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onOpenStats: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top
+    ) {
+        QuickActionSlot(
+            icon = AppIcons.HistoryOutline,
+            label = stringResource(R.string.history_title),
+            onClick = onOpenHistory,
+            modifier = Modifier.weight(1f)
+        )
+        QuickActionSlot(
+            icon = AppIcons.FavoriteBorder,
+            label = stringResource(R.string.favorites_title),
+            onClick = onOpenFavorites,
+            modifier = Modifier.weight(1f)
+        )
+        QuickActionSlot(
+            icon = AppIcons.FileDownload,
+            label = stringResource(R.string.profile_quick_downloads),
+            onClick = onOpenDownloads,
+            badge = downloadsBadge,
+            modifier = Modifier.weight(1f)
+        )
+        QuickActionSlot(
+            icon = AppIcons.QueryStatsOutline,
+            label = stringResource(R.string.profile_watch_stats),
+            onClick = onOpenStats,
+            modifier = Modifier.weight(1f)
+        )
+    }
 }
 
 @Composable
-internal fun HeaderStat(
+private fun QuickActionSlot(
+    icon: ImageVector,
     label: String,
-    value: String,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null
+    badge: DownloadsBadge = DownloadsBadge(DownloadsBadgeKind.NONE, 0)
 ) {
+    val scheme = MaterialTheme.colorScheme
     val haptics = rememberAppHaptics()
+    val hasBadge = badge.isVisible
+    val circleColor: Color = when (badge.kind) {
+        DownloadsBadgeKind.FAILED -> scheme.errorContainer
+        DownloadsBadgeKind.IN_PROGRESS -> scheme.primaryContainer
+        DownloadsBadgeKind.NONE -> scheme.surfaceContainerHigh
+    }
+    val iconTint: Color = when (badge.kind) {
+        DownloadsBadgeKind.FAILED -> scheme.onErrorContainer
+        DownloadsBadgeKind.IN_PROGRESS -> scheme.onPrimaryContainer
+        DownloadsBadgeKind.NONE -> scheme.primary
+    }
+    val badgeColor = if (badge.kind == DownloadsBadgeKind.FAILED) scheme.error else scheme.primary
+    val onBadgeColor = if (badge.kind == DownloadsBadgeKind.FAILED) scheme.onError else scheme.onPrimary
+
     Column(
         modifier = modifier
-            .then(
-                if (onClick != null) {
-                    Modifier
-                        .clip(AppShapes.Medium)
-                        .clickable {
-                            haptics.tick()
-                            onClick()
-                        }
-                } else {
-                    Modifier
-                }
-            )
-            .padding(vertical = 6.dp),
+            .clip(AppShapes.Large)
+            .clickable {
+                haptics.tick()
+                onClick()
+            }
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onPrimaryContainer
-        )
-        Spacer(Modifier.height(2.dp))
+        Box(
+            modifier = Modifier.size(54.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(circleColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            if (hasBadge) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(end = 1.dp),
+                    shape = AppShapes.Pill,
+                    color = badgeColor,
+                    contentColor = onBadgeColor,
+                    shadowElevation = 1.dp
+                ) {
+                    Text(
+                        text = formatQuickBadgeCount(badge.count),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+            fontWeight = FontWeight.Medium,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

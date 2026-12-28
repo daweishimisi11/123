@@ -7,6 +7,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.unit.IntOffset
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
@@ -27,6 +28,9 @@ import com.av123.video.ui.screens.history.HistoryScreen
 import com.av123.video.ui.screens.home.HomeScreen
 import com.av123.video.ui.screens.profile.ProfileScreen
 import com.av123.video.ui.screens.search.SearchScreen
+import com.av123.video.ui.screens.settings.SettingsCategory
+import com.av123.video.ui.screens.settings.SettingsCategoryScreen
+import com.av123.video.ui.screens.settings.SettingsOverviewScreen
 import com.av123.video.ui.screens.stats.StatsScreen
 import com.av123.video.ui.screens.storage.StorageDetailScreen
 import com.av123.video.ui.screens.storage.StorageScreen
@@ -39,9 +43,10 @@ object Routes {
     const val HISTORY = "history"
     const val PROFILE = "profile"
     const val SEARCH = "search"
-    const val FAVORITES = "favorites"
+    const val FAVORITES = "favorites?filter={filter}&groupId={groupId}"
     const val FOLLOWED = "followed"
-    const val PROFILE_HISTORY = "profile_history"
+    const val SETTINGS = "settings"
+    const val SETTINGS_CATEGORY = "settings/{category}"
     const val DOWNLOADS = "downloads"
     const val STATS = "stats"
     const val DIAGNOSTICS = "diagnostics"
@@ -70,6 +75,16 @@ object Routes {
     }
 
     fun storageKind(kind: CacheKind) = "storage/${kind.name}"
+
+    /** 收藏页可选参数路由：filter 支持 all / ungrouped / group，groupId 为 Long 以字符串传递 */
+    fun favorites(filter: String? = null, groupId: Long? = null): String {
+        val cleanFilter = filter.orEmpty()
+        val cleanGroupId = groupId?.takeIf { it > 0L }?.toString().orEmpty()
+        return "favorites?filter=${Uri.encode(cleanFilter)}&groupId=${Uri.encode(cleanGroupId)}"
+    }
+
+    fun settingsCategory(categoryKey: String): String =
+        "settings/${Uri.encode(categoryKey)}"
 }
 
 /** 二级页统一横向滑入（与详情页一致，支持预测性返回跟手） */
@@ -87,7 +102,7 @@ internal fun AnimatedContentTransitionScope<*>.horizontalPopExit(): ExitTransiti
 
 /**
  * 列表侧目的地集合（紧凑态与展开态左栏共用）：
- * 首页/分栏/历史/我的四个一级 Tab + 搜索/收藏/关注/统计/栏目流。
+ * 首页/关注/我的三个一级 Tab + 分栏/历史/搜索/收藏/统计/设置/栏目流等二级页。
  * [onVideoClick] 由外壳决定走向：紧凑态压入本 NavHost 详情，展开态打开右栏。
  */
 internal fun NavGraphBuilder.listDestinations(
@@ -100,31 +115,33 @@ internal fun NavGraphBuilder.listDestinations(
         HomeScreen(
             onVideoClick = onVideoClick,
             onSearchClick = { navController.navigate(Routes.SEARCH) },
+            onOpenChannels = { navController.navigate(Routes.CHANNELS) },
             onSectionMore = { siteId, title, path ->
                 navController.navigate(Routes.channel(title, path, siteId, autoRefresh = true))
             },
             scrollToTopTick = scrollToTopTicks[Routes.HOME] ?: 0
         )
     }
-    composable(Routes.CHANNELS) {
-        ChannelsScreen(
-            onChannelClick = { siteId, title, path ->
-                navController.navigate(Routes.channel(title, path, siteId))
-            },
-            scrollToTopTick = scrollToTopTicks[Routes.CHANNELS] ?: 0
-        )
-    }
-    composable(Routes.HISTORY) {
-        HistoryScreen(
+    composable(Routes.FOLLOWED) {
+        FollowedScreen(
             onVideoClick = onVideoClick,
-            scrollToTopTick = scrollToTopTicks[Routes.HISTORY] ?: 0
+            onOpenChannel = { siteId, title, channelPath ->
+                navController.navigate(Routes.channel(title, channelPath, siteId))
+            },
+            scrollToTopTick = scrollToTopTicks[Routes.FOLLOWED] ?: 0
         )
     }
     composable(Routes.PROFILE) {
         ProfileScreen(
-            onOpenFavorites = { navController.navigate(Routes.FAVORITES) },
-            onOpenFollowed = { navController.navigate(Routes.FOLLOWED) },
-            onOpenHistory = { navController.navigate(Routes.PROFILE_HISTORY) },
+            onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+            onOpenFavoritesOverview = { navController.navigate(Routes.favorites()) },
+            onOpenFavoritesAll = {
+                navController.navigate(Routes.favorites(filter = "all"))
+            },
+            onOpenFavoriteGroup = { groupId ->
+                navController.navigate(Routes.favorites(filter = "group", groupId = groupId))
+            },
+            onOpenHistory = { navController.navigate(Routes.HISTORY) },
             onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
             onOpenStats = { navController.navigate(Routes.STATS) },
             onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
@@ -133,7 +150,19 @@ internal fun NavGraphBuilder.listDestinations(
         )
     }
     composable(
-        route = Routes.PROFILE_HISTORY,
+        route = Routes.CHANNELS,
+        enterTransition = { horizontalEnter() },
+        popExitTransition = { horizontalPopExit() }
+    ) { entry ->
+        ChannelsScreen(
+            onChannelClick = { siteId, title, path ->
+                navController.navigate(Routes.channel(title, path, siteId))
+            },
+            onBack = { navController.popBackStackIfCurrent(entry) }
+        )
+    }
+    composable(
+        route = Routes.HISTORY,
         enterTransition = { horizontalEnter() },
         popExitTransition = { horizontalPopExit() }
     ) { entry ->
@@ -144,28 +173,61 @@ internal fun NavGraphBuilder.listDestinations(
     }
     composable(
         route = Routes.FAVORITES,
+        arguments = listOf(
+            navArgument("filter") {
+                type = NavType.StringType
+                defaultValue = ""
+            },
+            navArgument("groupId") {
+                type = NavType.StringType
+                defaultValue = ""
+            }
+        ),
         // 我的收藏：与搜索/详情一致横向滑入/滑出，支持预测性返回跟手
         enterTransition = { horizontalEnter() },
         popExitTransition = { horizontalPopExit() }
     ) { entry ->
         FavoritesScreen(
             onBack = { navController.popBackStackIfCurrent(entry) },
-            onVideoClick = onVideoClick
+            onVideoClick = onVideoClick,
+            initialFilter = entry.arguments?.getString("filter"),
+            initialGroupId = entry.arguments?.getString("groupId")?.toLongOrNull()
         )
     }
     composable(
-        route = Routes.FOLLOWED,
-        // 我的关注：与收藏页一致横向滑入/滑出，支持预测性返回跟手
+        route = Routes.SETTINGS,
         enterTransition = { horizontalEnter() },
         popExitTransition = { horizontalPopExit() }
     ) { entry ->
-        FollowedScreen(
+        SettingsOverviewScreen(
             onBack = { navController.popBackStackIfCurrent(entry) },
-            onVideoClick = onVideoClick,
-            onOpenChannel = { siteId, title, channelPath ->
-                navController.navigate(Routes.channel(title, channelPath, siteId))
+            onOpenCategory = { category ->
+                navController.navigate(Routes.settingsCategory(category.key))
             }
         )
+    }
+    composable(
+        route = Routes.SETTINGS_CATEGORY,
+        arguments = listOf(
+            navArgument("category") {
+                type = NavType.StringType
+                defaultValue = ""
+            }
+        ),
+        enterTransition = { horizontalEnter() },
+        popExitTransition = { horizontalPopExit() }
+    ) { entry ->
+        val category = SettingsCategory.fromKey(entry.arguments?.getString("category"))
+        if (category != null) {
+            SettingsCategoryScreen(
+                category = category,
+                onBack = { navController.popBackStackIfCurrent(entry) }
+            )
+        } else {
+            LaunchedEffect(entry.id) {
+                navController.popBackStackIfCurrent(entry)
+            }
+        }
     }
     composable(
         route = Routes.DOWNLOADS,

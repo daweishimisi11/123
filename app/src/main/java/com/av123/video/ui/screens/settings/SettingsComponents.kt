@@ -31,20 +31,22 @@ import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.rememberAppHaptics
 
-/** 设置分组：小标题 + 圆角卡片 */
+/** 设置分组：可选小标题 + 圆角卡片（二级子页标题已在顶栏时可省略小标题） */
 @Composable
 internal fun SettingsSection(
-    title: String,
+    title: String? = null,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column(modifier) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
-        )
+        if (title != null) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
+            )
+        }
         ElevatedCard(
             shape = AppShapes.Large,
             colors = CardDefaults.elevatedCardColors(

@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -393,10 +394,14 @@ private fun NewFolderCard(enabled: Boolean, onClick: () -> Unit) {
 
 /** 2×2 封面拼贴；不足四张的格子留主题底，不拉伸、不重复 */
 @Composable
-private fun CoverCollage(records: List<FavoriteRecord>, modifier: Modifier = Modifier) {
+internal fun CoverCollage(
+    records: List<FavoriteRecord>,
+    modifier: Modifier = Modifier,
+    shape: Shape = AppShapes.Medium
+) {
     Column(
         modifier = modifier
-            .clip(AppShapes.Medium)
+            .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
     ) {
         repeat(2) { row ->
