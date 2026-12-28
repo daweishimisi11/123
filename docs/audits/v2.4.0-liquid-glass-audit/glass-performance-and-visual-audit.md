@@ -132,3 +132,24 @@
 - `benchmark/StartupBenchmark.kt`：`PACKAGE_NAME` 改为 `com.av123.video.benchmark`。
 - 核对结果：`floatingNavBar=true`、`liquidGlassMode=ULTRA`、`tabAnimationMode=SLIDE`、`videoLayout=GRID` 为默认值，benchmark 全新安装默认与正式版一致；`darkMode=SYSTEM` 跟随系统，测试时设备切深色即可。
 - 遗留：本次未跑 Gradle 构建（避免与主线程抢 Daemon）；冷启动用例仍不测滚动/动画帧耗时；本地 `gfxinfo` 脚本已不在 `.workbuddy-ai/`，后续复测需恢复并改包名。
+
+---
+
+## 6. 补充发现（2026-12-28 二次复查）
+
+1. **`bannerStyle` 零调用，Snackbar 仍是实色 `Surface`**
+   - `GlassStyles.kt:672` 定义了 `bannerStyle`，但全项目无任何 `GlassStyles.bannerStyle(` 调用；`AppSnackbar.kt:115` 直接使用 Material `Surface(color = surfaceContainerHigh, shadowElevation = 8.dp)`，底部提示与玻璃底栏/弹窗材质割裂，同时该玻璃样式成为死代码。
+   - 同类问题：`GlassStyleTokens.BUTTON_BLUR_ULTRA/STANDARD`（11dp / 8dp）未被引用，`buttonStyle` 实际硬编码 10dp / 14dp（`GlassStyles.kt:219`、`:250`）；`BANNER_BLUR_*` 仅被未使用的 `bannerStyle` 引用。
+2. **根部 `hazeSource` 把页面级玻璃也录进了采样源**
+   - `InWindowOverlayHost.kt:278` 的根 `hazeSource` 包住整个 `VideoHubApp()`，其中包含各页顶栏、底栏、吸顶条等 `hazeGlass` 节点。任意弹窗/抽屉/菜单打开时，浮层采样根源会先把页面玻璃的输出纹理录一遍，再做浮层玻璃的模糊/折射，形成“玻璃套玻璃”的双重采样；若浮层背后正在播放视频（`DetailScreen` 的 TextureView），每帧还会连带重录视频画面。与“父子递归采样”不同，`HazeSourceSelection.Behind` 已避免自采样，但根源包含玻璃输出是另一类重复成本。
+3. **个人页卡片 `hazeSource` 随滚动每帧重绘（对第 1 节结论的修正）**
+   - `ProfileComponents.kt:288` 的 `cardHazeState` 源是自绘光晕 `Canvas`，确实没有动画子节点，但绘制阶段读取 `scrollProgressProvider()`（`ProfileComponents.kt:297`），该函数读取 `listState.firstVisibleItemScrollOffset`（`ProfileScreen.kt:195-199`）。滚动时源每帧失效重绘，卡片内两处 `hazeBlur`（`:436`、`:490`）每帧重采样；再叠加 `pageHazeState` 的顶栏玻璃，滚动期间同时存在页级与卡片级两套 Haze。
+4. **底栏抬起时外层胶囊与透镜各自 `hazeGlass` 且重叠**
+   - `FloatingGlassDock.kt:437` 外层胶囊常驻 `hazeGlass`，`:533-541` 抬起/滑动期再叠一层透镜 `hazeGlass`，两者采样同一个 `hazeState` 且在透镜区域重叠；拖拽切 Tab、按压期间重叠区做双份模糊与折射。属观感本体，可作为“相邻玻璃合并/降载”候选项。
+5. **频道页顶栏存在“渐进模糊 + N 个独立胶囊玻璃”叠层，切换态同时挂两套顶栏**
+   - `ChannelScreen.kt` 通过 `FloatingGlassHeader.bottomContent` 把筛选行放进顶栏；顶栏本身已有 `hazeBlur` 渐进模糊（`FloatingGlassHeader.kt:226`），筛选行每个 `FilterDropdown` 又各自 `hazeGlass` 采样 `pageHazeState`（`ChannelFilterComponents.kt:251`），同一区域同时存在 header 模糊与多个胶囊玻璃。
+   - `ChannelScreen.kt:533` 用 `Crossfade` 切换普通态与搜索展开态，过渡期同时组合两套 `FloatingGlassHeader`（各含 `hazeBlur` 与多个玻璃按钮/胶囊），瞬时玻璃数量翻倍。
+6. **顶栏“Haze 内置底色 + 外部渐变遮罩”双重叠加**
+   - `FloatingGlassHeader.kt:195-214` 的 `HazeBlurStyle` 已设置 `backgroundColor(tintColor)` 与 `HazeColorEffect.tint(...)`，同一节点 `:225-237` 又叠加 `.background(fadeBrush)`（8 阶渐变，顶部 alpha 最高 0.58–0.94）。顶栏实际不透明度明显高于其它玻璃层，是“顶栏更实、与底栏不统一”的直接原因之一。
+7. **设置页玻璃预览内部也有动画源（低优先级）**
+   - `SettingsGlassPicker.kt:214-272` 的交互预览使用 `Animatable` 做 Tab 切换过渡，动画位于 `previewHaze` 的 `hazeSource` 子树内，且预览内有 `buttonStyle`、`pillStyle` 两处玻璃；切换预览 Tab 时源每帧重录，影响仅限设置页局部，记录备查。
