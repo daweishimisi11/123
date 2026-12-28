@@ -153,3 +153,35 @@
    - `FloatingGlassHeader.kt:195-214` 的 `HazeBlurStyle` 已设置 `backgroundColor(tintColor)` 与 `HazeColorEffect.tint(...)`，同一节点 `:225-237` 又叠加 `.background(fadeBrush)`（8 阶渐变，顶部 alpha 最高 0.58–0.94）。顶栏实际不透明度明显高于其它玻璃层，是“顶栏更实、与底栏不统一”的直接原因之一。
 7. **设置页玻璃预览内部也有动画源（低优先级）**
    - `SettingsGlassPicker.kt:214-272` 的交互预览使用 `Animatable` 做 Tab 切换过渡，动画位于 `previewHaze` 的 `hazeSource` 子树内，且预览内有 `buttonStyle`、`pillStyle` 两处玻璃；切换预览 Tab 时源每帧重录，影响仅限设置页局部，记录备查。
+
+---
+
+## 7. 第二轮系统排查（切站重组、浮层宿主、常驻 Tab 与形变切换）
+
+按“全部 Haze 调用点 → 状态读取阶段 → 浮层/宿主 → 常驻页面 → 动画切换”逐层复查后，补充以下问题：
+
+1. **切站期间在组合期读取 Pager 状态，选站胶囊也在组合期读 `Animatable`（高优先级）**
+   - `HomeScreen.kt:306` 与 `ChannelsScreen.kt:293` 在组合中直接调用 `sitePagerSelectionFraction(pagerState, sites.size)`，该函数读取 `pagerState.currentPage + pagerState.currentPageOffsetFraction`（`SiteSwipeGesture.kt:143`）；横向切站跟手滑动时每帧触发调用方重组。
+   - `SiteSwitcherPill.kt:369-404` 在组合体直接读取 `lift.value`、`lensCenterX.value`、`jellyScaleX.value`、`jellyScaleY.value`、`pillOvershootPx.value`，且 `lensPath`（`:389`）以这些动画值为 `remember` key 每帧重建；与 `FloatingGlassDock.kt:242` 已改为布局/绘制/图层阶段读取的做法不一致。按压、拖拽、切站动画期间整个胶囊（含两个 `hazeGlass` 节点）逐帧重组。
+   - `SiteSwitcherPill.kt:247` 的 `LaunchedEffect(selectedIndex, clampedFraction, isDragging, layout.widthPx)` 在跟随 Pager 时因 `clampedFraction` 每帧变化反复重启。
+   - 建议：选站胶囊的透镜几何改在 `offset {}` / `layout {}` / `graphicsLayer {}` / `drawBehind {}` 阶段读取动画值；Pager 进度改为在 `LaunchedEffect` / `snapshotFlow` 或绘制阶段读取，避免每帧驱动组合。
+
+2. **顶栏“自身渐进模糊 + 内部多个独立玻璃控件”叠层是普遍结构，不限于频道筛选行**
+   - `FloatingGlassHeader.kt:225-237` 的 `hazeBlur` 覆盖整条顶栏（含标题与操作区），而 `SiteSwitcherPill`（`:439/:478`）、`GlassButtonGroup`（`:391`）、`GlassIconButton`（`:327`）又各自 `hazeGlass` 采样同一个 `hazeState`；同一区域同时存在顶栏渐进模糊与控件级折射/模糊。首页、频道、关注、历史、收藏、我的等所有接入顶栏的页面都存在该结构，第 6 节第 5 条仅列了频道页特例。
+
+3. **浮层内容 lambda 作为宿主级 state，更新会带动整个浮层栈重组**
+   - `InWindowOverlayHost.kt:139` 将 `OverlayEntry.content` 声明为 `mutableStateOf`；`RegisterInWindowOverlay`（`:459`）在每次调用方重组时通过 `SideEffect` 写入新的内容 lambda。宿主在 `entries.forEachIndexed` 中读取 `entry.content`，因此单个浮层的内容更新会触发宿主整体重组并重新调用所有活跃浮层的内容；多层浮层叠加或浮层内高频状态更新（输入、拖拽、滚动、弹窗内列表）时成本被放大。
+   - 建议评估按 entry 隔离重组（例如将内容 holder 的读取收敛到各自的子组合，或避免把 lambda 直接作为宿主级 state）。
+
+4. **常驻一级 Tab 的隐藏页仍保留组合与数据订阅，且 `mountedRoutes` 在组合期被修改**
+   - `TopLevelTabHost.kt:239-243` 在组合体内直接 `mountedRoutes.add(activeRoute)`（普通 `mutableListOf`，非 Snapshot state），属于组合期副作用；当前依赖 `activeRoute` 变化触发重组才能稳定工作。
+   - 隐藏页仅通过 0 尺寸 `layout { layout(0, 0) {} }` 不绘制（`:283-290`），但组合树与数据流订阅仍在；`LocalTabActive` 目前仅 `HomeScreen.kt:789` 的轮播读取，其他页面若处于加载骨架 shimmer（`shimmerPlaceholder` 无限动画）或下拉刷新状态，切走后动画与重组仍会继续调度，消耗 CPU/电量。建议在 `!isTabActive` 时统一暂停无限动画、降低后台数据订阅频率。
+
+5. **底栏“贴底 ↔ 悬浮”形变在 `morph >= 0.98` 处由实色 `Surface` 突切到玻璃 Dock**
+   - `AppBottomBar.kt:167-176` 在 `clampedMorph >= 0.98f` 时才切换到 `FloatingGlassDock`，此前一直用 `Surface(color = surfaceContainerHigh)` 形变。切换「悬浮底栏」设置时，morph 动画前 98% 是实色胶囊，最后 2% 突然换成玻璃材质（反向关闭时玻璃在 0.98 处突然消失），存在可见的材质跳变；建议在形变过程交叉淡入玻璃层或提前挂载玻璃 Dock。
+
+6. **关注页的 `hazeSource` 子树同样包含骨架 shimmer 与下拉刷新指示器（补齐第 1 节清单）**
+   - `FollowedSplitContent.kt:369/471` 的 `rightPaneHazeState` 源包住 `PullToRefreshBox` 与右侧列表，列表加载骨架 `CompactRowSkeleton` / `LargeCardSkeleton`（`:1171-1230`）使用 `shimmerPlaceholder()` 无限动画；`FollowedScreen.kt:290` 的 `AnimatedContent` 源还包含页面切换动画与骨架 shimmer。此前第 1 节只列了 Home / Search / Channels / Channel / Diagnostics / Profile / InWindowOverlayHost，这里补齐关注页。
+
+7. **首页轮播指示点在组合期读取 `pagerState.currentPage` 与 `animateDpAsState`（低优先级）**
+   - `HomeScreen.kt:857-860` 的 `val selected = i == pagerState.currentPage % featured.size` 与 `val dotWidth by animateDpAsState(...)` 均在组合期读取，自动轮播或手动翻页时每帧/每次动画都会重组指示点行；影响范围仅限轮播指示点行，记录备查。轮播自动播放本身已通过 `LocalTabActive` 与 `overlayController.hasOverlays` 做了暂停保护（`:789-803`）。
