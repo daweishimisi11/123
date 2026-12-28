@@ -52,6 +52,10 @@ data class WatchStats(
         get() = if (totalVideos == 0) 0f else finishedVideos.toFloat() / totalVideos
 }
 
+/** 是否已有任何观看数据：历史记录或每日时长任一非空（仅有 watch_daily 时不视为空态） */
+val WatchStats.hasWatchData: Boolean
+    get() = totalVideos > 0 || totalMs > 0L
+
 /** 单个空间的统计原始快照（每日时长行 + 观看历史记录），供跨空间总览聚合。 */
 data class WorkspaceStatsSnapshot(
     val workspaceId: String,

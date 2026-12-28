@@ -10,6 +10,7 @@ import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.util.rememberAppHaptics
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -73,12 +75,13 @@ import com.av123.video.R
 import com.av123.video.data.repository.CategoryStat
 import com.av123.video.data.repository.DayWatch
 import com.av123.video.data.repository.WatchStats
-import com.av123.video.ui.util.workspaceDisplayName
+import com.av123.video.data.repository.hasWatchData
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.shimmerPlaceholder
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.formatWatchDurationMs
+import com.av123.video.ui.util.workspaceDisplayName
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -133,7 +136,7 @@ fun StatsScreen(
                         }
                     },
                     perWorkspace = uiState.perWorkspace,
-                    hasOverviewData = (uiState.overview?.totalVideos ?: 0) > 0,
+                    hasOverviewData = uiState.overview?.hasWatchData ?: false,
                     modifier = Modifier
                         .fillMaxSize()
                         .hazeSource(state = pageHazeState, zIndex = 0f)
@@ -204,7 +207,7 @@ private fun StatsContent(
                 onSelect = onSelectScope
             )
         }
-        if (stats.totalVideos == 0) {
+        if (!stats.hasWatchData) {
             item {
                 EmptyState(
                     icon = AppIcons.QueryStatsOutline,
@@ -237,7 +240,7 @@ private fun StatsContent(
     }
 }
 
-/** 统计范围切换胶囊：全部空间总览 / 当前空间明细 */
+/** 统计范围切换胶囊：轻量玻璃质感（渐变底 + 细描边，无模糊开销） */
 @Composable
 private fun StatsScopeSwitcher(
     selected: StatsScope,
@@ -245,18 +248,36 @@ private fun StatsScopeSwitcher(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val pillShape = RoundedCornerShape(50)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(50))
-            .background(colorScheme.surfaceContainerHigh)
+            .clip(pillShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        colorScheme.surfaceContainerHighest.copy(alpha = 0.82f),
+                        colorScheme.surfaceContainerHigh.copy(alpha = 0.62f)
+                    )
+                )
+            )
+            .border(
+                width = 0.75.dp,
+                color = colorScheme.outlineVariant.copy(alpha = 0.42f),
+                shape = pillShape
+            )
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         StatsScope.entries.forEach { scope ->
             val isSelected = scope == selected
             val background by animateColorAsState(
-                targetValue = if (isSelected) colorScheme.primaryContainer else Color.Transparent,
+                targetValue = if (isSelected) {
+                    colorScheme.primaryContainer.copy(alpha = 0.88f)
+                } else {
+                    Color.Transparent
+                },
+                animationSpec = tween(durationMillis = 180),
                 label = "statsScopeBg"
             )
             val foreground by animateColorAsState(
@@ -265,13 +286,25 @@ private fun StatsScopeSwitcher(
                 } else {
                     colorScheme.onSurfaceVariant
                 },
+                animationSpec = tween(durationMillis = 180),
                 label = "statsScopeFg"
             )
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(50))
+                    .clip(pillShape)
                     .background(background)
+                    .then(
+                        if (isSelected) {
+                            Modifier.border(
+                                width = 0.6.dp,
+                                color = colorScheme.primary.copy(alpha = 0.16f),
+                                shape = pillShape
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,

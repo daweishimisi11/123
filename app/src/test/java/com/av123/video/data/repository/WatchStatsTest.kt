@@ -272,4 +272,37 @@ class WatchStatsTest {
         assertEquals(0, stats.totalVideos)
         assertEquals(HEATMAP_DAYS, stats.heatmap.size)
     }
+
+    @Test
+    fun dailyOnlyWithoutRecords_isNotTreatedAsEmpty() {
+        val stats = buildWatchStats(
+            daily = listOf(daily("2025-03-10", 5_000L)),
+            records = emptyList(),
+            today = today
+        )
+        assertEquals(5_000L, stats.totalMs)
+        assertEquals(0, stats.totalVideos)
+        assertEquals(1, stats.activeDays)
+        assertTrue(stats.hasWatchData)
+        assertTrue(!buildWatchStats(emptyList(), emptyList(), today).hasWatchData)
+
+        val combined = buildCombinedWatchStats(
+            snapshots = listOf(
+                WorkspaceStatsSnapshot(
+                    workspaceId = "default",
+                    daily = listOf(daily("2025-03-10", 1_000L)),
+                    records = emptyList()
+                ),
+                WorkspaceStatsSnapshot(
+                    workspaceId = "guru",
+                    daily = listOf(daily("2025-03-10", 2_000L)),
+                    records = emptyList()
+                )
+            ),
+            today = today
+        )
+        assertEquals(3_000L, combined.totalMs)
+        assertEquals(0, combined.totalVideos)
+        assertTrue(combined.hasWatchData)
+    }
 }
