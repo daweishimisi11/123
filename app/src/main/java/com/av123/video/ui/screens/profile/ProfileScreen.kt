@@ -122,7 +122,11 @@ fun ProfileScreen(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val favoriteGroupItems by activeWorkspace.favoriteRepository.groupItems
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    val offlineTasks by container.offlineDownloadManager.tasks.collectAsStateWithLifecycle()
+    val hlsOfflineTasks by container.offlineDownloadManager.tasks.collectAsStateWithLifecycle()
+    val mp4OfflineTasks by container.mp4DownloadManager.tasks.collectAsStateWithLifecycle()
+    val offlineTasks = remember(hlsOfflineTasks, mp4OfflineTasks) {
+        hlsOfflineTasks + mp4OfflineTasks
+    }
     val offlineRevision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()
 
     val memberships = remember(favoriteGroupItems) {

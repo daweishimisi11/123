@@ -80,7 +80,8 @@ internal fun OfflineCacheSheet(
     onResumeTask: (mode: OfflineDownloadMode, rangeStartMs: Long?, rangeEndMs: Long?) -> Unit,
     onCancelTask: () -> Unit,
     onDeleteEpisodeCache: () -> Unit = {},
-    onOpenDownloads: () -> Unit = {}
+    onOpenDownloads: () -> Unit = {},
+    isProgressiveMp4: Boolean = false
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haptics = rememberAppHaptics()
@@ -155,7 +156,35 @@ internal fun OfflineCacheSheet(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (coverage.totalSegments > 0) {
+                    if (isProgressiveMp4) {
+                        val mp4Task = offlineTask?.takeIf { it.status != OfflineDownloadStatus.CANCELLED }
+                        val summaryText = when {
+                            mp4Task == null -> stringResource(R.string.detail_offline_mp4_summary_empty)
+                            mp4Task.status == OfflineDownloadStatus.COMPLETED -> {
+                                val size = mp4Task.totalBytes.coerceAtLeast(mp4Task.bytesDownloaded)
+                                stringResource(
+                                    R.string.detail_offline_mp4_completed_desc,
+                                    formatCacheSize(size)
+                                )
+                            }
+                            mp4Task.totalBytes > 0L -> stringResource(
+                                R.string.detail_offline_mp4_summary_progress,
+                                formatCacheSize(mp4Task.bytesDownloaded),
+                                formatCacheSize(mp4Task.totalBytes),
+                                (mp4Task.progress * 100f).toInt().coerceIn(0, 100)
+                            )
+                            mp4Task.bytesDownloaded > 0L -> stringResource(
+                                R.string.detail_offline_mp4_summary_progress_unknown,
+                                formatCacheSize(mp4Task.bytesDownloaded)
+                            )
+                            else -> stringResource(R.string.detail_offline_mp4_summary_empty)
+                        }
+                        Text(
+                            text = summaryText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (coverage.totalSegments > 0) {
                         val summaryText = if (coverage.cachedBytes > 0L) {
                             stringResource(
                                 R.string.detail_offline_coverage_summary_size,
@@ -211,42 +240,45 @@ internal fun OfflineCacheSheet(
                             }
                         )
                     }
-                    TextButton(
-                        onClick = {
-                            haptics.tick()
-                            showModePickerInActiveTask = !showModePickerInActiveTask
-                        },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-                        modifier = Modifier.align(Alignment.End)
-                    ) {
-                        Text(
-                            stringResource(
-                                if (showModePickerInActiveTask) R.string.detail_offline_hide_mode
-                                else R.string.detail_offline_change_mode
+                    if (!isProgressiveMp4) {
+                        TextButton(
+                            onClick = {
+                                haptics.tick()
+                                showModePickerInActiveTask = !showModePickerInActiveTask
+                            },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                            modifier = Modifier.align(Alignment.End)
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (showModePickerInActiveTask) R.string.detail_offline_hide_mode
+                                    else R.string.detail_offline_change_mode
+                                )
                             )
-                        )
-                    }
-                    if (showModePickerInActiveTask) {
-                        OfflineModePickerSection(
-                            selectedOption = selectedOption,
-                            onSelectOption = { selectedOption = it },
-                            durationMs = durationMs,
-                            rangeStartFraction = rangeStartFraction,
-                            rangeEndFraction = rangeEndFraction,
-                            onRangeChange = { start, end ->
-                                rangeStartFraction = start
-                                rangeEndFraction = end
-                            },
-                            abLoopState = abLoopState,
-                            isPinned = isPinned,
-                            isPartialOffline = false,
-                            hasPlaybackSource = hasPlaybackSource,
-                            onTogglePinWatched = {
-                                onTogglePinWatched()
-                                onDismiss()
-                            },
-                            onStartDownload = onStartDownload
-                        )
+                        }
+                        if (showModePickerInActiveTask) {
+                            OfflineModePickerSection(
+                                selectedOption = selectedOption,
+                                onSelectOption = { selectedOption = it },
+                                durationMs = durationMs,
+                                rangeStartFraction = rangeStartFraction,
+                                rangeEndFraction = rangeEndFraction,
+                                onRangeChange = { start, end ->
+                                    rangeStartFraction = start
+                                    rangeEndFraction = end
+                                },
+                                abLoopState = abLoopState,
+                                isPinned = isPinned,
+                                isPartialOffline = false,
+                                hasPlaybackSource = hasPlaybackSource,
+                                isProgressiveMp4 = false,
+                                onTogglePinWatched = {
+                                    onTogglePinWatched()
+                                    onDismiss()
+                                },
+                                onStartDownload = onStartDownload
+                            )
+                        }
                     }
                 }
 
@@ -272,13 +304,24 @@ internal fun OfflineCacheSheet(
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = stringResource(R.string.detail_offline_completed_title),
+                                    text = stringResource(
+                                        if (isProgressiveMp4) R.string.detail_offline_mp4_completed_title
+                                        else R.string.detail_offline_completed_title
+                                    ),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 Text(
-                                    text = if (coverage.cachedBytes > 0L) {
+                                    text = if (isProgressiveMp4) {
+                                        val size = offlineTask?.let {
+                                            it.totalBytes.coerceAtLeast(it.bytesDownloaded)
+                                        } ?: coverage.cachedBytes
+                                        stringResource(
+                                            R.string.detail_offline_mp4_completed_desc,
+                                            formatCacheSize(size)
+                                        )
+                                    } else if (coverage.cachedBytes > 0L) {
                                         stringResource(
                                             R.string.detail_offline_completed_desc_size,
                                             formatCacheSize(coverage.cachedBytes)
@@ -293,21 +336,23 @@ internal fun OfflineCacheSheet(
                         }
                     }
 
-                    OutlinedButton(
-                        onClick = {
-                            haptics.tick()
-                            onTogglePinWatched()
-                            onDismiss()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.LockOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.detail_offline_unpin_to_auto))
+                    if (!isProgressiveMp4) {
+                        OutlinedButton(
+                            onClick = {
+                                haptics.tick()
+                                onTogglePinWatched()
+                                onDismiss()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.LockOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.detail_offline_unpin_to_auto))
+                        }
                     }
 
                     FilledTonalButton(
@@ -327,7 +372,12 @@ internal fun OfflineCacheSheet(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.detail_offline_delete_episode))
+                        Text(
+                            stringResource(
+                                if (isProgressiveMp4) R.string.detail_offline_mp4_delete_episode
+                                else R.string.detail_offline_delete_episode
+                            )
+                        )
                     }
                 }
 
@@ -355,13 +405,14 @@ internal fun OfflineCacheSheet(
                         isPinned = isPinned,
                         isPartialOffline = isPartial,
                         hasPlaybackSource = hasPlaybackSource,
+                        isProgressiveMp4 = isProgressiveMp4,
                         onTogglePinWatched = {
                             onTogglePinWatched()
                             onDismiss()
                         },
                         onStartDownload = onStartDownload
                     )
-                    if (isPartial && coverage.cachedSegments > 0) {
+                    if (!isProgressiveMp4 && isPartial && coverage.cachedSegments > 0) {
                         TextButton(
                             onClick = {
                                 haptics.confirm()
@@ -381,7 +432,12 @@ internal fun OfflineCacheSheet(
     }
 
     if (showDeleteConfirm) {
-        val sizeText = if (coverage.cachedBytes > 0L) {
+        val sizeText = if (isProgressiveMp4) {
+            formatCacheSize(
+                offlineTask?.let { it.totalBytes.coerceAtLeast(it.bytesDownloaded) }
+                    ?: coverage.cachedBytes
+            )
+        } else if (coverage.cachedBytes > 0L) {
             formatCacheSize(coverage.cachedBytes)
         } else {
             "${coverage.cachedSegments} 分片"
@@ -390,7 +446,13 @@ internal fun OfflineCacheSheet(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text(stringResource(R.string.detail_offline_delete_confirm_title)) },
             text = {
-                Text(stringResource(R.string.detail_offline_delete_confirm_body, sizeText))
+                Text(
+                    stringResource(
+                        if (isProgressiveMp4) R.string.detail_offline_mp4_delete_confirm_body
+                        else R.string.detail_offline_delete_confirm_body,
+                        sizeText
+                    )
+                )
             },
             confirmButton = {
                 TextButton(
@@ -455,21 +517,41 @@ private fun OfflineActiveTaskCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = stringResource(
-                        R.string.detail_offline_progress_line,
-                        statusLabel,
-                        task.completedSegments,
-                        task.totalSegments,
-                        pct
-                    ),
+                    text = if (task.isByteProgress) {
+                        if (task.totalBytes > 0L) {
+                            stringResource(
+                                R.string.detail_offline_mp4_progress_line,
+                                statusLabel,
+                                formatCacheSize(task.bytesDownloaded),
+                                formatCacheSize(task.totalBytes),
+                                pct
+                            )
+                        } else {
+                            stringResource(
+                                R.string.detail_offline_mp4_progress_line_unknown,
+                                statusLabel,
+                                formatCacheSize(task.bytesDownloaded)
+                            )
+                        }
+                    } else {
+                        stringResource(
+                            R.string.detail_offline_progress_line,
+                            statusLabel,
+                            task.completedSegments,
+                            task.totalSegments,
+                            pct
+                        )
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium
                 )
-                Text(
-                    text = formatCacheSize(task.bytesDownloaded),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (!task.isByteProgress) {
+                    Text(
+                        text = formatCacheSize(task.bytesDownloaded),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             LinearProgressIndicator(
                 progress = { task.progress },
@@ -500,14 +582,14 @@ private fun OfflineActiveTaskCard(
                     OfflineDownloadStatus.PAUSED -> Button(
                         onClick = onResumeTask,
                         modifier = Modifier.weight(1f),
-                        enabled = hasPlaybackSource
+                        enabled = hasPlaybackSource || task.isByteProgress
                     ) {
                         Text(stringResource(R.string.detail_offline_resume))
                     }
                     OfflineDownloadStatus.FAILED -> Button(
                         onClick = onResumeTask,
                         modifier = Modifier.weight(1f),
-                        enabled = hasPlaybackSource
+                        enabled = hasPlaybackSource || task.isByteProgress
                     ) {
                         Text(stringResource(R.string.detail_offline_retry))
                     }
@@ -539,46 +621,56 @@ private fun OfflineModePickerSection(
     isPinned: Boolean,
     isPartialOffline: Boolean,
     hasPlaybackSource: Boolean,
+    isProgressiveMp4: Boolean = false,
     onTogglePinWatched: () -> Unit,
     onStartDownload: (mode: OfflineDownloadMode, rangeStartMs: Long?, rangeEndMs: Long?) -> Unit
 ) {
     val haptics = rememberAppHaptics()
+    val effectiveOption = if (isProgressiveMp4) DetailOfflineOption.FULL_EPISODE else selectedOption
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OfflineModeOptionCard(
             title = stringResource(
-                if (isPartialOffline) R.string.detail_offline_mode_complete_full
-                else R.string.detail_offline_mode_full
+                when {
+                    isProgressiveMp4 -> R.string.detail_offline_mp4_mode_full
+                    isPartialOffline -> R.string.detail_offline_mode_complete_full
+                    else -> R.string.detail_offline_mode_full
+                }
             ),
-            description = stringResource(R.string.detail_offline_mode_full_desc),
-            selected = selectedOption == DetailOfflineOption.FULL_EPISODE,
+            description = stringResource(
+                if (isProgressiveMp4) R.string.detail_offline_mp4_mode_full_desc
+                else R.string.detail_offline_mode_full_desc
+            ),
+            selected = effectiveOption == DetailOfflineOption.FULL_EPISODE,
             onClick = {
                 haptics.tick()
                 onSelectOption(DetailOfflineOption.FULL_EPISODE)
             }
         )
-        OfflineModeOptionCard(
-            title = stringResource(R.string.detail_offline_mode_pin_watched),
-            description = stringResource(R.string.detail_offline_mode_pin_watched_desc),
-            selected = selectedOption == DetailOfflineOption.PIN_WATCHED,
-            onClick = {
-                haptics.tick()
-                onSelectOption(DetailOfflineOption.PIN_WATCHED)
-            }
-        )
-        OfflineModeOptionCard(
-            title = stringResource(R.string.detail_offline_mode_range),
-            description = stringResource(R.string.detail_offline_mode_range_desc),
-            selected = selectedOption == DetailOfflineOption.TIME_RANGE,
-            enabled = durationMs > 0L,
-            onClick = {
-                if (durationMs > 0L) {
+        if (!isProgressiveMp4) {
+            OfflineModeOptionCard(
+                title = stringResource(R.string.detail_offline_mode_pin_watched),
+                description = stringResource(R.string.detail_offline_mode_pin_watched_desc),
+                selected = effectiveOption == DetailOfflineOption.PIN_WATCHED,
+                onClick = {
                     haptics.tick()
-                    onSelectOption(DetailOfflineOption.TIME_RANGE)
+                    onSelectOption(DetailOfflineOption.PIN_WATCHED)
                 }
-            }
-        )
+            )
+            OfflineModeOptionCard(
+                title = stringResource(R.string.detail_offline_mode_range),
+                description = stringResource(R.string.detail_offline_mode_range_desc),
+                selected = effectiveOption == DetailOfflineOption.TIME_RANGE,
+                enabled = durationMs > 0L,
+                onClick = {
+                    if (durationMs > 0L) {
+                        haptics.tick()
+                        onSelectOption(DetailOfflineOption.TIME_RANGE)
+                    }
+                }
+            )
+        }
 
-        if (selectedOption == DetailOfflineOption.TIME_RANGE && durationMs > 0L) {
+        if (!isProgressiveMp4 && effectiveOption == DetailOfflineOption.TIME_RANGE && durationMs > 0L) {
             val startMs = (rangeStartFraction * durationMs).toLong().coerceIn(0L, durationMs)
             val endMs = (rangeEndFraction * durationMs).toLong().coerceIn(startMs, durationMs)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -645,7 +737,7 @@ private fun OfflineModePickerSection(
             }
         }
 
-        when (selectedOption) {
+        when (effectiveOption) {
             DetailOfflineOption.FULL_EPISODE -> {
                 Button(
                     onClick = {

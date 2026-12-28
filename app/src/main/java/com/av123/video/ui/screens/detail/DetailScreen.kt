@@ -236,6 +236,14 @@ fun DetailScreen(
             tpdbTokenProvider = { container.appSettingsState.value.settings.tpdbApiToken },
             guruTpdbAutoEnrichEnabledProvider = {
                 container.appSettingsState.value.settings.guruTpdbAutoEnrichEnabled
+            },
+            offlineMp4SourceProvider = { key, epIdx ->
+                container.mp4DownloadManager.getCompletedPlaybackSource(key, epIdx)
+            },
+            offlineMp4SnapshotProvider = { key ->
+                container.mp4DownloadManager.getAnyCompletedEntry(key)?.let { entry ->
+                    entry.episodeIndex to entry.toVideoSnapshot()
+                }
             }
         )
     }
@@ -334,11 +342,15 @@ fun DetailScreen(
         if (resolveFailed) playPending = false
     }
     val offlineTasks by container.offlineDownloadManager.tasks.collectAsStateWithLifecycle()
+    val mp4Tasks by container.mp4DownloadManager.tasks.collectAsStateWithLifecycle()
     val cacheRevision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()
     val progressRevision by container.offlineDownloadManager.progressRevision.collectAsStateWithLifecycle()
-    val currentEpisodeTask = offlineTasks[
-        OfflineDownloadManager.taskKey(storageKey, selectedEpisodeIndex)
-    ]
+    val episodeTaskKey = OfflineDownloadManager.taskKey(storageKey, selectedEpisodeIndex)
+    val currentEpisodeTask = if (isProgressiveMp4) {
+        mp4Tasks[episodeTaskKey]
+    } else {
+        offlineTasks[episodeTaskKey]
+    }
     val activeEpisodeProgressRevision =
         if (currentEpisodeTask?.status == OfflineDownloadStatus.DOWNLOADING) progressRevision else 0L
     var episodeCoverage by remember(storageKey, selectedEpisodeIndex) {
@@ -356,13 +368,33 @@ fun DetailScreen(
         cacheRevision,
         activeEpisodeProgressRevision,
         localCoverageRefreshTick,
-        playback
+        playback,
+        isProgressiveMp4,
+        currentEpisodeTask?.status,
+        currentEpisodeTask?.bytesDownloaded,
+        currentEpisodeTask?.totalBytes
     ) {
-        val coverage = withContext(Dispatchers.IO) {
-            MediaCache.getEpisodeCoverage(appContext, storageKey, selectedEpisodeIndex)
+        if (isProgressiveMp4) {
+            val doneTask = currentEpisodeTask?.takeIf { it.status == OfflineDownloadStatus.COMPLETED }
+            if (doneTask != null) {
+                episodeCoverage = EpisodeCoverageInfo(
+                    totalSegments = 1,
+                    cachedSegments = 1,
+                    isPinned = true,
+                    cachedBytes = doneTask.totalBytes.coerceAtLeast(doneTask.bytesDownloaded)
+                )
+                isCachePinned = true
+            } else {
+                episodeCoverage = EpisodeCoverageInfo()
+                isCachePinned = false
+            }
+        } else {
+            val coverage = withContext(Dispatchers.IO) {
+                MediaCache.getEpisodeCoverage(appContext, storageKey, selectedEpisodeIndex)
+            }
+            episodeCoverage = coverage
+            isCachePinned = coverage.isPinned
         }
-        episodeCoverage = coverage
-        isCachePinned = coverage.isPinned
     }
     var abLoopState by remember(storageKey, selectedEpisodeIndex) { mutableStateOf(AbLoopState()) }
     LaunchedEffect(storageKey, selectedEpisodeIndex, playbackStarted, playback) {
@@ -674,15 +706,27 @@ fun DetailScreen(
         val onDeleteEpisodeCache: () -> Unit = {
             haptics.confirm()
             scope.launch {
-                val deleted = container.cacheManager.clearMediaVideo(
-                    videoId = storageKey,
-                    episodeIndex = selectedEpisodeIndex
-                )
+                val deleted = if (isProgressiveMp4) {
+                    withContext(Dispatchers.IO) {
+                        container.mp4DownloadManager.deleteDownload(storageKey, selectedEpisodeIndex)
+                    }
+                } else {
+                    container.cacheManager.clearMediaVideo(
+                        videoId = storageKey,
+                        episodeIndex = selectedEpisodeIndex
+                    )
+                }
                 if (deleted) {
-                    container.offlineDownloadManager.removeTask(storageKey, selectedEpisodeIndex)
+                    if (!isProgressiveMp4) {
+                        container.offlineDownloadManager.removeTask(storageKey, selectedEpisodeIndex)
+                    }
                     isCachePinned = false
-                    episodeCoverage = withContext(Dispatchers.IO) {
-                        MediaCache.getEpisodeCoverage(appContext, storageKey, selectedEpisodeIndex)
+                    episodeCoverage = if (isProgressiveMp4) {
+                        EpisodeCoverageInfo()
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            MediaCache.getEpisodeCoverage(appContext, storageKey, selectedEpisodeIndex)
+                        }
                     }
                     container.offlineDownloadManager.notifyCacheChanged()
                     snackbarHostState.showAppSnackbar(
@@ -702,17 +746,35 @@ fun DetailScreen(
             { mode, rangeStartMs, rangeEndMs ->
                 val currentVideo = video
                 val source = playback
-                if (currentVideo != null && source != null) {
-                    container.offlineDownloadManager.startDownload(
-                        video = currentVideo,
-                        episodeIndex = selectedEpisodeIndex,
-                        source = source,
-                        mode = mode,
-                        rangeStartMs = rangeStartMs,
-                        rangeEndMs = rangeEndMs
-                    )
-                    detailViewModel.markDiskCacheCommitted()
-                    isCachePinned = true
+                if (currentVideo != null) {
+                    if (isProgressiveMp4) {
+                        val resumed = currentEpisodeTask != null &&
+                            currentEpisodeTask.status != OfflineDownloadStatus.COMPLETED &&
+                            container.mp4DownloadManager.resumeDownload(
+                                storageKey = storageKey,
+                                episodeIndex = selectedEpisodeIndex,
+                                fallbackSource = source
+                            )
+                        if (!resumed) {
+                            container.mp4DownloadManager.startDownload(
+                                video = currentVideo,
+                                episodeIndex = selectedEpisodeIndex,
+                                source = source
+                            )
+                        }
+                        detailViewModel.markDiskCacheCommitted()
+                    } else if (source != null) {
+                        container.offlineDownloadManager.startDownload(
+                            video = currentVideo,
+                            episodeIndex = selectedEpisodeIndex,
+                            source = source,
+                            mode = mode,
+                            rangeStartMs = rangeStartMs,
+                            rangeEndMs = rangeEndMs
+                        )
+                        detailViewModel.markDiskCacheCommitted()
+                        isCachePinned = true
+                    }
                 }
             }
 
@@ -1171,7 +1233,8 @@ fun DetailScreen(
                             }
                         },
                         onCreatorRowInteractingChange = detailViewModel::setCreatorRowInteracting,
-                        showEpisodeSelector = !isProgressiveMp4
+                        showEpisodeSelector = !isProgressiveMp4,
+                        supportsPinCache = !isProgressiveMp4
                     )
                     if (!isProgressiveMp4 &&
                         !isLoading &&
@@ -1307,14 +1370,23 @@ fun DetailScreen(
                 onTogglePinWatched = onTogglePinCache,
                 onStartDownload = requestStartOfflineDownload,
                 onPauseTask = {
-                    container.offlineDownloadManager.pauseDownload(storageKey, selectedEpisodeIndex)
+                    if (isProgressiveMp4) {
+                        container.mp4DownloadManager.pauseDownload(storageKey, selectedEpisodeIndex)
+                    } else {
+                        container.offlineDownloadManager.pauseDownload(storageKey, selectedEpisodeIndex)
+                    }
                 },
                 onResumeTask = requestStartOfflineDownload,
                 onCancelTask = {
-                    container.offlineDownloadManager.cancelDownload(storageKey, selectedEpisodeIndex)
+                    if (isProgressiveMp4) {
+                        container.mp4DownloadManager.cancelDownload(storageKey, selectedEpisodeIndex)
+                    } else {
+                        container.offlineDownloadManager.cancelDownload(storageKey, selectedEpisodeIndex)
+                    }
                 },
                 onDeleteEpisodeCache = onDeleteEpisodeCache,
-                onOpenDownloads = onOpenDownloads
+                onOpenDownloads = onOpenDownloads,
+                isProgressiveMp4 = isProgressiveMp4
             )
         }
 

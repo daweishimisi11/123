@@ -21,6 +21,7 @@ import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaCacheVideoMeta
 import com.av123.video.data.playback.WatchThresholdTracker
+import com.av123.video.data.playback.isLocalFilePlaybackUrl
 import com.av123.video.data.repository.DetailRepository
 import com.av123.video.data.repository.DetailResult
 import com.av123.video.data.repository.FavoriteGroup
@@ -209,7 +210,9 @@ internal class DetailViewModel(
     private val manualCoverRepository: ManualCoverRepository? = null,
     private val westernTpdbEnricher: WesternTpdbAutoEnricher? = null,
     private val tpdbTokenProvider: () -> String = { "" },
-    private val guruTpdbAutoEnrichEnabledProvider: () -> Boolean = { true }
+    private val guruTpdbAutoEnrichEnabledProvider: () -> Boolean = { true },
+    private val offlineMp4SourceProvider: ((storageKey: String, episodeIndex: Int) -> PlaybackSource?)? = null,
+    private val offlineMp4SnapshotProvider: ((storageKey: String) -> Pair<Int, Video>?)? = null
 ) : ViewModel() {
 
     private data class PendingProgress(
@@ -427,11 +430,12 @@ internal class DetailViewModel(
 
     init {
         val listCached = videoRepository.getCachedVideo(videoId, normalizedSiteId)
+        val offlineSnapshot = context?.let { MediaCache.getOfflineVideoSnapshot(it, storageVideoKey) }
+            ?: offlineMp4SnapshotProvider?.invoke(storageVideoKey)?.second
         val initialVideo = if (listCached == null) {
-            context?.let { MediaCache.getOfflineVideoSnapshot(it, storageVideoKey) }
+            offlineSnapshot
         } else {
-            val offline = context?.let { MediaCache.getOfflineVideoSnapshot(it, storageVideoKey) }
-            CoverUrlPolicy.mergePreferBetterCover(listCached, offline)
+            CoverUrlPolicy.mergePreferBetterCover(listCached, offlineSnapshot)
         }
         _video.value = initialVideo
         initialVideo?.let { initial ->
@@ -766,8 +770,10 @@ internal class DetailViewModel(
                 if (result.staleFromDisk) silentRefreshDetail()
             }
             is DetailResult.Failure -> {
+                val mp4Fallback = offlineMp4SnapshotProvider?.invoke(storageVideoKey)
                 val fallback = result.cached
                     ?: context?.let { MediaCache.getOfflineVideoSnapshot(it, storageVideoKey) }
+                    ?: mp4Fallback?.second
                 fallback?.let {
                     val mergedFallback = mergePreserveEnrichedFields(it, _video.value)
                     _video.value = mergedFallback
@@ -777,9 +783,18 @@ internal class DetailViewModel(
                     _loadError.value = null
                     finishRelatedLoading()
                     if (pendingHistoryCommit) commitHistoryNow()
-                    val epIdx = _selectedEpisodeIndex.value
-                    val offlineSource = context?.let { ctx ->
-                        MediaCache.getOfflinePlaybackSource(ctx, storageVideoKey, epIdx)
+                    var epIdx = _selectedEpisodeIndex.value
+                    var offlineSource = offlineMp4SourceProvider?.invoke(storageVideoKey, epIdx)
+                        ?: context?.let { ctx ->
+                            MediaCache.getOfflinePlaybackSource(ctx, storageVideoKey, epIdx)
+                        }
+                    if (offlineSource == null && mp4Fallback != null) {
+                        val mp4Source = offlineMp4SourceProvider?.invoke(storageVideoKey, mp4Fallback.first)
+                        if (mp4Source != null) {
+                            epIdx = mp4Fallback.first
+                            _selectedEpisodeIndex.value = epIdx
+                            offlineSource = mp4Source
+                        }
                     }
                     if (offlineSource != null && (_playback.value == null || playbackFromCache)) {
                         _playback.value = offlineSource
@@ -1513,6 +1528,7 @@ internal class DetailViewModel(
     }
 
     private fun resolveInitialPlaybackSource(episodeIndex: Int): PlaybackSource? {
+        offlineMp4SourceProvider?.invoke(storageVideoKey, episodeIndex)?.let { return it }
         if (siteCapabilities.cachePlaybackSource) {
             val onlineCached = videoRepository.getCachedPlayback(videoId, episodeIndex, normalizedSiteId)
             if (onlineCached != null) return onlineCached
@@ -1535,6 +1551,10 @@ internal class DetailViewModel(
      */
     private fun scheduleSilentCacheValidation(episodeIndex: Int, source: PlaybackSource) {
         silentValidationJob?.cancel()
+        if (isLocalFilePlaybackUrl(source.url)) {
+            cachedPlaybackWatchdog?.cancel()
+            return
+        }
         if (hasLocalCachedSegmentsAtCurrentPosition(episodeIndex)) {
             cachedPlaybackWatchdog?.cancel()
         }
@@ -1752,6 +1772,7 @@ internal class DetailViewModel(
         silentValidationJob?.cancel()
         val wasCached = playbackFromCache || awaitingSilentReplacement
         val failedUrl = _playback.value?.url
+        if (isLocalFilePlaybackUrl(failedUrl.orEmpty())) return
         val epIdx = _selectedEpisodeIndex.value
         val httpError = findInvalidResponseCodeException(error)
         if (httpError != null && httpError.responseCode == 403) {

@@ -1073,6 +1073,8 @@ internal fun resolveDetailOfflineUiState(
     coverage.isFullyOffline || (coverage.isFullyCached && isPinned) ->
         DetailOfflineUiState.COMPLETED_FULL
     offlineTask?.status == OfflineDownloadStatus.COMPLETED &&
+        offlineTask.isByteProgress -> DetailOfflineUiState.COMPLETED_FULL
+    offlineTask?.status == OfflineDownloadStatus.COMPLETED &&
         offlineTask.mode == OfflineDownloadMode.FULL_EPISODE &&
         coverage.totalSegments == 0 -> DetailOfflineUiState.COMPLETED_FULL
     (isPinned && coverage.cachedSegments > 0) ||
@@ -1098,7 +1100,8 @@ internal fun DetailCacheActionRow(
     alternateVersions: List<VideoVersionLink> = emptyList(),
     onSwitchVersion: (VideoVersionLink) -> Unit = {},
     supportsOfflineDownload: Boolean = true,
-    onOfflineNotSupported: () -> Unit = {}
+    onOfflineNotSupported: () -> Unit = {},
+    supportsPinCache: Boolean = true
 ) {
     val uiState = remember(coverage, isPinned, offlineTask) {
         resolveDetailOfflineUiState(coverage, isPinned, offlineTask)
@@ -1114,14 +1117,16 @@ internal fun DetailCacheActionRow(
                 onToggleFavorite = onToggleFavorite,
                 modifier = Modifier.weight(1f)
             )
-            DetailPinCacheActionButton(
-                uiState = uiState,
-                isPinned = isPinned,
-                onTogglePin = onTogglePin,
-                supportsOfflineDownload = supportsOfflineDownload,
-                onOfflineNotSupported = onOfflineNotSupported,
-                modifier = Modifier.weight(1f)
-            )
+            if (supportsPinCache) {
+                DetailPinCacheActionButton(
+                    uiState = uiState,
+                    isPinned = isPinned,
+                    onTogglePin = onTogglePin,
+                    supportsOfflineDownload = supportsOfflineDownload,
+                    onOfflineNotSupported = onOfflineNotSupported,
+                    modifier = Modifier.weight(1f)
+                )
+            }
             DetailOfflineActionButton(
                 uiState = uiState,
                 coverage = coverage,
@@ -1165,7 +1170,7 @@ internal fun DetailCacheActionRow(
             }
         }
 
-        if (coverage.totalSegments > 0 && (coverage.cachedSegments > 0 || isPinned)) {
+        if (coverage.totalSegments > 0 && coverage.slots.isNotEmpty() && (coverage.cachedSegments > 0 || isPinned)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

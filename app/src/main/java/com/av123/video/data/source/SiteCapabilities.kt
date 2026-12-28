@@ -108,7 +108,7 @@ data class SiteCapabilities(
             streamProtocol = StreamProtocol.PROGRESSIVE_MP4,
             coverAspectRatio = GURU_COVER_ASPECT_RATIO,
             supportsCrossSite = false,
-            supportsOfflineDownload = false,
+            supportsOfflineDownload = true,
             tpdbProfile = TpdbProfile.WESTERN,
             validationTimeoutMs = GURU_VALIDATION_TIMEOUT_MS,
             ephemeralQueryParams = setOf("v-acctoken"),

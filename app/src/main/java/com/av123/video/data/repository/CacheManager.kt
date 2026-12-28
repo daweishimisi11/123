@@ -12,6 +12,7 @@ import com.av123.video.data.model.WatchRecord
 import com.av123.video.data.playback.CachedVideoMedia
 import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaStorageKeys
+import com.av123.video.data.playback.Mp4DownloadManager
 import com.av123.video.data.prefs.BYTES_PER_MB
 import com.av123.video.data.prefs.DEFAULT_IMAGE_CACHE_BYTES
 import com.av123.video.data.prefs.DEFAULT_MEDIA_CACHE_BYTES
@@ -137,7 +138,8 @@ class CacheManager(
     private val pageCacheStore: PageCacheStore,
     private val imageLimitSyncer: ((Long) -> Unit)? = null,
     private val peerVideoHintDao: PeerVideoHintDao? = null,
-    private val actressAvatarNegativeDao: ActressAvatarNegativeDao? = null
+    private val actressAvatarNegativeDao: ActressAvatarNegativeDao? = null,
+    private val mp4DownloadManagerProvider: (() -> Mp4DownloadManager)? = null
 ) {
     @androidx.annotation.OptIn(UnstableApi::class)
     suspend fun breakdown(): CacheBreakdown = withContext(Dispatchers.IO) {
@@ -196,9 +198,14 @@ class CacheManager(
         }
 
         // 手动下载按条目归属统计，与 offlineBytes（离线+锁定总量）严格分开且不计入 totalBytes
-        val (manualDownloadBytes, manualDownloadCount) = runCatching {
+        val (hlsManualBytes, hlsManualCount) = runCatching {
             MediaCache.manualDownloadUsage(context)
         }.getOrDefault(0L to 0)
+        val (mp4ManualBytes, mp4ManualCount) = runCatching {
+            mp4DownloadManagerProvider?.invoke()?.completedUsage() ?: (0L to 0)
+        }.getOrDefault(0L to 0)
+        val manualDownloadBytes = hlsManualBytes + mp4ManualBytes
+        val manualDownloadCount = hlsManualCount + mp4ManualCount
         CacheBreakdown(
             mediaBytes = mediaBytes,
             mediaCount = mediaCount,
@@ -268,10 +275,14 @@ class CacheManager(
         MediaCache.listCachedVideos(context)
     }
 
-    /** 手动下载专属列表，供存储页「手动下载」与下载页「已离线」入口使用 */
+    /** 手动下载专属列表，供存储页「手动下载」与下载页「已离线」入口使用（合并 HLS 与 MP4 整片下载） */
     @androidx.annotation.OptIn(UnstableApi::class)
     suspend fun manualDownloadVideos(): List<CachedVideoMedia> = withContext(Dispatchers.IO) {
-        MediaCache.listManualDownloads(context)
+        val hls = MediaCache.listManualDownloads(context)
+        val mp4 = runCatching {
+            mp4DownloadManagerProvider?.invoke()?.listCompletedAsCachedMedia().orEmpty()
+        }.getOrDefault(emptyList())
+        (hls + mp4).sortedByDescending { it.lastCachedAt }
     }
 
     /**
@@ -281,6 +292,10 @@ class CacheManager(
     @androidx.annotation.OptIn(UnstableApi::class)
     suspend fun clearMediaVideo(videoId: String, episodeIndex: Int? = null): Boolean =
         withContext(Dispatchers.IO) {
+            val mp4Manager = mp4DownloadManagerProvider?.invoke()
+            if (mp4Manager != null && mp4Manager.hasEntry(videoId, episodeIndex)) {
+                return@withContext mp4Manager.deleteDownload(videoId, episodeIndex)
+            }
             val isDownload = MediaCache.isManualDownload(context, videoId, episodeIndex)
             val isPinned = if (episodeIndex != null && videoId.isNotBlank()) {
                 MediaCache.isEpisodePinned(context, videoId, episodeIndex)

@@ -124,7 +124,9 @@ fun DownloadsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val resumeTick = rememberResumeTick()
 
-    val tasksMap by container.offlineDownloadManager.tasks.collectAsStateWithLifecycle()
+    val hlsTasksMap by container.offlineDownloadManager.tasks.collectAsStateWithLifecycle()
+    val mp4TasksMap by container.mp4DownloadManager.tasks.collectAsStateWithLifecycle()
+    val tasksMap = remember(hlsTasksMap, mp4TasksMap) { hlsTasksMap + mp4TasksMap }
     val revision by container.offlineDownloadManager.revision.collectAsStateWithLifecycle()
     val mappingRevision by container.crossSiteCoverResolver.mappingRevision.collectAsStateWithLifecycle()
 
@@ -329,14 +331,22 @@ fun DownloadsScreen(
             },
             onPauseTask = { task ->
                 haptics.tick()
-                container.offlineDownloadManager.pauseDownload(task.videoId, task.episodeIndex)
+                if (task.isByteProgress) {
+                    container.mp4DownloadManager.pauseDownload(task.videoId, task.episodeIndex)
+                } else {
+                    container.offlineDownloadManager.pauseDownload(task.videoId, task.episodeIndex)
+                }
             },
             onResumeTask = { task ->
                 haptics.tick()
-                val ok = container.offlineDownloadManager.resumeDownload(
-                    task.videoId,
-                    task.episodeIndex
-                )
+                val ok = if (task.isByteProgress) {
+                    container.mp4DownloadManager.resumeDownload(task.videoId, task.episodeIndex)
+                } else {
+                    container.offlineDownloadManager.resumeDownload(
+                        task.videoId,
+                        task.episodeIndex
+                    )
+                }
                 if (!ok) {
                     scope.launch {
                         snackbarHostState.showAppSnackbar(
@@ -347,14 +357,22 @@ fun DownloadsScreen(
             },
             onCancelTask = { task ->
                 haptics.confirm()
-                container.offlineDownloadManager.cancelDownload(task.videoId, task.episodeIndex)
+                if (task.isByteProgress) {
+                    container.mp4DownloadManager.cancelDownload(task.videoId, task.episodeIndex)
+                } else {
+                    container.offlineDownloadManager.cancelDownload(task.videoId, task.episodeIndex)
+                }
             },
             onPauseAll = {
                 haptics.tick()
                 activeTasks
                     .filter { it.status == OfflineDownloadStatus.DOWNLOADING }
                     .forEach {
-                        container.offlineDownloadManager.pauseDownload(it.videoId, it.episodeIndex)
+                        if (it.isByteProgress) {
+                            container.mp4DownloadManager.pauseDownload(it.videoId, it.episodeIndex)
+                        } else {
+                            container.offlineDownloadManager.pauseDownload(it.videoId, it.episodeIndex)
+                        }
                     }
             },
             onResumeAll = {
@@ -366,10 +384,14 @@ fun DownloadsScreen(
                             it.status == OfflineDownloadStatus.FAILED
                     }
                     .forEach {
-                        val ok = container.offlineDownloadManager.resumeDownload(
-                            it.videoId,
-                            it.episodeIndex
-                        )
+                        val ok = if (it.isByteProgress) {
+                            container.mp4DownloadManager.resumeDownload(it.videoId, it.episodeIndex)
+                        } else {
+                            container.offlineDownloadManager.resumeDownload(
+                                it.videoId,
+                                it.episodeIndex
+                            )
+                        }
                         if (!ok) anyUnavailable = true
                     }
                 if (anyUnavailable) {
@@ -467,7 +489,15 @@ fun DownloadsScreen(
                 )
             },
             text = {
-                if (isDownloadConfirm) {
+                if (confirmTarget.isMp4File) {
+                    Text(
+                        stringResource(
+                            R.string.storage_media_mp4_delete_body,
+                            displayTitle,
+                            formatCacheSize(confirmTarget.bytes)
+                        )
+                    )
+                } else if (isDownloadConfirm) {
                     Text(
                         MANUAL_DOWNLOAD_DELETE_BODY.format(
                             displayTitle,
@@ -878,9 +908,10 @@ private fun ActiveDownloadTaskCard(
     } else {
         ""
     }
-    val modeLabel = when (task.mode) {
-        OfflineDownloadMode.FULL_EPISODE -> stringResource(R.string.downloads_mode_full)
-        OfflineDownloadMode.TIME_RANGE -> stringResource(
+    val modeLabel = when {
+        task.isByteProgress -> stringResource(R.string.downloads_mode_mp4_full)
+        task.mode == OfflineDownloadMode.FULL_EPISODE -> stringResource(R.string.downloads_mode_full)
+        else -> stringResource(
             R.string.downloads_mode_range,
             formatDuration(task.rangeStartMs ?: 0L),
             formatDuration(task.rangeEndMs ?: 0L)
@@ -917,7 +948,7 @@ private fun ActiveDownloadTaskCard(
                 Box(
                     modifier = Modifier
                         .width(92.dp)
-                        .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
+                        .aspectRatio(CoverUrlPolicy.aspectRatioForSite(task.siteId))
                         .clip(AppShapes.Small)
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center
@@ -1016,16 +1047,26 @@ private fun ActiveDownloadTaskCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${task.completedSegments}/${task.totalSegments} 分片（$pct%）",
+                    text = if (task.isByteProgress) {
+                        if (task.totalBytes > 0L) {
+                            "${formatCacheSize(task.bytesDownloaded)} / ${formatCacheSize(task.totalBytes)}（$pct%）"
+                        } else {
+                            "已下载 ${formatCacheSize(task.bytesDownloaded)}"
+                        }
+                    } else {
+                        "${task.completedSegments}/${task.totalSegments} 分片（$pct%）"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text(
-                    text = formatCacheSize(task.bytesDownloaded),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Medium
-                )
+                if (!task.isByteProgress) {
+                    Text(
+                        text = formatCacheSize(task.bytesDownloaded),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
 
             if (!task.errorMessage.isNullOrBlank()) {

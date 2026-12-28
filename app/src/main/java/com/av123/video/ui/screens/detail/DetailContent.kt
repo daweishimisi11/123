@@ -109,7 +109,8 @@ internal fun DetailContent(
     supportsOfflineDownload: Boolean = true,
     onOfflineNotSupported: () -> Unit = {},
     onCreatorRowInteractingChange: ((Boolean) -> Unit)? = null,
-    showEpisodeSelector: Boolean = true
+    showEpisodeSelector: Boolean = true,
+    supportsPinCache: Boolean = true
 ) {
     // 列表状态提升在全屏分支之外：进入全屏 LazyColumn 退出组合后，
     // 回到竖屏仍保持原滚动位置
@@ -187,7 +188,8 @@ internal fun DetailContent(
                         supportsOfflineDownload = supportsOfflineDownload,
                         onOfflineNotSupported = onOfflineNotSupported,
                         onCreatorRowInteractingChange = onCreatorRowInteractingChange,
-                        showEpisodeSelector = showEpisodeSelector
+                        showEpisodeSelector = showEpisodeSelector,
+                        supportsPinCache = supportsPinCache
                     )
                 }
             }
@@ -257,7 +259,8 @@ internal fun DetailBody(
     supportsOfflineDownload: Boolean = true,
     onOfflineNotSupported: () -> Unit = {},
     onCreatorRowInteractingChange: ((Boolean) -> Unit)? = null,
-    showEpisodeSelector: Boolean = true
+    showEpisodeSelector: Boolean = true,
+    supportsPinCache: Boolean = true
 ) {
     val detailTextMetrics = rememberDetailTextMetrics()
     Column(Modifier.padding(16.dp)) {
@@ -335,7 +338,8 @@ internal fun DetailBody(
             alternateVersions = video.alternateVersions,
             onSwitchVersion = onSwitchVersion,
             supportsOfflineDownload = supportsOfflineDownload,
-            onOfflineNotSupported = onOfflineNotSupported
+            onOfflineNotSupported = onOfflineNotSupported,
+            supportsPinCache = supportsPinCache
         )
 
         Spacer(Modifier.height(20.dp))

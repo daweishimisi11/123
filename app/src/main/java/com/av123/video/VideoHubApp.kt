@@ -407,7 +407,8 @@ class AppContainer(context: Context) {
         appContext,
         pageCacheStore,
         peerVideoHintDao = database.peerVideoHintDao(),
-        actressAvatarNegativeDao = database.actressAvatarNegativeDao()
+        actressAvatarNegativeDao = database.actressAvatarNegativeDao(),
+        mp4DownloadManagerProvider = { mp4DownloadManager }
     )
     val historyRepository: HistoryRepository =
         HistoryRepository(database.historyDao(), database.watchDailyDao(), appScope, dbTransactionRunner)
@@ -567,6 +568,16 @@ class AppContainer(context: Context) {
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     val offlineDownloadManager: OfflineDownloadManager by lazy {
         OfflineDownloadManager(appContext, appScope)
+    }
+    val mp4DownloadManager: com.av123.video.data.playback.Mp4DownloadManager by lazy {
+        com.av123.video.data.playback.Mp4DownloadManager.create(
+            context = appContext,
+            scope = appScope,
+            sourceResolver = { video, episodeIndex ->
+                siteRegistry.siteFor(video.siteId).resolveDirectPlayback(video, episodeIndex)
+            },
+            onRevisionChanged = { offlineDownloadManager.notifyCacheChanged() }
+        )
     }
 
     /**

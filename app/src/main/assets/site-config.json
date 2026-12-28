@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": 6,
+  "version": 7,
   "sites": [
     {
       "schemaVersion": 2,
@@ -127,7 +127,7 @@
     {
       "schemaVersion": 2,
       "id": "guru",
-      "version": 3,
+      "version": 4,
       "displayName": "Guru",
       "shortBadge": "Guru",
       "parserKind": "guru",
@@ -137,7 +137,7 @@
         "streamProtocol": "PROGRESSIVE_MP4",
         "coverAspectRatio": 1.7777778,
         "supportsCrossSite": false,
-        "supportsOfflineDownload": false,
+        "supportsOfflineDownload": true,
         "tpdbProfile": "WESTERN",
         "validationTimeoutMs": 25000,
         "ephemeralQueryParams": ["v-acctoken"],

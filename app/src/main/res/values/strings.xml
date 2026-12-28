@@ -907,6 +907,20 @@
     <string name="detail_offline_wifi_warn_body">你开启了“仅 Wi-Fi 离线缓存”。是否仍要使用当前数据流量继续下载离线分片？</string>
     <string name="detail_offline_wifi_warn_confirm">继续缓存</string>
     <string name="detail_offline_pin_empty">当前视频还没有可锁定的已看分片</string>
+    <string name="detail_offline_mp4_mode_full">整片下载</string>
+    <string name="detail_offline_mp4_mode_full_desc">将当前清晰度完整 MP4 下载到独立离线目录，无网也可直接播放</string>
+    <string name="detail_offline_mp4_summary_empty">当前清晰度尚未离线下载</string>
+    <string name="detail_offline_mp4_summary_progress">当前清晰度已下载 %1$s / %2$s（%3$d%%）</string>
+    <string name="detail_offline_mp4_summary_progress_unknown">当前清晰度已下载 %1$s</string>
+    <string name="detail_offline_mp4_completed_title">当前清晰度已完整离线</string>
+    <string name="detail_offline_mp4_completed_desc">已保存在独立离线目录（%1$s），不占用自动缓存配额，无网也可直接播放</string>
+    <string name="detail_offline_mp4_delete_episode">删除本清晰度离线文件</string>
+    <string name="detail_offline_mp4_delete_confirm_body">将删除当前清晰度已下载的 MP4 离线文件（%1$s），观看记录与收藏会保留。</string>
+    <string name="detail_offline_mp4_progress_line">%1$s · %2$s / %3$s（%4$d%%）</string>
+    <string name="detail_offline_mp4_progress_line_unknown">%1$s · 已下载 %2$s</string>
+    <string name="downloads_mode_mp4_full">整片下载</string>
+    <string name="storage_media_mp4_meta_watch">整片 MP4 · 已看 %1$d%%</string>
+    <string name="storage_media_mp4_delete_body">将删除「%1$s」的整片 MP4 离线文件（%2$s），观看记录与收藏会保留。</string>
 
     <!-- 离线与下载管理页 -->
     <string name="downloads_title">离线与下载</string>

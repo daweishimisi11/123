@@ -47,7 +47,7 @@ class SiteCapabilitiesAndWorkspaceTest {
         assertEquals(StreamProtocol.PROGRESSIVE_MP4, guru.streamProtocol)
         assertEquals(16f / 9f, guru.coverAspectRatio, 0.0001f)
         assertFalse(guru.supportsCrossSite)
-        assertFalse(guru.supportsOfflineDownload)
+        assertTrue(guru.supportsOfflineDownload)
         assertEquals(TpdbProfile.WESTERN, guru.tpdbProfile)
         assertEquals(25_000L, guru.validationTimeoutMs)
         assertTrue(guru.ephemeralQueryParams.contains("v-acctoken"))

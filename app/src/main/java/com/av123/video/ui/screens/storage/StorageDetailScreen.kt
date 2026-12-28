@@ -588,7 +588,15 @@ fun StorageDetailScreen(
                 )
             },
             text = {
-                if (isDownloadConfirm) {
+                if (confirmTarget.isMp4File) {
+                    Text(
+                        stringResource(
+                            R.string.storage_media_mp4_delete_body,
+                            displayTitle,
+                            formatCacheSize(confirmTarget.bytes)
+                        )
+                    )
+                } else if (isDownloadConfirm) {
                     Text(
                         MANUAL_DOWNLOAD_DELETE_BODY.format(
                             displayTitle,
@@ -1165,6 +1173,10 @@ internal fun CachedVideoMediaRow(
         ""
     }
     val rawMetaLeft = when {
+        item.isMp4File -> stringResource(
+            R.string.storage_media_mp4_meta_watch,
+            watchPercent
+        )
         item.totalSegments > 0 -> stringResource(
             R.string.storage_media_video_coverage_watch,
             item.segmentCount,
@@ -1206,7 +1218,7 @@ internal fun CachedVideoMediaRow(
             Box(
                 modifier = Modifier
                     .width(92.dp)
-                    .aspectRatio(CoverUrlPolicy.STANDARD_COVER_ASPECT_RATIO)
+                    .aspectRatio(CoverUrlPolicy.aspectRatioForSite(item.siteId))
                     .clip(AppShapes.Small)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .combinedClickable(
@@ -1304,7 +1316,7 @@ internal fun CachedVideoMediaRow(
             }
         }
 
-        if (item.coverageSlots.isNotEmpty()) {
+        if (!item.isMp4File && item.coverageSlots.isNotEmpty()) {
             Spacer(Modifier.height(7.dp))
             SegmentCoverageBar(slots = item.coverageSlots)
         }
