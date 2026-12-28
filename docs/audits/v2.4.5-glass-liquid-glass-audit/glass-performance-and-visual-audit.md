@@ -1,6 +1,6 @@
-# 液态玻璃掉帧与视觉一致性排查报告（v2.4.0）
+# 液态玻璃掉帧与视觉一致性排查报告（v2.4.5-glass）
 
-- **排查基线**：`main` @ `3045912`（并参考工作区 benchmark 包隔离改动，见第 5 节）
+- **排查基线**：`release/v2.4.5-glass` @ `7e6af07`（玻璃/UI 代码与 `main` @ `3045912` 同源；本报告及支线 benchmark 隔离改动已迁移至 glass 分支）
 - **排查方式**：只读静态走查（`git grep` / 文件阅读）＋ 仓库内性能与验证文档交叉核对；本次排查本身未改业务代码
 - **排查范围**：Haze 2.3.0 液态玻璃接入（`GlassStyles.kt`、`FloatingGlassHeader.kt`、`AppModalOverlays.kt`、`InWindowOverlayHost.kt`、各页面 `hazeSource` / `hazeGlass` / `hazeBlur` 用法）、构建类型与基准配置、既有 `gfxinfo` 实测记录
 - **关联文档**：
@@ -38,10 +38,10 @@
 
 - 关键旁证：**完全关闭玻璃的 NONE 档仍有约 6% Janky**；文档另记录长滑场景存在 `measureAndLayout` 尖峰（优化前单帧达 49ms）与 debug JIT 编译（trace 中 564 次 `Compiling baseline`、JIT code cache 锁竞争）。因此不能把掉帧全部归因于玻璃，必须先用 release / benchmark 包剥离 debug JIT 成本。
 - 构建与基准现状：
-  - `app/build.gradle.kts` 已有 `benchmark` buildType（`initWith(release)`、debug 签名、`isDebuggable = false`）；支线已补充独立包名 `com.av123.video.benchmark`、版本后缀 `-benchmark` 与 `BENCHMARK_BUILD` 开关，可与正式包、调试包同机共存。
-  - `benchmark/` 模块仅有 `StartupBenchmark`（`StartupTimingMetric` + `COLD` + `pressHome`，3 轮 + `CompilationMode.None`），**只测冷启动，不测滚动/动画帧耗时**；`PACKAGE_NAME` 已改为 `com.av123.video.benchmark`。
+  - `app/build.gradle.kts` 已有 `benchmark` buildType（`initWith(release)`、debug 签名、`isDebuggable = false`）；支线已补充独立包名 `com.av123.video.glass.benchmark`、版本后缀 `-benchmark` 与 `BENCHMARK_BUILD` 开关，可与正式包、调试包同机共存。
+  - `benchmark/` 模块仅有 `StartupBenchmark`（`StartupTimingMetric` + `COLD` + `pressHome`，3 轮 + `CompilationMode.None`），**只测冷启动，不测滚动/动画帧耗时**；`PACKAGE_NAME` 已改为 `com.av123.video.glass.benchmark`。
   - 全仓库无 `baseline-prof.txt` 或 Baseline Profile 生成配置；CI 的 `release.yml` / `ci.yml` 不跑 benchmark，`device-tests.yml` 仅手动触发且在模拟器运行。
-  - 原本地 `gfxinfo` 采集脚本已不在 `.workbuddy-ai/`；后续复测需恢复脚本并把包名改为 `com.av123.video.benchmark`。
+  - 原本地 `gfxinfo` 采集脚本已不在 `.workbuddy-ai/`；后续复测需恢复脚本并把包名改为 `com.av123.video.glass.benchmark`。
 
 ### 1.2 `hazeSource` 子树内含持续动画（确认存在）
 
@@ -115,7 +115,7 @@
 
 | 优先级 | 事项 | 说明 |
 | --- | --- | --- |
-| P0 | 用 `com.av123.video.benchmark` 包复测同一套 `gfxinfo` 场景 | 恢复已遗失的采集脚本并改包名；全新安装默认值与正式版一致（悬浮底栏开启、ULTRA、SLIDE、GRID，深色跟随系统），需在设备切深色后测；先确认 release/AOT 下掉帧剩余量，再决定是否做视觉取舍 |
+| P0 | 用 `com.av123.video.glass.benchmark` 包复测同一套 `gfxinfo` 场景 | 恢复已遗失的采集脚本并改包名；全新安装默认值与正式版一致（悬浮底栏开启、ULTRA、SLIDE、GRID，深色跟随系统），需在设备切深色后测；先确认 release/AOT 下掉帧剩余量，再决定是否做视觉取舍 |
 | P1 | 将加载骨架、进度条、刷新指示器移出 `hazeSource` 子树 | 重点：Home / Search / Channels / Channel / Diagnostics；评估根源 `InWindowOverlayHost` 在浮层打开时避免录制背后动画与页面级玻璃（可考虑缩小根源范围或仅对非动画层采样） |
 | P1 | 合并相邻玻璃与规范样式缓存 | 频道筛选行、顶栏选站胶囊 + 按钮组、关注页偏好切换 + 按钮组统一纳入 `hazeGlassContainer`；`GlassStyle.regular.material3(...)` 与内联 `HazeBlurStyle` 移入 `remember` |
 | P2 | 落地 `GlassSurfaces.kt` 收口组件与形状规范 | 收敛为 `AppGlassBar` / `AppGlassPill` / `AppGlassSheet` 三类；统一圆角（明确连续圆角或普通圆角口径）并减少外部 `border` / `background` 叠在玻璃上；统一 tint 透明度档位 |
@@ -127,9 +127,9 @@
 
 ## 5. 本次支线 benchmark 隔离改动（已随本报告一并提交）
 
-- `app/build.gradle.kts`：`defaultConfig` 新增 `BENCHMARK_BUILD = false`；`benchmark` buildType 新增 `applicationIdSuffix = ".benchmark"`、`versionNameSuffix = "-benchmark"`、`BENCHMARK_BUILD = true`，保持 `initWith(release)` + debug 签名 + `isDebuggable = false`。
+- `app/build.gradle.kts`：`defaultConfig` 新增 `BENCHMARK_BUILD = false`；`benchmark` buildType 新增 `applicationIdSuffix = ".benchmark"`、`versionNameSuffix = "-benchmark"`、`BENCHMARK_BUILD = true`，保持 `initWith(release)` + debug 签名 + `isDebuggable = false`。本分支 `defaultConfig.applicationId` 为 `com.av123.video.glass`，因此 benchmark 包名为 `com.av123.video.glass.benchmark`。
 - `data/prefs/SettingsStore.kt`：`DEFAULT_SECURE_SCREEN_ENABLED = !BuildConfig.DEBUG && !BuildConfig.BENCHMARK_BUILD`，release 仍默认开启防截屏，debug 与 benchmark 默认关闭。
-- `benchmark/StartupBenchmark.kt`：`PACKAGE_NAME` 改为 `com.av123.video.benchmark`。
+- `benchmark/StartupBenchmark.kt`：`PACKAGE_NAME` 改为 `com.av123.video.glass.benchmark`。
 - 核对结果：`floatingNavBar=true`、`liquidGlassMode=ULTRA`、`tabAnimationMode=SLIDE`、`videoLayout=GRID` 为默认值，benchmark 全新安装默认与正式版一致；`darkMode=SYSTEM` 跟随系统，测试时设备切深色即可。
 - 遗留：本次未跑 Gradle 构建（避免与主线程抢 Daemon）；冷启动用例仍不测滚动/动画帧耗时；本地 `gfxinfo` 脚本已不在 `.workbuddy-ai/`，后续复测需恢复并改包名。
 
