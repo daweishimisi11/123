@@ -73,7 +73,7 @@ import com.av123.video.R
 import com.av123.video.data.repository.CategoryStat
 import com.av123.video.data.repository.DayWatch
 import com.av123.video.data.repository.WatchStats
-import com.av123.video.data.source.GURU_WORKSPACE_ID
+import com.av123.video.ui.util.workspaceDisplayName
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.shimmerPlaceholder
 import com.av123.video.ui.theme.AppShapes
@@ -357,12 +357,6 @@ private fun WorkspaceBreakdownCard(perWorkspace: List<WorkspaceStatsSummary>) {
             }
         }
     }
-}
-
-@Composable
-private fun workspaceDisplayName(workspaceId: String): String = when (workspaceId) {
-    GURU_WORKSPACE_ID -> stringResource(R.string.workspace_guru_name)
-    else -> stringResource(R.string.workspace_default_name)
 }
 
 /** 累计时长主卡：累计 + 今日/7 天 + 连续/活跃/活跃日均 */

@@ -36,6 +36,7 @@ import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.GlassStyles
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.util.rememberAppHaptics
+import com.av123.video.ui.util.workspaceDisplayName
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.SurfaceProfile
@@ -159,11 +160,7 @@ fun WorkspaceSwitcherChip(
         ) {
             workspaces.forEach { spec ->
                 val isSelected = spec.workspaceId == activeWorkspaceId
-                val title = if (spec.workspaceId == GURU_WORKSPACE_ID) {
-                    stringResource(R.string.workspace_guru_name)
-                } else {
-                    stringResource(R.string.workspace_default_name)
-                }
+                val title = workspaceDisplayName(spec.workspaceId)
                 val badges = container.workspaceRegistry.siteIdsInWorkspace(spec.workspaceId)
                     .filter { container.siteRegistry.hasSite(it) }
                     .map { container.siteRegistry.shortBadge(it) }

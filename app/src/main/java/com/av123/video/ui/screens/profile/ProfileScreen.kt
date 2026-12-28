@@ -45,6 +45,7 @@ import com.av123.video.ui.screens.settings.SettingsSection
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.rememberResumeTick
+import com.av123.video.ui.util.workspaceDisplayName
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
@@ -232,11 +233,7 @@ fun ProfileScreen(
         ) {
             // 1. 空间概览融合卡片（B-3 弥散光晕 + 光学毛玻璃 + 滚动微视差）
             item {
-                val workspaceName = if (activeWorkspaceId == com.av123.video.data.source.GURU_WORKSPACE_ID) {
-                    stringResource(R.string.workspace_guru_name)
-                } else {
-                    stringResource(R.string.workspace_default_name)
-                }
+                val workspaceName = workspaceDisplayName(activeWorkspaceId)
                 val workspaceBadges = remember(activeWorkspaceId) {
                     container.workspaceRegistry.siteIdsInWorkspace(activeWorkspaceId)
                         .map { container.siteRegistry.shortBadge(it) }
