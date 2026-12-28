@@ -68,10 +68,16 @@ data class OfflineDownloadTask(
     val updatedAtMs: Long = System.currentTimeMillis(),
     val fallbackCoverUrl: String = "",
     val isCoverResolvedFromPeer: Boolean = false,
-    val isManualCover: Boolean = false
+    val isManualCover: Boolean = false,
+    val totalBytes: Long = 0L,
+    val isByteProgress: Boolean = false
 ) {
     val progress: Float
-        get() = if (totalSegments <= 0) 0f else (completedSegments.toFloat() / totalSegments).coerceIn(0f, 1f)
+        get() = if (isByteProgress) {
+            if (totalBytes <= 0L) 0f else (bytesDownloaded.toFloat() / totalBytes).coerceIn(0f, 1f)
+        } else {
+            if (totalSegments <= 0) 0f else (completedSegments.toFloat() / totalSegments).coerceIn(0f, 1f)
+        }
 
     val isActive: Boolean
         get() = status == OfflineDownloadStatus.DOWNLOADING

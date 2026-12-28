@@ -82,7 +82,8 @@ data class CachedVideoMedia(
     val fallbackCoverUrl: String = "",
     val isCoverResolvedFromPeer: Boolean = false,
     val isManualCover: Boolean = false,
-    val kind: String = KIND_CACHE
+    val kind: String = KIND_CACHE,
+    val isMp4File: Boolean = false
 ) {
     val isKnownVideo: Boolean get() = videoId.isNotBlank()
     val isManualDownload: Boolean get() = kind == KIND_DOWNLOAD
