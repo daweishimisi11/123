@@ -1,0 +1,134 @@
+# 液态玻璃掉帧与视觉一致性排查报告（v2.4.0）
+
+- **排查基线**：`main` @ `3045912`（并参考工作区 benchmark 包隔离改动，见第 5 节）
+- **排查方式**：只读静态走查（`git grep` / 文件阅读）＋ 仓库内性能与验证文档交叉核对；本次排查本身未改业务代码
+- **排查范围**：Haze 2.3.0 液态玻璃接入（`GlassStyles.kt`、`FloatingGlassHeader.kt`、`AppModalOverlays.kt`、`InWindowOverlayHost.kt`、各页面 `hazeSource` / `hazeGlass` / `hazeBlur` 用法）、构建类型与基准配置、既有 `gfxinfo` 实测记录
+- **关联文档**：
+  - [液态玻璃性能后续优化待办](../../plans/liquid-glass-performance-followup/README.md)
+  - [液态玻璃探索与验证记录](../../plans/v2.4.0-liquid-glass-explore/VERIFY.md)
+  - [v1.9.0 代码库全面审查报告](../v1.9.0-review/code-review-report.md)
+
+---
+
+## 0. 结论摘要
+
+| 类别 | 确认存在 | 部分存在 | 不存在 / 已排除 |
+| --- | --- | --- | --- |
+| 掉帧卡顿 | Debug 包测帧率且 release/benchmark 未复测；`hazeSource` 子树含持续动画 | 相邻玻璃未合并；Style 构造未完全缓存 | 手动开启 `HazePerformanceMode.Quality`、全色散；列表卡片逐个挂 `hazeGlass`；组合期直接读滚动状态 |
+| 显示 Bug 风险 | 无 | 外部 `clip` / `border` / `background` 叠在玻璃上 | 源容器无背景；父子递归采样；跨 Window / 未共享 `HazeState`；压在 `SurfaceView` 上；多层 `zIndex` 错乱 |
+| 视觉统一 | 三种材质混用 | Regular / Clear 参数未收口；普通圆角与光学轮廓不一致 | — |
+| 收口方案 | `ui/theme/GlassSurfaces.kt` 与 `AppGlassBar` / `AppGlassPill` / `AppGlassSheet` 尚未落地 | 仅有 `ui/theme/GlassStyles.kt` 八个样式工厂 | — |
+
+**总体判断**：现有掉帧数据全部来自 debug 包，且文档已记录“首页 ULTRA Janky 11.76% / p95 44ms、STANDARD 8.38% / 42ms、NONE 6.1% / 27ms”，release / benchmark 复测是当前最优先且成本最低的确认项；Haze 相关真实问题集中在“动画留在采样源子树”“相邻玻璃未合并”“样式参数分散”，而常见的透明源、递归采样、跨窗口、SurfaceView 等显示 Bug 在本仓库已规避。
+
+---
+
+## 1. 掉帧卡顿逐项核对
+
+### 1.1 仍在使用 Debug 包测帧率（确认存在，最高优先级）
+
+- `docs/plans/liquid-glass-performance-followup/README.md` 第 1 节明确记录：**所有数据均为 debug 包**（`com.av123.video.debug`）真机测量；§5.4 与 `VERIFY.md` 的“未覆盖 / 阻塞”均写明 release 包 `gfxinfo` 尚未补测。
+- 实测中位数（debug，120Hz 真机，首页脚本）：
+
+| 档位 | 优化后自测 | 独立复核 |
+| --- | --- | --- |
+| ULTRA | 488 帧 / 52（10.66%）/ p50 16 / p95 44 | 493 帧 / 58（11.76%）/ p50 16 / p95 44 |
+| STANDARD | 507 帧 / 40（8.64%）/ p50 17 / p95 48 | 501 帧 / 42（8.38%）/ p50 17 / p95 42 |
+| NONE | 535 帧 / 33（6.17%）/ p50 11 / p95 30 | 541 帧 / 33（6.1%）/ p95 27 |
+
+- 关键旁证：**完全关闭玻璃的 NONE 档仍有约 6% Janky**；文档另记录长滑场景存在 `measureAndLayout` 尖峰（优化前单帧达 49ms）与 debug JIT 编译（trace 中 564 次 `Compiling baseline`、JIT code cache 锁竞争）。因此不能把掉帧全部归因于玻璃，必须先用 release / benchmark 包剥离 debug JIT 成本。
+- 构建与基准现状：
+  - `app/build.gradle.kts` 已有 `benchmark` buildType（`initWith(release)`、debug 签名、`isDebuggable = false`）；支线已补充独立包名 `com.av123.video.benchmark`、版本后缀 `-benchmark` 与 `BENCHMARK_BUILD` 开关，可与正式包、调试包同机共存。
+  - `benchmark/` 模块仅有 `StartupBenchmark`（`StartupTimingMetric` + `COLD` + `pressHome`，3 轮 + `CompilationMode.None`），**只测冷启动，不测滚动/动画帧耗时**；`PACKAGE_NAME` 已改为 `com.av123.video.benchmark`。
+  - 全仓库无 `baseline-prof.txt` 或 Baseline Profile 生成配置；CI 的 `release.yml` / `ci.yml` 不跑 benchmark，`device-tests.yml` 仅手动触发且在模拟器运行。
+  - 原本地 `gfxinfo` 采集脚本已不在 `.workbuddy-ai/`；后续复测需恢复脚本并把包名改为 `com.av123.video.benchmark`。
+
+### 1.2 `hazeSource` 子树内含持续动画（确认存在）
+
+| 位置 | 源子树内的持续动画 |
+| --- | --- |
+| `ui/screens/home/HomeScreen.kt:195` | `hazeSource` 包住整页 `SiteHorizontalPager`：骨架 shimmer（`VideoCards.kt:77` `rememberInfiniteTransition`）、`Crossfade` 切换、下拉刷新指示器、卡片按压缩放（`VideoCards.kt:241`） |
+| `ui/screens/search/SearchScreen.kt:181` | 源内直接含 `CircularProgressIndicator` 与顶部 `LinearProgressIndicator`（已有结果时再次搜索） |
+| `ui/screens/channels/ChannelScreen.kt:284`、`ChannelsScreen.kt:182` | 源内包住 `LoadingState` 骨架 shimmer |
+| `ui/screens/diagnostics/DiagnosticsScreen.kt:127` | 源内 `CircularProgressIndicator` |
+| `ui/screens/profile/ProfileScreen.kt:212` | 源为整页 `LazyColumn`，含卡片内 shimmer 与进度动画 |
+| `ui/components/InWindowOverlayHost.kt:278` | 根 `hazeSource` 包住整个应用内容（播放器、底栏透镜、切页过渡、页面级玻璃节点均在源内）；有浮层打开时，背后任何动画都会触发整屏重录，且重录内容包含页面级玻璃输出 |
+
+已做对的部分：`ProfileComponents.kt:288` 的 `cardHazeState` 源仅为自绘光晕 `Canvas`，无动画子节点；`ProfileComponents.kt:976` 收藏封面源仅包图片，角标 `hazeBlur` 与源为兄弟节点。
+
+### 1.3 玻璃数量、面积与容器合并（部分存在）
+
+- **列表卡片**：`VideoCards.kt` 未使用 `hazeGlass`，未发现列表项逐个挂玻璃；列表内玻璃仅关注页吸顶条（`FollowedSplitContent.kt:753` 全部更新横条、`:863` 单创作者吸顶条），同时可见数量少。
+- **相邻玻璃未合并**：
+  - 频道页筛选行 `VideoFilterRow`（`ChannelFilterComponents.kt:251`）每个 `FilterDropdown` 各自 `hazeGlass`，最多 3 个以上并排，未套 `hazeGlassContainer`；
+  - 顶栏 `SiteSwitcherPill`（`hazeGlass`）与紧邻的 `GlassButtonGroup`（`hazeGlassContainer`）是兄弟节点但不在同一容器；
+  - 关注页 `FollowedSitePreferenceToggle`（`hazeGlass`）与 `GlassButtonGroup` 同理；
+  - 仅按钮组内部使用了 `hazeGlassContainer(mergeDistance = ...)`（`FloatingGlassHeader.kt:383`）。
+
+### 1.4 性能模式与重特效（不存在所述 Quality / 全色散）
+
+- 全项目未配置 `HazePerformanceMode`，走默认 Balanced；
+- 色散全部为 `ChromaticAberrationMode.Simple`（`GlassStyles.kt` 八处、`SiteSwitcherPill.kt:169`），无 Full 色散；
+- Progressive Blur 仅 `FloatingGlassHeader.kt:207` 顶栏一处，属设计所需；
+- 但 ULTRA 档光学参数本身偏重（`refractionDetailIntensity`、`refractionFoldStrength`、`ambientResponse`、`chromaMultiplier`，弹窗 `ALERT_BLUR_ULTRA = 22.dp`），属于“观感本体”，按性能文档红线不得默认削弱。
+
+### 1.5 Style 构造与重组（部分存在）
+
+- `GlassStyles.kt` 八个工厂均在 `remember` 内构建最终样式，但每个工厂都在 `remember` 外先调用 `GlassStyle.regular.material3(...)` / `GlassStyle.clear.material3(...)` 生成 `base` 并作为 key（`:119`、`:204`、`:294`、`:383`、`:467`、`:516`、`:603`、`:684`）；`SiteSwitcherPill.kt:150` 同样在 `remember` 外构造 `liftedLensBase`。若 `GlassStyle` 未实现结构相等，会导致 remember 每次失效重建。
+- `ProfileComponents.kt:1044` 收藏角标 `HazeBlurStyle` 直接内联在组合中，未 `remember`，每次重组新建。
+- 滚动状态读取：`ProfileScreen.kt:197-198` 的 `firstVisibleItemScrollOffset` 仅在 lambda 内读取、由绘制阶段调用，未在父容器组合阶段直接读取；`TopLevelTabHost` 切页重组已在此前优化中收敛。
+
+---
+
+## 2. 常见显示 Bug 高发原因核对
+
+| 风险项 | 结论 | 依据 |
+| --- | --- | --- |
+| `hazeSource` 根容器无背景色 | **不存在** | `MainActivity.kt:452` 根部 `Surface(color = MaterialTheme.colorScheme.background)` 提供不透明底；`ProfileComponents.kt:288` 卡片源为自绘不透明渐变 Canvas |
+| 父子递归采样（玻璃写在源内） | **未发现** | 各页顶栏、吸顶条、浮层均为 `hazeSource` 兄弟节点（Home / Channel / Search / Followed / Profile / FollowedSplit）；`InWindowOverlayHost.kt:225` 用 `HazeSourceSelection.Behind` + `zIndex` 严格排除自身。注意：根源包住了页面级玻璃节点（非递归，但浮层采样会连同玻璃输出一起录制） |
+| 跨 Window / 未共享 `HazeState` | **不存在（已收敛）** | 业务弹窗统一走 `AppModalOverlays` + `InWindowOverlayHost` 同窗口，`LocalOverlayHazeState` 为同一实例；全项目仅 `AppLockGate.kt:830` 有原生 `Dialog`（独立全屏锁屏窗口，设计如此、不做玻璃采样） |
+| 压在 `SurfaceView` 上方 | **不存在** | 播放器使用 XML `texture_view`（`VideoPlayer.kt:885` 注释与更新日志记录），预览弹窗亦为 TextureView；播放器与详情页无任何 `hazeGlass`（`DetailScreen` 显式传 `hazeState = null`） |
+| 多层玻璃 `zIndex` 错乱 | **已处理** | `InWindowOverlayHost.kt:225-231` 按 `meta.zIndex < layerZIndex` 过滤；各浮层显式 `zIndex`，且仅上方仍有浮层时才登记 `hazeSource`（`:306-315`）；页面级单层源 `zIndex = 0f` |
+| 圆角外溢 / 描边被盖 | **部分存在** | 项目未用 `GlassStyle` 的 shape，而是外部 `.clip(AppShapes.*)` + `.hazeGlass(...)` + 外部 `.border(...)` 叠加（`FollowedSplitContent.kt:753/863`、`ProfileComponents.kt:436/490`、`ChannelFilterComponents.kt:251`、`FollowedScreen.kt:724`），且 `hazeGlass` 后还叠 `.background(activeTint)`（`ChannelFilterComponents.kt:259`、`SiteSwitcherPill.kt:485`）。`GlassStyles.kt` 已按规范清零 `rimHighlight` / `edgeOutline`，暂未见高光被裁切现象 |
+
+---
+
+## 3. 视觉一致性核对
+
+1. **三种材质混用（存在）**
+   - `hazeGlass`：顶栏、底栏、弹窗/抽屉/菜单、选站胶囊、筛选胶囊、吸顶条；
+   - `hazeBlur`：`FloatingGlassHeader.kt:226` 顶栏渐进模糊、`ProfileComponents.kt:218/1044` 卡片内托盘与角标；
+   - Material `Surface` / `Card`：`ChannelComponents.kt` 6 处、`StatsScreen.kt` 5 处、`ActressOverrideSheets.kt` 5 处、`DetailOfflineSheet.kt` 4 处等，以及各玻璃组件在 `NONE` 档回退的实色 `Surface`。
+2. **Regular / Clear 边界（基本有区分，但未收口）**
+   - Regular 用于 `pillStyle` / `switcherPillStyle` / `buttonStyle` / `menuStyle` / `alertStyle` / `bannerStyle`；Clear 仅用于 `lensStyle` / `lensContentStyle` 与选站抬起透镜（`GlassStyles.kt:383/467`、`SiteSwitcherPill.kt:150`），方向正确；
+   - 但透明度 / tint 手写分散（0.14–0.92 多档数值）；同为胶囊形态，底栏用 `pillStyle`、筛选行用 `buttonStyle` + 16dp 圆角、顶栏用 `buttonStyle` + `CircleShape`，视觉参数不统一。
+3. **圆角体系（部分存在）**
+   - 半径已收口到 `ui/theme/Shapes.kt` 的 `AppShapes`（8/10/12/16/20/28/Circle）；
+   - 但全部是普通 `RoundedCornerShape`，无 `ContinuousRoundedCornerShape`；`ChannelFilterComponents.kt:233` 仍单独写 `RoundedCornerShape(16.dp)` 未走 `AppShapes`；GlassStyle 光学 `surfaceProfile` 用 `Circle` / `Squircle`，与裁剪用的普通圆角不完全一致。
+4. **收口方案（尚未落地）**
+   - 不存在 `ui/theme/GlassSurfaces.kt`，也不存在 `AppGlassBar` / `AppGlassPill` / `AppGlassSheet`；
+   - 现有 `ui/theme/GlassStyles.kt` 提供八个样式工厂与 `solidFallbackStyle`，但业务代码仍直接调用 `hazeGlass` / `hazeBlur`、内联 `HazeBlurStyle`（`ProfileComponents.kt:1044`）、直接使用 `GlassStyle.clear`（`SiteSwitcherPill.kt:150`）并手写 blurRadius / tint / border / background。
+
+---
+
+## 4. 建议优先级
+
+| 优先级 | 事项 | 说明 |
+| --- | --- | --- |
+| P0 | 用 `com.av123.video.benchmark` 包复测同一套 `gfxinfo` 场景 | 恢复已遗失的采集脚本并改包名；全新安装默认值与正式版一致（悬浮底栏开启、ULTRA、SLIDE、GRID，深色跟随系统），需在设备切深色后测；先确认 release/AOT 下掉帧剩余量，再决定是否做视觉取舍 |
+| P1 | 将加载骨架、进度条、刷新指示器移出 `hazeSource` 子树 | 重点：Home / Search / Channels / Channel / Diagnostics；评估根源 `InWindowOverlayHost` 在浮层打开时避免录制背后动画与页面级玻璃（可考虑缩小根源范围或仅对非动画层采样） |
+| P1 | 合并相邻玻璃与规范样式缓存 | 频道筛选行、顶栏选站胶囊 + 按钮组、关注页偏好切换 + 按钮组统一纳入 `hazeGlassContainer`；`GlassStyle.regular.material3(...)` 与内联 `HazeBlurStyle` 移入 `remember` |
+| P2 | 落地 `GlassSurfaces.kt` 收口组件与形状规范 | 收敛为 `AppGlassBar` / `AppGlassPill` / `AppGlassSheet` 三类；统一圆角（明确连续圆角或普通圆角口径）并减少外部 `border` / `background` 叠在玻璃上；统一 tint 透明度档位 |
+| P2 | 补充帧率基准与 Baseline Profile | 在 `benchmark/` 增加基于 `FrameTimingMetric` 的滚动/切页场景（需稳定 UI 场景与真机验证）；评估 Baseline Profile 生成，改善冷启动与长滑组合尖峰 |
+
+> 注意：性能文档红线明确“不削弱液态玻璃观感、不做默认滚动期降级、不删层/降 blur/透明度/折射/色散、关闭 noise”，若后续优化必然改变默认观感，需先附 A/B 截图与数据确认。
+
+---
+
+## 5. 本次支线 benchmark 隔离改动（已随本报告一并提交）
+
+- `app/build.gradle.kts`：`defaultConfig` 新增 `BENCHMARK_BUILD = false`；`benchmark` buildType 新增 `applicationIdSuffix = ".benchmark"`、`versionNameSuffix = "-benchmark"`、`BENCHMARK_BUILD = true`，保持 `initWith(release)` + debug 签名 + `isDebuggable = false`。
+- `data/prefs/SettingsStore.kt`：`DEFAULT_SECURE_SCREEN_ENABLED = !BuildConfig.DEBUG && !BuildConfig.BENCHMARK_BUILD`，release 仍默认开启防截屏，debug 与 benchmark 默认关闭。
+- `benchmark/StartupBenchmark.kt`：`PACKAGE_NAME` 改为 `com.av123.video.benchmark`。
+- 核对结果：`floatingNavBar=true`、`liquidGlassMode=ULTRA`、`tabAnimationMode=SLIDE`、`videoLayout=GRID` 为默认值，benchmark 全新安装默认与正式版一致；`darkMode=SYSTEM` 跟随系统，测试时设备切深色即可。
+- 遗留：本次未跑 Gradle 构建（避免与主线程抢 Daemon）；冷启动用例仍不测滚动/动画帧耗时；本地 `gfxinfo` 脚本已不在 `.workbuddy-ai/`，后续复测需恢复并改包名。
