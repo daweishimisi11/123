@@ -839,10 +839,10 @@ fun AppDropdownMenu(
             }
             Column(
                 modifier = Modifier
-                    .padding(vertical = MENU_VERTICAL_PADDING)
                     .width(IntrinsicSize.Max)
                     .heightIn(max = maxMenuHeightDp)
-                    .verticalScroll(scrollState),
+                    .verticalScroll(scrollState)
+                    .padding(vertical = MENU_VERTICAL_PADDING),
                 content = content
             )
         }
@@ -864,7 +864,7 @@ fun AppDropdownMenu(
                     .then(
                         if (!isDark) {
                             Modifier.background(
-                                MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.42f)
+                                MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.16f)
                             )
                         } else {
                             Modifier

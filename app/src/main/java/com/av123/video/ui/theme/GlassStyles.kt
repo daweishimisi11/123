@@ -518,24 +518,24 @@ object GlassStyles {
             when (mode) {
                 LiquidGlassMode.NONE -> solidFallbackStyle(container, colorScheme.outlineVariant, isDark)
                 LiquidGlassMode.STANDARD -> base.then {
-                    backgroundColor(container.copy(alpha = if (isDark) 0.82f else 0.86f))
+                    backgroundColor(container.copy(alpha = if (isDark) 0.84f else 0.90f))
                     fallbackColor(container)
                     tint(
                         if (isDark) container.copy(alpha = 0.28f)
-                        else Color.White.copy(alpha = 0.34f)
+                        else Color.White.copy(alpha = 0.36f)
                     )
                     optics {
                         copy(
-                            refractionStrength = 0.18f,
-                            refractionHeightFraction = 0.14f,
+                            refractionStrength = 0.12f,
+                            refractionHeightFraction = 0.10f,
                             depth = OpticalSizeValue.Fixed(1f),
                             blurRadius = OpticalSizeValue.Fixed(GlassStyleTokens.MENU_BLUR_STANDARD),
-                            refractionDetailIntensity = 0.22f
+                            refractionDetailIntensity = 0.18f
                         )
                     }
                     contentNormalBlend(0f)
                     chromaticAberrationStrength(0f)
-                    surfaceProfile(SurfaceProfile.Squircle)
+                    surfaceProfile(SurfaceProfile.Circle)
                     specularIntensity(0f)
                     rimHighlight(intensity = 0f, width = 0.dp, sides = 0f)
                     edgeOutline(
@@ -543,37 +543,37 @@ object GlassStyles {
                         width = 0.dp,
                         topAndBottomStrength = 0f
                     )
-                    edgeShadow(Color.Black.copy(alpha = if (isDark) 0.40f else 0.12f))
-                    ambientResponse(0.16f)
-                    whitePoint(if (isDark) 0f else 0.06f)
-                    contrast(if (isDark) 0.04f else 0.02f)
+                    edgeShadow(Color.Transparent)
+                    ambientResponse(0.14f)
+                    whitePoint(if (isDark) 0f else 0.05f)
+                    contrast(if (isDark) 0.04f else 0.01f)
                     chromaMultiplier(1.03f)
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
-                    backgroundColor(container.copy(alpha = if (isDark) 0.68f else 0.72f))
+                    backgroundColor(container.copy(alpha = if (isDark) 0.72f else 0.80f))
                     fallbackColor(container)
                     tint(
                         if (isDark) {
-                            lerp(container, colorScheme.primary, 0.03f).copy(alpha = 0.20f)
+                            lerp(container, colorScheme.primary, 0.03f).copy(alpha = 0.22f)
                         } else {
-                            Color.White.copy(alpha = 0.26f)
+                            Color.White.copy(alpha = 0.30f)
                         }
                     )
                     optics {
                         copy(
-                            refractionStrength = 0.30f,
-                            refractionHeightFraction = 0.18f,
+                            refractionStrength = 0.20f,
+                            refractionHeightFraction = 0.12f,
                             depth = OpticalSizeValue.Fixed(1f),
                             blurRadius = OpticalSizeValue.Fixed(GlassStyleTokens.MENU_BLUR_ULTRA),
-                            refractionDetailIntensity = 0.32f,
-                            refractionFoldStrength = 0.14f
+                            refractionDetailIntensity = 0.24f,
+                            refractionFoldStrength = 0.10f
                         )
                     }
                     contentNormalBlend(0f)
-                    chromaticAberrationStrength(0.05f)
+                    chromaticAberrationStrength(0.04f)
                     chromaticAberrationMode(ChromaticAberrationMode.Simple)
-                    surfaceProfile(SurfaceProfile.Squircle)
+                    surfaceProfile(SurfaceProfile.Circle)
                     specularIntensity(0f)
                     rimHighlight(intensity = 0f, width = 0.dp, sides = 0f)
                     edgeOutline(
@@ -581,11 +581,11 @@ object GlassStyles {
                         width = 0.dp,
                         topAndBottomStrength = 0f
                     )
-                    edgeShadow(Color.Black.copy(alpha = if (isDark) 0.46f else 0.14f))
-                    ambientResponse(0.24f)
-                    whitePoint(if (isDark) 0f else 0.06f)
-                    contrast(if (isDark) 0.05f else 0.02f)
-                    chromaMultiplier(if (isDark) 1.06f else 1.04f)
+                    edgeShadow(Color.Transparent)
+                    ambientResponse(0.20f)
+                    whitePoint(if (isDark) 0f else 0.05f)
+                    contrast(if (isDark) 0.05f else 0.01f)
+                    chromaMultiplier(if (isDark) 1.05f else 1.03f)
                     alpha(1f)
                 }
             }
