@@ -476,6 +476,7 @@ internal fun BackupSummaryDialog(
     counts: BackupCounts,
     fileSizeBytes: Long,
     selection: BackupSelection? = null,
+    notice: String? = null,
     onDismiss: () -> Unit
 ) {
     val fileSizeLabel = stringResource(R.string.backup_summary_file_size)
@@ -575,6 +576,13 @@ internal fun BackupSummaryDialog(
                             }
                         )
                     }
+                }
+                if (!notice.isNullOrBlank()) {
+                    Text(
+                        text = notice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
                 if (counts.includesSecrets) {
                     Text(

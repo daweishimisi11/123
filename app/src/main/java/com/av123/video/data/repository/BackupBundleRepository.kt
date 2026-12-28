@@ -28,6 +28,9 @@ class BackupBundleRepository(
             .filter { it.isNotEmpty() }
             .distinct()
 
+    /** 当前将参与合并导出的空间列表（按 default 优先、其余按注册顺序去重） */
+    fun exportWorkspaceIds(): List<String> = allowedWorkspaceIds()
+
     suspend fun inspectLocalBackup(): BackupCounts {
         var includesSettings = false
         var settingsFieldCount = 0
@@ -52,29 +55,13 @@ class BackupBundleRepository(
     fun previewBackupJson(raw: String): BackupPreviewResult {
         return when (val decoded = decodeBackupEnvelope(raw)) {
             is DecodedBackupEnvelope.Failure -> BackupPreviewResult.Failure(decoded.message)
-            is DecodedBackupEnvelope.Success -> {
-                val envelope = decoded.envelope
-                val spaceCounts = LinkedHashMap<String, BackupCounts>()
-                envelope.spaces.forEach { (workspaceId, data) ->
-                    spaceCounts[workspaceId] = backupDataCounts(data)
-                }
-                val counts = mergeBackupCounts(
-                    spaceCounts = spaceCounts.values.toList(),
-                    includesSettings = envelope.appSettings != null,
-                    settingsFieldCount = envelope.appSettings?.size ?: 0,
-                    includesSecrets = !envelope.secrets?.tpdbApiToken.isNullOrBlank()
+            is DecodedBackupEnvelope.Success -> BackupPreviewResult.Success(
+                buildBackupPreview(
+                    envelope = decoded.envelope,
+                    rawSizeBytes = decoded.rawSizeBytes,
+                    allowedWorkspaceIds = allowedWorkspaceIds().toSet()
                 )
-                BackupPreviewResult.Success(
-                    BackupPreview(
-                        fileSizeBytes = decoded.rawSizeBytes,
-                        exportedAt = envelope.exportedAt,
-                        schemaVersion = envelope.schemaVersion,
-                        counts = counts,
-                        spaceCounts = spaceCounts,
-                        isBundle = !envelope.legacy
-                    )
-                )
-            }
+            )
         }
     }
 
@@ -110,11 +97,12 @@ class BackupBundleRepository(
             secrets = secrets
         )
         val json = encodeBackupBundle(bundle)
+        val hasSecrets = hasBackupSecrets(secrets)
         val counts = mergeBackupCounts(
             spaceCounts = spaceCounts,
             includesSettings = appSettings != null,
             settingsFieldCount = appSettings?.size ?: 0,
-            includesSecrets = secrets != null
+            includesSecrets = hasSecrets
         )
         return BackupExportResult(
             json = json,
@@ -122,7 +110,7 @@ class BackupBundleRepository(
             counts = counts,
             selection = selection.copy(
                 appSettings = appSettings != null,
-                secrets = secrets != null
+                secrets = hasSecrets
             )
         )
     }
@@ -143,18 +131,20 @@ class BackupBundleRepository(
             localAvatars = true,
             manualActressMappings = true,
             appSettings = envelope.appSettings != null,
-            secrets = !envelope.secrets?.tpdbApiToken.isNullOrBlank()
+            secrets = hasBackupSecrets(envelope.secrets)
         )
         if (!effectiveSelection.hasAnySelected()) {
             return BackupImportResult.Failure("未选择任何要导入的内容")
         }
 
         val allowed = allowedWorkspaceIds().toSet()
-        val targets = envelope.spaces.filterKeys { it in allowed }
+        val filtered = filterKnownBackupSpaces(envelope.spaces, allowed)
+        val targets = filtered.known
+        val skippedWorkspaceIds = filtered.skippedWorkspaceIds
         val dataSelection = effectiveSelection.copy(appSettings = false, secrets = false)
         val store = settingsStore
         val settingsToApply = envelope.appSettings
-        val secretsToApply = envelope.secrets
+        val secretsToApply = envelope.secrets?.takeIf(::hasBackupSecrets)
         val hasSettingsTarget = effectiveSelection.appSettings && settingsToApply != null && store != null
         val hasSecretsTarget = effectiveSelection.secrets && secretsToApply != null && store != null
         if (dataSelection.hasAnySelected() && targets.isEmpty() && !hasSettingsTarget && !hasSecretsTarget) {
@@ -162,19 +152,31 @@ class BackupBundleRepository(
         }
 
         val spaceCounts = ArrayList<BackupCounts>()
+        val importedWorkspaceIds = ArrayList<String>()
         if (dataSelection.hasAnySelected()) {
             for ((workspaceId, spaceData) in targets) {
                 val repository = repositoryProvider(workspaceId)
-                val spaceJson = encodeBackup(spaceData.copy(appSettings = null, secrets = null))
-                when (val result = repository.importJson(spaceJson, dataSelection)) {
-                    is BackupImportResult.Success -> spaceCounts += result.counts.copy(
-                        includesSettings = false,
-                        settingsFieldCount = 0,
-                        includesSecrets = false
-                    )
+                val result = repository.importDecodedBackup(
+                    data = spaceData.copy(appSettings = null, secrets = null),
+                    rawSizeBytes = decoded.rawSizeBytes,
+                    selection = dataSelection
+                )
+                when (result) {
+                    is BackupImportResult.Success -> {
+                        importedWorkspaceIds += workspaceId
+                        spaceCounts += result.counts.copy(
+                            includesSettings = false,
+                            settingsFieldCount = 0,
+                            includesSecrets = false
+                        )
+                    }
 
                     is BackupImportResult.Failure -> return BackupImportResult.Failure(
-                        "空间「${workspaceBackupDisplayName(workspaceId)}」导入失败：${result.message}"
+                        formatPartialImportFailure(
+                            failedWorkspaceId = workspaceId,
+                            reason = result.message,
+                            importedWorkspaceIds = importedWorkspaceIds
+                        )
                     )
                 }
             }
@@ -203,7 +205,8 @@ class BackupBundleRepository(
         return BackupImportResult.Success(
             counts = counts,
             fileSizeBytes = decoded.rawSizeBytes,
-            appliedSelection = effectiveSelection
+            appliedSelection = effectiveSelection,
+            skippedWorkspaceIds = skippedWorkspaceIds
         )
     }
 }

@@ -619,9 +619,10 @@
     <string name="backup_secrets_export_warning">将以明文写入 JSON（TPDB Token），请妥善保管</string>
     <string name="backup_secrets_import_warning">含明文 TPDB Token，勾选将覆盖本机密钥</string>
     <string name="backup_import_merge_note">说明：选中记录将合并至本机（同 ID 以备份为准），未勾选项保持不变。</string>
-    <string name="backup_export_all_spaces_note">将一次性导出全部空间数据（默认空间、Guru 空间）为单个备份文件。</string>
+    <string name="backup_export_all_spaces_note">将一次性导出全部空间数据（%1$s）为单个备份文件。</string>
     <string name="backup_import_bundle_spaces">包含空间：%1$s</string>
     <string name="backup_import_legacy_note">旧版单空间备份将导入到「默认空间」。</string>
+    <string name="backup_import_skipped_spaces">已跳过未注册空间：%1$s</string>
     <string name="backup_summary_file_size">文件大小</string>
     <string name="backup_summary_history">观看历史</string>
     <string name="backup_summary_favorites">收藏视频</string>

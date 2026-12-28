@@ -39,6 +39,7 @@ import com.av123.video.data.repository.BackupImportResult
 import com.av123.video.data.repository.BackupPreview
 import com.av123.video.data.repository.BackupPreviewResult
 import com.av123.video.data.repository.BackupSelection
+import com.av123.video.data.repository.workspaceBackupDisplayName
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.FloatingGlassHeader
@@ -59,6 +60,7 @@ import com.av123.video.ui.util.appVersionName
 import com.av123.video.ui.util.findActivity
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.rememberResumeTick
+import com.av123.video.ui.util.workspaceDisplayName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -68,7 +70,8 @@ private data class BackupSummaryUiState(
     val mode: BackupSummaryMode,
     val counts: BackupCounts,
     val fileSizeBytes: Long,
-    val selection: BackupSelection
+    val selection: BackupSelection,
+    val notice: String? = null
 )
 
 private data class PendingImportState(
@@ -538,10 +541,16 @@ fun SettingsCategoryScreen(
     }
 
     exportPreviewCounts?.let { counts ->
+        val exportWorkspaceNames = container.backupBundleRepository.exportWorkspaceIds()
+            .map { workspaceDisplayName(it) }
+            .joinToString("、")
         BackupSelectionDialog(
             mode = BackupSelectionMode.EXPORT,
             counts = counts,
-            bundleNote = resources.getString(R.string.backup_export_all_spaces_note),
+            bundleNote = resources.getString(
+                R.string.backup_export_all_spaces_note,
+                exportWorkspaceNames
+            ),
             onDismiss = { exportPreviewCounts = null },
             onConfirm = { selection ->
                 exportPreviewCounts = null
@@ -552,20 +561,23 @@ fun SettingsCategoryScreen(
     }
 
     pendingImport?.let { state ->
-        val importNote = if (state.preview.isBundle) {
-            val names = state.preview.spaceCounts.keys
-                .sortedBy { if (it == com.av123.video.data.source.DEFAULT_WORKSPACE_ID) 0 else 1 }
-                .map { workspaceId ->
-                    if (workspaceId == com.av123.video.data.source.GURU_WORKSPACE_ID) {
-                        stringResource(R.string.workspace_guru_name)
-                    } else {
-                        stringResource(R.string.workspace_default_name)
-                    }
-                }
-                .joinToString("、")
-            stringResource(R.string.backup_import_bundle_spaces, names)
-        } else {
-            stringResource(R.string.backup_import_legacy_note)
+        val importNote = buildString {
+            if (state.preview.isBundle) {
+                val names = state.preview.spaceCounts.keys
+                    .sortedBy { if (it == com.av123.video.data.source.DEFAULT_WORKSPACE_ID) 0 else 1 }
+                    .map { workspaceDisplayName(it) }
+                    .joinToString("、")
+                append(resources.getString(R.string.backup_import_bundle_spaces, names))
+            } else {
+                append(resources.getString(R.string.backup_import_legacy_note))
+            }
+            if (state.preview.skippedWorkspaceIds.isNotEmpty()) {
+                val skippedNames = state.preview.skippedWorkspaceIds
+                    .map { workspaceBackupDisplayName(it) }
+                    .joinToString("、")
+                append('\n')
+                append(resources.getString(R.string.backup_import_skipped_spaces, skippedNames))
+            }
         }
         BackupSelectionDialog(
             mode = BackupSelectionMode.IMPORT,
@@ -583,11 +595,22 @@ fun SettingsCategoryScreen(
                             runCatchingCancellable {
                                 container.videoRepository.reapplyAllActressOverridesAfterImport()
                             }
+                            val skippedNotice = if (result.skippedWorkspaceIds.isNotEmpty()) {
+                                resources.getString(
+                                    R.string.backup_import_skipped_spaces,
+                                    result.skippedWorkspaceIds
+                                        .map { workspaceBackupDisplayName(it) }
+                                        .joinToString("、")
+                                )
+                            } else {
+                                null
+                            }
                             backupSummary = BackupSummaryUiState(
                                 mode = BackupSummaryMode.IMPORT,
                                 counts = result.counts,
                                 fileSizeBytes = result.fileSizeBytes,
-                                selection = result.appliedSelection
+                                selection = result.appliedSelection,
+                                notice = skippedNotice
                             )
                         }
                         is BackupImportResult.Failure -> snackbarHostState.showAppSnackbar(
@@ -607,6 +630,7 @@ fun SettingsCategoryScreen(
             counts = summary.counts,
             fileSizeBytes = summary.fileSizeBytes,
             selection = summary.selection,
+            notice = summary.notice,
             onDismiss = { backupSummary = null }
         )
     }

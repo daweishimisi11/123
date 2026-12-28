@@ -111,6 +111,73 @@ internal fun mergeBackupCounts(
     includesSecrets = includesSecrets
 )
 
+/** 密钥是否有效：仅当 TPDB Token 非空白时视为包含密钥，导出/预览/导入统一口径 */
+internal fun hasBackupSecrets(secrets: BackupSecrets?): Boolean =
+    !secrets?.tpdbApiToken.isNullOrBlank()
+
+/** 按当前已注册空间过滤备份内空间，并记录被跳过的未知 workspaceId（保持原始顺序） */
+internal data class BackupSpaceFilterResult(
+    val known: Map<String, BackupData>,
+    val skippedWorkspaceIds: List<String>
+)
+
+internal fun filterKnownBackupSpaces(
+    spaces: Map<String, BackupData>,
+    allowedWorkspaceIds: Set<String>
+): BackupSpaceFilterResult {
+    val known = LinkedHashMap<String, BackupData>()
+    val skipped = ArrayList<String>()
+    for ((workspaceId, data) in spaces) {
+        if (workspaceId in allowedWorkspaceIds) {
+            known[workspaceId] = data
+        } else {
+            skipped += workspaceId
+        }
+    }
+    return BackupSpaceFilterResult(known = known, skippedWorkspaceIds = skipped)
+}
+
+/** 多空间部分导入失败文案：明确已生效空间与失败空间，避免误导用户以为全部回滚 */
+internal fun formatPartialImportFailure(
+    failedWorkspaceId: String,
+    reason: String,
+    importedWorkspaceIds: List<String>
+): String {
+    val failedName = workspaceBackupDisplayName(failedWorkspaceId)
+    val head = "空间「$failedName」导入失败：$reason"
+    if (importedWorkspaceIds.isEmpty()) return head
+    val importedNames = importedWorkspaceIds.joinToString("、") { workspaceBackupDisplayName(it) }
+    return "$head（已导入生效：$importedNames；其余空间未导入）"
+}
+
+/** 由解包结果与当前已注册空间构造备份预览（跳过未知空间并在预览中显式告知） */
+internal fun buildBackupPreview(
+    envelope: BackupEnvelope,
+    rawSizeBytes: Long,
+    allowedWorkspaceIds: Set<String>
+): BackupPreview {
+    val filtered = filterKnownBackupSpaces(envelope.spaces, allowedWorkspaceIds)
+    val spaceCounts = LinkedHashMap<String, BackupCounts>()
+    filtered.known.forEach { (workspaceId, data) ->
+        spaceCounts[workspaceId] = backupDataCounts(data)
+    }
+    val counts = mergeBackupCounts(
+        spaceCounts = spaceCounts.values.toList(),
+        includesSettings = envelope.appSettings != null,
+        settingsFieldCount = envelope.appSettings?.size ?: 0,
+        includesSecrets = hasBackupSecrets(envelope.secrets)
+    )
+    return BackupPreview(
+        fileSizeBytes = rawSizeBytes,
+        exportedAt = envelope.exportedAt,
+        schemaVersion = envelope.schemaVersion,
+        counts = counts,
+        spaceCounts = spaceCounts,
+        isBundle = !envelope.legacy,
+        skippedWorkspaceIds = filtered.skippedWorkspaceIds
+    )
+}
+
 /**
  * 解析并校验备份 JSON：
  * - 含 `bundleVersion` 或 `spaces` 键按 [BackupBundle] 解析；
@@ -135,17 +202,17 @@ internal fun decodeBackupEnvelope(raw: String): DecodedBackupEnvelope {
             return DecodedBackupEnvelope.Failure("备份版本过新，请升级 App 后再导入")
         }
         var totalItems = 0
-        var maxSchemaVersion = BACKUP_SCHEMA_VERSION
         for (data in bundle.spaces.values) {
             if (data.schemaVersion > BACKUP_SCHEMA_VERSION) {
                 return DecodedBackupEnvelope.Failure("备份版本过新，请升级 App 后再导入")
             }
-            maxSchemaVersion = maxOf(maxSchemaVersion, data.schemaVersion)
             totalItems += backupDataItemCount(data)
         }
         if (totalItems > MAX_BACKUP_ITEMS) {
             return DecodedBackupEnvelope.Failure("备份条目过多（上限 $MAX_BACKUP_ITEMS）")
         }
+        val maxSchemaVersion = bundle.spaces.values.maxOfOrNull { it.schemaVersion }
+            ?: BACKUP_SCHEMA_VERSION
         return DecodedBackupEnvelope.Success(
             envelope = BackupEnvelope(
                 exportedAt = bundle.exportedAt,

@@ -159,7 +159,9 @@ data class BackupPreview(
     /** 各空间独立计数（新版合并备份用于展示包含空间，旧版单库备份为空） */
     val spaceCounts: Map<String, BackupCounts> = emptyMap(),
     /** 是否为新版双空间合并备份 */
-    val isBundle: Boolean = false
+    val isBundle: Boolean = false,
+    /** 备份内存在但当前版本未注册、导入时将被跳过的 workspaceId */
+    val skippedWorkspaceIds: List<String> = emptyList()
 )
 
 sealed interface BackupPreviewResult {
@@ -174,7 +176,9 @@ sealed interface BackupImportResult {
         val appliedSelection: BackupSelection = BackupSelection(
             appSettings = counts.includesSettings,
             secrets = counts.includesSecrets
-        )
+        ),
+        /** 备份内存在但当前版本未注册、导入时已跳过的 workspaceId */
+        val skippedWorkspaceIds: List<String> = emptyList()
     ) : BackupImportResult
     data class Failure(val message: String) : BackupImportResult
 }
@@ -566,7 +570,18 @@ class BackupRepository(
         val parsed = parseAndValidateBackup(raw)
         if (parsed is ParsedBackup.Failure) return BackupImportResult.Failure(parsed.message)
         val (data, rawSizeBytes) = parsed as ParsedBackup.Success
+        return importDecodedBackup(data, rawSizeBytes, selection)
+    }
 
+    /**
+     * 接收已解码 [BackupData] 的导入入口：供合并备份协调器直接传入各空间数据，
+     * 避免先序列化为 JSON 再重新解析的重复编解码开销；对外 [importJson] 行为不变。
+     */
+    internal suspend fun importDecodedBackup(
+        data: BackupData,
+        rawSizeBytes: Long = 0L,
+        selection: BackupSelection? = null
+    ): BackupImportResult {
         val effectiveSelection = selection ?: BackupSelection(
             history = true,
             favorites = true,

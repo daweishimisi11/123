@@ -185,4 +185,110 @@ class BackupBundleTest {
         assertEquals(2, counts.actressOverrides)
         assertEquals(1, counts.localAvatars)
     }
+
+    @Test
+    fun decodeEnvelope_maxSchemaVersionUsesActualSpaceSchemaVersions() {
+        val singleZero = encodeBackupBundle(
+            BackupBundle(spaces = mapOf("default" to BackupData(schemaVersion = 0)))
+        )
+        val zeroEnvelope = (decodeBackupEnvelope(singleZero) as DecodedBackupEnvelope.Success).envelope
+        assertEquals(0, zeroEnvelope.schemaVersion)
+
+        val mixed = encodeBackupBundle(
+            BackupBundle(
+                spaces = linkedMapOf(
+                    "default" to BackupData(schemaVersion = 0),
+                    "guru" to BackupData(schemaVersion = 1)
+                )
+            )
+        )
+        val mixedEnvelope = (decodeBackupEnvelope(mixed) as DecodedBackupEnvelope.Success).envelope
+        assertEquals(1, mixedEnvelope.schemaVersion)
+
+        val emptySpaces = encodeBackupBundle(BackupBundle(spaces = emptyMap()))
+        val emptyEnvelope = (decodeBackupEnvelope(emptySpaces) as DecodedBackupEnvelope.Success).envelope
+        assertEquals(BACKUP_SCHEMA_VERSION, emptyEnvelope.schemaVersion)
+    }
+
+    @Test
+    fun buildPreview_skipsUnknownWorkspacesAndReportsThem() {
+        val envelope = BackupEnvelope(
+            exportedAt = 1L,
+            spaces = linkedMapOf(
+                "default" to BackupData(history = listOf(history("v1"))),
+                "guru" to BackupData(history = listOf(history("g1"))),
+                "future_space" to BackupData(history = listOf(history("f1"), history("f2")))
+            ),
+            appSettings = null,
+            secrets = null,
+            legacy = false,
+            schemaVersion = 1
+        )
+
+        val preview = buildBackupPreview(
+            envelope = envelope,
+            rawSizeBytes = 321L,
+            allowedWorkspaceIds = setOf("default", "guru")
+        )
+
+        assertEquals(listOf("future_space"), preview.skippedWorkspaceIds)
+        assertEquals(setOf("default", "guru"), preview.spaceCounts.keys)
+        assertEquals(2, preview.counts.history)
+        assertTrue(preview.isBundle)
+    }
+
+    @Test
+    fun filterKnownBackupSpaces_preservesOrderAndSeparatesSkipped() {
+        val spaces = linkedMapOf(
+            "future_b" to BackupData(),
+            "default" to BackupData(),
+            "future_a" to BackupData(),
+            "guru" to BackupData()
+        )
+        val filtered = filterKnownBackupSpaces(spaces, setOf("default", "guru"))
+        assertEquals(listOf("default", "guru"), filtered.known.keys.toList())
+        assertEquals(listOf("future_b", "future_a"), filtered.skippedWorkspaceIds)
+    }
+
+    @Test
+    fun formatPartialImportFailure_reportsImportedAndFailedSpaces() {
+        val noImported = formatPartialImportFailure(
+            failedWorkspaceId = "default",
+            reason = "数据库错误",
+            importedWorkspaceIds = emptyList()
+        )
+        assertEquals("空间「默认空间」导入失败：数据库错误", noImported)
+
+        val partial = formatPartialImportFailure(
+            failedWorkspaceId = "guru",
+            reason = "磁盘空间不足",
+            importedWorkspaceIds = listOf("default")
+        )
+        assertTrue(partial.contains("Guru 空间"))
+        assertTrue(partial.contains("磁盘空间不足"))
+        assertTrue(partial.contains("已导入生效：默认空间"))
+        assertTrue(partial.contains("其余空间未导入"))
+    }
+
+    @Test
+    fun hasBackupSecrets_requiresNonBlankToken() {
+        assertFalse(hasBackupSecrets(null))
+        assertFalse(hasBackupSecrets(BackupSecrets(tpdbApiToken = "")))
+        assertFalse(hasBackupSecrets(BackupSecrets(tpdbApiToken = "   ")))
+        assertTrue(hasBackupSecrets(BackupSecrets(tpdbApiToken = "tok")))
+    }
+
+    @Test
+    fun buildPreview_blankTokenIsNotCountedAsSecrets() {
+        val envelope = BackupEnvelope(
+            exportedAt = 1L,
+            spaces = mapOf("default" to BackupData()),
+            appSettings = null,
+            secrets = BackupSecrets(tpdbApiToken = "   "),
+            legacy = false,
+            schemaVersion = 1
+        )
+        val preview = buildBackupPreview(envelope, rawSizeBytes = 10L, allowedWorkspaceIds = setOf("default"))
+        assertFalse(preview.counts.includesSecrets)
+    }
 }
