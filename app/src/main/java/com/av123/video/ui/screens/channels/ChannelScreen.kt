@@ -11,6 +11,8 @@ import com.av123.video.ui.icons.AppIcons
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -288,7 +290,16 @@ fun ChannelScreen(
         countSubtitle == null -> maxOf(detailTextMetrics.topBarHeightDp.dp, FLOATING_HEADER_BAR_HEIGHT)
         else -> maxOf(detailTextMetrics.topBarHeightDp, 60).dp
     }
-    val filterRowHeight = if (dimensionFilters.isNotEmpty()) VIDEO_FILTER_ROW_HEIGHT else 0.dp
+    val hasDimensionFilters = dimensionFilters.isNotEmpty()
+    val showResetInHeader = !hasDimensionFilters && actressSearchField != null && actressSearchQuery.isNotBlank()
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    val sortOnlyInHeader = actressSearchField == null && !showResetInHeader
+    val sortGroupAlpha by animateFloatAsState(
+        targetValue = if (sortOnlyInHeader && sortMenuExpanded) 0f else 1f,
+        animationSpec = tween(durationMillis = if (sortMenuExpanded) 90 else 160),
+        label = "sortGroupAlpha"
+    )
+    val filterRowHeight = if (hasDimensionFilters) VIDEO_FILTER_ROW_HEIGHT else 0.dp
     val headerTotalHeight = floatingHeaderTopInset(headerBarHeight) + filterRowHeight
     val pullState = rememberPullToRefreshState()
 
@@ -585,14 +596,19 @@ fun ChannelScreen(
                     hazeState = pageHazeState,
                     barHeight = headerBarHeight,
                     bottomHeight = filterRowHeight,
-                    bottomContent = if (dimensionFilters.isNotEmpty()) {
+                    bottomContent = if (hasDimensionFilters) {
                         {
                             VideoFilterRow(
                                 groups = dimensionFilters,
                                 selections = filterSelections,
                                 enabled = !state.isLoading,
+                                hasActiveFilters = hasActiveFilters,
                                 hazeState = pageHazeState,
-                                onSelect = viewModel::applyFilter
+                                onSelect = viewModel::applyFilter,
+                                onResetFilters = {
+                                    haptics.tick()
+                                    viewModel.resetFilters()
+                                }
                             )
                         }
                     } else {
@@ -643,11 +659,12 @@ fun ChannelScreen(
                     },
                     actions = {
                         val showHeaderActions = actressSearchField != null ||
-                            hasActiveFilters || sortGroup != null
+                            showResetInHeader || sortGroup != null
                         if (showHeaderActions) {
                             GlassButtonGroup(
                                 hazeState = pageHazeState,
-                                contentColor = MaterialTheme.colorScheme.onSurface
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.graphicsLayer { alpha = sortGroupAlpha }
                             ) {
                                 if (actressSearchField != null) {
                                     GlassGroupIconButton(
@@ -663,7 +680,7 @@ fun ChannelScreen(
                                         )
                                     }
                                 }
-                                if (hasActiveFilters) {
+                                if (showResetInHeader) {
                                     GlassGroupIconButton(
                                         onClick = {
                                             haptics.tick()
@@ -683,7 +700,8 @@ fun ChannelScreen(
                                         group = group,
                                         selectedValue = selectedSortValue,
                                         enabled = !state.isLoading,
-                                        onSelect = viewModel::applyFilter
+                                        onSelect = viewModel::applyFilter,
+                                        onExpandedChange = { sortMenuExpanded = it }
                                     )
                                 }
                             }

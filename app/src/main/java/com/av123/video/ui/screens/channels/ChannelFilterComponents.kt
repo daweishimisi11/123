@@ -2,6 +2,8 @@ package com.av123.video.ui.screens.channels
 
 import com.av123.video.ui.icons.AppIcons
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -23,6 +25,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,7 +36,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,6 +46,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.av123.video.R
 import com.av123.video.data.model.FilterGroup
 import com.av123.video.data.model.FilterOption
 import com.av123.video.data.prefs.LiquidGlassMode
@@ -60,6 +67,12 @@ private val FILTER_CAPSULE_WIDTH = 88.dp
 /** 筛选胶囊行高度（嵌入玻璃顶栏第二行） */
 internal val VIDEO_FILTER_ROW_HEIGHT = 46.dp
 
+/** 第二行右侧独立圆形重置按钮直径（对齐双行筛选胶囊高度并留足投影缓冲） */
+private val FILTER_RESET_BUTTON_SIZE = 40.dp
+
+/** 排序下拉菜单圆角（收紧至 18dp，避免窄长菜单底部过于钝圆） */
+private val SORT_MENU_CORNER_RADIUS = 18.dp
+
 /** 双列筛选菜单单列宽度（2 × 104dp = 208dp） */
 private val FILTER_MENU_COLUMN_WIDTH_2 = 104.dp
 
@@ -68,7 +81,8 @@ private val FILTER_MENU_COLUMN_WIDTH_3 = 108.dp
 
 /**
  * 视频流页 / 女演员索引页 / 女优详情页顶部筛选行（置于玻璃顶栏第二行）：
- * 仅渲染实际筛选维度胶囊（排序与重置已移至顶栏标题旁），固定宽度左对齐排布；
+ * 左侧左对齐排布固定宽度筛选维度胶囊（超出 3 个时支持横向滚动），
+ * 最右侧常驻独立圆形「重置筛选」玻璃胶囊（无激活筛选时置灰不可点，激活时高亮可用）。
  * 选择任意选项立即回到第 1 页重新加载，与网页 requestSubmit 行为一致。
  */
 @Composable
@@ -76,8 +90,10 @@ internal fun VideoFilterRow(
     groups: List<FilterGroup>,
     selections: Map<String, String>,
     enabled: Boolean,
+    hasActiveFilters: Boolean,
     hazeState: HazeState?,
     onSelect: (key: String, value: String) -> Unit,
+    onResetFilters: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (groups.isEmpty()) return
@@ -89,21 +105,96 @@ internal fun VideoFilterRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .then(scrollModifier)
             .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        groups.forEach { group ->
-            FilterDropdown(
-                group = group,
-                selectedValue = selections[group.key] ?: group.selectedValue,
-                enabled = enabled,
-                hazeState = hazeState,
-                onSelect = onSelect,
-                modifier = Modifier.width(FILTER_CAPSULE_WIDTH)
-            )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .then(scrollModifier),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            groups.forEach { group ->
+                FilterDropdown(
+                    group = group,
+                    selectedValue = selections[group.key] ?: group.selectedValue,
+                    enabled = enabled,
+                    hazeState = hazeState,
+                    onSelect = onSelect,
+                    modifier = Modifier.width(FILTER_CAPSULE_WIDTH)
+                )
+            }
         }
+        FilterResetCircleButton(
+            active = hasActiveFilters,
+            enabled = enabled && hasActiveFilters,
+            hazeState = hazeState,
+            onClick = onResetFilters
+        )
+    }
+}
+
+/** 第二行右侧独立圆形「重置筛选」玻璃胶囊：常驻保持布局稳定，无筛选激活时置灰不可点 */
+@Composable
+private fun FilterResetCircleButton(
+    active: Boolean,
+    enabled: Boolean,
+    hazeState: HazeState?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    val glassMode = LocalLiquidGlassMode.current
+    val buttonStyle = GlassStyles.buttonStyle(mode = glassMode)
+    val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
+    val activeTint = scheme.primaryContainer.copy(alpha = if (isDark) 0.55f else 0.72f)
+    val iconTint = if (active) {
+        scheme.primary
+    } else {
+        scheme.onSurfaceVariant.copy(alpha = if (isDark) 0.42f else 0.36f)
+    }
+
+    Box(
+        modifier = modifier
+            .size(FILTER_RESET_BUTTON_SIZE)
+            .graphicsLayer { alpha = if (active) 1f else 0.78f }
+            .shadow(
+                elevation = if (active) (if (isDark) 4.dp else 3.dp) else 1.5.dp,
+                shape = CircleShape,
+                ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.08f),
+                spotColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.08f)
+            )
+            .clip(CircleShape)
+            .then(
+                if (useGlass) {
+                    Modifier
+                        .hazeGlass(
+                            input = HazeInput.Sources(hazeState),
+                            style = buttonStyle
+                        )
+                        .background(if (active) activeTint else Color.Transparent)
+                } else {
+                    Modifier.background(
+                        if (active) {
+                            scheme.primaryContainer
+                        } else {
+                            scheme.surfaceContainerHigh.copy(alpha = 0.85f)
+                        }
+                    )
+                }
+            )
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = AppIcons.FilterAltOff,
+            contentDescription = stringResource(R.string.channel_filters_reset),
+            tint = iconTint,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
@@ -150,9 +241,17 @@ internal fun GlassGroupSortButton(
     enabled: Boolean,
     onSelect: (key: String, value: String) -> Unit,
     modifier: Modifier = Modifier,
-    menuOffsetY: Dp = 0.dp
+    menuOffsetY: Dp = 0.dp,
+    onExpandedChange: ((Boolean) -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(expanded) { onExpandedChange?.invoke(expanded) }
+    DisposableEffect(Unit) { onDispose { onExpandedChange?.invoke(false) } }
+    val triggerAlpha by animateFloatAsState(
+        targetValue = if (expanded) 0f else 1f,
+        animationSpec = tween(durationMillis = if (expanded) 90 else 160),
+        label = "sortTriggerAlpha"
+    )
     val selectedLabel = group.options.firstOrNull { it.value == selectedValue }?.label
         ?: group.selectedLabel
     val scheme = MaterialTheme.colorScheme
@@ -161,6 +260,7 @@ internal fun GlassGroupSortButton(
         Row(
             modifier = Modifier
                 .size(width = 82.dp, height = GLASS_GROUP_ITEM_SIZE)
+                .graphicsLayer { alpha = triggerAlpha }
                 .clip(CircleShape)
                 .clickable(enabled = enabled, role = Role.Button) {
                     if (enabled) expanded = true
@@ -190,9 +290,9 @@ internal fun GlassGroupSortButton(
         AppDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            // 补偿外层 GlassButtonGroup 的水平内边距（4dp）与上下居中留白（3dp），使菜单顶/右/底与胶囊外轮廓严格齐平
+            // 补偿外层 GlassButtonGroup 的水平内边距（4dp）与上下居中留白（3dp），使菜单顶/右与胶囊外轮廓齐平
             offset = DpOffset(GLASS_GROUP_HORIZONTAL_PADDING, menuOffsetY - sortGroupVerticalInset),
-            shape = RoundedCornerShape(GLASS_ICON_BUTTON_SIZE / 2),
+            shape = RoundedCornerShape(SORT_MENU_CORNER_RADIUS),
             modifier = Modifier.filterMenuWidth(group, singleMinWidth = SORT_MENU_MIN_WIDTH)
         ) {
             FilterMenuContent(
@@ -223,6 +323,11 @@ internal fun FilterDropdown(
     menuOffsetY: Dp = 0.dp
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val capsuleAlpha by animateFloatAsState(
+        targetValue = if (expanded) 0f else 1f,
+        animationSpec = tween(durationMillis = if (expanded) 90 else 160),
+        label = "filterCapsuleAlpha"
+    )
     val selectedLabel = group.options.firstOrNull { it.value == selectedValue }?.label
         ?: group.selectedLabel
     val active = selectedValue != (group.options.firstOrNull()?.value ?: "")
@@ -238,6 +343,7 @@ internal fun FilterDropdown(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer { alpha = capsuleAlpha }
                 .shadow(
                     elevation = if (isDark) 4.dp else 3.dp,
                     shape = capsuleShape,
@@ -249,7 +355,7 @@ internal fun FilterDropdown(
                     if (useGlass) {
                         Modifier
                             .hazeGlass(
-                                input = HazeInput.Sources(hazeState!!),
+                                input = HazeInput.Sources(hazeState),
                                 style = capsuleStyle
                             )
                             .background(if (active) activeTint else Color.Transparent)
