@@ -539,11 +539,15 @@ fun DownloadsScreen(
 
     val titleTarget = previewTitleVideo
     if (titleTarget != null) {
-        val compactCode = formatCompactCacheCode(
-            titleTarget.code,
-            titleTarget.title,
-            titleTarget.videoId
-        )
+        val compactCode = if (titleTarget.isMp4File && titleTarget.code.isBlank()) {
+            ""
+        } else {
+            formatCompactCacheCode(
+                titleTarget.code,
+                titleTarget.title,
+                titleTarget.videoId
+            )
+        }
         val fullTitle = titleTarget.title.ifBlank { titleTarget.videoId }
         AppAlertDialog(
             onDismissRequest = { previewTitleVideo = null },
@@ -876,8 +880,9 @@ private fun ActiveDownloadTaskCard(
     onResume: () -> Unit,
     onCancel: () -> Unit
 ) {
-    val compactCode = remember(task.code, task.title, task.videoId) {
-        formatCompactCacheCode(task.code, task.title, task.videoId)
+    val compactCode = remember(task.code, task.title, task.videoId, task.isByteProgress) {
+        if (task.isByteProgress && task.code.isBlank()) ""
+        else formatCompactCacheCode(task.code, task.title, task.videoId)
     }
     val cleanTitle = remember(task.title, task.code) {
         extractCleanCacheTitle(task.title, task.code)

@@ -707,7 +707,11 @@ fun StorageDetailScreen(
 
     val titleTarget = previewTitleVideo
     if (titleTarget != null) {
-        val compactCode = formatCompactCacheCode(titleTarget.code, titleTarget.title, titleTarget.videoId)
+        val compactCode = if (titleTarget.isMp4File && titleTarget.code.isBlank()) {
+            ""
+        } else {
+            formatCompactCacheCode(titleTarget.code, titleTarget.title, titleTarget.videoId)
+        }
         val fullTitle = titleTarget.title.ifBlank {
             if (titleTarget.isKnownVideo) titleTarget.videoId
             else stringResource(R.string.storage_media_unattributed_title)
@@ -1140,8 +1144,12 @@ internal fun CachedVideoMediaRow(
     onToggleSelect: () -> Unit = {}
 ) {
     val unattributedTitle = stringResource(R.string.storage_media_unattributed_title)
-    val compactCode = remember(item.code, item.title, item.videoId) {
-        if (item.isKnownVideo) formatCompactCacheCode(item.code, item.title, item.videoId) else ""
+    val compactCode = remember(item.code, item.title, item.videoId, item.isMp4File) {
+        if (item.isKnownVideo && !(item.isMp4File && item.code.isBlank())) {
+            formatCompactCacheCode(item.code, item.title, item.videoId)
+        } else {
+            ""
+        }
     }
     val cleanTitle = remember(item.title, item.code) {
         if (item.isKnownVideo) extractCleanCacheTitle(item.title, item.code) else unattributedTitle
