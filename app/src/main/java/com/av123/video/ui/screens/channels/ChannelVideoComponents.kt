@@ -38,7 +38,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -956,16 +955,6 @@ internal fun VideosGrid(
                     onMergeFollowedActress = onMergeFollowedActress,
                     onFollowedActressMerged = onFollowedActressMerged,
                     onAliasFeedback = onAliasFeedback
-                )
-            }
-        }
-        // 翻页加载中：顶部进度条（列表不消失，避免整屏闪烁）
-        if (state.isLoading) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 2.dp)
                 )
             }
         }
