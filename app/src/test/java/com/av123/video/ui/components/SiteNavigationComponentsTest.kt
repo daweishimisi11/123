@@ -38,6 +38,10 @@ class SiteNavigationComponentsTest {
         assertTrue(siteSwitcherHasVectorIcon(LTXJAV_SITE_ID))
         assertTrue(siteSwitcherHasVectorIcon(com.av123.video.data.source.GURU_SITE_ID))
         assertFalse(siteSwitcherHasVectorIcon("unknown"))
+        assertEquals("123", siteSwitcherIconWordmark(DEFAULT_SITE_ID))
+        assertEquals("LTX", siteSwitcherIconWordmark(LTXJAV_SITE_ID))
+        assertEquals("GRU", siteSwitcherIconWordmark(com.av123.video.data.source.GURU_SITE_ID))
+        assertNull(siteSwitcherIconWordmark("unknown"))
     }
 
     @Test
