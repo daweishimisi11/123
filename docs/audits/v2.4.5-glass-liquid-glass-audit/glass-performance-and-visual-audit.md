@@ -185,3 +185,24 @@
 
 7. **首页轮播指示点在组合期读取 `pagerState.currentPage` 与 `animateDpAsState`（低优先级）**
    - `HomeScreen.kt:857-860` 的 `val selected = i == pagerState.currentPage % featured.size` 与 `val dotWidth by animateDpAsState(...)` 均在组合期读取，自动轮播或手动翻页时每帧/每次动画都会重组指示点行；影响范围仅限轮播指示点行，记录备查。轮播自动播放本身已通过 `LocalTabActive` 与 `overlayController.hasOverlays` 做了暂停保护（`:789-803`）。
+
+---
+
+## 8. 第三轮系统排查（光学轮廓与形状映射、采样源动画补全、菜单细节）
+
+按“样式工厂 → 实际裁剪形状 → 采样源动画 → 浮层组件默认值”再次逐项核对后，补充以下问题：
+
+1. **光学 `surfaceProfile` 与实际裁剪形状不匹配，且仍有手写圆角与 Material 默认形状**
+   - `ChannelFilterComponents.kt:232-233` 使用 `GlassStyles.buttonStyle`（`GlassStyles.kt:224/257` 固定 `SurfaceProfile.Circle`）但裁剪为 `RoundedCornerShape(16.dp)`，圆角矩形套用了圆形光学轮廓，且 `16.dp` 未走 `AppShapes.Large`。
+   - `FollowedSplitContent.kt:134` 自定义 `RAIL_HEADER_SHAPE = RoundedCornerShape(14.dp)`（14dp 未进入 `AppShapes` 档位），搭配 `tintedGlassStyle(surfaceProfile = Squircle)`；`FloatingGlassHeader.kt:376` 的 `RoundedCornerShape(height / 2)`、`SiteSwitcherPill.kt:410` 的 `RoundedCornerShape(50)` 也为手写圆角。
+   - `AppDropdownMenu` 默认 `shape = MenuDefaults.shape`、`AppAlertDialog` 默认 `AlertDialogDefaults.shape`、`AppModalBottomSheet` 默认 `BottomSheetDefaults.ExpandedShape`（`AppModalOverlays.kt:325/503/712`）。其中 `ChannelVideoComponents.kt:418`、`DetailScreen.kt:815`、`FollowedScreen.kt:741` 的菜单未显式传 `shape`，沿用 Material 默认圆角；而 `menuStyle` 光学按 `SurfaceProfile.Squircle` 调校（`GlassStyles.kt:538/576`），菜单圆角、玻璃光学轮廓与 `AppShapes` 档位三者不统一。
+
+2. **采样源内动画清单补全（第二轮之后新发现的具体位置）**
+   - `StatsScreen.kt:98-102`：加载态 `StatsSkeleton` 内的 `SkeletonBlock`（`:761`）使用 `shimmerPlaceholder()` 无限动画，位于 `hazeSource` 子树。
+   - `DownloadsScreen.kt:397`：源为下载列表，`:1006` 每个任务以 `LinearProgressIndicator(progress = { task.progress })` 随下载进度刷新，位于 `hazeSource` 子树，下载进行中会持续驱动源重绘。
+   - `HistoryScreen.kt:168`：源为历史列表，`:663` 封面加载中的 `shimmerPlaceholder()` 无限动画位于源内。
+   - `FavoritesScreen.kt:243`：源包住 `AnimatedContent`（`:231`）与 `Crossfade`（`:342`）页面过渡动画。
+   - `VideoHubNavigation.kt:191`：悬浮底栏把**整个 `NavHost`** 设为 `hazeSource`（`state = hazeState`），首页轮播自动翻页（每 5 秒）、骨架 shimmer、下拉刷新、页面过渡等任意页面动画都会触发底栏玻璃重采样，即使动画区域并不在底栏后方。
+
+3. **下拉菜单液滴展开的“锚点比例起点”实际不生效（低优先级视觉）**
+   - `AppModalOverlays.kt:759-783` 的 `startScaleX` / `startScaleY` 依赖 `contentSize` 与 `anchorBoundsInRoot` 计算，但 `animateFloatAsState` 在首次组合时 `contentSize == IntSize.Zero`，初始值被固定为回退值 `0.72f / 0.56f`；`onSizeChanged { contentSize = it }`（`:815`）触发重组时 `appeared` 已为 `true`、目标值已是 `1f`，`animateFloatAsState` 不会重新取起点。实际展开起点恒为回退值，与注释“以锚点实际宽高比为起点”不符。建议在测量完成后用 `Animatable` 启动或按测量结果重置初始值。
