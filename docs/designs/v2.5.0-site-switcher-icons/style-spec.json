@@ -1,0 +1,88 @@
+{
+    "name":  "site-switcher-icons",
+    "version":  "1.0.0",
+    "status":  "finalized",
+    "hostComponent":  "app/src/main/java/com/av123/video/ui/components/SiteSwitcherPill.kt",
+    "replaces":  "app/src/main/java/com/av123/video/ui/components/SiteSwitcherIcons.kt",
+    "viewBox":  "0 0 32 20",
+    "grid":  {
+                 "width":  32,
+                 "height":  20,
+                 "aspectRatio":  "1.6:1",
+                 "safeArea":  {
+                                  "xMin":  1.5,
+                                  "xMax":  30.5,
+                                  "yMin":  1.5,
+                                  "yMax":  18.5
+                              }
+             },
+    "slotContext":  {
+                        "pillHeightDp":  38,
+                        "slotWidthDp":  43,
+                        "trackPaddingDp":  3,
+                        "lensRestingHeightDp":  32,
+                        "recommendedUseHeightsDp":  [
+                                                        18,
+                                                        20,
+                                                        22
+                                                    ],
+                        "defaultUseHeightDp":  20,
+                        "defaultUseWidthDp":  32
+                    },
+    "paint":  {
+                  "mode":  "monochrome-filled",
+                  "fill":  "currentColor",
+                  "fillRule":  "evenodd-when-cutout",
+                  "strokesAllowed":  false,
+                  "gradientsAllowed":  false,
+                  "filtersAllowed":  false
+              },
+    "selectedTrio":  {
+                         "123":  "123-b-script.svg",
+                         "ltx":  "ltx-a.svg",
+                         "guru":  "guru-c.svg"
+                     },
+    "alternates":  {
+                       "guruOpenVariant":  "guru-c-open.svg",
+                       "123bArtVariants":  [
+                                               "123-b.svg",
+                                               "123-b-serif.svg",
+                                               "123-b-italic.svg",
+                                               "123-b-ribbon.svg"
+                                           ],
+                       "ltxOfficialRef":  "ltx-official.svg"
+                   },
+    "archive":  {
+                    "snapshots":  "archive/snapshots/",
+                    "studies":  "archive/studies/",
+                    "readme":  "README.md",
+                    "backups":  "archive/backups/"
+                },
+    "opticalMetrics":  {
+                           "123-b-script":  {
+                                                "bboxUnits":  "29.8x17.4",
+                                                "inkPercent":  46,
+                                                "fillRule":  "evenodd"
+                                            },
+                           "ltx-a":  {
+                                         "bboxUnits":  "25.0x16.4",
+                                         "inkPercent":  27.9,
+                                         "fillRule":  "nonzero"
+                                     },
+                           "ltx-a-before":  {
+                                                "bboxUnits":  "25.0x16.4",
+                                                "inkPercent":  28.4,
+                                                "fillRule":  "nonzero"
+                                            },
+                           "guru-c":  {
+                                          "bboxUnits":  "24.6x17.4",
+                                          "inkPercent":  33.7,
+                                          "fillRule":  "evenodd"
+                                      },
+                           "ltx-official":  {
+                                                "bboxUnits":  "29.0x12.4",
+                                                "inkPercent":  30,
+                                                "fillRule":  "nonzero"
+                                            }
+                       }
+}

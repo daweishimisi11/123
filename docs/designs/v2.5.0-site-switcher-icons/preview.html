@@ -1,0 +1,1514 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-bg="cover" data-glass="ultra">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SiteSwitcherPill 图标预览 · 123 / LTX / GURU</title>
+<style>
+  :root {
+    --font-ui: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --font-mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+    --page-bg: #f6f1f2;
+    --card-bg: #ffffff;
+    --card-border: rgba(32, 26, 27, 0.08);
+    --text-main: #201a1b;
+    --text-muted: #6c5b5f;
+    --accent: #b22354;
+    --accent-soft: #ffd9e0;
+    --accent-on-soft: #3f0017;
+
+    /* App exact Color.kt Light tokens */
+    --md-surface: #fff8f7;
+    --md-on-surface: #201a1b;
+    --md-primary: #b22354;
+    --md-primary-container: #ffd9e0;
+    --md-surface-high: #f8e3e7;
+    --md-outline-variant: #d6c2c7;
+    --pill-track-bg: rgba(255, 255, 255, 0.74);
+    --pill-track-shadow: 0 3px 10px rgba(0, 0, 0, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+    --pill-lens-bg: rgba(255, 217, 224, 0.78);
+    --pill-lens-shadow: 0 1px 4px rgba(0, 0, 0, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+    --pill-outer-shadow: 0 0.5px 3px rgba(0, 0, 0, 0.22);
+    --top-btn-bg: rgba(255, 255, 255, 0.74);
+    --top-btn-shadow: 0 2px 8px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  }
+
+  [data-theme="dark"] {
+    --page-bg: #110c0e;
+    --card-bg: #1b1416;
+    --card-border: rgba(240, 223, 226, 0.09);
+    --text-main: #f0dfe2;
+    --text-muted: #b8a3a8;
+    --accent: #ffb1c4;
+    --accent-soft: #8e2c50;
+    --accent-on-soft: #ffd9e0;
+
+    /* App exact Color.kt Dark tokens */
+    --md-surface: #120d0f;
+    --md-on-surface: #f0dfe2;
+    --md-primary: #ffb1c4;
+    --md-primary-container: #8e2c50;
+    --md-surface-high: #34292d;
+    --md-outline-variant: #524347;
+    --pill-track-bg: rgba(45, 35, 39, 0.58);
+    --pill-track-shadow: 0 4px 12px rgba(0, 0, 0, 0.34), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+    --pill-lens-bg: rgba(142, 44, 80, 0.62);
+    --pill-lens-shadow: 0 1px 4px rgba(0, 0, 0, 0.30), inset 0 0.5px 0 rgba(255, 177, 196, 0.22);
+    --pill-outer-shadow: 0 0.5px 3.5px rgba(0, 0, 0, 0.45);
+    --top-btn-bg: rgba(45, 35, 39, 0.58);
+    --top-btn-shadow: 0 3px 10px rgba(0, 0, 0, 0.28), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-ui);
+    background: var(--page-bg);
+    color: var(--text-main);
+    line-height: 1.5;
+    padding-bottom: 56px;
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  .wrap {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 20px 20px 0;
+  }
+
+  header.page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  header.page-head h1 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  header.page-head .sub {
+    margin: 4px 0 0;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--accent-soft);
+    color: var(--accent-on-soft);
+    font-family: var(--font-mono);
+  }
+
+  /* Controls toolbar */
+  .controls {
+    position: sticky;
+    top: 10px;
+    z-index: 30;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+    padding: 10px 14px;
+    margin-bottom: 18px;
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--card-bg) 86%, transparent);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid var(--card-border);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
+  }
+  .ctrl-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ctrl-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    letter-spacing: 0.02em;
+    margin-right: 2px;
+  }
+  .seg {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--text-main) 7%, transparent);
+    gap: 1px;
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+    white-space: nowrap;
+  }
+  .seg button[aria-pressed="true"] {
+    background: var(--accent-soft);
+    color: var(--accent-on-soft);
+  }
+  .seg button:hover:not([aria-pressed="true"]) {
+    color: var(--text-main);
+  }
+  .ctrl-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  .ctrl-check input { accent-color: var(--accent); cursor: pointer; }
+
+  /* Card shell */
+  .card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 20px;
+    padding: 18px 20px;
+    margin-bottom: 18px;
+  }
+  .card-title {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .card-title h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .card-title span {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+  }
+
+  /* Hero stage mimicking FloatingGlassHeader over blurred cover content */
+  .hero-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  @media (min-width: 820px) {
+    .hero-grid { grid-template-columns: 1.12fr 0.88fr; }
+  }
+
+  .stage {
+    position: relative;
+    border-radius: 16px;
+    overflow: hidden;
+    padding: 18px 16px;
+    min-height: 112px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 10px;
+    border: 1px solid var(--card-border);
+  }
+  .stage-label {
+    position: absolute;
+    top: 8px;
+    left: 12px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    opacity: 0.82;
+    font-family: var(--font-mono);
+    z-index: 4;
+  }
+  .stage-meta {
+    position: absolute;
+    bottom: 7px;
+    right: 12px;
+    font-size: 10px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    opacity: 0.8;
+    z-index: 4;
+  }
+
+  /* Backdrop variants */
+  .bg-surface { background: var(--md-surface); }
+  .bg-cover-light {
+    background:
+      radial-gradient(circle at 18% 30%, #ff9eb5 0%, transparent 45%),
+      radial-gradient(circle at 54% 85%, #ffd29d 0%, transparent 48%),
+      radial-gradient(circle at 86% 24%, #9ad1ff 0%, transparent 46%),
+      linear-gradient(135deg, #fff5f7 0%, #f5e6f0 52%, #e8f1fb 100%);
+  }
+  .bg-cover-dark {
+    background:
+      radial-gradient(circle at 18% 30%, #7d2547 0%, transparent 48%),
+      radial-gradient(circle at 52% 88%, #4d2f66 0%, transparent 50%),
+      radial-gradient(circle at 85% 22%, #1d4261 0%, transparent 48%),
+      linear-gradient(135deg, #1b1116 0%, #15101a 55%, #0f1620 100%);
+  }
+  .bg-poster-light {
+    background:
+      linear-gradient(90deg, rgba(255,255,255,0.22) 0 12px, transparent 12px 100%),
+      repeating-linear-gradient(90deg, #ff7b9c 0 42px, #ffbe76 42px 84px, #6c5ce7 84px 126px, #25ccf7 126px 168px, #ffffff 168px 210px);
+  }
+  .bg-poster-dark {
+    background:
+      repeating-linear-gradient(90deg, #5f1d38 0 42px, #22304d 42px 84px, #49324e 84px 126px, #c44569 126px 168px, #120d0f 168px 210px);
+  }
+
+  /* Real 1x topbar simulation */
+  .topbar-1x {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    max-width: 390px;
+    width: 100%;
+    margin: 6px auto 0;
+    padding: 4px 2px;
+    z-index: 2;
+  }
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .brand-logo {
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1;
+    background: linear-gradient(135deg, #ff8a5c, #ff4d8d);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    user-select: none;
+  }
+  .brand-logo .dot { letter-spacing: 0; }
+
+  .glass-btn-group {
+    display: inline-flex;
+    align-items: center;
+    height: 40px;
+    border-radius: 999px;
+    padding: 0 4px;
+    background: var(--top-btn-bg);
+    backdrop-filter: blur(14px) saturate(1.1);
+    -webkit-backdrop-filter: blur(14px) saturate(1.1);
+    box-shadow: var(--top-btn-shadow);
+    color: var(--md-on-surface);
+  }
+  .glass-icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    display: grid;
+    place-items: center;
+    opacity: 0.9;
+  }
+  .glass-icon-btn svg { width: 20px; height: 20px; display: block; }
+
+  /* ====== Authentic SiteSwitcherPill Component ====== */
+  .pill {
+    --pill-scale: 1;
+    --icon-h: 20px;
+    --icon-w: 32px;
+    --pill-h: calc(38px * var(--pill-scale));
+    --pad: calc(3px * var(--pill-scale));
+    --slot-w: calc(43px * var(--pill-scale));
+    --pill-w: calc(var(--slot-w) * 3 + var(--pad) * 2);
+    --active-idx: 0;
+
+    position: relative;
+    width: var(--pill-w);
+    height: var(--pill-h);
+    border-radius: 999px;
+    flex-shrink: 0;
+    user-select: none;
+    touch-action: manipulation;
+  }
+  .pill-track {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: var(--pill-track-bg);
+    backdrop-filter: blur(14px) saturate(1.06);
+    -webkit-backdrop-filter: blur(14px) saturate(1.06);
+    box-shadow: var(--pill-track-shadow);
+    transition: background-color 180ms ease;
+  }
+  .pill[data-glass="none"] .pill-track {
+    background: var(--md-surface-high);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+    border: 0.55px solid color-mix(in srgb, var(--md-outline-variant) 45%, transparent);
+  }
+  .pill-lens {
+    position: absolute;
+    top: var(--pad);
+    left: var(--pad);
+    width: var(--slot-w);
+    height: calc(var(--pill-h) - var(--pad) * 2);
+    border-radius: 999px;
+    background: var(--pill-lens-bg);
+    box-shadow: var(--pill-lens-shadow);
+    transform: translateX(calc(var(--active-idx) * var(--slot-w)));
+    transition: transform 280ms cubic-bezier(0.22, 1.0, 0.36, 1), background-color 180ms ease;
+    pointer-events: none;
+  }
+  .pill[data-glass="none"] .pill-lens {
+    background: var(--md-primary);
+    box-shadow: none;
+  }
+  .pill-layer {
+    position: absolute;
+    inset: 0 var(--pad);
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    align-items: center;
+  }
+  .pill-layer.outer {
+    color: var(--md-on-surface);
+    z-index: 2;
+  }
+  .pill-layer.outer .pill-slot svg {
+    filter: drop-shadow(var(--pill-outer-shadow));
+  }
+  .pill-layer.inner {
+    color: var(--md-primary);
+    z-index: 3;
+    pointer-events: none;
+    clip-path: inset(
+      var(--pad)
+      calc((2 - var(--active-idx)) * var(--slot-w))
+      var(--pad)
+      calc(var(--active-idx) * var(--slot-w))
+      round 999px
+    );
+    transition: clip-path 280ms cubic-bezier(0.22, 1.0, 0.36, 1);
+  }
+  .pill[data-glass="none"] .pill-layer.inner {
+    color: #fff;
+  }
+  [data-theme="dark"] .pill[data-glass="none"] .pill-layer.inner {
+    color: #5e0f2b;
+  }
+  .pill-slot {
+    height: 100%;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    color: inherit;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    position: relative;
+  }
+  .pill-slot:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -3px;
+    border-radius: 999px;
+  }
+  .pill-slot svg {
+    width: calc(var(--icon-w) * var(--pill-scale));
+    height: calc(var(--icon-h) * var(--pill-scale));
+    display: block;
+    overflow: visible;
+  }
+  .pill-layer.outer .pill-slot[data-selected="true"] {
+    opacity: 0;
+  }
+  .pill-slot .wordmark-text {
+    font-size: calc(10.5px * var(--pill-scale));
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1;
+    font-family: "Segoe UI", Roboto, system-ui, sans-serif;
+  }
+  .pill-slot .wordmark-text.gru { letter-spacing: -0.06em; }
+
+  .squint .pill-slot svg,
+  .squint .glyph-render svg {
+    filter: blur(2.2px) !important;
+  }
+
+  /* 2x stage */
+  .stage-2x-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 14px 0 6px;
+    z-index: 2;
+  }
+
+  /* Dual Polarity + Multi-size Strip */
+  .snapshot-strip {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+    margin-top: 14px;
+  }
+  @media (min-width: 760px) {
+    .snapshot-strip { grid-template-columns: 1fr 1fr; }
+  }
+  .polarity-panel {
+    border-radius: 16px;
+    padding: 14px 16px;
+    border: 1px solid rgba(128, 100, 110, 0.16);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .polarity-panel.light {
+    background: linear-gradient(135deg, #fff8f7 0%, #f8e9ee 100%);
+    color: #201a1b;
+    --md-surface: #fff8f7;
+    --md-on-surface: #201a1b;
+    --md-primary: #b22354;
+    --md-primary-container: #ffd9e0;
+    --md-surface-high: #f8e3e7;
+    --md-outline-variant: #d6c2c7;
+    --pill-track-bg: rgba(255, 255, 255, 0.78);
+    --pill-track-shadow: 0 3px 10px rgba(0, 0, 0, 0.09);
+    --pill-lens-bg: rgba(255, 217, 224, 0.80);
+    --pill-lens-shadow: 0 1px 4px rgba(0, 0, 0, 0.09);
+    --pill-outer-shadow: 0 0.5px 3px rgba(0, 0, 0, 0.22);
+  }
+  .polarity-panel.dark {
+    background: linear-gradient(135deg, #120d0f 0%, #24191e 100%);
+    color: #f0dfe2;
+    --md-surface: #120d0f;
+    --md-on-surface: #f0dfe2;
+    --md-primary: #ffb1c4;
+    --md-primary-container: #8e2c50;
+    --md-surface-high: #34292d;
+    --md-outline-variant: #524347;
+    --pill-track-bg: rgba(45, 35, 39, 0.62);
+    --pill-track-shadow: 0 4px 12px rgba(0, 0, 0, 0.34);
+    --pill-lens-bg: rgba(142, 44, 80, 0.64);
+    --pill-lens-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
+    --pill-outer-shadow: 0 0.5px 3.5px rgba(0, 0, 0, 0.45);
+  }
+  .polarity-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+  }
+  .polarity-row.sizes {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .polarity-size-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .size-tag {
+    font-size: 11px;
+    font-family: var(--font-mono);
+    opacity: 0.72;
+    min-width: 34px;
+  }
+
+  /* Baseline comparison */
+  .compare-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 24px 36px;
+    padding: 8px 0 4px;
+  }
+  .compare-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .compare-item .label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+
+  /* Candidate Matrix */
+  .site-section {
+    margin-bottom: 20px;
+  }
+  .site-section:last-child { margin-bottom: 0; }
+  .site-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px 12px;
+    margin-bottom: 10px;
+  }
+  .site-head h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .site-head .hint {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .cand-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(232px, 1fr));
+    gap: 12px;
+  }
+  .cand-card {
+    border: 1.5px solid var(--card-border);
+    border-radius: 16px;
+    padding: 14px;
+    background: color-mix(in srgb, var(--card-bg) 92%, var(--page-bg));
+    cursor: pointer;
+    transition: border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    text-align: left;
+    color: inherit;
+    font-family: inherit;
+  }
+  .cand-card:hover {
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    transform: translateY(-1px);
+  }
+  .cand-card[data-picked="true"] {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+  .cand-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .cand-name {
+    font-size: 13px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .cand-code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--text-main) 8%, transparent);
+    color: var(--text-muted);
+  }
+  .cand-tag {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-on-soft);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .cand-zoom {
+    position: relative;
+    height: 92px;
+    border-radius: 12px;
+    background:
+      linear-gradient(180deg, color-mix(in srgb, var(--text-main) 4%, transparent), color-mix(in srgb, var(--text-main) 2%, transparent));
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+  }
+  .cand-zoom.show-grid::before {
+    content: "";
+    position: absolute;
+    width: 160px;
+    height: 100px;
+    background-image:
+      linear-gradient(to right, rgba(178, 35, 84, 0.14) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(178, 35, 84, 0.14) 1px, transparent 1px);
+    background-size: 10px 10px;
+    border: 1px solid rgba(178, 35, 84, 0.25);
+    pointer-events: none;
+  }
+  .cand-zoom svg {
+    width: 128px;
+    height: 80px;
+    display: block;
+    position: relative;
+    z-index: 1;
+  }
+  .cand-zoom.show-grid::after {
+    content: "";
+    position: absolute;
+    width: 116px;
+    height: 68px;
+    border: 1px dashed rgba(37, 99, 235, 0.5);
+    pointer-events: none;
+    z-index: 2;
+  }
+  .cand-slots {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .mini-slot {
+    height: 32px;
+    border-radius: 999px;
+    display: grid;
+    place-items: center;
+    font-size: 0;
+  }
+  .mini-slot.light-off { background: #fff; color: #201a1b; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  .mini-slot.light-on  { background: #ffd9e0; color: #b22354; }
+  .mini-slot.dark-off  { background: #261d20; color: #f0dfe2; }
+  .mini-slot.dark-on   { background: #8e2c50; color: #ffb1c4; }
+  .mini-slot svg { width: 32px; height: 20px; display: block; }
+  .cand-desc {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text-muted);
+    line-height: 1.45;
+  }
+
+  /* Spec table */
+  .spec-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+  }
+  @media (min-width: 820px) {
+    .spec-grid { grid-template-columns: repeat(3, 1fr); }
+  }
+  .spec-item {
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--text-main) 4%, transparent);
+  }
+  .spec-item .k {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-bottom: 2px;
+  }
+  .spec-item .v {
+    font-size: 13px;
+    font-weight: 600;
+    font-family: var(--font-mono);
+  }
+  .notes {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .notes li { margin-bottom: 6px; }
+  .notes strong { color: var(--text-main); }
+
+  /* Round 7: 123-b artistic lettering comparison strip */
+  .art-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(194px, 1fr));
+    gap: 12px;
+  }
+  .art-card {
+    border: 1.5px solid var(--card-border);
+    border-radius: 16px;
+    padding: 12px;
+    background: color-mix(in srgb, var(--card-bg) 94%, var(--page-bg));
+    cursor: pointer;
+    transition: border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    text-align: left;
+    color: inherit;
+    font-family: inherit;
+  }
+  .art-card:hover {
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    transform: translateY(-1px);
+  }
+  .art-card[data-picked="true"] {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+  .art-zoom-pair {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .art-zoom {
+    height: 82px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+  }
+  .art-zoom.light { background: #fff8f7; color: #201a1b; border: 1px solid #ecdce0; }
+  .art-zoom.dark  { background: #120d0f; color: #ffb1c4; }
+  .art-zoom svg { width: 112px; height: 70px; display: block; }
+  .art-mini-pills {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding-top: 2px;
+  }
+  .mini-pill {
+    width: 135px;
+    height: 38px;
+    border-radius: 999px;
+    padding: 3px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    align-items: center;
+  }
+  .mini-pill.light { background: #fff8f7; color: #201a1b; box-shadow: 0 1px 6px rgba(0,0,0,0.08); }
+  .mini-pill.dark  { background: #22191c; color: #f0dfe2; box-shadow: 0 2px 7px rgba(0,0,0,0.28); }
+  .mini-pill .mp-slot {
+    height: 32px;
+    border-radius: 999px;
+    display: grid;
+    place-items: center;
+  }
+  .mini-pill.light .mp-slot.sel { background: #ffd9e0; color: #b22354; }
+  .mini-pill.dark  .mp-slot.sel { background: #8e2c50; color: #ffb1c4; }
+  .mini-pill svg { width: 32px; height: 20px; display: block; }
+
+  /* Round 9: LTX comparison strip */
+  .ltx-cmp-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(248px, 1fr));
+    gap: 12px;
+  }
+  .ltx-cmp-card {
+    border: 1.5px solid var(--card-border);
+    border-radius: 16px;
+    padding: 14px;
+    background: color-mix(in srgb, var(--card-bg) 94%, var(--page-bg));
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    text-align: left;
+    color: inherit;
+    font-family: inherit;
+  }
+  .ltx-cmp-card.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  .ltx-cmp-zoom-wrap {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .ltx-cmp-zoom {
+    position: relative;
+    height: 78px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+  }
+  .ltx-cmp-zoom.light { background: #fff8f7; color: #201a1b; border: 1px solid #ecdce0; }
+  .ltx-cmp-zoom.dark  { background: #120d0f; color: #ffb1c4; }
+  .ltx-cmp-zoom svg { width: 104px; height: 65px; display: block; }
+  .ltx-cmp-metrics {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    background: color-mix(in srgb, var(--text-main) 4%, transparent);
+    border-radius: 8px;
+    padding: 6px 8px;
+    line-height: 1.45;
+  }
+  .ltx-cmp-pills {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* Capture helper classes */
+  body.capture-only-sheet .controls { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="page-head">
+    <div>
+      <h1>顶栏切站胶囊图标 · 123 / LTX / GURU</h1>
+      <p class="sub">替换 <code>SiteSwitcherIcons.kt</code> 字体字标 · 单色纯填充路径 · 点击任意候选切换上方胶囊实时效果</p>
+    </div>
+    <span class="badge">v1.0 定稿 · 已接入 SiteSwitcherIcons</span>
+  </header>
+
+  <nav class="controls" aria-label="预览控制">
+    <div class="ctrl-group">
+      <span class="ctrl-label">主题</span>
+      <div class="seg" role="group" aria-label="主题切换">
+        <button type="button" data-set="theme" data-val="light" aria-pressed="true">浅色</button>
+        <button type="button" data-set="theme" data-val="dark" aria-pressed="false">深色</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">尺寸</span>
+      <div class="seg" role="group" aria-label="图标高度">
+        <button type="button" data-set="size" data-val="16" aria-pressed="false">16dp</button>
+        <button type="button" data-set="size" data-val="18" aria-pressed="false">18dp</button>
+        <button type="button" data-set="size" data-val="20" aria-pressed="true">20dp</button>
+        <button type="button" data-set="size" data-val="22" aria-pressed="false">22dp</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">背景</span>
+      <div class="seg" role="group" aria-label="背景样式">
+        <button type="button" data-set="bg" data-val="surface" aria-pressed="false">纯色</button>
+        <button type="button" data-set="bg" data-val="cover" aria-pressed="true">渐变封面</button>
+        <button type="button" data-set="bg" data-val="poster" aria-pressed="false">色块海报</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">玻璃</span>
+      <div class="seg" role="group" aria-label="液态玻璃模式">
+        <button type="button" data-set="glass" data-val="ultra" aria-pressed="true">液态玻璃</button>
+        <button type="button" data-set="glass" data-val="none" aria-pressed="false">实色兜底</button>
+      </div>
+    </div>
+    <label class="ctrl-check"><input type="checkbox" id="toggle-grid">网格/安全区</label>
+    <label class="ctrl-check"><input type="checkbox" id="toggle-squint">眯眼模糊</label>
+  </nav>
+
+  <!-- Hero: Live Pill Preview (1x Topbar + 2x) -->
+  <section class="card" id="hero-card">
+    <div class="card-title">
+      <h2>放进胶囊后的真实效果（可点击切换站点）</h2>
+      <span id="combo-readout">123-a + ltx-a + guru-a · 32×20dp</span>
+    </div>
+
+    <div class="hero-grid">
+      <div class="stage bg-cover-light" id="stage-1x">
+        <span class="stage-label">1× 顶栏实寸 · 135×38dp</span>
+        <div class="topbar-1x">
+          <div class="topbar-left">
+            <span class="brand-logo">123<span class="dot">.</span></span>
+            <div class="pill" id="pill-1x" data-glass="ultra" role="tablist" aria-label="站点切换 1x">
+              <div class="pill-track"></div>
+              <div class="pill-lens"></div>
+              <div class="pill-layer outer">
+                <button class="pill-slot" type="button" role="tab" data-idx="0" data-selected="true" aria-label="123"></button>
+                <button class="pill-slot" type="button" role="tab" data-idx="1" data-selected="false" aria-label="LTX"></button>
+                <button class="pill-slot" type="button" role="tab" data-idx="2" data-selected="false" aria-label="GURU"></button>
+              </div>
+              <div class="pill-layer inner" aria-hidden="true">
+                <div class="pill-slot" data-idx="0"></div>
+                <div class="pill-slot" data-idx="1"></div>
+                <div class="pill-slot" data-idx="2"></div>
+              </div>
+            </div>
+          </div>
+          <div class="glass-btn-group" aria-hidden="true">
+            <span class="glass-icon-btn">
+              <svg viewBox="0 0 960 960" fill="currentColor"><g transform="translate(0,960)"><path d="M380-320q-109 0-184.5-75.5T120-580q0-109 75.5-184.5T380-840q109 0 184.5 75.5T640-580q0 44-14 83t-38 69l224 224q11 11 11 28t-11 28q-11 11-28 11t-28-11L532-372q-30 24-69 38t-83 14Zm0-80q75 0 127.5-52.5T560-580q0-75-52.5-127.5T380-760q-75 0-127.5 52.5T200-580q0 75 52.5 127.5T380-400Z"/></g></svg>
+            </span>
+            <span class="glass-icon-btn">
+              <svg viewBox="0 0 960 960" fill="currentColor"><g transform="translate(0,960)"><path d="m297-581 149-243q6-10 15-14.5t19-4.5q10 0 19 4.5t15 14.5l149 243q6 10 6 21t-5 20q-5 9-14 14.5t-21 5.5H331q-12 0-21-5.5T296-540q-5-9-5-20t6-21ZM700-80q-75 0-127.5-52.5T520-260q0-75 52.5-127.5T700-440q75 0 127.5 52.5T880-260q0 75-52.5 127.5T700-80Zm-580-60v-240q0-17 11.5-28.5T160-420h240q17 0 28.5 11.5T440-380v240q0 17-11.5 28.5T400-100H160q-17 0-28.5-11.5T120-140Z"/></g></svg>
+            </span>
+          </div>
+        </div>
+        <span class="stage-meta">slot 43×32dp · pad 3dp</span>
+      </div>
+
+      <div class="stage bg-cover-light" id="stage-2x">
+        <span class="stage-label">2× 放大对照 · 270×76px</span>
+        <div class="stage-2x-wrap">
+          <div class="pill" id="pill-2x" data-glass="ultra" style="--pill-scale: 2;" role="tablist" aria-label="站点切换 2x">
+            <div class="pill-track"></div>
+            <div class="pill-lens"></div>
+            <div class="pill-layer outer">
+              <button class="pill-slot" type="button" role="tab" data-idx="0" data-selected="true" aria-label="123"></button>
+              <button class="pill-slot" type="button" role="tab" data-idx="1" data-selected="false" aria-label="LTX"></button>
+              <button class="pill-slot" type="button" role="tab" data-idx="2" data-selected="false" aria-label="GURU"></button>
+            </div>
+            <div class="pill-layer inner" aria-hidden="true">
+              <div class="pill-slot" data-idx="0"></div>
+              <div class="pill-slot" data-idx="1"></div>
+              <div class="pill-slot" data-idx="2"></div>
+            </div>
+          </div>
+        </div>
+        <span class="stage-meta">点击任意槽位观察双层裁剪变色</span>
+      </div>
+    </div>
+
+    <!-- Simultaneous Light & Dark multi-size strip -->
+    <div class="snapshot-strip">
+      <div class="polarity-panel light">
+        <div class="polarity-row"><strong style="font-size:12px;">浅色多尺寸对照（18 / 20 / 22dp）</strong></div>
+        <div class="polarity-row sizes" id="strip-light"></div>
+      </div>
+      <div class="polarity-panel dark">
+        <div class="polarity-row"><strong style="font-size:12px;">深色多尺寸对照（18 / 20 / 22dp）</strong></div>
+        <div class="polarity-row sizes" id="strip-dark"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Baseline vs Selected -->
+  <section class="card">
+    <div class="card-title">
+      <h2>现状字标 vs 当前选中方案</h2>
+      <span>1× 对比 · 同胶囊同色彩</span>
+    </div>
+    <div class="compare-row">
+      <div class="compare-item">
+        <div class="pill" id="pill-baseline" data-glass="ultra">
+          <div class="pill-track"></div>
+          <div class="pill-lens"></div>
+          <div class="pill-layer outer">
+            <div class="pill-slot" data-idx="0" data-selected="true"><span class="wordmark-text">123</span></div>
+            <div class="pill-slot" data-idx="1"><span class="wordmark-text">LTX</span></div>
+            <div class="pill-slot" data-idx="2"><span class="wordmark-text gru">GRU</span></div>
+          </div>
+          <div class="pill-layer inner" aria-hidden="true">
+            <div class="pill-slot" data-idx="0"><span class="wordmark-text">123</span></div>
+            <div class="pill-slot" data-idx="1"><span class="wordmark-text">LTX</span></div>
+            <div class="pill-slot" data-idx="2"><span class="wordmark-text gru">GRU</span></div>
+          </div>
+        </div>
+        <span class="label">现有字体字标（123 / LTX / GRU）</span>
+      </div>
+      <div class="compare-item">
+        <div class="pill" id="pill-compare-new" data-glass="ultra">
+          <div class="pill-track"></div>
+          <div class="pill-lens"></div>
+          <div class="pill-layer outer">
+            <div class="pill-slot" data-idx="0" data-selected="true"></div>
+            <div class="pill-slot" data-idx="1"></div>
+            <div class="pill-slot" data-idx="2"></div>
+          </div>
+          <div class="pill-layer inner" aria-hidden="true">
+            <div class="pill-slot" data-idx="0"></div>
+            <div class="pill-slot" data-idx="1"></div>
+            <div class="pill-slot" data-idx="2"></div>
+          </div>
+        </div>
+        <span class="label" id="compare-new-label">新方案（123-a / ltx-a / guru-a）</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Round 7: 123-b Artistic Lettering Comparison -->
+  <section class="card" id="art-compare-card">
+    <div class="card-title">
+      <h2>123-b 唇内艺术字对比（搭配定稿 ltx-a / guru-c）</h2>
+      <span>复用同一外唇轮廓 · 点击任一卡片切换顶部预览</span>
+    </div>
+    <div class="art-grid" id="art-mount"></div>
+  </section>
+
+  <!-- Round 9: LTX-a Before / After vs Official LTX -->
+  <section class="card" id="ltx-compare-card">
+    <div class="card-title">
+      <h2>Round 9 · LTX 修改前后 vs 官方图标对比（搭配定稿 123-b-script / guru-c）</h2>
+      <span>ltx-a 缩短 T 右横梁 · 官方路径等比缩放进 32×20</span>
+    </div>
+    <div class="ltx-cmp-grid" id="ltx-cmp-mount"></div>
+  </section>
+
+  <!-- 9 Candidates Matrix -->
+  <section class="card" id="matrix-card">
+    <div class="card-title">
+      <h2>全部候选方向（点击选入上方胶囊对比）</h2>
+      <span>每张含 4× 放大检视 + 浅/深色选中与未选中实寸</span>
+    </div>
+    <div id="matrix-mount"></div>
+  </section>
+
+  <!-- Family Spec -->
+  <section class="card">
+    <div class="card-title">
+      <h2>定稿精修记录（Round 9 · LTX 横梁精修与官方对比）</h2>
+      <span>docs/designs/v2.5.0-site-switcher-icons/style-spec.json</span>
+    </div>
+    <div class="spec-grid" style="margin-bottom:14px;">
+      <div class="spec-item"><div class="k">锁定组合</div><div class="v">123-b-script + ltx-a + guru-c</div></div>
+      <div class="spec-item"><div class="k">统一画布 viewBox</div><div class="v">0 0 32 20 (1.6:1)</div></div>
+      <div class="spec-item"><div class="k">推荐显示尺寸</div><div class="v">32×20dp（兼容 18–22dp）</div></div>
+      <div class="spec-item"><div class="k">123-b 精修</div><div class="v">下唇加宽 · 3 右下留白≥1.7u</div></div>
+      <div class="spec-item"><div class="k">ltx-a 精修</div><div class="v">T 底收回安全区 · 斜率统一</div></div>
+      <div class="spec-item"><div class="k">guru-c 精修</div><div class="v">融入 G + 大波浪 + 侧脸</div></div>
+    </div>
+    <ul class="notes">
+      <li><strong>Round 9（ltx-a 右横梁精修 vs 官方 LTX）：</strong>将 <code>T</code> 右横梁终点从 <code>tx=25.6</code>（tip <code>27.1</code>）沿原斜率收回至 <code>tx=21.5</code>（tip <code>23.0</code>，缩短 <code>4.1u</code>），左右外伸从 <code>4.5u : 9.2u</code> 优化至 <code>4.5u : 5.1u</code>，不再戳进 <code>X</code> 的右臂，顶部 V 口清晰利落；同时将 <code>ltx.io</code> 原始路径等比缩放进 <code>32×20</code> 作为 <code>ltx-official</code> 对照（宽高比 <code>2.33:1</code>，高 <code>12.43u</code>，视觉份量显著重于家族线宽）。</li>
+      <li><strong>Round 8（123-b-script 手写连笔花体精修）：</strong>按选定方向将唇内 <code>123</code> 整体微缩内收居中（<code>x∈[6.36, 25.15]</code>，<code>y∈[6.60, 15.20]</code>），实测各数字到唇外缘最小净距：<code>1: 1.50u→2.10u</code>、<code>2: 1.60u→2.12u</code>、<code>3: 1.16u→2.22u</code>（近翻倍），字间净距 <code>1↔2=0.99u</code>、<code>2↔3=1.14u</code>，完全告别贴边。</li>
+      <li><strong>Round 7（123-b 唇内艺术字对比）：</strong>保留 <code>123-b</code> 原版圆润对照与完全一致的外唇轮廓，新增 4 版艺术字：<code>123-b-serif</code>（复古高定衬线）、<code>123-b-italic</code>（时尚斜体衬线，与 <code>ltx-a</code> 斜率呼应且贴合唇形上宽下窄）、<code>123-b-script</code>（手写连笔花体）、<code>123-b-ribbon</code>（唇弧飘带体）。均通过 18/20/22dp 深浅色清晰度与安全边距校验。</li>
+      <li><strong>123-b（原版唇形徽标）：</strong>按红框反馈拉宽丰润下唇底部曲线并微缩居中 <code>123</code>，数字 <code>3</code> 右下角到唇外缘净距提升至 <code>2.5–3.2u</code>，彻底包裹不贴边。</li>
+      <li><strong>ltx-a（手绘斜切）：</strong>保留手绘斜切张力，将 <code>T</code> 长竖底端收回 <code>y=18.3</code> 安全区，统一 <code>L/T</code> 主斜率与笔重（<code>~2.3u</code>），让 <code>T</code> 横梁与 <code>X</code> 交叉处更通透无黑团。</li>
+      <li><strong>guru-c（波浪剪影徽 G）：</strong>参考你的金色 <code>G</code> 局部特写，将整体轮廓重塑为清晰开口 <code>G</code>，左侧雕刻两股丰盈欧美女大波浪 S 卷与波浪发缘，内部精致侧脸（额头/微翘鼻尖/唇峰/下巴/柔颈）与右侧 <code>G</code> 横杠拉开充足呼吸空间。另附开放线条版 <code>guru-c-open</code> 供对比。</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+const ICONS = {
+  "123": [
+    {
+      id: "123-a",
+      name: "流线徽章",
+      badge: "新",
+      desc: "参考图 6#02 简化：上下两股厚薄渐变旋弧绸带包裹饱满 123，20dp 下也有浓郁徽章感。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path d="M16.4 1.1C20.9 1.1 24.8 2.2 27.6 4.1C25.3 3.5 22.4 3.6 19.7 4.4C17.2 5.1 15 4.8 13.4 3.6C14.7 3.4 16 2.9 17 2.1C15.6 1.9 13.8 2.3 11.9 3.2C8.6 4.7 5.7 6.8 4.4 9.2C4.1 9.7 3.4 9.8 3 9.4C2.6 9 2.6 8.3 2.9 7.8C5 4.2 10.1 1.1 16.4 1.1ZM15.6 18.9C11.1 18.9 7.2 17.8 4.4 15.9C6.7 16.5 9.6 16.4 12.3 15.6C14.8 14.9 17 15.2 18.6 16.4C17.3 16.6 16 17.1 15 17.9C16.4 18.1 18.2 17.7 20.1 16.8C23.4 15.3 26.3 13.2 27.6 10.8C27.9 10.3 28.6 10.2 29 10.6C29.4 11 29.4 11.7 29.1 12.2C27 15.8 21.9 18.9 15.6 18.9ZM9.5 6.4C10.1 6.4 10.6 6.9 10.6 7.5V12.8C10.6 13.4 10.1 13.9 9.5 13.9C8.9 13.9 8.4 13.4 8.4 12.8V8.9L7.9 9.2C7.4 9.5 6.9 9.4 6.6 8.9C6.3 8.4 6.4 7.9 6.9 7.6L8.8 6.6C9 6.5 9.3 6.4 9.5 6.4ZM15.5 6.3C17.3 6.3 18.5 7.4 18.5 8.9C18.5 10 17.9 10.8 16.6 11.7L15 12.6H17.7C18.2 12.6 18.6 13 18.6 13.5C18.6 14 18.2 14.4 17.7 14.4H13.1C12.5 14.4 12.1 14 12.1 13.4C12.1 13.1 12.2 12.8 12.5 12.6L15.3 10.5C16.1 9.9 16.4 9.3 16.4 8.8C16.4 8.2 16 7.9 15.4 7.9C14.8 7.9 14.4 8.2 14.3 8.7C14.1 9.2 13.6 9.5 13.1 9.3C12.6 9.1 12.4 8.6 12.5 8.1C12.9 7 14 6.3 15.5 6.3ZM22.4 6.3C24.1 6.3 25.2 7.2 25.2 8.5C25.2 9.3 24.8 10 24 10.3C24.9 10.6 25.5 11.3 25.5 12.2C25.5 13.6 24.1 14.4 22.2 14.4C20.6 14.4 19.6 13.7 19.2 12.6C19.1 12.1 19.4 11.6 19.9 11.4C20.4 11.2 20.9 11.5 21.1 12C21.3 12.4 21.7 12.7 22.2 12.7C23 12.7 23.4 12.4 23.4 11.9C23.4 11.3 22.9 11 22 11H21.7C21.2 11 20.8 10.6 20.8 10.1C20.8 9.6 21.2 9.2 21.7 9.2H22C22.8 9.2 23.2 8.9 23.2 8.4C23.2 7.9 22.8 7.6 22.2 7.6C21.7 7.6 21.3 7.8 21.1 8.2C20.9 8.6 20.4 8.8 19.9 8.5C19.5 8.3 19.3 7.8 19.5 7.4C20 6.7 21.1 6.3 22.4 6.3Z"/></svg>`
+    },
+    {
+      id: "123-b",
+      name: "唇形徽标",
+      badge: "原版",
+      desc: "定稿精修：加宽丰润下唇并将 123 适度居中微缩，3 的右下角与唇缘留出充足余量（彻底告别相切）。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path fill-rule="evenodd" d="M10.4 1.3C13.2 1.3 14.9 3.4 16 4.8C17.1 3.4 18.8 1.3 21.6 1.3C24.9 1.3 27.3 5.2 30.2 7.4C31.1 8 31.1 9.4 30.3 10.2C28 12.6 25.8 18.7 16 18.7C6.2 18.7 4 12.6 1.7 10.2C0.9 9.4 0.9 8 1.8 7.4C4.7 5.2 7.1 1.3 10.4 1.3ZM9.4 6.4C9.1 6.4 8.8 6.5 8.6 6.7L7.1 8C6.7 8.3 6.7 8.9 7.1 9.2C7.4 9.6 8 9.6 8.3 9.2L8.5 9V13.8C8.5 14.4 9 14.9 9.6 14.9C10.2 14.9 10.7 14.4 10.7 13.8V7.3C10.7 6.8 10.1 6.4 9.4 6.4ZM14.9 6.3C13.4 6.3 12.3 7.2 12 8.5C11.8 9.1 12.2 9.6 12.7 9.7C13.3 9.8 13.8 9.5 14 9C14.1 8.4 14.4 8.1 14.9 8.1C15.5 8.1 15.8 8.5 15.8 9C15.8 9.6 15.4 10 14.5 10.9L12.2 13.2C11.9 13.5 11.8 13.8 11.8 14.1C11.8 14.5 12.2 14.9 12.8 14.9H17C17.6 14.9 18 14.5 18 13.9C18 13.4 17.6 13 17 13H14.8L16.3 11.5C17.5 10.3 18.1 9.5 18.1 8.5C18.1 7.2 16.8 6.3 14.9 6.3ZM22.2 6.3C20.8 6.3 19.6 7 19.1 8.2C18.9 8.7 19.2 9.3 19.8 9.5C20.3 9.7 20.8 9.4 21 8.9C21.2 8.4 21.6 8.1 22.2 8.1C22.8 8.1 23.2 8.5 23.2 9C23.2 9.6 22.8 9.9 21.9 9.9H21.6C21 9.9 20.6 10.3 20.6 10.8C20.6 11.3 21 11.7 21.6 11.7H22C23 11.7 23.5 12.1 23.5 12.7C23.5 13.3 23 13.7 22.2 13.7C21.5 13.7 21.1 13.4 20.8 12.9C20.6 12.4 20 12.1 19.5 12.3C19 12.5 18.7 13.1 18.9 13.6C19.3 14.7 20.5 15.3 22.1 15.3C24.1 15.3 25.5 14.3 25.5 12.8C25.5 11.7 24.8 10.9 23.9 10.5C24.7 10 25.2 9.3 25.2 8.3C25.2 7.1 24 6.3 22.2 6.3Z"/></svg>`
+    },
+    {
+      id: "123-b-serif",
+      name: "复古高定衬线",
+      badge: "艺术字",
+      desc: "参考图 6#02/8#02：高对比粗细衬线与圆球收尾，端庄摩登，20dp 下依然利落。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path fill-rule="evenodd" d="M10.4 1.3C13.2 1.3 14.9 3.4 16 4.8C17.1 3.4 18.8 1.3 21.6 1.3C24.9 1.3 27.3 5.2 30.2 7.4C31.1 8 31.1 9.4 30.3 10.2C28 12.6 25.8 18.7 16 18.7C6.2 18.7 4 12.6 1.7 10.2C0.9 9.4 0.9 8 1.8 7.4C4.7 5.2 7.1 1.3 10.4 1.3ZM9.7 6.3C9.2 6.8 8.2 7.4 7 7.7C6.6 7.8 6.5 8.2 6.7 8.5C6.9 8.8 7.3 8.9 7.7 8.8L8.1 8.6C8.2 8.6 8.3 8.7 8.3 9V13.2C8.3 13.7 8 13.9 7.5 13.9H7.1C6.7 13.9 6.5 14.1 6.5 14.4C6.5 14.7 6.7 14.9 7.1 14.9H10.9C11.3 14.9 11.5 14.7 11.5 14.4C11.5 14.1 11.3 13.9 10.9 13.9H10.6C10.1 13.9 9.9 13.7 9.9 13.2V6.6C9.9 6.3 9.8 6.2 9.7 6.3ZM15.1 6.2C13.3 6.2 12.1 7.3 12.1 8.6C12.1 9.4 12.6 10 13.3 10C14 10 14.5 9.5 14.5 8.9C14.5 8.4 14.2 8 13.8 7.9C13.9 7.5 14.3 7.2 14.9 7.2C15.7 7.2 16.2 7.9 16.2 8.9C16.2 10 15.5 10.9 14.3 12L12.3 13.8C12 14 11.9 14.3 12 14.6C12.1 14.8 12.3 14.9 12.7 14.9H17.1C17.6 14.9 17.9 14.6 18 14L18.2 13C18.3 12.6 18 12.3 17.6 12.3C17.3 12.3 17.1 12.5 16.9 12.8C16.7 13.2 16.3 13.3 15.7 13.3H14.2L15.6 12.1C17.3 10.7 18.1 9.8 18.1 8.5C18.1 7.1 16.9 6.2 15.1 6.2ZM22.4 6.2C20.7 6.2 19.6 7.1 19.5 8.3C19.4 9 19.9 9.6 20.6 9.6C21.3 9.6 21.7 9.1 21.7 8.5C21.7 8 21.4 7.7 21.1 7.6C21.3 7.3 21.7 7.1 22.2 7.1C23 7.1 23.5 7.7 23.5 8.6C23.5 9.6 22.8 10.1 21.7 10.1H21.3C20.9 10.1 20.7 10.4 20.7 10.7C20.7 11 20.9 11.2 21.3 11.2H21.7C23 11.2 23.7 11.8 23.7 12.8C23.7 13.7 23.1 14.3 22.2 14.3C21.5 14.3 21.1 14 20.9 13.6C21.3 13.5 21.6 13.1 21.6 12.7C21.6 12.1 21.1 11.6 20.4 11.6C19.7 11.6 19.2 12.2 19.2 12.9C19.2 14.3 20.5 15.3 22.3 15.3C24.3 15.3 25.7 14.2 25.7 12.7C25.7 11.5 24.9 10.8 23.8 10.4C24.8 10 25.3 9.3 25.3 8.2C25.3 7 24.1 6.2 22.4 6.2Z"/></svg>`
+    },
+    {
+      id: "123-b-italic",
+      name: "时尚斜体衬线",
+      badge: "备选",
+      desc: "前倾斜体自然贴合唇形上宽下窄，且斜率与 ltx-a 呼应，整体胶囊节奏最统一。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path fill-rule="evenodd" d="M10.4 1.3C13.2 1.3 14.9 3.4 16 4.8C17.1 3.4 18.8 1.3 21.6 1.3C24.9 1.3 27.3 5.2 30.2 7.4C31.1 8 31.1 9.4 30.3 10.2C28 12.6 25.8 18.7 16 18.7C6.2 18.7 4 12.6 1.7 10.2C0.9 9.4 0.9 8 1.8 7.4C4.7 5.2 7.1 1.3 10.4 1.3ZM11.1 6.3C10.3 6.8 9.2 7.4 8 7.7C7.6 7.8 7.4 8.1 7.5 8.4C7.6 8.8 8 8.9 8.4 8.8L9 8.6L7.7 13.3C7.6 13.7 7.4 13.9 6.9 13.9H6.6C6.2 13.9 5.9 14.1 5.8 14.4C5.7 14.7 5.9 14.9 6.3 14.9H9.8C10.2 14.9 10.4 14.7 10.5 14.4C10.6 14.1 10.4 13.9 10 13.9H9.9C9.5 13.9 9.3 13.7 9.4 13.3L11.5 6.7C11.6 6.3 11.4 6.1 11.1 6.3ZM16.5 6.2C14.5 6.2 12.9 7.3 12.6 8.6C12.4 9.3 12.8 9.9 13.5 9.9C14.2 9.9 14.8 9.4 14.9 8.8C15 8.3 14.8 8 14.5 7.8C14.8 7.5 15.3 7.2 16 7.2C16.8 7.2 17.2 7.9 17 8.8C16.7 9.9 15.8 10.8 14.2 11.9L11.7 13.7C11.4 13.9 11.3 14.2 11.4 14.5C11.4 14.8 11.6 14.9 12 14.9H16.4C16.9 14.9 17.3 14.6 17.5 14.1L17.9 13.1C18 12.7 17.8 12.4 17.4 12.4C17.1 12.4 16.8 12.6 16.6 12.9C16.3 13.3 15.9 13.4 15.2 13.4H13.8L15.4 12.1C17.5 10.7 18.7 9.7 19 8.5C19.3 7.1 18.3 6.2 16.5 6.2ZM24.2 6.2C22.4 6.2 21 7 20.5 8.3C20.3 8.9 20.6 9.6 21.3 9.6C22 9.6 22.6 9.1 22.7 8.5C22.8 8 22.6 7.7 22.3 7.5C22.6 7.3 23.1 7.1 23.6 7.1C24.4 7.1 24.8 7.7 24.6 8.5C24.3 9.5 23.5 10 22.3 10H21.9C21.5 10 21.2 10.3 21.1 10.6C21 10.9 21.2 11.2 21.6 11.2H22C23.3 11.2 23.8 11.8 23.6 12.7C23.3 13.7 22.4 14.3 21.4 14.3C20.7 14.3 20.3 14 20.2 13.6C20.7 13.5 21.1 13.1 21.2 12.6C21.3 12 21 11.5 20.3 11.5C19.6 11.5 18.9 12.1 18.7 12.9C18.3 14.3 19.4 15.3 21.2 15.3C23.3 15.3 25.1 14.2 25.5 12.7C25.8 11.5 25.3 10.8 24.3 10.4C25.4 10 26.2 9.2 26.5 8.2C26.8 7 25.9 6.2 24.2 6.2Z"/></svg>`
+    },
+    {
+      id: "123-b-script",
+      name: "手写连笔花体",
+      badge: "定稿",
+      desc: "精修定稿：三字整体内收居中，唇缘净距全部 ≥ 2.1u（3 右下 1.16u → 2.22u），字距 0.99/1.14u。", 
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path fill-rule="evenodd" d="M10.4 1.3C13.2 1.3 14.9 3.4 16 4.8C17.1 3.4 18.8 1.3 21.6 1.3C24.9 1.3 27.3 5.2 30.2 7.4C31.1 8 31.1 9.4 30.3 10.2C28 12.6 25.8 18.7 16 18.7C6.2 18.7 4 12.6 1.7 10.2C0.9 9.4 0.9 8 1.8 7.4C4.7 5.2 7.1 1.3 10.4 1.3ZM10.7 6.7C10.2 6.5 9.6 6.7 9.1 7.1C8.4 7.7 7.7 8.2 6.9 8.4C6.4 8.6 6.2 9.1 6.5 9.6C6.8 10 7.3 10.1 7.8 9.8C8.3 9.6 8.7 9.3 9 9L7.8 13.3C7.6 13.9 8 14.4 8.6 14.6C9.2 14.7 9.8 14.3 10 13.7L11.4 7.6C11.5 7.2 11.2 6.8 10.7 6.7ZM15.5 6.9C13.7 6.9 12.3 8 12 9.4C11.9 10 12.4 10.5 13 10.5C13.6 10.4 14 10 14.1 9.5C14.3 8.9 14.7 8.5 15.3 8.5C15.9 8.5 16.2 8.9 16.1 9.5C15.8 10.3 15.1 10.9 13.7 11.8L11.6 13.1C11.1 13.4 10.9 14 11.2 14.5C11.5 14.9 12.1 15 12.5 14.7C13.3 14.2 14 14.2 14.7 14.5C15.4 14.8 16.2 14.7 16.7 14.2C17.1 13.9 17.1 13.3 16.7 13C16.4 12.7 15.8 12.7 15.5 13C15.2 13.3 14.9 13.3 14.5 13.1C14.3 13 14.1 12.9 13.9 12.9L15.3 12C16.7 11 17.6 10.2 17.8 9.2C18.1 7.9 17.1 6.9 15.5 6.9ZM22.6 6.6C21.1 6.6 20 7.4 19.5 8.5C19.3 9.1 19.6 9.6 20.2 9.7C20.7 9.8 21.3 9.5 21.4 8.9C21.6 8.4 22 8.1 22.5 8.1C23.1 8.1 23.4 8.5 23.2 9.1C23 9.8 22.4 10.2 21.4 10.2C20.8 10.2 20.4 10.6 20.4 11.2C20.4 11.7 20.8 12.1 21.4 12.1C22.4 12.1 22.8 12.5 22.5 13.1C22.3 13.7 21.6 14 20.8 13.8C20.3 13.7 20 13.4 19.9 13C19.7 12.5 19.2 12.2 18.7 12.4C18.2 12.6 18 13.1 18.2 13.7C18.6 14.7 19.7 15.2 21.1 15.2C22.8 15.2 24.2 14.3 24.6 12.9C24.8 11.9 24.3 11.1 23.4 10.7C24.3 10.2 24.9 9.5 25.1 8.7C25.4 7.4 24.3 6.6 22.6 6.6Z"/></svg>`
+    },
+    {
+      id: "123-b-ribbon",
+      name: "唇弧飘带体",
+      badge: "艺术字",
+      desc: "简洁斜体 123 搭配底部微笑唇光弧线，兼顾高辨识度与丰润光泽感。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path fill-rule="evenodd" d="M10.4 1.3C13.2 1.3 14.9 3.4 16 4.8C17.1 3.4 18.8 1.3 21.6 1.3C24.9 1.3 27.3 5.2 30.2 7.4C31.1 8 31.1 9.4 30.3 10.2C28 12.6 25.8 18.7 16 18.7C6.2 18.7 4 12.6 1.7 10.2C0.9 9.4 0.9 8 1.8 7.4C4.7 5.2 7.1 1.3 10.4 1.3ZM10.7 6C10.1 5.9 9.5 6.1 9 6.5L7.1 7.8C6.7 8.1 6.6 8.7 6.9 9.1C7.2 9.5 7.8 9.6 8.2 9.3L8.8 8.9L7.6 12.9C7.4 13.5 7.8 14.1 8.4 14.3C9 14.4 9.7 14 9.9 13.4L11.3 7.1C11.5 6.6 11.2 6.1 10.7 6ZM16.3 5.9C14.3 5.9 12.7 7 12.4 8.4C12.3 9 12.7 9.6 13.4 9.6C14 9.6 14.4 9.2 14.6 8.6C14.8 7.9 15.3 7.5 16 7.5C16.7 7.5 17.1 8 16.9 8.7C16.6 9.6 15.8 10.3 14.3 11.2L12.1 12.5C11.6 12.8 11.5 13.5 11.8 13.9C12 14.1 12.3 14.2 12.7 14.2H17.3C17.9 14.2 18.3 13.8 18.3 13.2C18.3 12.6 17.9 12.2 17.3 12.2H15.2L16.3 11.5C17.9 10.4 18.9 9.5 19.1 8.3C19.4 6.9 18.2 5.9 16.3 5.9ZM23.7 5.9C22 5.9 20.7 6.8 20.2 8C20 8.6 20.3 9.2 20.9 9.3C21.5 9.4 22.1 9 22.3 8.4C22.5 7.8 23 7.5 23.6 7.5C24.2 7.5 24.6 8 24.4 8.6C24.2 9.4 23.5 9.8 22.4 9.9C21.8 9.9 21.4 10.3 21.4 10.9C21.4 11.4 21.8 11.9 22.4 11.9C23.5 11.9 24 12.3 23.7 13.1C23.4 13.8 22.6 14.2 21.6 14C21 13.9 20.6 13.5 20.4 13.1C20.2 12.5 19.6 12.2 19.1 12.5C18.6 12.8 18.4 13.4 18.7 13.9C19.2 14.9 20.4 15.5 21.9 15.5C24 15.5 25.5 14.4 25.9 12.8C26.1 11.6 25.6 10.8 24.6 10.4C25.5 9.9 26.2 9.1 26.4 8.1C26.6 6.8 25.4 5.9 23.7 5.9ZM8.9 15.1C11.7 15.8 14.5 16.8 17.3 16.8C20 16.8 22.2 16 23.8 15C24.1 14.8 24.5 15.1 24.3 15.5C22.8 16.9 20.4 17.7 17.2 17.7C14 17.7 11.1 16.9 8.7 15.9C8.2 15.7 8.4 15 8.9 15.1Z"/></svg>`
+    },
+    {
+      id: "123-c",
+      name: "霓虹魅心",
+      badge: "保留",
+      desc: "紧凑圆润 123 搭配右上清晰小爱心与底部俏皮弧尾，暗色玻璃下尤为出挑。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path d="M5.4 4.1C6.2 4.1 6.8 4.7 6.8 5.5V13.8C6.8 14.6 6.2 15.2 5.4 15.2C4.6 15.2 4 14.6 4 13.8V8L3.4 8.5C2.8 8.9 2 8.8 1.6 8.2C1.2 7.6 1.4 6.8 2 6.4L4.6 4.4C4.8 4.2 5.1 4.1 5.4 4.1ZM12.8 4.1C15.1 4.1 16.7 5.5 16.7 7.4C16.7 8.8 15.8 9.9 14.2 11.2L12.1 12.7H15.7C16.4 12.7 16.9 13.2 16.9 13.9C16.9 14.6 16.4 15.1 15.7 15.1H9.9C9.2 15.1 8.6 14.5 8.6 13.8C8.6 13.4 8.8 13 9.1 12.8L12.7 9.7C13.7 8.8 14.2 8.1 14.2 7.4C14.2 6.7 13.6 6.2 12.8 6.2C12 6.2 11.5 6.6 11.3 7.3C11.1 8 10.4 8.3 9.8 8.1C9.1 7.9 8.7 7.2 8.9 6.5C9.4 5 10.8 4.1 12.8 4.1ZM21.9 4.1C24 4.1 25.5 5.2 25.7 6.8C25.8 7.7 25.3 8.6 24.5 9C25.6 9.5 26.2 10.4 26.2 11.6C26.2 13.6 24.5 15.1 21.9 15.1C19.8 15.1 18.3 14.1 17.8 12.6C17.6 11.9 18 11.2 18.7 11C19.4 10.8 20.1 11.2 20.3 11.8C20.5 12.5 21.1 12.8 21.9 12.8C22.9 12.8 23.6 12.3 23.6 11.5C23.6 10.7 22.9 10.2 21.7 10.2H21.3C20.6 10.2 20.1 9.7 20.1 9C20.1 8.3 20.6 7.8 21.3 7.8H21.6C22.7 7.8 23.3 7.4 23.3 6.7C23.3 6.1 22.7 5.7 21.9 5.7C21.2 5.7 20.6 6 20.4 6.5C20.1 7.1 19.4 7.4 18.8 7.1C18.2 6.8 17.9 6.1 18.2 5.5C18.8 4.6 20.1 4.1 21.9 4.1ZM27.9 6.9C27.9 6.9 25.4 5.2 25.4 3.4C25.4 2.4 26.2 1.7 27.1 1.7C27.6 1.7 28 2 28.3 2.4C28.6 2 29 1.7 29.5 1.7C30.4 1.7 31.1 2.4 31.1 3.4C31.1 5.2 28.7 6.9 28.7 6.9C28.4 7.1 28.1 7.1 27.9 6.9ZM4.1 16.4C8 17.2 12 17.5 16 17.2C19.9 16.9 23.7 16.1 27.5 14.8C28.1 14.6 28.8 14.9 29 15.5C29.2 16.1 28.9 16.8 28.3 17C24.2 18.3 20.1 19 15.9 19C11.7 19 7.6 18.6 3.7 17.8C3.1 17.7 2.7 17.1 2.8 16.5C3 15.9 3.5 16.2 4.1 16.4Z"/></svg>`
+    },
+    {
+      id: "123-d",
+      name: "流光连笔",
+      badge: "新",
+      desc: "参考图 7#01 / 8#04 简化：斜体飘逸 123，底部回环丝带托住数字，流畅浪漫。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path d="M9.6 2.1C10.3 2.3 10.6 3.1 10.4 3.8L7.6 13.6C7.4 14.3 6.6 14.7 5.9 14.5C5.2 14.3 4.8 13.5 5.1 12.8L7.3 5.2L6.1 5.9C5.5 6.3 4.7 6.1 4.4 5.5C4 4.9 4.2 4.2 4.8 3.8L8.1 2C8.6 1.8 9.1 1.8 9.6 2.1ZM17.6 2C20.2 2 21.6 3.7 21 6.1C20.6 7.8 19.3 9.1 17 10.5L14.2 12.3C15.1 12.1 16.1 12.1 17.3 12.5C18.5 12.8 19.4 12.7 20.1 12.2C20.7 11.8 21.5 12 21.8 12.6C22.1 13.2 21.9 14 21.2 14.4C19.8 15.2 18.2 15.2 16.2 14.6C14.7 14.2 13.5 14.3 12.3 14.9C11.6 15.2 10.8 14.9 10.6 14.2C10.4 13.6 10.6 13 11.1 12.6C12.2 11.7 13.7 10.6 15.7 9.1C17.2 8 18 7.1 18.2 6.2C18.4 5.3 17.9 4.7 17 4.7C16.1 4.7 15.4 5.2 14.9 6C14.5 6.6 13.8 6.8 13.2 6.5C12.6 6.1 12.4 5.4 12.7 4.8C13.6 3 15.3 2 17.6 2ZM25.9 2.2C28 2.2 29.4 3.6 29 5.5C28.7 6.8 27.9 7.8 26.8 8.3C27.8 9 28.2 10.3 27.8 11.9C27.1 14.5 24.7 16.3 21.4 16.5C19.1 16.7 16.7 16.1 14.7 15.2C12.8 14.4 11 14.4 9.5 15.2C8.1 15.9 7.3 16.8 8.4 17.2C10.2 17.9 13.6 17.6 16.7 16.4C17.3 16.2 17.9 16.5 18.2 17C18.4 17.6 18.1 18.2 17.5 18.5C13.9 19.8 9.6 20 6.9 18.8C4.4 17.7 4.9 15 7.7 13.4C10 12.1 12.8 12.1 15.7 13.4C17.4 14.2 19.4 14.5 21.2 14.4C23.6 14.2 25.1 13.1 25.5 11.5C25.8 10.4 25.2 9.7 23.8 9.7C23.1 9.7 22.6 9.1 22.7 8.4C22.9 7.7 23.4 7.2 24.1 7.2C25.3 7.2 26.2 6.6 26.4 5.7C26.7 4.8 26.2 4.2 25.3 4.2C24.5 4.2 23.8 4.6 23.4 5.3C23.1 5.9 22.4 6.1 21.8 5.8C21.2 5.4 21 4.7 21.3 4.1C22.3 2.9 24 2.2 25.9 2.2Z"/></svg>`
+    }
+  ],
+  "ltx": [
+    {
+      id: "ltx-a",
+      name: "手绘斜切",
+      badge: "定稿",
+      desc: "Round 9 精修：T 右横梁收回 4.1u（tx=25.6→21.5），左右外伸趋近对称（4.5u/5.1u），X 顶部 V 口彻底打开。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path d="M8.6 2.1C9.3 2.3 9.7 2.9 9.5 3.6L7.2 12.1L11.5 11.2C12.1 11.1 12.7 11.5 12.8 12.1C13 12.7 12.6 13.3 11.9 13.5L5.8 14.8C5.1 15 4.4 14.5 4.2 13.8C4.1 13.5 4.1 13.2 4.2 12.9L6.9 2.9C7.1 2.2 7.9 1.8 8.6 2.1ZM11.5 6.4L21.5 4.5C22.2 4.4 22.9 4.8 23 5.6C23.2 6.3 22.7 7 22 7.1L17.9 7.9L14.5 17.5C14.3 18.2 13.5 18.6 12.8 18.3C12 18 11.6 17.2 11.9 16.5L15 8.4L12 9C11.3 9.1 10.6 8.7 10.5 7.9C10.3 7.2 10.8 6.5 11.5 6.4ZM20.1 2.2C20.7 1.8 21.5 2 21.9 2.6L24.2 6.1L26.7 2.5C27.1 1.9 28 1.8 28.6 2.2C29.2 2.6 29.3 3.5 28.9 4.1L25.7 8.8L28.7 13.7C29.1 14.3 28.9 15.2 28.3 15.6C27.7 16 26.8 15.8 26.4 15.1L24 11.2L21.2 15C20.8 15.6 19.9 15.7 19.3 15.3C18.7 14.9 18.6 14 19 13.4L22.3 8.8L19.6 4.1C19.2 3.5 19.4 2.6 20.1 2.2Z"/></svg>`
+    },
+    {
+      id: "ltx-official",
+      name: "官方 Ltx",
+      badge: "官方对比",
+      desc: "来自 ltx.io 提供的 3 段原始路径等比缩放进 32×20（2.33:1 宽扁比例，笔重较粗，第三方品牌标仅作对比）。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path d="M1.5 15.44V6.7C1.5 6.54 1.56 6.39 1.68 6.29C1.78 6.2 1.88 6.16 2 6.16H4.7C4.85 6.16 5.01 6.22 5.12 6.33C5.21 6.42 5.25 6.53 5.25 6.66V12.8C5.25 12.96 5.38 13.09 5.54 13.09H9.84C9.99 13.09 10.15 13.14 10.26 13.25C10.34 13.35 10.39 13.46 10.39 13.59V15.66C10.39 15.84 10.31 16.02 10.16 16.12C10.08 16.18 9.98 16.21 9.87 16.21L2.27 16.21C1.85 16.21 1.5 15.87 1.5 15.44ZM15.71 16.21C14.86 16.21 14.12 16.08 13.48 15.82C12.84 15.56 12.34 15.14 11.99 14.55C11.63 13.97 11.46 13.19 11.46 12.22L11.46 9.11L9.93 9.11C9.79 9.11 9.68 9.06 9.58 8.96C9.49 8.87 9.44 8.75 9.44 8.61L9.45 6.66C9.45 6.51 9.5 6.4 9.59 6.3C9.68 6.2 9.8 6.15 9.94 6.15L11.47 6.16L11.47 4.29C11.47 4.14 11.52 4.03 11.62 3.93C11.71 3.83 11.82 3.78 11.96 3.78L14.67 3.79C14.81 3.79 14.92 3.84 15.02 3.94C15.11 4.03 15.16 4.15 15.16 4.29L15.15 6.16L17.51 6.17C17.64 6.17 17.76 6.22 17.85 6.32C17.95 6.41 17.99 6.53 17.99 6.67L17.99 8.62C17.99 8.77 17.94 8.88 17.85 8.98C17.75 9.08 17.64 9.13 17.5 9.13L15.15 9.12L15.14 11.9C15.14 12.28 15.21 12.57 15.36 12.78C15.51 12.99 15.75 13.1 16.07 13.1L17.64 13.1C17.78 13.1 17.9 13.15 17.99 13.25C18.08 13.35 18.13 13.47 18.13 13.61L18.12 15.71C18.12 15.86 18.08 15.97 17.98 16.07C17.89 16.17 17.77 16.22 17.64 16.21L15.71 16.21L15.71 16.21ZM19.97 16.21C19.84 16.21 19.74 16.16 19.66 16.07C19.58 15.98 19.54 15.88 19.54 15.76C19.54 15.73 19.55 15.68 19.56 15.63C19.57 15.58 19.6 15.53 19.63 15.47L22.61 11.14C22.66 11.07 22.66 10.99 22.61 10.92L19.93 6.9C19.91 6.86 19.89 6.81 19.87 6.76C19.85 6.71 19.84 6.66 19.84 6.61C19.84 6.49 19.88 6.39 19.97 6.3C20.06 6.21 20.16 6.16 20.27 6.16H23.11C23.29 6.16 23.42 6.21 23.5 6.29C23.59 6.37 23.65 6.45 23.69 6.51L24.93 8.37C25 8.49 25.17 8.49 25.25 8.37L26.48 6.51C26.53 6.45 26.6 6.37 26.68 6.29C26.76 6.21 26.88 6.16 27.06 6.16H29.77C29.89 6.16 29.98 6.21 30.07 6.3C30.16 6.39 30.2 6.49 30.2 6.59C30.2 6.65 30.2 6.71 30.18 6.76C30.17 6.81 30.15 6.86 30.11 6.9L27.38 10.92C27.33 10.99 27.33 11.08 27.38 11.14L30.41 15.48C30.45 15.53 30.47 15.58 30.48 15.63C30.49 15.68 30.5 15.73 30.5 15.77C30.5 15.88 30.46 15.98 30.37 16.07C30.28 16.16 30.18 16.21 30.07 16.21H27.09C26.93 16.21 26.82 16.17 26.74 16.09C26.67 16.02 26.6 15.95 26.56 15.88L25.19 13.87C25.11 13.76 24.95 13.76 24.87 13.86L23.41 15.88C23.37 15.94 23.32 16.02 23.24 16.09C23.15 16.17 23.03 16.21 22.87 16.21H19.97Z"/></svg>`
+    },
+    {
+      id: "ltx-b",
+      name: "方格错层",
+      badge: "备选",
+      desc: "灵感图 9：三字等重连续体错层紧抱，用内部负空间棋盘格实现「大格→小格→无格」，丝滑不突兀。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path fill-rule="evenodd" d="M3.2 4.6C3.2 3.9 3.8 3.3 4.5 3.3H6.3C7 3.3 7.6 3.9 7.6 4.6V13.8H11.8C12.5 13.8 13.1 14.4 13.1 15.1V15.9C13.1 16.6 12.5 17.2 11.8 17.2H4.5C3.8 17.2 3.2 16.6 3.2 15.9V4.6ZM4.1 4.6V6.2H5.7V4.6H4.1ZM5.7 6.8V8.4H7.2V6.8H5.7ZM4.1 9V10.6H5.7V9H4.1ZM5.7 11.2V12.8H7.2V11.2H5.7ZM4.1 13.8V15.6H5.9V13.8H4.1ZM7.6 15V16.4H9.1V15H7.6ZM9.5 2.3H21.1C21.8 2.3 22.4 2.9 22.4 3.6V4.4C22.4 5.1 21.8 5.7 21.1 5.7H17.3V16.6C17.3 17.3 16.7 17.9 16 17.9H14.6C13.9 17.9 13.3 17.3 13.3 16.6V5.7H9.5C8.8 5.7 8.2 5.1 8.2 4.4V3.6C8.2 2.9 8.8 2.3 9.5 2.3ZM10.2 3.2V4.2H11.2V3.2H10.2ZM12.2 4V4.9H13.1V4H12.2ZM14.6 3.2V4.1H15.5V3.2H14.6ZM14.6 6.8V7.7H15.5V6.8H14.6ZM21.2 4.9C21.8 4.4 22.7 4.6 23.2 5.2L25.4 8.5L27.6 5.2C28 4.6 28.9 4.4 29.6 4.9C30.2 5.4 30.4 6.2 29.9 6.9L27.1 11L30 15.3C30.4 16 30.3 16.9 29.6 17.3C28.9 17.8 28.1 17.6 27.6 17L25.4 13.6L23.2 17C22.7 17.6 21.8 17.8 21.2 17.3C20.5 16.9 20.3 16 20.8 15.3L23.7 11L20.9 6.9C20.4 6.2 20.6 5.4 21.2 4.9Z"/></svg>`
+    },
+    {
+      id: "ltx-c",
+      name: "连续消融",
+      badge: "",
+      desc: "不交叠对照版：同样保持等重连续轮廓，只用内部棋盘格由大到小再归零，远比碎块协调。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path fill-rule="evenodd" d="M2.6 2.8H5.8C6 2.8 6.2 3 6.2 3.2V13.8H10.2C10.5 13.8 10.7 14 10.7 14.3V16.7C10.7 17 10.5 17.2 10.2 17.2H2.6C2.3 17.2 2.1 17 2.1 16.7V3.3C2.1 3 2.3 2.8 2.6 2.8ZM3.1 3.7V5.4H4.8V3.7H3.1ZM4.8 6V7.7H6.2V6H4.8ZM3.1 8.4V10.1H4.8V8.4H3.1ZM4.8 10.9V12.6H6.2V10.9H4.8ZM3.1 14.4V16.1H4.8V14.4H3.1ZM12 2.8H19.8C20.5 2.8 21 3.3 21 4V4.5C21 5.2 20.5 5.7 19.8 5.7H17.5V15.8C17.5 16.6 16.9 17.2 16.1 17.2H15.6C14.8 17.2 14.2 16.6 14.2 15.8V5.7H12C11.3 5.7 10.8 5.2 10.8 4.5V4C10.8 3.3 11.3 2.8 12 2.8ZM12.3 3.7V4.6H13.2V3.7H12.3ZM14.6 3.7V4.5H15.4V3.7H14.6ZM15.1 7.2V7.9H15.8V7.2H15.1ZM22.2 3.1C22.8 2.6 23.7 2.8 24.2 3.5L26.2 6.6L28.2 3.5C28.7 2.8 29.6 2.6 30.2 3.1C30.8 3.6 31 4.5 30.5 5.2L27.9 10L30.5 14.8C31 15.5 30.8 16.4 30.2 16.9C29.6 17.4 28.7 17.2 28.2 16.5L26.2 13.4L24.2 16.5C23.7 17.2 22.8 17.4 22.2 16.9C21.6 16.4 21.4 15.5 21.9 14.8L24.5 10L21.9 5.2C21.4 4.5 21.6 3.6 22.2 3.1Z"/></svg>`
+    },
+    {
+      id: "ltx-d",
+      name: "斜切消融",
+      badge: "图1+9",
+      desc: "把图 1 的斜切交叠骨架与图 9 的负空间渐消棋盘格合二为一：动感最强。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path fill-rule="evenodd" d="M6.8 2.5C7.6 2.7 8 3.5 7.8 4.3L5.6 12.6L10.2 11.7C10.9 11.5 11.6 12 11.8 12.7C11.9 13.4 11.5 14.1 10.8 14.3L3.9 15.7C3.2 15.9 2.4 15.4 2.2 14.6C2.1 14.3 2.1 14 2.2 13.6L5 3.4C5.2 2.6 6 2.2 6.8 2.5ZM5.7 5.2L5.3 6.7L6.7 7L7.1 5.5L5.7 5.2ZM4.4 9.7L4 11.2L5.4 11.5L5.8 10L4.4 9.7ZM11.1 5.6L26.2 3.1C27 3 27.7 3.5 27.9 4.3C28 5.1 27.5 5.8 26.7 5.9L17.9 7.4L14.3 18.2C14 19 13.2 19.4 12.4 19.1C11.6 18.8 11.2 18 11.5 17.2L14.8 7.9L11.6 8.5C10.8 8.6 10 8.1 9.9 7.3C9.8 6.5 10.3 5.7 11.1 5.6ZM12.8 6.2L12.9 7.1L13.8 6.9L13.7 6L12.8 6.2ZM15.5 5.8L15.6 6.6L16.4 6.5L16.3 5.7L15.5 5.8ZM20.3 2.8C20.9 2.3 21.8 2.5 22.3 3.2L24.5 6.4L27 2.8C27.5 2.2 28.4 2 29 2.5C29.7 2.9 29.8 3.8 29.4 4.5L26.2 9.2L29.1 14C29.5 14.7 29.3 15.6 28.6 16C28 16.5 27.1 16.3 26.6 15.6L24.3 11.8L21.6 15.6C21.1 16.2 20.2 16.4 19.6 15.9C18.9 15.4 18.8 14.5 19.2 13.9L22.5 9.2L19.9 4.8C19.5 4.2 19.6 3.3 20.3 2.8Z"/></svg>`
+    }
+  ],
+  "guru": [
+    {
+      id: "guru-a",
+      name: "侧影浪卷 G",
+      badge: "备选",
+      desc: "灵感图 5#03/图 2：宽体优雅 G 左翼化作瀑布波浪长发与极简侧脸弧韵，小尺寸仍稳重清晰。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path d="M18 1.6C21.5 1.6 24.4 2.7 26.3 4.6C26.9 5.2 26.6 6.2 25.8 6.4H23.6C23.1 6.4 22.6 6.2 22.3 5.9C21 4.8 19.4 4.3 17.6 4.3C14.1 4.3 11.4 5.9 9.8 8.7C9 10.1 8.4 11.8 7.5 13.1C6.5 14.6 5.1 15.5 3.3 15.8C2.6 15.9 2 15.4 1.9 14.7C1.8 14 2.3 13.4 3 13.3C4 13.1 4.7 12.4 5.3 11.3C6.2 9.8 6.8 8.1 7.9 6.6C10.1 3.4 13.7 1.6 18 1.6ZM17.3 5.9C18.8 5.9 20.1 6.3 21.1 7C21.6 7.4 21.6 8.2 21.1 8.6C20.6 9 19.9 8.9 19.4 8.5C18.7 8 17.9 7.8 17 7.8C14.7 7.8 12.9 9.1 11.8 11.4C10.8 13.5 9.6 15.2 7.9 16.4C7.3 16.8 6.6 16.6 6.2 16C5.8 15.5 6 14.7 6.5 14.3C7.7 13.4 8.6 12 9.4 10.3C10.9 7.4 13.8 5.9 17.3 5.9ZM18.8 9.6H26.9C27.7 9.6 28.4 10.3 28.4 11.1C28.4 12.6 27.9 14 27 15.2C25.1 17.4 21.8 18.6 17.6 18.6C14.2 18.6 11.4 17.8 9.4 16.2C8.9 15.8 8.9 14.9 9.5 14.4C10 13.9 10.8 13.9 11.4 14.4C12.9 15.5 15 16.1 17.5 16.1C21.1 16.1 23.6 15.1 24.9 13.3C25.1 13 25.3 12.6 25.4 12.2H18.8C18.1 12.2 17.5 11.6 17.5 10.9C17.5 10.2 18.1 9.6 18.8 9.6Z"/></svg>`
+    },
+    {
+      id: "guru-b",
+      name: "飘逸草写 guru",
+      badge: "新",
+      desc: "灵感图 5#01/图 4#01：改用小写柔美斜体连笔 guru，g 下钩化作飘逸绸带托起 uru。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path fill-rule="evenodd" d="M5.7 3.8C6.6 3.8 7.3 4.3 7.6 4.9C7.9 4.3 8.5 3.9 9.1 4.1C9.7 4.3 10 5 9.8 5.6L7.3 13.4C6.6 15.7 5.1 17.3 3.2 17.9C2.3 18.2 1.6 17.5 2 16.7C2.4 15.9 3.6 15 5.2 14.2L5.9 11.9C5.3 12.5 4.5 12.9 3.7 12.9C1.9 12.9 1.1 11.3 1.5 8.8C2 5.9 3.7 3.8 5.7 3.8ZM5.5 5.9C4.5 5.9 3.6 7.1 3.4 8.7C3.2 9.8 3.6 10.6 4.4 10.6C5.3 10.6 6.2 9.4 6.5 7.9C6.8 6.7 6.3 5.9 5.5 5.9ZM11.9 4.5C12.5 4.7 12.8 5.3 12.6 6L11.4 10.3C11.2 11 11.5 11.5 12.1 11.5C12.9 11.5 13.6 10.6 14 9.1L15 5.6C15.2 4.9 15.8 4.6 16.4 4.8C17 5 17.3 5.6 17.1 6.3L15.4 12.2C15.2 12.9 14.6 13.3 14 13.1C13.6 13 13.4 12.6 13.4 12.2C12.8 12.9 12 13.3 11.1 13.3C9.6 13.3 8.9 12 9.4 10L10.6 5.4C10.8 4.7 11.3 4.4 11.9 4.5ZM19.4 4.5C20 4.5 20.5 5 20.4 5.7C21 4.9 21.8 4.4 22.8 4.4C23.5 4.4 24 5 23.9 5.7C23.8 6.4 23.2 6.8 22.5 6.8C21.6 6.7 20.7 7.5 20.3 8.9L19.4 12.1C19.2 12.8 18.6 13.2 18 13C17.4 12.8 17.1 12.1 17.3 11.4L18.5 5.5C18.6 4.9 18.9 4.5 19.4 4.5ZM25.2 4.5C25.8 4.7 26.1 5.3 25.9 6L24.7 10.3C24.5 11 24.8 11.5 25.4 11.5C26.2 11.5 26.9 10.6 27.3 9.1L28.3 5.6C28.5 4.9 29.1 4.6 29.7 4.8C30.3 5 30.6 5.6 30.4 6.3L28.7 12.2C28.5 12.9 27.9 13.3 27.3 13.1C26.9 13 26.7 12.6 26.7 12.2C26.1 12.9 25.3 13.3 24.4 13.3C22.9 13.3 22.2 12 22.7 10L23.9 5.4C24.1 4.7 24.6 4.4 25.2 4.5Z"/></svg>`
+    },
+    {
+      id: "guru-c",
+      name: "波浪剪影徽",
+      badge: "定稿",
+      desc: "头发质感精修：以 4 缕两端收尖的渐变 S 型波浪高光取代粗等宽线条，柔美蓬松且在 18–22dp 下丝丝清晰。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path fill-rule="evenodd" d="M16.4 1.3C20.9 1.3 24.7 2.5 26.8 4.8C27.3 5.4 27 6.3 26.2 6.5H23.6C23.1 6.5 22.6 6.3 22.2 5.9C20.8 4.6 18.8 4 16.5 4C15.8 4 15.1 4.1 14.4 4.2C15.6 5.2 16.4 6.5 16.8 7.6C17.1 8.3 17.8 8.8 18.4 9.1C18.7 9.2 18.7 9.6 18.3 9.8C17.9 10 17.7 10.1 17.5 10.2C17.8 10.4 17.9 10.7 17.6 10.9C17.3 11.1 17.3 11.2 17.5 11.4C17.7 11.6 17.6 12 17.3 12.1C16.9 12.3 16.8 12.5 17 12.9C17.2 13.4 16.9 14 16.3 14.2C15.4 14.5 14.4 14.5 13.5 14.7C12.7 14.9 12.1 15.5 12 16.3C12 16.5 12 16.7 12 16.8C13.4 17.2 14.9 17.3 16.5 17.3C21.1 17.3 24.6 15.5 25.8 12.4H22.2C21.5 12.4 20.9 11.8 20.9 11.1C20.9 10.4 21.5 9.8 22.2 9.8H27.3C28 9.8 28.6 10.4 28.6 11.1C28.6 13.2 27.6 15.2 25.7 16.6C23.5 18.1 20.2 18.7 16.2 18.7C11.1 18.7 7.2 17.4 5.2 15C4 13.6 3.7 12.1 4.4 10.5C4.8 9.6 4.7 8.8 4.4 8C3.9 6.6 4.7 5.2 6.3 4.3C7.2 3.8 8 3.2 9.1 2.7C11.3 1.8 13.8 1.3 16.4 1.3ZM12.8 2.6C10.5 3.1 8.4 4.3 7.1 6.1C6.2 7.4 6.1 8.8 6.5 10.1C6.8 8.7 7.4 7.3 8.5 6C9.7 4.6 11.2 3.5 12.8 2.6ZM12.6 4.1C10.4 4.9 8.7 6.5 8.2 8.4C7.8 9.9 8.1 11.3 7.3 12.8C6.8 13.8 6 14.5 5.1 15C6.7 14.7 8 13.7 8.8 12.2C9.6 10.7 9.4 9.2 9.7 7.8C10.1 6.3 11.2 5 12.6 4.1ZM13.5 5.7C11.8 6.6 10.7 8.1 10.4 9.8C10.2 11.1 10.5 12.3 9.6 13.7C9 14.8 8.1 15.6 7.1 16.2C8.8 15.8 10.2 14.8 11 13.1C11.8 11.6 11.5 10.2 11.8 8.9C12 7.6 12.7 6.5 13.5 5.7ZM14.6 7.6C13.6 8.6 13 10 12.9 11.4C12.8 12.5 12.4 13.5 11.4 14.5C12.7 13.9 13.6 12.8 13.9 11.3C14.2 9.9 14.3 8.6 14.6 7.6Z"/></svg>`
+    },
+    {
+      id: "guru-c-open",
+      name: "开放 G 对照",
+      badge: "对照",
+      desc: "开放线条版对照：同样融入 G + 大波浪 + 柔美侧脸，留白更轻盈（建议与实心版 guru-c 对比）。",
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path d="M17.4 1.3C21.2 1.3 24.4 2.4 26.5 4.4C27.1 5 26.8 6 26 6.2H23.6C23 6.2 22.5 6 22.1 5.6C20.8 4.4 19 3.8 16.9 3.8C13.3 3.8 10.3 5 8.8 7.1C8.3 7.8 8.4 8.8 8.6 9.6C8.8 10.6 8.6 11.7 7.6 12.9C7.1 13.5 6.4 14 5.5 14.4C4.9 14.7 4.2 14.4 4 13.8C3.7 13.2 4 12.5 4.6 12.2C5.2 12 5.6 11.6 6 11.1C6.5 10.4 6.5 9.8 6.3 9C5.9 7.8 6 6.3 7.1 5C9.2 2.6 12.9 1.3 17.4 1.3ZM14.3 4.8C15.5 5.6 16.4 6.7 16.8 7.8C17.1 8.4 17.6 8.9 18.2 9.2C18.5 9.3 18.5 9.7 18.2 9.9L17.6 10.2C17.9 10.4 17.9 10.8 17.5 11C17.4 11.1 17.3 11.2 17.4 11.4C17.6 11.7 17.5 12.1 17.1 12.2C16.8 12.3 16.7 12.6 16.8 13C17 13.5 16.7 14 16.1 14.2C15.1 14.5 14.1 14.5 13.4 15.1C13 15.5 12.4 15.5 12.1 15.1C11.7 14.7 11.7 14.1 12.1 13.8C13.2 12.9 14.6 12.9 15.5 12.6C15.4 12.2 15.5 11.8 15.8 11.5C15.6 11.2 15.6 10.8 15.9 10.5C15.8 10.3 15.8 10 16 9.8C15.6 9.4 15.3 8.9 15.1 8.3C14.7 7.4 14 6.5 13.2 5.9C12.8 5.6 12.8 5 13.2 4.7C13.5 4.5 13.9 4.5 14.3 4.8ZM12.3 5.7C11.2 6.5 10.6 7.5 10.6 8.5C10.6 9.4 11.1 10.4 10.8 11.6C10.5 12.9 9.7 14 8.3 15C7.8 15.4 7.1 15.3 6.7 14.8C6.3 14.3 6.4 13.6 6.9 13.2C8 12.4 8.6 11.6 8.8 10.8C9 10 8.5 9.1 8.6 8C8.7 6.5 9.7 5.2 11.2 4.2C11.7 3.9 12.3 4 12.6 4.5C12.9 4.9 12.8 5.4 12.3 5.7ZM21.8 9.9H27.4C28.1 9.9 28.7 10.5 28.7 11.2C28.7 13.1 27.8 15 26 16.4C23.8 18 20.5 18.7 16.6 18.7C13 18.7 9.9 17.9 8 16.4C7.5 16 7.4 15.2 7.9 14.7C8.4 14.2 9.2 14.1 9.7 14.6C11.2 15.8 13.7 16.4 16.7 16.4C20.9 16.4 24.3 15.1 25.7 12.5H21.8C21.1 12.5 20.6 11.9 20.6 11.2C20.6 10.5 21.1 9.9 21.8 9.9Z"/></svg>`
+    }
+  ]
+};
+
+const SITE_ORDER = ["123", "ltx", "guru"];
+const SITE_META = {
+  "123": { title: "123 · 唇形徽标艺术字对比 + 历史备选（共 8 版）", hint: "全部 123-b* 复用完全相同的精修外唇轮廓，仅对比唇内字体气质" },
+  "ltx": { title: "LTX · 手绘斜切精修 + 官方对比 + 消融备选（共 5 版）", hint: "ltx-a 已缩短 T 右横梁；ltx-official 为 ltx.io 原始路径缩放对照" },
+  "guru": { title: "GURU · 波浪侧影 & 小写飘逸草写（共 3 版）", hint: "结合图 2/4/5 大波浪长发与连笔草写简化至 20dp 可用" }
+};
+
+const params = new URLSearchParams(location.search);
+const state = {
+  theme: params.get("theme") === "dark" ? "dark" : "light",
+  size: Number(params.get("size")) || 20,
+  bg: params.get("bg") || "cover",
+  glass: params.get("glass") || "ultra",
+  activeIdx: Number(params.get("idx")) || 0,
+  picked: {
+    "123": params.get("p123") || "123-b-script",
+    "ltx": params.get("pltx") || "ltx-a",
+    "guru": params.get("pguru") || "guru-c"
+  }
+};
+
+function getSvgById(siteKey, id) {
+  return (ICONS[siteKey].find(x => x.id === id) || ICONS[siteKey][0]).svg;
+}
+
+function applyPillState(pill, idx, sizePx) {
+  const iconW = (sizePx * 32) / 20;
+  pill.style.setProperty("--active-idx", idx);
+  pill.style.setProperty("--icon-h", `${sizePx}px`);
+  pill.style.setProperty("--icon-w", `${iconW}px`);
+  pill.dataset.glass = state.glass;
+
+  pill.querySelectorAll(".pill-layer.outer .pill-slot").forEach((el, i) => {
+    const sel = i === idx;
+    el.dataset.selected = sel ? "true" : "false";
+    if (el.getAttribute("role") === "tab") {
+      el.setAttribute("aria-selected", sel ? "true" : "false");
+    }
+  });
+}
+
+function populateIconPill(pill, picked, sizePx, idx) {
+  pill.querySelectorAll(".pill-slot").forEach(el => {
+    const i = Number(el.dataset.idx);
+    const key = SITE_ORDER[i];
+    el.innerHTML = getSvgById(key, picked[key]);
+  });
+  applyPillState(pill, idx, sizePx);
+}
+
+function renderStrips() {
+  const sizes = [18, 20, 22];
+  for (const mode of ["light", "dark"]) {
+    const mount = document.getElementById(`strip-${mode}`);
+    mount.innerHTML = sizes.map(sz => `
+      <div class="polarity-size-item">
+        <span class="size-tag">${sz}dp</span>
+        <div class="pill" data-strip-pill="${mode}-${sz}" data-glass="${state.glass}">
+          <div class="pill-track"></div>
+          <div class="pill-lens"></div>
+          <div class="pill-layer outer">
+            <div class="pill-slot" data-idx="0"></div>
+            <div class="pill-slot" data-idx="1"></div>
+            <div class="pill-slot" data-idx="2"></div>
+          </div>
+          <div class="pill-layer inner" aria-hidden="true">
+            <div class="pill-slot" data-idx="0"></div>
+            <div class="pill-slot" data-idx="1"></div>
+            <div class="pill-slot" data-idx="2"></div>
+          </div>
+        </div>
+      </div>
+    `).join("");
+    sizes.forEach(sz => {
+      const p = mount.querySelector(`[data-strip-pill="${mode}-${sz}"]`);
+      populateIconPill(p, state.picked, sz, state.activeIdx);
+    });
+  }
+}
+
+function renderArtCompare() {
+  const artIds = ["123-b", "123-b-serif", "123-b-italic", "123-b-script", "123-b-ribbon"];
+  const ltxSvg = getSvgById("ltx", state.picked["ltx"]);
+  const guruSvg = getSvgById("guru", state.picked["guru"]);
+  const mount = document.getElementById("art-mount");
+  if (!mount) return;
+  mount.innerHTML = artIds.map(id => {
+    const item = ICONS["123"].find(x => x.id === id);
+    if (!item) return "";
+    return `
+      <button type="button" class="art-card" data-art-id="${item.id}" data-picked="${state.picked["123"] === item.id}">
+        <div class="cand-top" style="margin-bottom: -2px;">
+          <span class="cand-code">${item.id === "123-b" ? "b 原版" : item.id.replace("123-b-", "")}</span>
+          ${item.badge ? `<span class="cand-tag">${item.badge}</span>` : ""}
+        </div>
+        <div class="cand-name" style="white-space: nowrap;">${item.name}</div>
+        <div class="art-zoom-pair glyph-render">
+          <div class="art-zoom light">${item.svg}</div>
+          <div class="art-zoom dark">${item.svg}</div>
+        </div>
+        <div class="art-mini-pills glyph-render" aria-label="浅色与深色实寸胶囊对照">
+          <div class="mini-pill light">
+            <span class="mp-slot sel">${item.svg}</span>
+            <span class="mp-slot">${ltxSvg}</span>
+            <span class="mp-slot">${guruSvg}</span>
+          </div>
+          <div class="mini-pill dark">
+            <span class="mp-slot sel">${item.svg}</span>
+            <span class="mp-slot">${ltxSvg}</span>
+            <span class="mp-slot">${guruSvg}</span>
+          </div>
+        </div>
+        <p class="cand-desc">${item.desc}</p>
+      </button>
+    `;
+  }).join("");
+
+  mount.querySelectorAll(".art-card").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.picked["123"] = btn.dataset.artId;
+      state.activeIdx = 0;
+      syncAll();
+    });
+  });
+}
+
+const LTX_BEFORE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20" fill="currentColor"><path d="M8.6 2.1C9.3 2.3 9.7 2.9 9.5 3.6L7.2 12.1L11.5 11.2C12.1 11.1 12.7 11.5 12.8 12.1C13 12.7 12.6 13.3 11.9 13.5L5.8 14.8C5.1 15 4.4 14.5 4.2 13.8C4.1 13.5 4.1 13.2 4.2 12.9L6.9 2.9C7.1 2.2 7.9 1.8 8.6 2.1ZM11.5 6.4L25.6 3.7C26.3 3.6 27 4 27.1 4.8C27.3 5.5 26.8 6.2 26.1 6.3L17.9 7.9L14.5 17.5C14.3 18.2 13.5 18.6 12.8 18.3C12 18 11.6 17.2 11.9 16.5L15 8.4L12 9C11.3 9.1 10.6 8.7 10.5 7.9C10.3 7.2 10.8 6.5 11.5 6.4ZM20.1 2.2C20.7 1.8 21.5 2 21.9 2.6L24.2 6.1L26.7 2.5C27.1 1.9 28 1.8 28.6 2.2C29.2 2.6 29.3 3.5 28.9 4.1L25.7 8.8L28.7 13.7C29.1 14.3 28.9 15.2 28.3 15.6C27.7 16 26.8 15.8 26.4 15.1L24 11.2L21.2 15C20.8 15.6 19.9 15.7 19.3 15.3C18.7 14.9 18.6 14 19 13.4L22.3 8.8L19.6 4.1C19.2 3.5 19.4 2.6 20.1 2.2Z"/></svg>`;
+function renderLtxCompare() {
+  const mount = document.getElementById("ltx-cmp-mount");
+  if (!mount) return;
+  const s123 = getSvgById("123", state.picked["123"]);
+  const sGuru = getSvgById("guru", state.picked["guru"]);
+  const cards = [
+    {
+      key: "before",
+      code: "ltx-a 旧",
+      title: "修改前（Before）",
+      badge: "对照",
+      svg: LTX_BEFORE_SVG,
+      metrics: "T 右端 x=27.1 · 左/右外伸 4.5u : 9.2u<br>高 16.3u · 横梁穿透 X 颈部"
+    },
+    {
+      key: "ltx-a",
+      code: "ltx-a 新",
+      title: "修改后手绘斜切",
+      badge: "推荐定稿",
+      svg: getSvgById("ltx", "ltx-a"),
+      metrics: "T 右端 x=23.0 · 左/右外伸 4.5u : 5.1u<br>高 16.3u · 与 123/GURU 同高同重"
+    },
+    {
+      key: "ltx-official",
+      code: "official",
+      title: "官方 Ltx（ltx.io）",
+      badge: "官方对比",
+      svg: getSvgById("ltx", "ltx-official"),
+      metrics: "原始 74.7×32 (2.33:1) → 29×12.4u<br>笔重极粗偏块状 · 第三方品牌标"
+    }
+  ];
+  mount.innerHTML = cards.map(c => `
+    <div class="ltx-cmp-card ${state.picked["ltx"] === c.key ? "active" : ""}">
+      <div class="cand-top">
+        <span class="cand-name"><span class="cand-code">${c.code}</span>${c.title}</span>
+        <span class="cand-tag">${c.badge}</span>
+      </div>
+      <div class="ltx-cmp-zoom-wrap glyph-render">
+        <div class="ltx-cmp-zoom light">${c.svg}</div>
+        <div class="ltx-cmp-zoom dark">${c.svg}</div>
+      </div>
+      <div class="ltx-cmp-pills glyph-render">
+        <div class="mini-pill light">
+          <span class="mp-slot">${s123}</span>
+          <span class="mp-slot sel">${c.svg}</span>
+          <span class="mp-slot">${sGuru}</span>
+        </div>
+        <div class="mini-pill dark">
+          <span class="mp-slot">${s123}</span>
+          <span class="mp-slot sel">${c.svg}</span>
+          <span class="mp-slot">${sGuru}</span>
+        </div>
+      </div>
+      <div class="ltx-cmp-metrics">${c.metrics}</div>
+    </div>
+  `).join("");
+}
+
+function renderMatrix() {
+  const showGrid = document.getElementById("toggle-grid").checked;
+  const mount = document.getElementById("matrix-mount");
+  mount.innerHTML = SITE_ORDER.map(siteKey => `
+    <div class="site-section">
+      <div class="site-head">
+        <h3>${SITE_META[siteKey].title}</h3>
+        <span class="hint">${SITE_META[siteKey].hint}</span>
+      </div>
+      <div class="cand-grid">
+        ${ICONS[siteKey].map(item => `
+          <button type="button" class="cand-card" data-site="${siteKey}" data-id="${item.id}" data-picked="${state.picked[siteKey] === item.id}">
+            <div class="cand-top">
+              <span class="cand-name"><span class="cand-code">${item.id}</span>${item.name}</span>
+              ${item.badge ? `<span class="cand-tag">${item.badge}</span>` : ""}
+            </div>
+            <div class="cand-zoom glyph-render ${showGrid ? "show-grid" : ""}">${item.svg}</div>
+            <div class="cand-slots glyph-render" aria-label="浅色与深色选中/未选中状态">
+              <span class="mini-slot light-off" title="浅色未选中">${item.svg}</span>
+              <span class="mini-slot light-on" title="浅色选中">${item.svg}</span>
+              <span class="mini-slot dark-off" title="深色未选中">${item.svg}</span>
+              <span class="mini-slot dark-on" title="深色选中">${item.svg}</span>
+            </div>
+            <p class="cand-desc">${item.desc}</p>
+          </button>
+        `).join("")}
+      </div>
+    </div>
+  `).join("");
+
+  mount.querySelectorAll(".cand-card").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.picked[btn.dataset.site] = btn.dataset.id;
+      const idx = SITE_ORDER.indexOf(btn.dataset.site);
+      state.activeIdx = idx;
+      syncAll();
+    });
+  });
+}
+
+function updateBackdrops() {
+  const cls = state.bg === "surface" ? "bg-surface"
+    : state.bg === "cover" ? (state.theme === "dark" ? "bg-cover-dark" : "bg-cover-light")
+    : (state.theme === "dark" ? "bg-poster-dark" : "bg-poster-light");
+  ["stage-1x", "stage-2x"].forEach(id => {
+    const el = document.getElementById(id);
+    el.className = `stage ${cls}`;
+  });
+}
+
+function syncAll() {
+  document.documentElement.dataset.theme = state.theme;
+  document.documentElement.dataset.bg = state.bg;
+  document.documentElement.dataset.glass = state.glass;
+
+  document.querySelectorAll(".seg button[data-set]").forEach(btn => {
+    const k = btn.dataset.set;
+    const v = String(state[k]);
+    btn.setAttribute("aria-pressed", btn.dataset.val === v ? "true" : "false");
+  });
+
+  updateBackdrops();
+  populateIconPill(document.getElementById("pill-1x"), state.picked, state.size, state.activeIdx);
+  populateIconPill(document.getElementById("pill-2x"), state.picked, state.size, state.activeIdx);
+  applyPillState(document.getElementById("pill-baseline"), state.activeIdx, state.size);
+  populateIconPill(document.getElementById("pill-compare-new"), state.picked, state.size, state.activeIdx);
+
+  const combo = `${state.picked["123"]} + ${state.picked["ltx"]} + ${state.picked["guru"]}`;
+  const w = Math.round((state.size * 32) / 20 * 10) / 10;
+  document.getElementById("combo-readout").textContent = `${combo} · ${w}×${state.size}dp`;
+  document.getElementById("compare-new-label").textContent = `新方案（${state.picked["123"]} / ${state.picked["ltx"]} / ${state.picked["guru"]}）`;
+
+  renderStrips();
+  renderArtCompare();
+  renderLtxCompare();
+  document.querySelectorAll(".cand-card").forEach(btn => {
+    btn.dataset.picked = state.picked[btn.dataset.site] === btn.dataset.id ? "true" : "false";
+  });
+}
+
+document.querySelectorAll(".seg button[data-set]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const k = btn.dataset.set;
+    state[k] = k === "size" ? Number(btn.dataset.val) : btn.dataset.val;
+    syncAll();
+  });
+});
+
+["pill-1x", "pill-2x"].forEach(id => {
+  document.getElementById(id).querySelectorAll(".pill-layer.outer .pill-slot").forEach(slot => {
+    slot.addEventListener("click", () => {
+      state.activeIdx = Number(slot.dataset.idx);
+      syncAll();
+    });
+  });
+});
+
+document.getElementById("toggle-grid").addEventListener("change", () => {
+  const show = document.getElementById("toggle-grid").checked;
+  document.querySelectorAll(".cand-zoom").forEach(el => el.classList.toggle("show-grid", show));
+});
+document.getElementById("toggle-squint").addEventListener("change", e => {
+  document.body.classList.toggle("squint", e.target.checked);
+});
+
+renderMatrix();
+syncAll();
+
+// Expose quick state hook for visual capture checks
+window.__PREVIEW__ = {
+  setState(patch) {
+    Object.assign(state, patch);
+    if (patch.grid !== undefined) {
+      document.getElementById("toggle-grid").checked = !!patch.grid;
+      document.querySelectorAll(".cand-zoom").forEach(el => el.classList.toggle("show-grid", !!patch.grid));
+    }
+    syncAll();
+  }
+};
+</script>
+</body>
+</html>
+
+
