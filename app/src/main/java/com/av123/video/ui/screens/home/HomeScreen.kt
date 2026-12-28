@@ -70,6 +70,7 @@ import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -96,6 +97,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.av123.video.AppContainer
 import com.av123.video.LocalAppContainer
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.ui.components.LocalInWindowOverlayController
@@ -147,45 +149,9 @@ fun HomeScreen(
     val refreshTicksBySite by viewModel.refreshFinishTicksBySite.collectAsStateWithLifecycle()
     val sites = container.siteRegistry.allConfigs()
     val pagerState = rememberSitePagerState(sites = sites, activeSiteId = activeSiteId)
-    // “继续观看”：已达到 5 秒写入门槛且未播完（<95%）的最近 10 条历史（同步叠加本地 123av 封面）。
-    // combine + distinctUntilChanged 必须 remember，否则每次重组都会新建 Flow，collect 反复重订阅
-    val activeWorkspaceId by container.activeWorkspaceId.collectAsStateWithLifecycle()
-    val activeWorkspace = remember(activeWorkspaceId) {
-        container.workspaceManager.containerForWorkspace(activeWorkspaceId)
-    }
-    val continueWatchingFlow = remember(
-        activeWorkspace.historyRepository,
-        activeWorkspace.supportsCrossSite,
-        container.crossSiteCoverResolver
-    ) {
-        val coverRevision = if (activeWorkspace.supportsCrossSite) {
-            container.crossSiteCoverResolver.mappingRevision
-        } else {
-            kotlinx.coroutines.flow.flowOf(0L)
-        }
-        combine(
-            activeWorkspace.historyRepository.records,
-            coverRevision
-        ) { records, _ ->
-            records
-                .filter { isContinueWatchingEligible(it.positionMs, it.durationMs, it.progress) }
-                .take(CONTINUE_WATCHING_MAX)
-        }.map { slice ->
-            if (slice.isEmpty() || !activeWorkspace.supportsCrossSite) slice
-            else {
-                val upgraded = runCatching {
-                    container.crossSiteCoverResolver.applyCachedCovers(slice.map { it.video })
-                }.getOrNull()
-                if (upgraded == null) slice
-                else slice.mapIndexed { idx, rec ->
-                    val nextVideo = upgraded.getOrElse(idx) { rec.video }
-                    if (nextVideo == rec.video) rec else rec.copy(video = nextVideo)
-                }
-            }
-        }.distinctUntilChanged()
-    }
-    val continueWatching by continueWatchingFlow
-        .collectAsStateWithLifecycle(initialValue = emptyList())
+    // 「继续观看」按工作空间缓存：每个站点页只订阅自己所属空间（default = 123/LTX，guru 独立）的历史，
+    // 横滑过程中新站页面直接呈现自己的列表，不再沿用旧站内容等切站落定后再闪切。
+    val continueWatchingCache = remember { mutableMapOf<String, List<WatchRecord>>() }
 
     // 长按封面弹出的预览视频；null 表示弹窗关闭
     var previewVideo by remember { mutableStateOf<Video?>(null) }
@@ -209,6 +175,14 @@ fun HomeScreen(
         ) { site, swipeGuard ->
             val pageUi = siteUiStates[site.id] ?: HomeUiState(activeSiteId = site.id, isLoading = true)
             val pageRefreshTick = refreshTicksBySite[site.id] ?: 0L
+            val pageWorkspaceId = remember(site.id) {
+                container.workspaceRegistry.workspaceIdForSite(site.id)
+            }
+            val pageContinueWatching by rememberContinueWatching(
+                container = container,
+                workspaceId = pageWorkspaceId,
+                cache = continueWatchingCache
+            )
             // 下拉刷新完成后的瞬间反馈：内容快速压暗再淡入，即使网页数据没变化也能明确感知刷新完成
             val refreshAlpha = remember(site.id) { Animatable(1f) }
             // 仅刷新压暗动画期间挂载整页 alpha 图层，静止时避免常驻全屏离屏层（视觉完全一致）
@@ -276,7 +250,7 @@ fun HomeScreen(
                         ) {
                             HomeContent(
                                 ui = pageUi,
-                                continueWatching = continueWatching,
+                                continueWatching = pageContinueWatching,
                                 listLayout = listLayout,
                                 scrollToTopTick = scrollToTopTick,
                                 isActiveSite = site.id == activeSiteId,
@@ -381,7 +355,10 @@ fun HomeScreen(
                         haptics.confirm()
                         pendingDeleteHistory = null
                         scope.launch {
-                            activeWorkspace.historyRepository.delete(record.video.id, record.video.siteId)
+                            container.workspaceManager
+                                .containerForSite(record.video.siteId)
+                                .historyRepository
+                                .delete(record.video.id, record.video.siteId)
                             container.cacheManager.clearUnlockedMediaVideo(
                                 MediaStorageKeys.storageKey(record.video.siteId, record.video.id)
                             )
@@ -798,6 +775,56 @@ private fun ContinueWatchingSection(
 
 /** “继续观看”最多展示条数 */
 private const val CONTINUE_WATCHING_MAX = 10
+
+/**
+ * 订阅指定工作空间的「继续观看」列表（已达到 5 秒写入门槛且未播完的最近 10 条历史）：
+ * - 每个首页站点页按自身所属工作空间订阅，横滑时不会先沿用旧站列表；
+ * - [cache] 保留各空间上次结果，页面移出组合再回来时直接作为初始值，避免先空后满的闪动。
+ */
+@Composable
+private fun rememberContinueWatching(
+    container: AppContainer,
+    workspaceId: String,
+    cache: MutableMap<String, List<WatchRecord>>
+): State<List<WatchRecord>> {
+    val workspace = remember(container, workspaceId) {
+        container.workspaceManager.containerForWorkspace(workspaceId)
+    }
+    val flow = remember(workspace, container.crossSiteCoverResolver) {
+        val coverRevision = if (workspace.supportsCrossSite) {
+            container.crossSiteCoverResolver.mappingRevision
+        } else {
+            kotlinx.coroutines.flow.flowOf(0L)
+        }
+        combine(
+            workspace.historyRepository.records,
+            coverRevision
+        ) { records, _ ->
+            records
+                .filter { isContinueWatchingEligible(it.positionMs, it.durationMs, it.progress) }
+                .take(CONTINUE_WATCHING_MAX)
+        }.map { slice ->
+            if (slice.isEmpty() || !workspace.supportsCrossSite) slice
+            else {
+                val upgraded = runCatching {
+                    container.crossSiteCoverResolver.applyCachedCovers(slice.map { it.video })
+                }.getOrNull()
+                if (upgraded == null) slice
+                else slice.mapIndexed { idx, rec ->
+                    val nextVideo = upgraded.getOrElse(idx) { rec.video }
+                    if (nextVideo == rec.video) rec else rec.copy(video = nextVideo)
+                }
+            }
+        }.distinctUntilChanged()
+    }
+    val records = flow.collectAsStateWithLifecycle(
+        initialValue = cache[workspaceId] ?: emptyList()
+    )
+    LaunchedEffect(workspaceId, records.value) {
+        cache[workspaceId] = records.value
+    }
+    return records
+}
 
 /** 精选轮播自动翻页间隔 */
 private const val FEATURED_AUTO_SCROLL_MS = 5_000L
