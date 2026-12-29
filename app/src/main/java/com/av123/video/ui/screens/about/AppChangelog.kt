@@ -9,6 +9,21 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v3.0.0-glass",
+        date = "2026-12-30 00:01",
+        highlights = listOf(
+            "全新接入 Guru 站点与多空间分库架构：引入 SiteCapabilities 站点能力声明与 WorkspaceRegistry/WorkspaceContainer，默认空间（123 / LTX）继续使用 videohub.db，Guru 空间独立使用 space_guru.db 与专属头像目录，物理完全隔离、互不串扰",
+            "三站切换与定制矢量图标：首页、频道与搜索页统一升级为 [123 | LTX | Guru] 三格切换胶囊与跟手横滑联动，顶栏切站字标替换为定制矢量图标；「关注总览」与「我的」页顶栏新增空间切换入口",
+            "全量接通 Guru 浏览与检索：支持首页分区、16:9 封面比例、真实清晰度角标（伪 4K 映射为 1080p、紧凑 HD 与三站统一时长胶囊）、标签/创作者（性别、国家、字母与排序筛选）/厂牌双命名空间索引、250ms 防抖液态玻璃搜索联想面板与相关推荐远端翻页去重",
+            "渐进式 MP4 播放、校验与清晰度设置：PlaybackValidator 按流协议分流并放宽 MP4 校验超时至 25s，支持 403 自动刷新与 Wrong IP 熔断提示；播放器控制栏内置清晰度切换并新增「默认清晰度」设置与记忆（同时修复离线 MP4 被未下载历史档位覆盖）",
+            "独立 WESTERN 模式 TPDB 资料补全：共用 Bearer Token、并发 3、速率退避与 21 天负缓存，自动补全并支持手动重选候选与换头像；Room 升至 v18 持久化 TPDB 扩展字段（aka 别名、生涯区间、评分、国旗/星座属性标签与动态周岁），详情页创作者一人一行并按非男性优先批量重排，进创作者页自动应用最新本地覆盖",
+            "独立整片 MP4 离线下载器（offline-mp4/）：支持断点续传、瞬时断流自动重试、关闭 callTimeout 防大文件超时与本地秒开；新增可选多线程分片下载（默认不勾选，记住开关与 2/4/8/16/32 档位，302 单次预解析、single-flight 403 刷新、.part.* 对账合并）；统一重设计两空间离线缓存弹层与离线任务卡片排版",
+            "独立在线 MP4 字节块 Range 缓存池（mp4-range-cache/）：与 exo-media、offline-mp4 三池彻底隔离；采用 4 MiB 零碎片块策略与惰性 IO 初始化、30s 观看门槛与时效参数剥离；存储空间页新增独立配额/明细与四项配额摘要；整片离线下载自动复用在线缓存块并在完成后去重清理",
+            "跨空间统计总览与双空间合并备份：统计页新增「全部空间总览」与单空间明细切换并完善空态口径；备份升级为双空间合并导出（兼容导入旧版单库 JSON，导出不再包含搜索历史）",
+            "体验与架构精修：页面缓存增加 parserVersion 升级自动失效；移除首页顶部横条、修复继续观看横滑闪切与缺失时长回退；搜索历史统一主库单列表（上限 100）且切站不自动搜索；顶栏加载进度条悬浮避让、筛选重置按钮右置、统一菜单玻璃轮廓与圆角；纯机械拆分 MediaCache、MediaCacheIndex 与 CategoryRepository 工具文件"
+        )
+    ),
+    ChangelogEntry(
         version = "v2.4.5-glass",
         date = "2026-12-27 17:00",
         highlights = listOf(
