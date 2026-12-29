@@ -11,6 +11,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -1323,23 +1325,25 @@ private fun Mp4MultiThreadOptionPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(AppShapes.Medium)
-                .clickable {
-                    haptics.tick()
-                    onEnabledChange(!enabled)
-                }
+                .toggleable(
+                    value = enabled,
+                    role = Role.Checkbox,
+                    onValueChange = { next ->
+                        haptics.tick()
+                        onEnabledChange(next)
+                    }
+                )
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Checkbox(
                     checked = enabled,
-                    onCheckedChange = { checked ->
-                        haptics.tick()
-                        onEnabledChange(checked)
-                    }
+                    onCheckedChange = null
                 )
                 Text(
                     text = stringResource(R.string.detail_offline_mp4_multi_thread_toggle),

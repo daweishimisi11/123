@@ -1283,9 +1283,9 @@ private fun ActiveDownloadTaskCard(
     }
     val progressText = when {
         task.isByteProgress && task.totalBytes > 0L ->
-            "${formatCacheSize(task.bytesDownloaded)}/${formatCacheSize(task.totalBytes)}"
+            "${formatCacheSize(task.bytesDownloaded)} / ${formatCacheSize(task.totalBytes)}"
         task.isByteProgress -> formatCacheSize(task.bytesDownloaded)
-        else -> "${task.completedSegments}/${task.totalSegments} · $pct%"
+        else -> "${task.completedSegments}/${task.totalSegments} 分片"
     }
     val coverAspect = remember(task.siteId) { CoverUrlPolicy.aspectRatioForSite(task.siteId) }
     val minCoverHeight = if (coverAspect > 1.6f) 69.dp else 81.dp
@@ -1400,7 +1400,7 @@ private fun ActiveDownloadTaskCard(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -1410,15 +1410,17 @@ private fun ActiveDownloadTaskCard(
                                     fontWeight = FontWeight.Medium
                                 ),
                                 color = accentColor,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = progressText,
+                                text = "$pct%",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 10.5.sp,
                                     fontFeatureSettings = "tnum"
                                 ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = accentColor,
                                 maxLines = 1
                             )
                         }
@@ -1432,6 +1434,16 @@ private fun ActiveDownloadTaskCard(
                             trackColor = MaterialTheme.colorScheme.surfaceVariant,
                             gapSize = 0.dp,
                             drawStopIndicator = {}
+                        )
+                        Text(
+                            text = progressText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
