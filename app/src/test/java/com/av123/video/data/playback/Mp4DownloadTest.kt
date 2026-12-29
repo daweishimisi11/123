@@ -307,7 +307,7 @@ class Mp4DownloadTest {
                 manager2.tasks.first { it[key]?.status == OfflineDownloadStatus.COMPLETED }
             }
             assertEquals(1, refreshedCount.get())
-            assertTrue(rangeHeadersSeen.any { it == "bytes=$pausedBytes-" })
+            assertTrue(synchronized(rangeHeadersSeen) { rangeHeadersSeen.any { it == "bytes=$pausedBytes-" } })
             val finalFile = manager2.getCompletedFile(storageKey, 0)
             assertNotNull(finalFile)
             assertArrayEquals(payload, finalFile!!.readBytes())
@@ -1061,7 +1061,8 @@ class Mp4DownloadTest {
             assertTrue(dir.listFiles()?.none { it.name.contains(".part") || it.name.endsWith(".merge") } == true)
 
             // 2. 校验除 probe (bytes=0-0) 外，网络请求严格跳过 [0, 64KB) 和 [128KB, 160KB)
-            val bodyRanges = requestedRanges.filterNot { it == "bytes=0-0" }.map { r ->
+            val recordedRanges = synchronized(requestedRanges) { requestedRanges.toList() }
+            val bodyRanges = recordedRanges.filterNot { it == "bytes=0-0" }.map { r ->
                 val parts = r.removePrefix("bytes=").split('-')
                 parts[0].toLong() to parts[1].toLong()
             }
@@ -1127,7 +1128,8 @@ class Mp4DownloadTest {
             }
 
             // 必须全量下载（字节数等于 payload.size），绝不复用脏缓存
-            val bodyBytes = requestedRanges.filterNot { it == "bytes=0-0" }.sumOf { r ->
+            val recordedRanges = synchronized(requestedRanges) { requestedRanges.toList() }
+            val bodyBytes = recordedRanges.filterNot { it == "bytes=0-0" }.sumOf { r ->
                 val parts = r.removePrefix("bytes=").split('-')
                 parts[1].toLong() - parts[0].toLong() + 1L
             }

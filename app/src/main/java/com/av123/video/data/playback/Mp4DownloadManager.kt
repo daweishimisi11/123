@@ -1422,6 +1422,10 @@ class Mp4DownloadManager(
 
     private fun finishCompleted(handle: ActiveHandle, current: Mp4DownloadEntry) {
         val finalSize = store.finalFileOf(current.fileName).length().coerceAtLeast(0L)
+        // 整片离线提交完成后立即清理在线 MP4 缓存池中的重复字节块，归还磁盘空间。
+        // 必须先于 COMPLETED 状态对外发布，确保观察者（UI / 单测）看到完成态时清理已同步生效，
+        // 避免先发布状态再异步清理导致的竞态。
+        runCatching { onlineCacheBridge?.removeVideo(current.videoId) }
         val updated = synchronized(lock) {
             if (!isCurrentLocked(handle)) return
             current.copy(
@@ -1438,8 +1442,6 @@ class Mp4DownloadManager(
         }
         if (updated.status == OfflineDownloadStatus.COMPLETED) {
             persistEntries()
-            // 整片离线提交完成后立即清理在线 MP4 缓存池中的重复字节块，归还磁盘空间
-            runCatching { onlineCacheBridge?.removeVideo(current.videoId) }
             onRevisionChanged()
         }
     }
