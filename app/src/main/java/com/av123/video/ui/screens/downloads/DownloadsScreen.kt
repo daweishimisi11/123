@@ -882,6 +882,18 @@ private val DOWNLOAD_CARD_COVER_WIDTH = 122.dp
 private val DOWNLOAD_CARD_COVER_SHAPE = RoundedCornerShape(10.dp)
 private val DOWNLOAD_CARD_SHAPE = RoundedCornerShape(14.dp)
 
+private fun formatCompactByteProgress(downloaded: Long, total: Long): String {
+    val dlText = formatCacheSize(downloaded)
+    val totalText = formatCacheSize(total)
+    val dlUnit = dlText.substringAfterLast(' ', "")
+    val totalUnit = totalText.substringAfterLast(' ', "")
+    return if (dlUnit.isNotBlank() && dlUnit == totalUnit) {
+        "${dlText.substringBeforeLast(' ')}/$totalText"
+    } else {
+        "$dlText / $totalText"
+    }
+}
+
 @Composable
 private fun DownloadCardDurationBadge(
     text: String,
@@ -1283,7 +1295,7 @@ private fun ActiveDownloadTaskCard(
     }
     val progressText = when {
         task.isByteProgress && task.totalBytes > 0L ->
-            "${formatCacheSize(task.bytesDownloaded)} / ${formatCacheSize(task.totalBytes)}"
+            formatCompactByteProgress(task.bytesDownloaded, task.totalBytes)
         task.isByteProgress -> formatCacheSize(task.bytesDownloaded)
         else -> "${task.completedSegments}/${task.totalSegments} 分片"
     }
