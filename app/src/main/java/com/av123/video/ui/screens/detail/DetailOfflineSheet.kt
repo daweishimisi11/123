@@ -1,21 +1,42 @@
 package com.av123.video.ui.screens.detail
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -37,23 +58,35 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import com.av123.video.ui.components.AppAlertDialog
-import com.av123.video.ui.components.AppModalBottomSheet
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.media3.common.util.UnstableApi
+import coil.compose.AsyncImage
 import com.av123.video.R
+import com.av123.video.data.model.Video
+import com.av123.video.data.playback.CoverCacheManager
+import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.EpisodeCoverageInfo
 import com.av123.video.data.playback.OfflineDownloadMode
 import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
 import com.av123.video.data.repository.formatCacheSize
+import com.av123.video.ui.components.AppAlertDialog
+import com.av123.video.ui.components.AppDropdownMenu
+import com.av123.video.ui.components.AppModalBottomSheet
 import com.av123.video.ui.components.player.AbLoopState
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.screens.storage.SegmentCoverageBar
+import com.av123.video.ui.screens.storage.extractCleanCacheTitle
+import com.av123.video.ui.screens.storage.formatCompactCacheCode
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.util.formatDuration
 import com.av123.video.ui.util.rememberAppHaptics
@@ -64,16 +97,39 @@ private enum class DetailOfflineOption {
     TIME_RANGE
 }
 
+private enum class SheetNetworkBadge {
+    WIFI,
+    CELLULAR,
+    OFFLINE
+}
+
+private fun readSheetNetworkBadge(context: Context): SheetNetworkBadge {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        ?: return SheetNetworkBadge.OFFLINE
+    val network = cm.activeNetwork ?: return SheetNetworkBadge.OFFLINE
+    val caps = cm.getNetworkCapabilities(network) ?: return SheetNetworkBadge.OFFLINE
+    return when {
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> SheetNetworkBadge.WIFI
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> SheetNetworkBadge.WIFI
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> SheetNetworkBadge.CELLULAR
+        cm.isActiveNetworkMetered -> SheetNetworkBadge.CELLULAR
+        else -> SheetNetworkBadge.WIFI
+    }
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun OfflineCacheSheet(
+    video: Video,
+    selectedEpisodeIndex: Int,
     coverage: EpisodeCoverageInfo,
     isPinned: Boolean,
     hasPlaybackSource: Boolean,
     offlineTask: OfflineDownloadTask?,
     abLoopState: AbLoopState,
     onDismiss: () -> Unit,
+    onSelectEpisode: (Int) -> Unit = {},
     onTogglePinWatched: () -> Unit,
     onStartDownload: (mode: OfflineDownloadMode, rangeStartMs: Long?, rangeEndMs: Long?) -> Unit,
     onPauseTask: () -> Unit,
@@ -83,14 +139,17 @@ internal fun OfflineCacheSheet(
     onOpenDownloads: () -> Unit = {},
     isProgressiveMp4: Boolean = false
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haptics = rememberAppHaptics()
+    val networkBadge = remember(context) { readSheetNetworkBadge(context) }
     val uiState = remember(coverage, isPinned, offlineTask) {
         resolveDetailOfflineUiState(coverage, isPinned, offlineTask)
     }
     var selectedOption by remember { mutableStateOf(DetailOfflineOption.FULL_EPISODE) }
     var showModePickerInActiveTask by remember(uiState) { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showOptionMenu by remember { mutableStateOf(false) }
 
     val durationMs = coverage.totalDurationMs.coerceAtLeast(0L)
     var rangeStartFraction by remember(durationMs) { mutableFloatStateOf(0f) }
@@ -108,6 +167,57 @@ internal fun OfflineCacheSheet(
         }
     }
 
+    val episodeOptions = video.episodes
+    val hasMultipleOptions = episodeOptions.size > 1
+    val currentOptionLabel = episodeOptions.getOrNull(selectedEpisodeIndex)?.name
+        ?.takeIf { it.isNotBlank() }
+        ?: if (isProgressiveMp4) {
+            video.qualityBadge.ifBlank { stringResource(R.string.detail_offline_mp4_mode_full) }
+        } else if (hasMultipleOptions) {
+            stringResource(R.string.history_episode_badge, selectedEpisodeIndex + 1)
+        } else {
+            stringResource(R.string.detail_offline_chip_full)
+        }
+
+    val durationBadgeText = remember(video.durationText, durationMs) {
+        video.durationText.ifBlank {
+            if (durationMs > 0L) formatDuration(durationMs) else ""
+        }
+    }
+
+    val compactCode = remember(video.code, video.title, video.id, isProgressiveMp4) {
+        if (isProgressiveMp4 && video.code.isBlank()) ""
+        else formatCompactCacheCode(video.code, video.title, video.id)
+    }
+    val cleanTitle = remember(video.title, video.code) {
+        extractCleanCacheTitle(video.title, video.code)
+    }
+    val previewHeadline = buildAnnotatedString {
+        if (compactCode.isNotBlank()) {
+            withStyle(
+                SpanStyle(
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            ) {
+                append(compactCode)
+            }
+            if (cleanTitle.isNotBlank() && !cleanTitle.equals(compactCode, ignoreCase = true)) {
+                append(" ")
+                append(cleanTitle)
+            }
+        } else {
+            append(cleanTitle.ifBlank { video.id })
+        }
+    }
+
+    val coverAspect = remember(video.siteId) { CoverUrlPolicy.aspectRatioForSite(video.siteId) }
+    val coverWidth = if (coverAspect > 1.6f) 124.dp else 112.dp
+
+    val isActiveTaskState = uiState == DetailOfflineUiState.DOWNLOADING ||
+        uiState == DetailOfflineUiState.PAUSED ||
+        uiState == DetailOfflineUiState.FAILED
+
     AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
@@ -116,9 +226,10 @@ internal fun OfflineCacheSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // 1. 顶部标题行 + 保留「管理全部」入口
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -135,97 +246,244 @@ internal fun OfflineCacheSheet(
                         onDismiss()
                         onOpenDownloads()
                     },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.height(34.dp)
                 ) {
-                    Text(stringResource(R.string.detail_offline_manage_all))
+                    Text(
+                        text = stringResource(R.string.detail_offline_manage_all),
+                        style = MaterialTheme.typography.labelLarge
+                    )
                     Spacer(Modifier.width(2.dp))
                     Icon(
                         imageVector = AppIcons.ChevronRight,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
 
-            if (!(isProgressiveMp4 && uiState == DetailOfflineUiState.COMPLETED_FULL)) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    shape = AppShapes.Medium,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+            // 2. 上下文行（参考图1）：左侧画质/选集切换，右侧极简网络徽标（仅 Wi-Fi / 数据 / 离线）
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box {
+                    val prefix = stringResource(
+                        if (isProgressiveMp4) R.string.detail_offline_quality_prefix
+                        else R.string.detail_offline_episode_prefix
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(enabled = hasMultipleOptions) {
+                                haptics.tick()
+                                showOptionMenu = true
+                            }
                     ) {
-                        if (isProgressiveMp4) {
-                            val mp4Task = offlineTask?.takeIf { it.status != OfflineDownloadStatus.CANCELLED }
-                            val summaryText = when {
-                                mp4Task == null -> stringResource(R.string.detail_offline_mp4_summary_empty)
-                                mp4Task.status == OfflineDownloadStatus.COMPLETED -> {
-                                    val size = mp4Task.totalBytes.coerceAtLeast(mp4Task.bytesDownloaded)
-                                    stringResource(
-                                        R.string.detail_offline_mp4_completed_desc,
-                                        formatCacheSize(size)
-                                    )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = prefix,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = currentOptionLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                            if (hasMultipleOptions) {
+                                Icon(
+                                    imageVector = AppIcons.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (hasMultipleOptions) {
+                        AppDropdownMenu(
+                            expanded = showOptionMenu,
+                            onDismissRequest = { showOptionMenu = false }
+                        ) {
+                            episodeOptions.forEachIndexed { idx, ep ->
+                                val label = ep.name.ifBlank {
+                                    stringResource(R.string.history_episode_badge, idx + 1)
                                 }
-                                mp4Task.totalBytes > 0L -> stringResource(
-                                    R.string.detail_offline_mp4_summary_progress,
-                                    formatCacheSize(mp4Task.bytesDownloaded),
-                                    formatCacheSize(mp4Task.totalBytes),
-                                    (mp4Task.progress * 100f).toInt().coerceIn(0, 100)
-                                )
-                                mp4Task.bytesDownloaded > 0L -> stringResource(
-                                    R.string.detail_offline_mp4_summary_progress_unknown,
-                                    formatCacheSize(mp4Task.bytesDownloaded)
-                                )
-                                else -> stringResource(R.string.detail_offline_mp4_summary_empty)
-                            }
-                            Text(
-                                text = summaryText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else if (coverage.totalSegments > 0) {
-                            val summaryText = if (coverage.cachedBytes > 0L) {
-                                stringResource(
-                                    R.string.detail_offline_coverage_summary_size,
-                                    coverage.coveragePercent,
-                                    coverage.cachedSegments,
-                                    coverage.totalSegments,
-                                    formatCacheSize(coverage.cachedBytes)
-                                )
-                            } else {
-                                stringResource(
-                                    R.string.detail_offline_coverage_summary,
-                                    coverage.coveragePercent,
-                                    coverage.cachedSegments,
-                                    coverage.totalSegments
+                                val isSelected = idx == selectedEpisodeIndex
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = label,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            }
+                                        )
+                                    },
+                                    trailingIcon = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = AppIcons.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        showOptionMenu = false
+                                        if (idx != selectedEpisodeIndex) {
+                                            haptics.tick()
+                                            onSelectEpisode(idx)
+                                        }
+                                    }
                                 )
                             }
-                            Text(
-                                text = summaryText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    }
+                }
+
+                NetworkStatusChip(badge = networkBadge)
+            }
+
+            // 3. 视频预览行（参考图1）：圆角大封面（右下角时长）+ 标题 + 精简状态/日期
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(coverWidth)
+                        .aspectRatio(coverAspect)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (video.coverUrl.isNotBlank()) {
+                        val model = remember(
+                            video.coverUrl,
+                            video.fallbackCoverUrl,
+                            video.code,
+                            video.id,
+                            video.siteId,
+                            video.isManualCover
+                        ) {
+                            CoverCacheManager.buildCardImageRequest(
+                                context = context,
+                                rawCoverUrl = video.coverUrl,
+                                fallbackCoverUrl = video.fallbackCoverUrl,
+                                codeOrId = video.code.ifBlank { video.id },
+                                isStandard123 = CoverCacheManager.isStandard123Cover(video),
+                                isManualCover = video.isManualCover
                             )
-                            SegmentCoverageBar(slots = coverage.slots)
-                        } else {
+                        }
+                        AsyncImage(
+                            model = model,
+                            contentDescription = cleanTitle.ifBlank { compactCode },
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = AppIcons.VideoLibrary,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    if (durationBadgeText.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(5.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(Color.Black.copy(alpha = 0.68f))
+                                .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                        ) {
                             Text(
-                                text = stringResource(R.string.detail_offline_no_manifest),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = durationBadgeText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = Color.White,
+                                maxLines = 1
                             )
                         }
                     }
                 }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = if (coverAspect > 1.6f) 70.dp else 75.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = previewHeadline,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            lineHeight = 19.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Spacer(Modifier.height(6.dp))
+
+                    val metaSummary = buildPreviewMetaText(
+                        video = video,
+                        uiState = uiState,
+                        coverage = coverage,
+                        offlineTask = offlineTask,
+                        hasPlaybackSource = hasPlaybackSource,
+                        isProgressiveMp4 = isProgressiveMp4
+                    )
+                    if (metaSummary.text.isNotBlank()) {
+                        Text(
+                            text = metaSummary.text,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = metaSummary.color,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
-            when (uiState) {
-                DetailOfflineUiState.DOWNLOADING,
-                DetailOfflineUiState.PAUSED,
-                DetailOfflineUiState.FAILED -> {
+            // HLS 本地分片覆盖条（仅存在分片清单时展示，紧凑不占视觉重心）
+            if (!isProgressiveMp4 && coverage.totalSegments > 0) {
+                SegmentCoverageBar(slots = coverage.slots)
+            }
+
+            HorizontalDivider(
+                thickness = 0.7.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            )
+
+            // 4. 状态与操作区（紧凑、均衡，告别全屏拉伸大按钮）
+            when {
+                isActiveTaskState -> {
                     val task = offlineTask
                     if (task != null) {
-                        OfflineActiveTaskCard(
+                        OfflineActiveTaskSection(
                             task = task,
                             hasPlaybackSource = hasPlaybackSource,
                             onPauseTask = {
@@ -243,23 +501,12 @@ internal fun OfflineCacheSheet(
                         )
                     }
                     if (!isProgressiveMp4) {
-                        TextButton(
-                            onClick = {
-                                haptics.tick()
-                                showModePickerInActiveTask = !showModePickerInActiveTask
-                            },
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-                            modifier = Modifier.align(Alignment.End)
+                        AnimatedVisibility(
+                            visible = showModePickerInActiveTask,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
                         ) {
-                            Text(
-                                stringResource(
-                                    if (showModePickerInActiveTask) R.string.detail_offline_hide_mode
-                                    else R.string.detail_offline_change_mode
-                                )
-                            )
-                        }
-                        if (showModePickerInActiveTask) {
-                            OfflineModePickerSection(
+                            OfflineModeAndActionSection(
                                 selectedOption = selectedOption,
                                 onSelectOption = { selectedOption = it },
                                 durationMs = durationMs,
@@ -281,119 +528,130 @@ internal fun OfflineCacheSheet(
                                 onStartDownload = onStartDownload
                             )
                         }
-                    }
-                }
-
-                DetailOfflineUiState.COMPLETED_FULL -> {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                        shape = AppShapes.Medium,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
                         Row(
-                            modifier = Modifier.padding(14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
                         ) {
-                            Icon(
-                                imageVector = AppIcons.CloudDone,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            TextButton(
+                                onClick = {
+                                    haptics.tick()
+                                    showModePickerInActiveTask = !showModePickerInActiveTask
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.height(32.dp)
                             ) {
                                 Text(
                                     text = stringResource(
-                                        if (isProgressiveMp4) R.string.detail_offline_mp4_completed_title
-                                        else R.string.detail_offline_completed_title
+                                        if (showModePickerInActiveTask) R.string.detail_offline_hide_mode
+                                        else R.string.detail_offline_change_mode
                                     ),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Text(
-                                    text = if (isProgressiveMp4) {
-                                        val size = offlineTask?.let {
-                                            it.totalBytes.coerceAtLeast(it.bytesDownloaded)
-                                        } ?: coverage.cachedBytes
-                                        stringResource(
-                                            R.string.detail_offline_mp4_completed_desc,
-                                            formatCacheSize(size)
-                                        )
-                                    } else if (coverage.cachedBytes > 0L) {
-                                        stringResource(
-                                            R.string.detail_offline_completed_desc_size,
-                                            formatCacheSize(coverage.cachedBytes)
-                                        )
-                                    } else {
-                                        stringResource(R.string.detail_offline_completed_desc)
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                    style = MaterialTheme.typography.labelMedium
                                 )
                             }
                         }
                     }
+                }
 
-                    if (!isProgressiveMp4) {
-                        OutlinedButton(
+                uiState == DetailOfflineUiState.COMPLETED_FULL -> {
+                    val sizeBytes = if (isProgressiveMp4) {
+                        offlineTask?.let { it.totalBytes.coerceAtLeast(it.bytesDownloaded) }
+                            ?: coverage.cachedBytes
+                    } else {
+                        coverage.cachedBytes
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            shape = CircleShape
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.CloudDone,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (sizeBytes > 0L) {
+                                        stringResource(
+                                            R.string.detail_offline_meta_completed_size,
+                                            formatCacheSize(sizeBytes)
+                                        )
+                                    } else {
+                                        stringResource(R.string.detail_offline_meta_completed)
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.weight(1f))
+
+                        if (!isProgressiveMp4) {
+                            OutlinedButton(
+                                onClick = {
+                                    haptics.tick()
+                                    onTogglePinWatched()
+                                    onDismiss()
+                                },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                modifier = Modifier.height(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.LockOpen,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.detail_offline_action_unpin),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+
+                        FilledTonalButton(
                             onClick = {
-                                haptics.tick()
-                                onTogglePinWatched()
-                                onDismiss()
+                                haptics.confirm()
+                                showDeleteConfirm = true
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier.height(36.dp)
                         ) {
                             Icon(
-                                imageVector = AppIcons.LockOpen,
+                                imageVector = AppIcons.Delete,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.detail_offline_unpin_to_auto))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.detail_offline_action_delete),
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
-                    }
-
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.confirm()
-                            showDeleteConfirm = true
-                        },
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Delete,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            stringResource(
-                                if (isProgressiveMp4) R.string.detail_offline_mp4_delete_episode
-                                else R.string.detail_offline_delete_episode
-                            )
-                        )
                     }
                 }
 
-                DetailOfflineUiState.PARTIAL_OFFLINE,
-                DetailOfflineUiState.NOT_STARTED -> {
+                else -> {
                     val isPartial = uiState == DetailOfflineUiState.PARTIAL_OFFLINE
-                    if (isPartial) {
-                        Text(
-                            text = stringResource(R.string.detail_offline_partial_notice),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    OfflineModePickerSection(
+                    OfflineModeAndActionSection(
                         selectedOption = selectedOption,
                         onSelectOption = { selectedOption = it },
                         durationMs = durationMs,
@@ -412,22 +670,26 @@ internal fun OfflineCacheSheet(
                             onTogglePinWatched()
                             onDismiss()
                         },
-                        onStartDownload = onStartDownload
+                        onStartDownload = onStartDownload,
+                        trailingSecondaryAction = if (!isProgressiveMp4 && isPartial && coverage.cachedSegments > 0) {
+                            {
+                                IconButton(
+                                    onClick = {
+                                        haptics.confirm()
+                                        showDeleteConfirm = true
+                                    },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Delete,
+                                        contentDescription = stringResource(R.string.detail_offline_delete_episode),
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                        } else null
                     )
-                    if (!isProgressiveMp4 && isPartial && coverage.cachedSegments > 0) {
-                        TextButton(
-                            onClick = {
-                                haptics.confirm()
-                                showDeleteConfirm = true
-                            },
-                            colors = ButtonDefaults.textButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            ),
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                        ) {
-                            Text(stringResource(R.string.detail_offline_delete_episode))
-                        }
-                    }
                 }
             }
         }
@@ -479,8 +741,130 @@ internal fun OfflineCacheSheet(
     }
 }
 
+private data class PreviewMetaSummary(
+    val text: String,
+    val color: Color
+)
+
 @Composable
-private fun OfflineActiveTaskCard(
+private fun buildPreviewMetaText(
+    video: Video,
+    uiState: DetailOfflineUiState,
+    coverage: EpisodeCoverageInfo,
+    offlineTask: OfflineDownloadTask?,
+    hasPlaybackSource: Boolean,
+    isProgressiveMp4: Boolean
+): PreviewMetaSummary {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
+    val error = MaterialTheme.colorScheme.error
+
+    return when (uiState) {
+        DetailOfflineUiState.COMPLETED_FULL -> {
+            val sizeBytes = if (isProgressiveMp4) {
+                offlineTask?.let { it.totalBytes.coerceAtLeast(it.bytesDownloaded) }
+                    ?: coverage.cachedBytes
+            } else {
+                coverage.cachedBytes
+            }
+            val text = if (sizeBytes > 0L) {
+                stringResource(R.string.detail_offline_meta_completed_size, formatCacheSize(sizeBytes))
+            } else {
+                stringResource(R.string.detail_offline_meta_completed)
+            }
+            PreviewMetaSummary(text, primary)
+        }
+        DetailOfflineUiState.DOWNLOADING,
+        DetailOfflineUiState.PAUSED,
+        DetailOfflineUiState.FAILED -> {
+            val task = offlineTask
+            val label = when (uiState) {
+                DetailOfflineUiState.DOWNLOADING -> stringResource(R.string.detail_offline_status_downloading)
+                DetailOfflineUiState.PAUSED -> stringResource(R.string.detail_offline_status_paused)
+                else -> stringResource(R.string.detail_offline_status_failed)
+            }
+            val pct = task?.let { (it.progress * 100f).toInt().coerceIn(0, 100) } ?: 0
+            val text = "$label · $pct%"
+            PreviewMetaSummary(text, if (uiState == DetailOfflineUiState.FAILED) error else primary)
+        }
+        DetailOfflineUiState.PARTIAL_OFFLINE,
+        DetailOfflineUiState.NOT_STARTED -> {
+            when {
+                !isProgressiveMp4 && coverage.totalSegments > 0 -> {
+                    val text = if (coverage.cachedBytes > 0L) {
+                        stringResource(
+                            R.string.detail_offline_meta_cached_hls_size,
+                            coverage.coveragePercent,
+                            formatCacheSize(coverage.cachedBytes)
+                        )
+                    } else {
+                        stringResource(
+                            R.string.detail_offline_meta_cached_hls,
+                            coverage.coveragePercent,
+                            coverage.cachedSegments,
+                            coverage.totalSegments
+                        )
+                    }
+                    PreviewMetaSummary(text, muted)
+                }
+                !hasPlaybackSource -> {
+                    PreviewMetaSummary(stringResource(R.string.detail_offline_meta_resolving), muted)
+                }
+                video.publishedAgo.isNotBlank() -> PreviewMetaSummary(video.publishedAgo, muted)
+                video.year > 0 -> PreviewMetaSummary(video.year.toString(), muted)
+                else -> PreviewMetaSummary("", muted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetworkStatusChip(badge: SheetNetworkBadge) {
+    val (icon, label, tint) = when (badge) {
+        SheetNetworkBadge.WIFI -> Triple(
+            AppIcons.Wifi,
+            stringResource(R.string.detail_offline_network_wifi),
+            MaterialTheme.colorScheme.primary
+        )
+        SheetNetworkBadge.CELLULAR -> Triple(
+            AppIcons.SignalCellularAlt,
+            stringResource(R.string.detail_offline_network_cellular),
+            MaterialTheme.colorScheme.tertiary
+        )
+        SheetNetworkBadge.OFFLINE -> Triple(
+            AppIcons.WifiOff,
+            stringResource(R.string.detail_offline_network_offline),
+            MaterialTheme.colorScheme.error
+        )
+    }
+    Surface(
+        color = tint.copy(alpha = 0.12f),
+        shape = CircleShape
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = tint,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun OfflineActiveTaskSection(
     task: OfflineDownloadTask,
     hasPlaybackSource: Boolean,
     onPauseTask: () -> Unit,
@@ -500,119 +884,135 @@ private fun OfflineActiveTaskCard(
         OfflineDownloadStatus.CANCELLED -> ""
     }
     val pct = (task.progress * 100f).toInt().coerceIn(0, 100)
-    Surface(
-        color = if (isFailed) {
-            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
-        } else {
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
-        },
-        shape = AppShapes.Medium,
-        modifier = Modifier.fillMaxWidth()
+    val progressText = when {
+        task.isByteProgress && task.totalBytes > 0L ->
+            "${formatCacheSize(task.bytesDownloaded)} / ${formatCacheSize(task.totalBytes)}"
+        task.isByteProgress -> formatCacheSize(task.bytesDownloaded)
+        else -> "${task.completedSegments}/${task.totalSegments} · ${formatCacheSize(task.bytesDownloaded)}"
+    }
+    val accentColor = when (task.status) {
+        OfflineDownloadStatus.FAILED -> MaterialTheme.colorScheme.error
+        OfflineDownloadStatus.PAUSED -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = if (task.isByteProgress) {
-                        if (task.totalBytes > 0L) {
-                            stringResource(
-                                R.string.detail_offline_mp4_progress_line,
-                                statusLabel,
-                                formatCacheSize(task.bytesDownloaded),
-                                formatCacheSize(task.totalBytes),
-                                pct
-                            )
-                        } else {
-                            stringResource(
-                                R.string.detail_offline_mp4_progress_line_unknown,
-                                statusLabel,
-                                formatCacheSize(task.bytesDownloaded)
-                            )
-                        }
-                    } else {
-                        stringResource(
-                            R.string.detail_offline_progress_line,
-                            statusLabel,
-                            task.completedSegments,
-                            task.totalSegments,
-                            pct
-                        )
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium
-                )
-                if (!task.isByteProgress) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = formatCacheSize(task.bytesDownloaded),
+                        text = "$statusLabel · $pct%",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentColor
+                    )
+                    Text(
+                        text = progressText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                 }
-            }
-            LinearProgressIndicator(
-                progress = { task.progress },
-                modifier = Modifier.fillMaxWidth(),
-                gapSize = 0.dp,
-                drawStopIndicator = {}
-            )
-            if (!task.errorMessage.isNullOrBlank()) {
-                Text(
-                    text = task.errorMessage,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                LinearProgressIndicator(
+                    progress = { task.progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape),
+                    color = accentColor,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
                 )
             }
+
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 when (task.status) {
-                    OfflineDownloadStatus.DOWNLOADING -> OutlinedButton(
+                    OfflineDownloadStatus.DOWNLOADING -> FilledTonalIconButton(
                         onClick = onPauseTask,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.size(36.dp)
                     ) {
-                        Text(stringResource(R.string.detail_offline_pause))
+                        Icon(
+                            imageVector = AppIcons.Pause,
+                            contentDescription = stringResource(R.string.detail_offline_pause),
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
-                    OfflineDownloadStatus.PAUSED -> Button(
+                    OfflineDownloadStatus.PAUSED -> FilledTonalIconButton(
                         onClick = onResumeTask,
-                        modifier = Modifier.weight(1f),
-                        enabled = hasPlaybackSource || task.isByteProgress
+                        enabled = hasPlaybackSource || task.isByteProgress,
+                        modifier = Modifier.size(36.dp)
                     ) {
-                        Text(stringResource(R.string.detail_offline_resume))
+                        Icon(
+                            imageVector = AppIcons.PlayArrow,
+                            contentDescription = stringResource(R.string.detail_offline_resume),
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
-                    OfflineDownloadStatus.FAILED -> Button(
+                    OfflineDownloadStatus.FAILED -> FilledTonalIconButton(
                         onClick = onResumeTask,
-                        modifier = Modifier.weight(1f),
-                        enabled = hasPlaybackSource || task.isByteProgress
+                        enabled = hasPlaybackSource || task.isByteProgress,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        ),
+                        modifier = Modifier.size(36.dp)
                     ) {
-                        Text(stringResource(R.string.detail_offline_retry))
+                        Icon(
+                            imageVector = AppIcons.Refresh,
+                            contentDescription = stringResource(R.string.detail_offline_action_retry),
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                     else -> {}
                 }
-                if (task.status == OfflineDownloadStatus.DOWNLOADING ||
-                    task.status == OfflineDownloadStatus.PAUSED ||
-                    task.status == OfflineDownloadStatus.FAILED
+
+                IconButton(
+                    onClick = onCancelTask,
+                    modifier = Modifier.size(34.dp)
                 ) {
-                    TextButton(onClick = onCancelTask) {
-                        Text(stringResource(R.string.detail_offline_cancel))
-                    }
+                    Icon(
+                        imageVector = AppIcons.Close,
+                        contentDescription = stringResource(R.string.detail_offline_cancel),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
+        }
+
+        if (isFailed && !task.errorMessage.isNullOrBlank()) {
+            Text(
+                text = task.errorMessage,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OfflineModePickerSection(
+private fun OfflineModeAndActionSection(
     selectedOption: DetailOfflineOption,
     onSelectOption: (DetailOfflineOption) -> Unit,
     durationMs: Long,
@@ -625,68 +1025,103 @@ private fun OfflineModePickerSection(
     hasPlaybackSource: Boolean,
     isProgressiveMp4: Boolean = false,
     onTogglePinWatched: () -> Unit,
-    onStartDownload: (mode: OfflineDownloadMode, rangeStartMs: Long?, rangeEndMs: Long?) -> Unit
+    onStartDownload: (mode: OfflineDownloadMode, rangeStartMs: Long?, rangeEndMs: Long?) -> Unit,
+    trailingSecondaryAction: (@Composable () -> Unit)? = null
 ) {
     val haptics = rememberAppHaptics()
     val effectiveOption = if (isProgressiveMp4) DetailOfflineOption.FULL_EPISODE else selectedOption
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OfflineModeOptionCard(
-            title = stringResource(
-                when {
-                    isProgressiveMp4 -> R.string.detail_offline_mp4_mode_full
-                    isPartialOffline -> R.string.detail_offline_mode_complete_full
-                    else -> R.string.detail_offline_mode_full
-                }
-            ),
-            description = stringResource(
-                if (isProgressiveMp4) R.string.detail_offline_mp4_mode_full_desc
-                else R.string.detail_offline_mode_full_desc
-            ),
-            selected = effectiveOption == DetailOfflineOption.FULL_EPISODE,
-            onClick = {
-                haptics.tick()
-                onSelectOption(DetailOfflineOption.FULL_EPISODE)
-            }
-        )
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!isProgressiveMp4) {
-            OfflineModeOptionCard(
-                title = stringResource(R.string.detail_offline_mode_pin_watched),
-                description = stringResource(R.string.detail_offline_mode_pin_watched_desc),
-                selected = effectiveOption == DetailOfflineOption.PIN_WATCHED,
-                onClick = {
-                    haptics.tick()
-                    onSelectOption(DetailOfflineOption.PIN_WATCHED)
-                }
-            )
-            OfflineModeOptionCard(
-                title = stringResource(R.string.detail_offline_mode_range),
-                description = stringResource(R.string.detail_offline_mode_range_desc),
-                selected = effectiveOption == DetailOfflineOption.TIME_RANGE,
-                enabled = durationMs > 0L,
-                onClick = {
-                    if (durationMs > 0L) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ModePillChip(
+                    label = stringResource(R.string.detail_offline_chip_full),
+                    selected = effectiveOption == DetailOfflineOption.FULL_EPISODE,
+                    onClick = {
                         haptics.tick()
-                        onSelectOption(DetailOfflineOption.TIME_RANGE)
-                    }
-                }
-            )
+                        onSelectOption(DetailOfflineOption.FULL_EPISODE)
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                ModePillChip(
+                    label = stringResource(R.string.detail_offline_chip_pin),
+                    selected = effectiveOption == DetailOfflineOption.PIN_WATCHED,
+                    onClick = {
+                        haptics.tick()
+                        onSelectOption(DetailOfflineOption.PIN_WATCHED)
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                ModePillChip(
+                    label = stringResource(R.string.detail_offline_chip_range),
+                    selected = effectiveOption == DetailOfflineOption.TIME_RANGE,
+                    enabled = durationMs > 0L,
+                    onClick = {
+                        if (durationMs > 0L) {
+                            haptics.tick()
+                            onSelectOption(DetailOfflineOption.TIME_RANGE)
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
 
-        if (!isProgressiveMp4 && effectiveOption == DetailOfflineOption.TIME_RANGE && durationMs > 0L) {
+        AnimatedVisibility(
+            visible = !isProgressiveMp4 && effectiveOption == DetailOfflineOption.TIME_RANGE && durationMs > 0L,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
             val startMs = (rangeStartFraction * durationMs).toLong().coerceIn(0L, durationMs)
             val endMs = (rangeEndFraction * durationMs).toLong().coerceIn(startMs, durationMs)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = stringResource(
-                        R.string.detail_offline_range_label,
-                        formatDuration(startMs),
-                        formatDuration(endMs)
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                // material3 1.5.0 自定义 track 的 RangeSlider 仅保留 state 重载，桥接受控区间
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.detail_offline_range_label,
+                            formatDuration(startMs),
+                            formatDuration(endMs)
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (abLoopState.pointAMs != null && abLoopState.pointBMs != null) {
+                        val a = abLoopState.pointAMs.coerceIn(0L, durationMs)
+                        val b = abLoopState.pointBMs.coerceIn(0L, durationMs)
+                        val low = minOf(a, b)
+                        val high = maxOf(a, b)
+                        if (high > low) {
+                            TextButton(
+                                onClick = {
+                                    haptics.tick()
+                                    onRangeChange(
+                                        (low.toFloat() / durationMs).coerceIn(0f, 1f),
+                                        (high.toFloat() / durationMs).coerceIn(0f, 1f)
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                modifier = Modifier.height(26.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.detail_offline_range_use_ab,
+                                        formatDuration(low),
+                                        formatDuration(high)
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                }
                 val rangeSliderState = rememberRangeSliderState(
                     rangeStartFraction,
                     rangeEndFraction,
@@ -710,81 +1145,106 @@ private fun OfflineModePickerSection(
                         )
                     }
                 )
-                if (abLoopState.pointAMs != null && abLoopState.pointBMs != null) {
-                    val a = abLoopState.pointAMs.coerceIn(0L, durationMs)
-                    val b = abLoopState.pointBMs.coerceIn(0L, durationMs)
-                    val low = minOf(a, b)
-                    val high = maxOf(a, b)
-                    if (high > low) {
-                        TextButton(
-                            onClick = {
-                                haptics.tick()
-                                onRangeChange(
-                                    (low.toFloat() / durationMs).coerceIn(0f, 1f),
-                                    (high.toFloat() / durationMs).coerceIn(0f, 1f)
-                                )
-                            },
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                stringResource(
-                                    R.string.detail_offline_range_use_ab,
-                                    formatDuration(low),
-                                    formatDuration(high)
-                                )
-                            )
-                        }
-                    }
-                }
             }
         }
 
-        when (effectiveOption) {
-            DetailOfflineOption.FULL_EPISODE -> {
-                Button(
-                    onClick = {
-                        haptics.confirm()
-                        onStartDownload(OfflineDownloadMode.FULL_EPISODE, null, null)
-                    },
-                    enabled = hasPlaybackSource,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        stringResource(
-                            if (isPartialOffline) R.string.detail_offline_mode_complete_full
-                            else R.string.detail_offline_start_download
+        // 精简均衡底部操作行：左侧轻量说明 / 次要操作，右侧紧凑胶囊主按钮（不再横跨整屏）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = when {
+                    isProgressiveMp4 -> stringResource(R.string.detail_offline_meta_mp4_hint)
+                    isPartialOffline -> stringResource(R.string.detail_offline_partial_notice)
+                    else -> stringResource(R.string.detail_offline_meta_hls_hint)
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
+            trailingSecondaryAction?.invoke()
+
+            when (effectiveOption) {
+                DetailOfflineOption.FULL_EPISODE -> {
+                    Button(
+                        onClick = {
+                            haptics.confirm()
+                            onStartDownload(OfflineDownloadMode.FULL_EPISODE, null, null)
+                        },
+                        enabled = hasPlaybackSource,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+                        modifier = Modifier.height(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.FileDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
                         )
-                    )
-                }
-            }
-            DetailOfflineOption.PIN_WATCHED -> {
-                Button(
-                    onClick = {
-                        haptics.confirm()
-                        onTogglePinWatched()
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        stringResource(
-                            if (isPinned) R.string.detail_offline_unpin_action
-                            else R.string.detail_offline_pin_action
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(
+                                if (isPartialOffline) R.string.detail_offline_action_complete
+                                else R.string.detail_offline_action_cache
+                            ),
+                            style = MaterialTheme.typography.labelLarge
                         )
-                    )
+                    }
                 }
-            }
-            DetailOfflineOption.TIME_RANGE -> {
-                val startMs = (rangeStartFraction * durationMs).toLong().coerceIn(0L, durationMs)
-                val endMs = (rangeEndFraction * durationMs).toLong().coerceIn(startMs, durationMs)
-                Button(
-                    onClick = {
-                        haptics.confirm()
-                        onStartDownload(OfflineDownloadMode.TIME_RANGE, startMs, endMs)
-                    },
-                    enabled = hasPlaybackSource && durationMs > 0L && endMs > startMs,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(stringResource(R.string.detail_offline_start_download))
+                DetailOfflineOption.PIN_WATCHED -> {
+                    Button(
+                        onClick = {
+                            haptics.confirm()
+                            onTogglePinWatched()
+                        },
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+                        modifier = Modifier.height(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPinned) AppIcons.LockOpen else AppIcons.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(
+                                if (isPinned) R.string.detail_offline_action_unpin
+                                else R.string.detail_offline_action_pin
+                            ),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+                DetailOfflineOption.TIME_RANGE -> {
+                    val startMs = (rangeStartFraction * durationMs).toLong().coerceIn(0L, durationMs)
+                    val endMs = (rangeEndFraction * durationMs).toLong().coerceIn(startMs, durationMs)
+                    Button(
+                        onClick = {
+                            haptics.confirm()
+                            onStartDownload(OfflineDownloadMode.TIME_RANGE, startMs, endMs)
+                        },
+                        enabled = hasPlaybackSource && durationMs > 0L && endMs > startMs,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+                        modifier = Modifier.height(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.FileDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.detail_offline_action_cache),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
         }
@@ -792,51 +1252,44 @@ private fun OfflineModePickerSection(
 }
 
 @Composable
-private fun OfflineModeOptionCard(
-    title: String,
-    description: String,
+private fun ModePillChip(
+    label: String,
     selected: Boolean,
     enabled: Boolean = true,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val container = when {
-        !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-        selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+        selected -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
     }
     val border = if (selected) {
-        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
     } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+    }
+    val textColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(
         color = container,
         shape = AppShapes.Medium,
         border = border,
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
+            .height(38.dp)
             .clip(AppShapes.Medium)
             .clickable(enabled = enabled, onClick = onClick)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
+        Box(contentAlignment = Alignment.Center) {
             Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                }
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                    alpha = if (enabled) 1f else 0.5f
-                )
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = textColor,
+                maxLines = 1
             )
         }
     }

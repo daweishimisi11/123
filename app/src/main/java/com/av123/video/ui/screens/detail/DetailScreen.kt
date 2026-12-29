@@ -1362,14 +1362,21 @@ fun DetailScreen(
             )
         }
 
-        if (showOfflineSheet && video != null) {
+        val offlineSheetVideo = video
+        if (showOfflineSheet && offlineSheetVideo != null) {
             OfflineCacheSheet(
+                video = offlineSheetVideo,
+                selectedEpisodeIndex = selectedEpisodeIndex,
                 coverage = episodeCoverage,
                 isPinned = isCachePinned,
                 hasPlaybackSource = playback != null,
                 offlineTask = currentEpisodeTask,
                 abLoopState = abLoopState,
                 onDismiss = { showOfflineSheet = false },
+                onSelectEpisode = { idx ->
+                    if (isProgressiveMp4) requestQualitySwitch(idx)
+                    else requestEpisodeSwitch(idx)
+                },
                 onTogglePinWatched = onTogglePinCache,
                 onStartDownload = requestStartOfflineDownload,
                 onPauseTask = {
