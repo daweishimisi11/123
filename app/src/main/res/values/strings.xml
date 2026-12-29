@@ -505,8 +505,8 @@
     <string name="storage_media_sub_busy">%1$d 个分片 · 播放中</string>
     <string name="storage_media_busy">播放中</string>
     <string name="storage_image_sub">%1$d 张封面</string>
-    <string name="storage_page_sub">列表 %1$d · 详情 %2$d 条</string>
-    <string name="storage_other_sub">网页缓存与临时文件</string>
+    <string name="storage_page_sub">列 %1$d · 详 %2$d</string>
+    <string name="storage_other_sub">网页与临时</string>
     <string name="storage_media_segments">自动池分片</string>
     <string name="storage_media_offline_size">离线与锁定池</string>
     <string name="storage_media_policy">淘汰方式</string>
@@ -539,7 +539,7 @@
     <string name="storage_limit_image_title">图片缓存上限</string>
     <string name="storage_limit_image_desc">封面与头像磁盘缓存容量上限</string>
     <string name="storage_limit_page_title">页面缓存上限</string>
-    <string name="storage_limit_page_desc">首页、列表与详情 JSON 最多保留条数</string>
+    <string name="storage_limit_page_desc">页面 JSON 最多保留条数</string>
     <string name="storage_limit_page_value">%1$d 条</string>
     <string name="storage_limit_custom">自定义…</string>
     <string name="storage_limit_custom_current">自定义（当前 %1$s）</string>

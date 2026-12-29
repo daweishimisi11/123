@@ -200,6 +200,8 @@ class CacheManager(
                 }
             }
         }
+        // 仅留空索引 JSON（0 个 .blk 字节块）时按 0 B 展示，避免出现「0 个字节块 · <0.1% / 32 B」
+        if (mp4RangeSpanCount == 0) mp4RangeBytes = 0L
         val mp4RangeEntryCount = runCatching {
             if (mp4RangeBytes > 0L) Mp4RangeCache.stats(context).entryCount else 0
         }.getOrDefault(0)
