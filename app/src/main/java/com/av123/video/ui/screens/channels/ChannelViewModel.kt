@@ -165,6 +165,12 @@ class ChannelViewModel(
         } else {
             repository.ensureChannelLoaded(path, label, siteId)
         }
+        // 进入创作者详情页时立即重应用本地最新覆盖/TPDB 资料，避免在视频详情页自动补全后需手动下拉才显示
+        if (actressOverrideRepository != null) {
+            viewModelScope.launch {
+                repository.reapplyChannelActressOverride(siteId, path)
+            }
+        }
         viewModelScope.launch {
             repository.channelPagesBySite
                 .map { it[stateKey]?.filters }
