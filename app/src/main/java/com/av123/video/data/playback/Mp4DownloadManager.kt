@@ -708,7 +708,11 @@ class Mp4DownloadManager(
 
         // single-flight 刷新 token 与 302 直链，避免多线程同时风暴重拉详情
         suspend fun refreshSourceSingleFlight(failedGeneration: Long): ResolvedTarget? {
+            // 已触发 Wrong IP / 降级 / 失败熔断时不再重拉播放源：
+            // 其余分片在途请求被 cancelAllCalls() 取消后可能读到空响应片段而被误判为普通 403。
+            if (fatalRef.get() != null || fallbackFlag.get()) return null
             return refreshMutex.withLock {
+                if (fatalRef.get() != null || fallbackFlag.get()) return@withLock null
                 val current = targetRef.get()
                 if (current.generation > failedGeneration) {
                     return@withLock current
