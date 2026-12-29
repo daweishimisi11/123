@@ -910,6 +910,8 @@ class Mp4DownloadTest {
         val dir = Files.createTempDirectory("mp4-dl-mt-wrongip").toFile()
         val payload = ByteArray(64 * 1024) { idx -> (idx % 173).toByte() }
         val resolverCalls = AtomicInteger(0)
+        val othersInFlight = CountDownLatch(3)
+        val wrongIpReplied = CountDownLatch(1)
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.executor = Executors.newCachedThreadPool()
         server.createContext("/video.mp4") { exchange ->
@@ -920,9 +922,23 @@ class Mp4DownloadTest {
                 exchange.responseBody.use { it.write(payload, 0, 1) }
                 return@createContext
             }
-            val msg = "Wrong IP".toByteArray()
-            exchange.sendResponseHeaders(403, msg.size.toLong())
-            exchange.responseBody.use { it.write(msg) }
+            if (range?.startsWith("bytes=0-") == true) {
+                // 等其余 3 个分片请求都进入服务端后再返回 Wrong IP，
+                // 确保它们仍挂在客户端在途请求上，稳定触发 cancelAllCalls() 取消竞态
+                othersInFlight.await(5, TimeUnit.SECONDS)
+                val msg = "Wrong IP".toByteArray()
+                exchange.sendResponseHeaders(403, msg.size.toLong())
+                exchange.responseBody.use { it.write(msg) }
+                wrongIpReplied.countDown()
+                return@createContext
+            }
+            othersInFlight.countDown()
+            wrongIpReplied.await(5, TimeUnit.SECONDS)
+            runCatching {
+                val msg = "Wrong IP".toByteArray()
+                exchange.sendResponseHeaders(403, msg.size.toLong())
+                exchange.responseBody.use { it.write(msg) }
+            }
         }
         server.start()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

@@ -913,7 +913,10 @@ class Mp4DownloadManager(
             val response = try {
                 call.execute()
             } catch (ioe: IOException) {
-                if (!isCurrent(handle) || call.isCanceled()) {
+                // 仅外部暂停/取消（句柄已失效）才按协程取消处理；其他分片触发
+                // Wrong IP / 降级 / 失败时会 cancelAllCalls() 取消在途请求，此时必须按普通
+                // IOException 交回上层依据 fatalRef/fallbackFlag 收尾，避免整个分段协程被误取消。
+                if (!isCurrent(handle)) {
                     throw CancellationException("MP4 下载已暂停或取消", ioe)
                 }
                 throw ioe
@@ -988,7 +991,10 @@ class Mp4DownloadManager(
             val response = try {
                 call.execute()
             } catch (ioe: IOException) {
-                if (!isCurrent(handle) || call.isCanceled()) {
+                // 仅外部暂停/取消（句柄已失效）才按协程取消处理；其他分片触发
+                // Wrong IP / 降级 / 失败时会 cancelAllCalls() 取消在途请求，此时必须按普通
+                // IOException 交回上层依据 fatalRef/fallbackFlag 收尾，避免整个分段协程被误取消。
+                if (!isCurrent(handle)) {
                     throw CancellationException("MP4 下载已暂停或取消", ioe)
                 }
                 throw ioe
@@ -1181,7 +1187,10 @@ class Mp4DownloadManager(
             val response: Response = try {
                 call.execute()
             } catch (ioe: IOException) {
-                if (!isCurrent(handle) || call.isCanceled()) {
+                // 仅外部暂停/取消（句柄已失效）才按协程取消处理；其他分片触发
+                // Wrong IP / 降级 / 失败时会 cancelAllCalls() 取消在途请求，此时必须按普通
+                // IOException 交回上层依据 fatalRef/fallbackFlag 收尾，避免整个分段协程被误取消。
+                if (!isCurrent(handle)) {
                     throw CancellationException("MP4 下载已暂停或取消", ioe)
                 }
                 throw ioe
