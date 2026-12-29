@@ -2,6 +2,10 @@ package com.av123.video.data.playback
 
 import com.av123.video.data.model.Episode
 import com.av123.video.data.model.Video
+import com.av123.video.data.prefs.DEFAULT_MP4_MULTI_THREAD_COUNT
+import com.av123.video.data.prefs.DEFAULT_MP4_MULTI_THREAD_ENABLED
+import com.av123.video.data.prefs.MP4_DOWNLOAD_THREAD_OPTIONS
+import com.av123.video.data.prefs.normalizeMp4DownloadThreadCount
 import com.av123.video.data.repository.PlaybackSource
 import com.av123.video.data.source.GURU_SITE_ID
 import com.av123.video.data.source.GuruWrongIpException
@@ -24,8 +28,11 @@ import org.junit.Test
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.file.Files
+import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -537,6 +544,451 @@ class Mp4DownloadTest {
             server.stop(0)
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `multi-thread settings defaults and thread option normalization`() {
+        assertFalse(DEFAULT_MP4_MULTI_THREAD_ENABLED)
+        assertEquals(4, DEFAULT_MP4_MULTI_THREAD_COUNT)
+        assertEquals(listOf(2, 4, 8, 16, 32), MP4_DOWNLOAD_THREAD_OPTIONS)
+        assertEquals(2, normalizeMp4DownloadThreadCount(1))
+        assertEquals(4, normalizeMp4DownloadThreadCount(4))
+        assertEquals(16, normalizeMp4DownloadThreadCount(15))
+        assertEquals(32, normalizeMp4DownloadThreadCount(64))
+    }
+
+    @Test
+    fun `planMp4Segments splits evenly with remainder in last segment and clamps small files`() {
+        assertTrue(planMp4Segments(1000L, 1, minSegmentBytes = 100L).isEmpty())
+        assertTrue(planMp4Segments(150L, 4, minSegmentBytes = 100L).isEmpty())
+        val four = planMp4Segments(1003L, 4, minSegmentBytes = 100L)
+        assertEquals(4, four.size)
+        assertEquals(0L, four.first().start)
+        assertEquals(1002L, four.last().end)
+        assertEquals(1003L, four.sumOf { it.totalBytes })
+        for (i in 1 until four.size) {
+            assertEquals(four[i - 1].end + 1L, four[i].start)
+        }
+        val clamped = planMp4Segments(500L, 32, minSegmentBytes = 100L)
+        assertEquals(5, clamped.size)
+        assertEquals(500L, clamped.sumOf { it.totalBytes })
+    }
+
+    @Test
+    fun `reconcileMp4EntriesOnStartup reconciles segmented part files accurately`() {
+        val segs = listOf(
+            Mp4SegmentState(index = 0, start = 0L, end = 99L, downloaded = 10L, completed = false),
+            Mp4SegmentState(index = 1, start = 100L, end = 199L, downloaded = 100L, completed = true),
+            Mp4SegmentState(index = 2, start = 200L, end = 299L, downloaded = 0L, completed = false)
+        )
+        val entry = Mp4DownloadEntry(
+            taskKey = "guru:seg#0",
+            videoId = "guru:seg",
+            rawVideoId = "seg",
+            siteId = GURU_SITE_ID,
+            title = "Segmented",
+            fileName = "seg.mp4",
+            totalBytes = 300L,
+            downloadedBytes = 110L,
+            status = OfflineDownloadStatus.DOWNLOADING,
+            threadCount = 3,
+            segments = segs
+        )
+        val reconciled = reconcileMp4EntriesOnStartup(
+            entries = listOf(entry),
+            fileLengthProvider = { 0L },
+            partLengthProvider = { 0L },
+            segmentPartLengthProvider = { _, idx ->
+                when (idx) {
+                    0 -> 100L // 完成
+                    1 -> 80L  // 磁盘实际仅 80B，应回退未完成
+                    else -> 250L // 超出区间应夹紧至 100B
+                }
+            }
+        )
+        val item = reconciled.single()
+        assertEquals(OfflineDownloadStatus.PAUSED, item.status)
+        assertEquals(280L, item.downloadedBytes)
+        assertTrue(item.segments[0].completed)
+        assertEquals(80L, item.segments[1].downloaded)
+        assertFalse(item.segments[1].completed)
+        assertEquals(100L, item.segments[2].downloaded)
+        assertTrue(item.segments[2].completed)
+    }
+
+    @Test
+    fun `multi-thread download with 4, 16, and 32 threads matches SHA-256 and leaves no part files`() = runBlocking {
+        for (threads in listOf(4, 16, 32)) {
+            val dir = Files.createTempDirectory("mp4-dl-mt-$threads").toFile()
+            val payload = ByteArray(128 * 1024 + 37) { idx -> ((idx * 7 + threads) % 251).toByte() }
+            val expectedHash = sha256Hex(payload)
+            val server = startClosedRangeServer(payload)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                val manager = Mp4DownloadManager(
+                    baseDir = dir,
+                    scope = scope,
+                    httpClient = OkHttpClient(),
+                    minMultiThreadFileBytes = 16 * 1024L,
+                    minSegmentBytes = 2 * 1024L
+                )
+                val video = sampleGuruVideo("vid-mt-$threads")
+                val storageKey = MediaStorageKeys.storageKey(GURU_SITE_ID, video.id)
+                val key = OfflineDownloadManager.taskKey(storageKey, 0)
+                manager.startDownload(
+                    video = video,
+                    episodeIndex = 0,
+                    source = PlaybackSource("http://127.0.0.1:${server.address.port}/video.mp4"),
+                    threadCount = threads
+                )
+                val done = withTimeout(15_000L) {
+                    manager.tasks.first { it[key]?.status == OfflineDownloadStatus.COMPLETED }
+                }
+                assertEquals(payload.size.toLong(), done[key]?.bytesDownloaded)
+                val finalFile = manager.getCompletedFile(storageKey, 0)
+                assertNotNull(finalFile)
+                assertEquals(expectedHash, sha256Hex(finalFile!!.readBytes()))
+                assertTrue(
+                    "Unexpected leftover part files for $threads threads",
+                    dir.listFiles()?.none { it.name.contains(".part") || it.name.endsWith(".merge") } == true
+                )
+            } finally {
+                scope.cancel()
+                server.stop(0)
+                dir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun `multi-thread pre-resolves 302 redirect once so workers hit CDN directly`() = runBlocking {
+        val dir = Files.createTempDirectory("mp4-dl-302").toFile()
+        val payload = ByteArray(64 * 1024) { idx -> (idx % 199).toByte() }
+        val redirectHits = AtomicInteger(0)
+        val cdnHits = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        val port = server.address.port
+        server.createContext("/redirect") { exchange ->
+            redirectHits.incrementAndGet()
+            exchange.responseHeaders.add("Location", "http://127.0.0.1:$port/cdn.mp4")
+            exchange.sendResponseHeaders(302, -1L)
+            exchange.close()
+        }
+        server.createContext("/cdn.mp4") { exchange ->
+            cdnHits.incrementAndGet()
+            serveByteRange(exchange, payload)
+        }
+        server.start()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val manager = Mp4DownloadManager(
+                baseDir = dir,
+                scope = scope,
+                httpClient = OkHttpClient(),
+                minMultiThreadFileBytes = 8 * 1024L,
+                minSegmentBytes = 8 * 1024L
+            )
+            val video = sampleGuruVideo("vid-302")
+            val storageKey = MediaStorageKeys.storageKey(GURU_SITE_ID, video.id)
+            val key = OfflineDownloadManager.taskKey(storageKey, 0)
+            manager.startDownload(
+                video = video,
+                episodeIndex = 0,
+                source = PlaybackSource("http://127.0.0.1:$port/redirect"),
+                threadCount = 4
+            )
+            withTimeout(15_000L) {
+                manager.tasks.first { it[key]?.status == OfflineDownloadStatus.COMPLETED }
+            }
+            assertEquals("Expected only 1 redirect probe hit", 1, redirectHits.get())
+            assertTrue("Expected probe + 4 segment hits on CDN, got ${cdnHits.get()}", cdnHits.get() >= 5)
+            assertArrayEquals(payload, manager.getCompletedFile(storageKey, 0)!!.readBytes())
+        } finally {
+            scope.cancel()
+            server.stop(0)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `multi-thread falls back to single-thread when server returns 200 without Range`() = runBlocking {
+        val dir = Files.createTempDirectory("mp4-dl-fallback").toFile()
+        val payload = ByteArray(48 * 1024) { idx -> ((idx * 5) % 241).toByte() }
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/no-range.mp4") { exchange ->
+            exchange.sendResponseHeaders(200, payload.size.toLong())
+            exchange.responseBody.use { it.write(payload) }
+        }
+        server.start()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val manager = Mp4DownloadManager(
+                baseDir = dir,
+                scope = scope,
+                httpClient = OkHttpClient(),
+                minMultiThreadFileBytes = 8 * 1024L,
+                minSegmentBytes = 8 * 1024L
+            )
+            val video = sampleGuruVideo("vid-fallback")
+            val storageKey = MediaStorageKeys.storageKey(GURU_SITE_ID, video.id)
+            val key = OfflineDownloadManager.taskKey(storageKey, 0)
+            manager.startDownload(
+                video = video,
+                episodeIndex = 0,
+                source = PlaybackSource("http://127.0.0.1:${server.address.port}/no-range.mp4"),
+                threadCount = 8
+            )
+            val done = withTimeout(10_000L) {
+                manager.tasks.first { it[key]?.status == OfflineDownloadStatus.COMPLETED }
+            }
+            assertEquals(1, done[key]?.threadCount)
+            assertArrayEquals(payload, manager.getCompletedFile(storageKey, 0)!!.readBytes())
+        } finally {
+            scope.cancel()
+            server.stop(0)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `multi-thread pause, restart manager, and resume completes with exact SHA-256`() = runBlocking {
+        val dir = Files.createTempDirectory("mp4-dl-mt-resume").toFile()
+        val payload = ByteArray(128 * 1024) { idx -> ((idx * 11) % 251).toByte() }
+        val firstChunkWritten = CountDownLatch(1)
+        val allowFinish = CountDownLatch(1)
+        val pausedOnce = AtomicBoolean(false)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/video.mp4") { exchange ->
+            val range = exchange.requestHeaders.getFirst("Range")
+            if (range == "bytes=0-0") {
+                exchange.responseHeaders.add("Content-Range", "bytes 0-0/${payload.size}")
+                exchange.sendResponseHeaders(206, 1L)
+                exchange.responseBody.use { it.write(payload, 0, 1) }
+                return@createContext
+            }
+            if (range != null && range.startsWith("bytes=")) {
+                val bounds = range.removePrefix("bytes=").split('-')
+                val start = bounds[0].toInt()
+                val end = bounds.getOrNull(1)?.toIntOrNull() ?: (payload.size - 1)
+                val len = end - start + 1
+                exchange.responseHeaders.add("Content-Range", "bytes $start-$end/${payload.size}")
+                exchange.sendResponseHeaders(206, len.toLong())
+                exchange.responseBody.use { out ->
+                    if (!pausedOnce.get() && len > 8192) {
+                        out.write(payload, start, 8192)
+                        out.flush()
+                        firstChunkWritten.countDown()
+                        allowFinish.await(5, TimeUnit.SECONDS)
+                        out.write(payload, start + 8192, len - 8192)
+                    } else {
+                        out.write(payload, start, len)
+                    }
+                }
+            } else {
+                exchange.sendResponseHeaders(200, payload.size.toLong())
+                exchange.responseBody.use { it.write(payload) }
+            }
+        }
+        server.start()
+        val scope1 = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope2 = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/video.mp4"
+            val video = sampleGuruVideo("vid-mt-resume")
+            val storageKey = MediaStorageKeys.storageKey(GURU_SITE_ID, video.id)
+            val key = OfflineDownloadManager.taskKey(storageKey, 0)
+
+            val m1 = Mp4DownloadManager(
+                baseDir = dir,
+                scope = scope1,
+                httpClient = OkHttpClient(),
+                minMultiThreadFileBytes = 16 * 1024L,
+                minSegmentBytes = 16 * 1024L
+            )
+            m1.startDownload(video, 0, PlaybackSource(url), threadCount = 4)
+            assertTrue(firstChunkWritten.await(5, TimeUnit.SECONDS))
+            withTimeout(5_000L) {
+                m1.tasks.first { (it[key]?.bytesDownloaded ?: 0L) > 0L }
+            }
+            pausedOnce.set(true)
+            m1.pauseDownload(storageKey, 0)
+            allowFinish.countDown()
+            scope1.cancel()
+
+            // 模拟强杀重启：新实例读取磁盘 `.part.*` 精确恢复为 PAUSED
+            val m2 = Mp4DownloadManager(
+                baseDir = dir,
+                scope = scope2,
+                httpClient = OkHttpClient(),
+                minMultiThreadFileBytes = 16 * 1024L,
+                minSegmentBytes = 16 * 1024L
+            )
+            val restored = m2.tasks.value[key]
+            assertNotNull(restored)
+            assertEquals(OfflineDownloadStatus.PAUSED, restored!!.status)
+            assertTrue(restored.bytesDownloaded > 0L)
+            assertTrue(m2.resumeDownload(storageKey, 0, fallbackSource = PlaybackSource(url)))
+
+            withTimeout(15_000L) {
+                m2.tasks.first { it[key]?.status == OfflineDownloadStatus.COMPLETED }
+            }
+            assertEquals(sha256Hex(payload), sha256Hex(m2.getCompletedFile(storageKey, 0)!!.readBytes()))
+            assertTrue(dir.listFiles()?.none { it.name.contains(".part") || it.name.endsWith(".merge") } == true)
+        } finally {
+            allowFinish.countDown()
+            scope1.cancel()
+            scope2.cancel()
+            server.stop(0)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `multi-thread coordinates single-flight 403 refresh and cancels cleanly`() = runBlocking {
+        val dir = Files.createTempDirectory("mp4-dl-mt-403").toFile()
+        val payload = ByteArray(64 * 1024) { idx -> (idx % 233).toByte() }
+        val resolverCalls = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        val port = server.address.port
+        server.createContext("/video.mp4") { exchange ->
+            val range = exchange.requestHeaders.getFirst("Range")
+            val token = exchange.requestURI.query.orEmpty()
+            if (range == "bytes=0-0") {
+                exchange.responseHeaders.add("Content-Range", "bytes 0-0/${payload.size}")
+                exchange.sendResponseHeaders(206, 1L)
+                exchange.responseBody.use { it.write(payload, 0, 1) }
+                return@createContext
+            }
+            if (!token.contains("tok=fresh")) {
+                val msg = "Expired".toByteArray()
+                exchange.sendResponseHeaders(403, msg.size.toLong())
+                exchange.responseBody.use { it.write(msg) }
+                return@createContext
+            }
+            serveByteRange(exchange, payload)
+        }
+        server.start()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val video = sampleGuruVideo("vid-mt-403")
+            val storageKey = MediaStorageKeys.storageKey(GURU_SITE_ID, video.id)
+            val key = OfflineDownloadManager.taskKey(storageKey, 0)
+            val manager = Mp4DownloadManager(
+                baseDir = dir,
+                scope = scope,
+                httpClient = OkHttpClient(),
+                sourceResolver = { _, _ ->
+                    resolverCalls.incrementAndGet()
+                    PlaybackSource("http://127.0.0.1:$port/video.mp4?tok=fresh")
+                },
+                minMultiThreadFileBytes = 8 * 1024L,
+                minSegmentBytes = 8 * 1024L
+            )
+            manager.startDownload(
+                video = video,
+                episodeIndex = 0,
+                source = PlaybackSource("http://127.0.0.1:$port/video.mp4?tok=old"),
+                threadCount = 4
+            )
+            withTimeout(15_000L) {
+                manager.tasks.first { it[key]?.status == OfflineDownloadStatus.COMPLETED }
+            }
+            assertEquals("Expected single-flight 403 refresh to call resolver once", 1, resolverCalls.get())
+            assertArrayEquals(payload, manager.getCompletedFile(storageKey, 0)!!.readBytes())
+        } finally {
+            scope.cancel()
+            server.stop(0)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `multi-thread melts down immediately on Wrong IP without invoking resolver`() = runBlocking {
+        val dir = Files.createTempDirectory("mp4-dl-mt-wrongip").toFile()
+        val payload = ByteArray(64 * 1024) { idx -> (idx % 173).toByte() }
+        val resolverCalls = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/video.mp4") { exchange ->
+            val range = exchange.requestHeaders.getFirst("Range")
+            if (range == "bytes=0-0") {
+                exchange.responseHeaders.add("Content-Range", "bytes 0-0/${payload.size}")
+                exchange.sendResponseHeaders(206, 1L)
+                exchange.responseBody.use { it.write(payload, 0, 1) }
+                return@createContext
+            }
+            val msg = "Wrong IP".toByteArray()
+            exchange.sendResponseHeaders(403, msg.size.toLong())
+            exchange.responseBody.use { it.write(msg) }
+        }
+        server.start()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val video = sampleGuruVideo("vid-mt-wrongip")
+            val storageKey = MediaStorageKeys.storageKey(GURU_SITE_ID, video.id)
+            val key = OfflineDownloadManager.taskKey(storageKey, 0)
+            val manager = Mp4DownloadManager(
+                baseDir = dir,
+                scope = scope,
+                httpClient = OkHttpClient(),
+                sourceResolver = { _, _ ->
+                    resolverCalls.incrementAndGet()
+                    null
+                },
+                minMultiThreadFileBytes = 8 * 1024L,
+                minSegmentBytes = 8 * 1024L
+            )
+            manager.startDownload(
+                video = video,
+                episodeIndex = 0,
+                source = PlaybackSource("http://127.0.0.1:${server.address.port}/video.mp4"),
+                threadCount = 4
+            )
+            val failed = withTimeout(10_000L) {
+                manager.tasks.first { it[key]?.status == OfflineDownloadStatus.FAILED }
+            }
+            assertEquals(MP4_WRONG_IP_MESSAGE, failed[key]?.errorMessage)
+            assertEquals(0, resolverCalls.get())
+            manager.cancelDownload(storageKey, 0)
+            assertTrue(dir.listFiles()?.none { it.name.contains(".part") } == true)
+        } finally {
+            scope.cancel()
+            server.stop(0)
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+
+    private fun serveByteRange(exchange: com.sun.net.httpserver.HttpExchange, payload: ByteArray) {
+        val range = exchange.requestHeaders.getFirst("Range")
+        if (range != null && range.startsWith("bytes=")) {
+            val bounds = range.removePrefix("bytes=").split('-')
+            val start = bounds[0].toInt()
+            val end = bounds.getOrNull(1)?.toIntOrNull() ?: (payload.size - 1)
+            val len = end - start + 1
+            exchange.responseHeaders.add("Content-Range", "bytes $start-$end/${payload.size}")
+            exchange.sendResponseHeaders(206, len.toLong())
+            exchange.responseBody.use { it.write(payload, start, len) }
+        } else {
+            exchange.sendResponseHeaders(200, payload.size.toLong())
+            exchange.responseBody.use { it.write(payload) }
+        }
+    }
+
+    private fun startClosedRangeServer(payload: ByteArray): HttpServer {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/video.mp4") { exchange ->
+            serveByteRange(exchange, payload)
+        }
+        server.start()
+        return server
     }
 
     private fun sampleGuruVideo(id: String): Video = Video(

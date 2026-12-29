@@ -949,6 +949,10 @@
     <string name="detail_offline_mp4_delete_confirm_body">将删除当前清晰度已下载的 MP4 离线文件（%1$s），观看记录与收藏会保留。</string>
     <string name="detail_offline_mp4_progress_line">%1$s · %2$s / %3$s（%4$d%%）</string>
     <string name="detail_offline_mp4_progress_line_unknown">%1$s · 已下载 %2$s</string>
+    <string name="detail_offline_mp4_multi_thread_toggle">多线程并发下载</string>
+    <string name="detail_offline_mp4_thread_count_label">线程数</string>
+    <string name="detail_offline_mp4_thread_badge">%1$d线程</string>
+    <string name="detail_offline_mp4_thread_option">%1$d</string>
     <string name="downloads_mode_mp4_full">整片下载</string>
     <string name="storage_media_mp4_meta_watch">整片 MP4 · 已看 %1$d%%</string>
     <string name="storage_media_mp4_delete_body">将删除「%1$s」的整片 MP4 离线文件（%2$s），观看记录与收藏会保留。</string>

@@ -751,18 +751,25 @@ fun DetailScreen(
                 val source = playback
                 if (currentVideo != null) {
                     if (isProgressiveMp4) {
+                        val effectiveThreads = if (appSettings.mp4MultiThreadEnabled) {
+                            appSettings.mp4MultiThreadCount
+                        } else {
+                            1
+                        }
                         val resumed = currentEpisodeTask != null &&
                             currentEpisodeTask.status != OfflineDownloadStatus.COMPLETED &&
                             container.mp4DownloadManager.resumeDownload(
                                 storageKey = storageKey,
                                 episodeIndex = selectedEpisodeIndex,
-                                fallbackSource = source
+                                fallbackSource = source,
+                                threadCount = effectiveThreads
                             )
                         if (!resumed) {
                             container.mp4DownloadManager.startDownload(
                                 video = currentVideo,
                                 episodeIndex = selectedEpisodeIndex,
-                                source = source
+                                source = source,
+                                threadCount = effectiveThreads
                             )
                         }
                         detailViewModel.markDiskCacheCommitted()
@@ -1396,7 +1403,11 @@ fun DetailScreen(
                 },
                 onDeleteEpisodeCache = onDeleteEpisodeCache,
                 onOpenDownloads = onOpenDownloads,
-                isProgressiveMp4 = isProgressiveMp4
+                isProgressiveMp4 = isProgressiveMp4,
+                mp4MultiThreadEnabled = appSettings.mp4MultiThreadEnabled,
+                mp4MultiThreadCount = appSettings.mp4MultiThreadCount,
+                onMp4MultiThreadEnabledChange = { container.setMp4MultiThreadEnabled(it) },
+                onMp4MultiThreadCountChange = { container.setMp4MultiThreadCount(it) }
             )
         }
 

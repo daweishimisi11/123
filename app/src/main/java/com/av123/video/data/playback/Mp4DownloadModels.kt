@@ -15,6 +15,28 @@ const val MP4_DOWNLOAD_INDEX_FILE_NAME = "mp4-downloads-index.json"
 
 internal const val MP4_WRONG_IP_MESSAGE = "当前 IP 与视频链接授权不匹配，请尝试切换清晰度或网络环境"
 
+/** 默认单个分片最小字节数（256 KiB），避免小文件被切出过多无意义分片 */
+internal const val DEFAULT_MIN_MP4_SEGMENT_BYTES = 256L * 1024L
+
+/** 单个 MP4 多线程下载分片的区间与已落盘进度（闭区间 `[start, end]`） */
+@Serializable
+data class Mp4SegmentState(
+    val index: Int,
+    val start: Long,
+    val end: Long,
+    val downloaded: Long = 0L,
+    val completed: Boolean = false
+) {
+    val totalBytes: Long
+        get() = if (end >= start) (end - start + 1L) else 0L
+
+    val remainingBytes: Long
+        get() = if (completed) 0L else (totalBytes - downloaded).coerceAtLeast(0L)
+
+    val nextOffset: Long
+        get() = (start + downloaded).coerceAtMost(end + 1L)
+}
+
 /** 单条 MP4 整片下载任务持久化记录 */
 @Serializable
 data class Mp4DownloadEntry(
@@ -38,7 +60,9 @@ data class Mp4DownloadEntry(
     val status: OfflineDownloadStatus = OfflineDownloadStatus.DOWNLOADING,
     val errorMessage: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis(),
-    val durationText: String = ""
+    val durationText: String = "",
+    val threadCount: Int = 1,
+    val segments: List<Mp4SegmentState> = emptyList()
 ) {
     /** 转为通用任务模型供下载页、详情页与个人页统一展示 */
     fun toOfflineDownloadTask(): OfflineDownloadTask = OfflineDownloadTask(
@@ -47,8 +71,14 @@ data class Mp4DownloadEntry(
         episodeIndex = episodeIndex,
         title = title,
         mode = OfflineDownloadMode.FULL_EPISODE,
-        completedSegments = if (status == OfflineDownloadStatus.COMPLETED) 1 else 0,
-        totalSegments = 1,
+        completedSegments = if (status == OfflineDownloadStatus.COMPLETED) {
+            segments.size.coerceAtLeast(1)
+        } else if (segments.isNotEmpty()) {
+            segments.count { it.completed }
+        } else {
+            0
+        },
+        totalSegments = segments.size.coerceAtLeast(1),
         bytesDownloaded = downloadedBytes.coerceAtLeast(0L),
         status = status,
         errorMessage = errorMessage,
@@ -64,7 +94,8 @@ data class Mp4DownloadEntry(
         isManualCover = isManualCover,
         totalBytes = totalBytes.coerceAtLeast(0L),
         isByteProgress = true,
-        durationText = durationText
+        durationText = durationText,
+        threadCount = threadCount.coerceAtLeast(1)
     )
 
     /** 构造最小 Video 快照，供进程重启续传时重新解析最新播放地址与匹配清晰度档位 */
@@ -209,15 +240,41 @@ internal fun isMp4WrongIpError(httpCode: Int, bodySnippet: String): Boolean =
     GuruParsers.isWrongIpResponse(httpCode, bodySnippet)
 
 /**
+ * 将完整字节长度 `[0, totalBytes - 1]` 切分为若干连续无重叠的闭区间分片：
+ * - 若文件小于 `minSegmentBytes * 2` 或请求线程数 `<= 1`，返回空列表（走单线程）；
+ * - 否则按 `min(requestedThreads, totalBytes / minSegmentBytes)` 均匀切分，余数归入最后一片。
+ */
+internal fun planMp4Segments(
+    totalBytes: Long,
+    requestedThreads: Int,
+    minSegmentBytes: Long = DEFAULT_MIN_MP4_SEGMENT_BYTES
+): List<Mp4SegmentState> {
+    if (totalBytes <= 0L || requestedThreads <= 1) return emptyList()
+    val safeMin = minSegmentBytes.coerceAtLeast(1L)
+    val maxSegmentsBySize = (totalBytes / safeMin).toInt().coerceAtLeast(1)
+    val count = minOf(requestedThreads, maxSegmentsBySize)
+    if (count <= 1) return emptyList()
+    val baseSize = totalBytes / count
+    var offset = 0L
+    return List(count) { idx ->
+        val end = if (idx == count - 1) totalBytes - 1L else offset + baseSize - 1L
+        val seg = Mp4SegmentState(index = idx, start = offset, end = end)
+        offset = end + 1L
+        seg
+    }
+}
+
+/**
  * 进程重启时对持久化 MP4 下载索引与磁盘文件做一致性对账：
  * - 已完成条目：仅保留磁盘 `.mp4` 确实存在且非空的记录，并同步真实文件大小；
  * - 下载中/暂停/失败条目：若 `.mp4` 已完成落盘（如 rename 后进程被杀）则直接升格为 `COMPLETED`；
- *   否则将残留的 `DOWNLOADING` 安全转为 `PAUSED`，并以 `.part` 实际字节数覆盖 `downloadedBytes`。
+ *   否则将残留的 `DOWNLOADING` 安全转为 `PAUSED`，并以 `.part` 或各分片 `.part.{index}` 实际字节数覆盖进度。
  */
 internal fun reconcileMp4EntriesOnStartup(
     entries: List<Mp4DownloadEntry>,
     fileLengthProvider: (fileName: String) -> Long,
-    partLengthProvider: (fileName: String) -> Long
+    partLengthProvider: (fileName: String) -> Long,
+    segmentPartLengthProvider: (fileName: String, segmentIndex: Int) -> Long = { _, _ -> 0L }
 ): List<Mp4DownloadEntry> = entries.mapNotNull { entry ->
     if (entry.status == OfflineDownloadStatus.CANCELLED || entry.fileName.isBlank()) {
         return@mapNotNull null
@@ -228,20 +285,37 @@ internal fun reconcileMp4EntriesOnStartup(
             status = OfflineDownloadStatus.COMPLETED,
             downloadedBytes = finalLen,
             totalBytes = finalLen,
-            errorMessage = null
+            errorMessage = null,
+            segments = emptyList()
         )
     }
     if (entry.status == OfflineDownloadStatus.COMPLETED) {
         return@mapNotNull null
     }
-    val partLen = partLengthProvider(entry.fileName).coerceAtLeast(0L)
     val nextStatus = if (entry.status == OfflineDownloadStatus.DOWNLOADING) {
         OfflineDownloadStatus.PAUSED
     } else {
         entry.status
     }
-    entry.copy(
-        status = nextStatus,
-        downloadedBytes = partLen
-    )
+    if (entry.segments.isNotEmpty()) {
+        val reconciledSegments = entry.segments.map { seg ->
+            val maxLen = seg.totalBytes
+            val diskLen = segmentPartLengthProvider(entry.fileName, seg.index).coerceIn(0L, maxLen)
+            seg.copy(
+                downloaded = diskLen,
+                completed = maxLen > 0L && diskLen == maxLen
+            )
+        }
+        entry.copy(
+            status = nextStatus,
+            downloadedBytes = reconciledSegments.sumOf { it.downloaded },
+            segments = reconciledSegments
+        )
+    } else {
+        val partLen = partLengthProvider(entry.fileName).coerceAtLeast(0L)
+        entry.copy(
+            status = nextStatus,
+            downloadedBytes = partLen
+        )
+    }
 }

@@ -345,6 +345,14 @@ internal val DEFAULT_SECURE_SCREEN_ENABLED: Boolean = !BuildConfig.DEBUG
 /** 应用锁默认值：debug 与 release 均默认关闭 */
 internal const val DEFAULT_APP_LOCK_ENABLED: Boolean = false
 
+/** MP4 多线程分片下载可选线程数档位 */
+val MP4_DOWNLOAD_THREAD_OPTIONS: List<Int> = listOf(2, 4, 8, 16, 32)
+internal const val DEFAULT_MP4_MULTI_THREAD_ENABLED: Boolean = false
+internal const val DEFAULT_MP4_MULTI_THREAD_COUNT: Int = 4
+
+fun normalizeMp4DownloadThreadCount(count: Int): Int =
+    MP4_DOWNLOAD_THREAD_OPTIONS.minByOrNull { abs(it - count) } ?: DEFAULT_MP4_MULTI_THREAD_COUNT
+
 /** MP4 多清晰度站点（如 Guru）首次打开视频时的默认清晰度策略 */
 enum class DefaultVideoQuality {
     HIGHEST,
@@ -486,7 +494,11 @@ data class AppSettings(
     /** 「我的关注」二级页视频卡片样式（单列横卡 / 单列大图卡片） */
     val followedCardLayout: FollowedCardLayout = FollowedCardLayout.COMPACT_ROW,
     /** MP4 多清晰度站点（如 Guru）首次打开视频时的默认清晰度 */
-    val defaultVideoQuality: DefaultVideoQuality = DefaultVideoQuality.HIGHEST
+    val defaultVideoQuality: DefaultVideoQuality = DefaultVideoQuality.HIGHEST,
+    /** MP4 整片下载是否启用多线程分片并发（默认关闭，记住用户上次选择） */
+    val mp4MultiThreadEnabled: Boolean = DEFAULT_MP4_MULTI_THREAD_ENABLED,
+    /** MP4 整片多线程下载线程数档位（2/4/8/16/32，默认 4，记住用户上次选择） */
+    val mp4MultiThreadCount: Int = DEFAULT_MP4_MULTI_THREAD_COUNT
 ) {
     val imageCacheLimitBytes: Long
         get() = imageMbToBytes(imageCacheLimitMb)
@@ -629,7 +641,11 @@ class SettingsStore(context: Context) {
                 ?: FollowedCardLayout.COMPACT_ROW,
             defaultVideoQuality = prefs[KEY_DEFAULT_VIDEO_QUALITY]
                 ?.let { raw -> runCatching { DefaultVideoQuality.valueOf(raw) }.getOrNull() }
-                ?: DefaultVideoQuality.HIGHEST
+                ?: DefaultVideoQuality.HIGHEST,
+            mp4MultiThreadEnabled = prefs[KEY_MP4_MULTI_THREAD_ENABLED] ?: DEFAULT_MP4_MULTI_THREAD_ENABLED,
+            mp4MultiThreadCount = normalizeMp4DownloadThreadCount(
+                prefs[KEY_MP4_MULTI_THREAD_COUNT] ?: DEFAULT_MP4_MULTI_THREAD_COUNT
+            )
     )
 
     private fun resolveMediaCacheLimitBytes(prefs: Preferences): Long {
@@ -812,6 +828,15 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_DEFAULT_VIDEO_QUALITY] = quality.name }
     }
 
+    suspend fun setMp4MultiThreadEnabled(enabled: Boolean) {
+        store.edit { it[KEY_MP4_MULTI_THREAD_ENABLED] = enabled }
+    }
+
+    suspend fun setMp4MultiThreadCount(count: Int) {
+        val normalized = normalizeMp4DownloadThreadCount(count)
+        store.edit { it[KEY_MP4_MULTI_THREAD_COUNT] = normalized }
+    }
+
     suspend fun setTpdbApiToken(token: String) {
         store.edit { it[KEY_TPDB_API_TOKEN] = token.trim() }
     }
@@ -933,6 +958,8 @@ class SettingsStore(context: Context) {
         val KEY_FOLLOWED_VIEW_SITE_PREFS = stringPreferencesKey("followed_view_site_prefs")
         val KEY_FOLLOWED_CARD_LAYOUT = stringPreferencesKey("followed_card_layout")
         val KEY_DEFAULT_VIDEO_QUALITY = stringPreferencesKey("default_video_quality")
+        val KEY_MP4_MULTI_THREAD_ENABLED = booleanPreferencesKey("mp4_multi_thread_enabled")
+        val KEY_MP4_MULTI_THREAD_COUNT = intPreferencesKey("mp4_multi_thread_count")
 
         /** 密钥类键：绝不进入非密钥设置备份，仅走独立的 `BackupSecrets`。 */
         val SECRET_PREF_KEY_NAMES: Set<String> = setOf(KEY_TPDB_API_TOKEN.name)

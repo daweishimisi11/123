@@ -71,7 +71,8 @@ data class OfflineDownloadTask(
     val isManualCover: Boolean = false,
     val totalBytes: Long = 0L,
     val isByteProgress: Boolean = false,
-    val durationText: String = ""
+    val durationText: String = "",
+    val threadCount: Int = 1
 ) {
     val progress: Float
         get() = if (isByteProgress) {

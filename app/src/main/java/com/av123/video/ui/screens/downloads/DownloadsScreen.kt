@@ -1262,12 +1262,17 @@ private fun ActiveDownloadTaskCard(
     } else {
         ""
     }
-    val statusLabel = when (task.status) {
+    val statusBaseLabel = when (task.status) {
         OfflineDownloadStatus.DOWNLOADING -> stringResource(R.string.detail_offline_status_downloading)
         OfflineDownloadStatus.PAUSED -> stringResource(R.string.detail_offline_status_paused)
         OfflineDownloadStatus.FAILED -> stringResource(R.string.detail_offline_status_failed)
         OfflineDownloadStatus.COMPLETED -> stringResource(R.string.detail_offline_status_completed)
         OfflineDownloadStatus.CANCELLED -> ""
+    }
+    val statusLabel = if (task.isByteProgress && task.threadCount > 1 && statusBaseLabel.isNotBlank()) {
+        "$statusBaseLabel · " + stringResource(R.string.detail_offline_mp4_thread_badge, task.threadCount)
+    } else {
+        statusBaseLabel
     }
     val pct = (task.progress * 100f).toInt().coerceIn(0, 100)
     val isFailed = task.status == OfflineDownloadStatus.FAILED

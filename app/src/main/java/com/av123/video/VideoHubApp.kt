@@ -613,6 +613,18 @@ class AppContainer(context: Context) {
         }
     }
 
+    fun setMp4MultiThreadEnabled(enabled: Boolean) {
+        appScope.launchStartupTask("setMp4MultiThreadEnabled") {
+            settingsStore.setMp4MultiThreadEnabled(enabled)
+        }
+    }
+
+    fun setMp4MultiThreadCount(count: Int) {
+        appScope.launchStartupTask("setMp4MultiThreadCount") {
+            settingsStore.setMp4MultiThreadCount(count)
+        }
+    }
+
     init {
         appScope.launchStartupTask("legacyDataMigration") {
             // 旧 DataStore 历史/收藏/搜索词一次性迁入 Room（幂等，失败不写标记下次重试）

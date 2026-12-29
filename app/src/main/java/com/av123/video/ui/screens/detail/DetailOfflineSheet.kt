@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -78,6 +79,8 @@ import com.av123.video.data.playback.EpisodeCoverageInfo
 import com.av123.video.data.playback.OfflineDownloadMode
 import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
+import com.av123.video.data.prefs.DEFAULT_MP4_MULTI_THREAD_COUNT
+import com.av123.video.data.prefs.MP4_DOWNLOAD_THREAD_OPTIONS
 import com.av123.video.data.repository.formatCacheSize
 import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.AppDropdownMenu
@@ -137,7 +140,11 @@ internal fun OfflineCacheSheet(
     onCancelTask: () -> Unit,
     onDeleteEpisodeCache: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
-    isProgressiveMp4: Boolean = false
+    isProgressiveMp4: Boolean = false,
+    mp4MultiThreadEnabled: Boolean = false,
+    mp4MultiThreadCount: Int = DEFAULT_MP4_MULTI_THREAD_COUNT,
+    onMp4MultiThreadEnabledChange: (Boolean) -> Unit = {},
+    onMp4MultiThreadCountChange: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -500,6 +507,14 @@ internal fun OfflineCacheSheet(
                             }
                         )
                     }
+                    if (isProgressiveMp4 && (uiState == DetailOfflineUiState.PAUSED || uiState == DetailOfflineUiState.FAILED)) {
+                        Mp4MultiThreadOptionPanel(
+                            enabled = mp4MultiThreadEnabled,
+                            threadCount = mp4MultiThreadCount,
+                            onEnabledChange = onMp4MultiThreadEnabledChange,
+                            onThreadCountChange = onMp4MultiThreadCountChange
+                        )
+                    }
                     if (!isProgressiveMp4) {
                         AnimatedVisibility(
                             visible = showModePickerInActiveTask,
@@ -666,6 +681,10 @@ internal fun OfflineCacheSheet(
                         isPartialOffline = isPartial,
                         hasPlaybackSource = hasPlaybackSource,
                         isProgressiveMp4 = isProgressiveMp4,
+                        mp4MultiThreadEnabled = mp4MultiThreadEnabled,
+                        mp4MultiThreadCount = mp4MultiThreadCount,
+                        onMp4MultiThreadEnabledChange = onMp4MultiThreadEnabledChange,
+                        onMp4MultiThreadCountChange = onMp4MultiThreadCountChange,
                         onTogglePinWatched = {
                             onTogglePinWatched()
                             onDismiss()
@@ -784,7 +803,12 @@ private fun buildPreviewMetaText(
                 else -> stringResource(R.string.detail_offline_status_failed)
             }
             val pct = task?.let { (it.progress * 100f).toInt().coerceIn(0, 100) } ?: 0
-            val text = "$label · $pct%"
+            val threadSuffix = if (isProgressiveMp4 && (task?.threadCount ?: 1) > 1) {
+                " · " + stringResource(R.string.detail_offline_mp4_thread_badge, task!!.threadCount)
+            } else {
+                ""
+            }
+            val text = "$label$threadSuffix · $pct%"
             PreviewMetaSummary(text, if (uiState == DetailOfflineUiState.FAILED) error else primary)
         }
         DetailOfflineUiState.PARTIAL_OFFLINE,
@@ -884,6 +908,11 @@ private fun OfflineActiveTaskSection(
         OfflineDownloadStatus.CANCELLED -> ""
     }
     val pct = (task.progress * 100f).toInt().coerceIn(0, 100)
+    val threadSuffix = if (task.isByteProgress && task.threadCount > 1) {
+        " · " + stringResource(R.string.detail_offline_mp4_thread_badge, task.threadCount)
+    } else {
+        ""
+    }
     val progressText = when {
         task.isByteProgress && task.totalBytes > 0L ->
             "${formatCacheSize(task.bytesDownloaded)} / ${formatCacheSize(task.totalBytes)}"
@@ -915,7 +944,7 @@ private fun OfflineActiveTaskSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "$statusLabel · $pct%",
+                        text = "$statusLabel$threadSuffix · $pct%",
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontFeatureSettings = "tnum"
                         ),
@@ -1028,6 +1057,10 @@ private fun OfflineModeAndActionSection(
     isPartialOffline: Boolean,
     hasPlaybackSource: Boolean,
     isProgressiveMp4: Boolean = false,
+    mp4MultiThreadEnabled: Boolean = false,
+    mp4MultiThreadCount: Int = DEFAULT_MP4_MULTI_THREAD_COUNT,
+    onMp4MultiThreadEnabledChange: (Boolean) -> Unit = {},
+    onMp4MultiThreadCountChange: (Int) -> Unit = {},
     onTogglePinWatched: () -> Unit,
     onStartDownload: (mode: OfflineDownloadMode, rangeStartMs: Long?, rangeEndMs: Long?) -> Unit,
     trailingSecondaryAction: (@Composable () -> Unit)? = null
@@ -1036,6 +1069,14 @@ private fun OfflineModeAndActionSection(
     val effectiveOption = if (isProgressiveMp4) DetailOfflineOption.FULL_EPISODE else selectedOption
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (isProgressiveMp4) {
+            Mp4MultiThreadOptionPanel(
+                enabled = mp4MultiThreadEnabled,
+                threadCount = mp4MultiThreadCount,
+                onEnabledChange = onMp4MultiThreadEnabledChange,
+                onThreadCountChange = onMp4MultiThreadCountChange
+            )
+        }
         if (!isProgressiveMp4) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1249,6 +1290,110 @@ private fun OfflineModeAndActionSection(
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Mp4MultiThreadOptionPanel(
+    enabled: Boolean,
+    threadCount: Int,
+    onEnabledChange: (Boolean) -> Unit,
+    onThreadCountChange: (Int) -> Unit
+) {
+    val haptics = rememberAppHaptics()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            color = if (enabled) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            },
+            shape = AppShapes.Medium,
+            border = BorderStroke(
+                width = 0.7.dp,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(AppShapes.Medium)
+                .clickable {
+                    haptics.tick()
+                    onEnabledChange(!enabled)
+                }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(
+                    checked = enabled,
+                    onCheckedChange = { checked ->
+                        haptics.tick()
+                        onEnabledChange(checked)
+                    }
+                )
+                Text(
+                    text = stringResource(R.string.detail_offline_mp4_multi_thread_toggle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                if (enabled) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = stringResource(R.string.detail_offline_mp4_thread_badge, threadCount),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = enabled,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.detail_offline_mp4_thread_count_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                MP4_DOWNLOAD_THREAD_OPTIONS.forEach { option ->
+                    ModePillChip(
+                        label = stringResource(R.string.detail_offline_mp4_thread_option, option),
+                        selected = threadCount == option,
+                        onClick = {
+                            if (threadCount != option) {
+                                haptics.tick()
+                                onThreadCountChange(option)
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                    )
                 }
             }
         }

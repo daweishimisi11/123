@@ -16,6 +16,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -24,7 +27,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.Call
+import okhttp3.ConnectionPool
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -33,6 +42,8 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -40,10 +51,13 @@ import java.util.concurrent.atomic.AtomicReference
  * 独立 MP4 整片离线下载管理器（不做按时间段下载）：
  * - 存储于独立的 `filesDir/offline-mp4/`，与 HLS `exo-media` / `offline-media` 彻底隔离，
  *   不受自动缓存配额淘汰与一键清理影响；
- * - 索引持久化为 `mp4-downloads-index.json`，进程被杀重启后自动将中断任务恢复为 `PAUSED` 并保留 `.part` 已下字节；
- * - 续传与普通 `403` 时自动经 [sourceResolver] 重拉详情获取最新 `kt_acctoken` / `v-acctoken` / 302 地址；
- * - 遇到 `403 'Wrong IP'` 直接熔断报错并保留 `.part`，禁止死循环重试；
- * - 支持 `206` 断点追加、`200` 服务端忽略 Range 时从 0 重写、`416` 已完整直接升格完成。
+ * - 支持单线程整片 Range 下载与可选多线程分片并发下载（`2/4/8/16/32`），
+ *   多线程前先单次探测并预解析 302 最终 CDN 直链，避免各线程重复卡在慢速重定向；
+ * - 索引持久化为 `mp4-downloads-index.json`，进程被杀重启后自动将中断任务恢复为 `PAUSED`
+ *   并以磁盘 `.part` / `.part.{index}` 真实字节数精确对账；
+ * - 任一分片遇普通 `403` 时由协调器 single-flight 统一刷新一次 `kt_acctoken` / `v-acctoken` / 302 地址，
+ *   避免多线程并发风暴重拉详情；遇 `403 'Wrong IP'` 立即熔断全任务并保留已下分片；
+ * - 服务端不支持 Range 或返回 `200` 时自动降级回单线程整片下载。
  */
 class Mp4DownloadManager(
     baseDir: File,
@@ -56,24 +70,78 @@ class Mp4DownloadManager(
     private val onPrepareOfflineAssets: (suspend (Video, Int) -> Unit)? = null,
     private val onRevisionChanged: () -> Unit = {},
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val onErrorDiagnostic: ((Mp4DownloadEntry, Throwable, Int?, String, String) -> Unit)? = null
+    private val onErrorDiagnostic: ((Mp4DownloadEntry, Throwable, Int?, String, String) -> Unit)? = null,
+    private val minMultiThreadFileBytes: Long = DEFAULT_MIN_MP4_SEGMENT_BYTES * 2L,
+    private val minSegmentBytes: Long = DEFAULT_MIN_MP4_SEGMENT_BYTES
 ) {
     private class ActiveHandle(
         val key: String,
         val generation: Long
     ) {
         val jobRef = AtomicReference<Job?>(null)
-        val callRef = AtomicReference<Call?>(null)
+        val activeCalls: MutableSet<Call> = ConcurrentHashMap.newKeySet()
 
         @Volatile
         var detached: Boolean = false
+
+        fun cancelAllCalls() {
+            val snapshot = activeCalls.toList()
+            snapshot.forEach { runCatching { it.cancel() } }
+        }
+    }
+
+    private data class ResolvedTarget(
+        val url: String,
+        val headers: Map<String, String>,
+        val totalBytes: Long,
+        val supportsRange: Boolean,
+        val generation: Long
+    )
+
+    private sealed interface ProbeResult {
+        data class Ready(val target: ResolvedTarget) : ProbeResult
+        data object RetryFreshSource : ProbeResult
+        data class Failed(
+            val message: String,
+            val httpCode: Int? = null,
+            val url: String = "",
+            val snippet: String = ""
+        ) : ProbeResult
     }
 
     private sealed interface AttemptResult {
         data object Completed : AttemptResult
         data class RetryFreshSource(val reason: String) : AttemptResult
         data class RetryFromZero(val reason: String) : AttemptResult
-        data class Failed(val message: String, val httpCode: Int? = null, val url: String = "", val snippet: String = "") : AttemptResult
+        data class Failed(
+            val message: String,
+            val httpCode: Int? = null,
+            val url: String = "",
+            val snippet: String = ""
+        ) : AttemptResult
+    }
+
+    private sealed interface SegmentedRunResult {
+        data class Completed(val segments: List<Mp4SegmentState>, val totalBytes: Long) : SegmentedRunResult
+        data class FallbackSingleThread(val reason: String) : SegmentedRunResult
+        data class Failed(
+            val message: String,
+            val httpCode: Int? = null,
+            val url: String = "",
+            val snippet: String = ""
+        ) : SegmentedRunResult
+    }
+
+    private sealed interface SegmentAttemptResult {
+        data object Completed : SegmentAttemptResult
+        data class RetryWithRefreshedSource(val failedGeneration: Long, val reason: String) : SegmentAttemptResult
+        data class FallbackSingleThread(val reason: String) : SegmentAttemptResult
+        data class Failed(
+            val message: String,
+            val httpCode: Int? = null,
+            val url: String = "",
+            val snippet: String = ""
+        ) : SegmentAttemptResult
     }
 
     private val store = Mp4DownloadStore(baseDir)
@@ -97,7 +165,8 @@ class Mp4DownloadManager(
     fun startDownload(
         video: Video,
         episodeIndex: Int,
-        source: PlaybackSource? = null
+        source: PlaybackSource? = null,
+        threadCount: Int = 1
     ) {
         if (video.id.isBlank()) return
         val normalizedSite = video.siteId.trim().ifBlank { DEFAULT_SITE_ID }
@@ -110,8 +179,14 @@ class Mp4DownloadManager(
         ) {
             return
         }
+        val safeThreads = threadCount.coerceAtLeast(1)
         val fileName = existing?.fileName?.takeIf { it.isNotBlank() } ?: buildMp4FileName(key)
-        val partLen = store.partFileOf(fileName).let { if (it.isFile) it.length() else 0L }
+        val existingSegments = existing?.segments.orEmpty()
+        val diskBytes = if (existingSegments.isNotEmpty() && existing != null) {
+            store.currentDiskBytes(existing)
+        } else {
+            store.partFileOf(fileName).let { if (it.isFile) it.length() else 0L }
+        }
         val epLabel = video.episodes.getOrNull(safeEp)?.name.orEmpty().ifBlank {
             existing?.episodeLabel.orEmpty()
         }
@@ -132,13 +207,15 @@ class Mp4DownloadManager(
             detailPath = video.detailPath.ifBlank { existing?.detailPath.orEmpty() },
             fileName = fileName,
             totalBytes = existing?.totalBytes ?: -1L,
-            downloadedBytes = partLen,
+            downloadedBytes = diskBytes,
             status = OfflineDownloadStatus.DOWNLOADING,
             errorMessage = null,
             updatedAtMs = System.currentTimeMillis(),
-            durationText = video.durationText.ifBlank { existing?.durationText.orEmpty() }
+            durationText = video.durationText.ifBlank { existing?.durationText.orEmpty() },
+            threadCount = safeThreads,
+            segments = existingSegments
         )
-        launchDownload(entry, video, source)
+        launchDownload(entry, video, source, requestedThreads = safeThreads)
     }
 
     fun pauseDownload(storageKey: String, episodeIndex: Int) {
@@ -148,16 +225,26 @@ class Mp4DownloadManager(
             val handle = activeHandles[key]
             if (handle != null) {
                 handle.detached = true
-                handle.callRef.get()?.cancel()
+                handle.cancelAllCalls()
                 handle.jobRef.get()?.cancel()
             }
             val current = entriesMap[key] ?: return
             if (current.status == OfflineDownloadStatus.DOWNLOADING) {
-                val diskPartBytes = store.partFileOf(current.fileName)
-                    .let { if (it.isFile) it.length() else current.downloadedBytes }
+                val reconciledSegments = if (current.segments.isNotEmpty()) {
+                    reconcileSegmentsFromDisk(current)
+                } else {
+                    emptyList()
+                }
+                val diskBytes = if (reconciledSegments.isNotEmpty()) {
+                    reconciledSegments.sumOf { it.downloaded }
+                } else {
+                    store.partFileOf(current.fileName)
+                        .let { if (it.isFile) it.length() else current.downloadedBytes }
+                }
                 entriesMap[key] = current.copy(
                     status = OfflineDownloadStatus.PAUSED,
-                    downloadedBytes = diskPartBytes,
+                    downloadedBytes = diskBytes,
+                    segments = reconciledSegments,
                     updatedAtMs = System.currentTimeMillis()
                 )
                 publishTasksLocked()
@@ -172,21 +259,38 @@ class Mp4DownloadManager(
         }
     }
 
-    fun resumeDownload(storageKey: String, episodeIndex: Int, fallbackSource: PlaybackSource? = null): Boolean {
+    fun resumeDownload(
+        storageKey: String,
+        episodeIndex: Int,
+        fallbackSource: PlaybackSource? = null,
+        threadCount: Int? = null
+    ): Boolean {
         val key = OfflineDownloadManager.taskKey(storageKey, episodeIndex.coerceAtLeast(0))
         val current = entriesMap[key] ?: return false
         if (current.status == OfflineDownloadStatus.COMPLETED) return false
         if (current.status == OfflineDownloadStatus.DOWNLOADING && activeHandles[key]?.detached == false) {
             return true
         }
-        val partLen = store.partFileOf(current.fileName).let { if (it.isFile) it.length() else 0L }
+        val effectiveThreads = (threadCount ?: current.threadCount).coerceAtLeast(1)
+        val reconciledSegments = if (current.segments.isNotEmpty()) {
+            reconcileSegmentsFromDisk(current)
+        } else {
+            emptyList()
+        }
+        val diskBytes = if (reconciledSegments.isNotEmpty()) {
+            reconciledSegments.sumOf { it.downloaded }
+        } else {
+            store.partFileOf(current.fileName).let { if (it.isFile) it.length() else 0L }
+        }
         val next = current.copy(
             status = OfflineDownloadStatus.DOWNLOADING,
-            downloadedBytes = partLen,
+            downloadedBytes = diskBytes,
             errorMessage = null,
+            threadCount = effectiveThreads,
+            segments = reconciledSegments,
             updatedAtMs = System.currentTimeMillis()
         )
-        launchDownload(next, next.toVideoSnapshot(), fallbackSource)
+        launchDownload(next, next.toVideoSnapshot(), fallbackSource, requestedThreads = effectiveThreads)
         return true
     }
 
@@ -197,7 +301,7 @@ class Mp4DownloadManager(
             val handle = activeHandles.remove(key)
             if (handle != null) {
                 handle.detached = true
-                handle.callRef.get()?.cancel()
+                handle.cancelAllCalls()
                 handle.jobRef.get()?.cancel()
             }
             removedFileName = entriesMap.remove(key)?.fileName
@@ -227,7 +331,7 @@ class Mp4DownloadManager(
                 val handle = activeHandles.remove(key)
                 if (handle != null) {
                     handle.detached = true
-                    handle.callRef.get()?.cancel()
+                    handle.cancelAllCalls()
                     handle.jobRef.get()?.cancel()
                 }
                 entriesMap.remove(key)?.fileName?.let { filesToDelete += it }
@@ -302,7 +406,8 @@ class Mp4DownloadManager(
     private fun launchDownload(
         initialEntry: Mp4DownloadEntry,
         video: Video,
-        initialSource: PlaybackSource?
+        initialSource: PlaybackSource?,
+        requestedThreads: Int
     ) {
         val handle: ActiveHandle
         val previous: ActiveHandle?
@@ -312,10 +417,10 @@ class Mp4DownloadManager(
             entriesMap[initialEntry.taskKey] = initialEntry
             publishTasksLocked()
             previous?.detached = true
-            previous?.callRef?.get()?.cancel()
+            previous?.cancelAllCalls()
             previous?.jobRef?.get()?.cancel()
             val job = scope.launch(dispatcher, start = CoroutineStart.LAZY) {
-                runDownloadLoop(handle, previous, initialEntry, video, initialSource)
+                runDownloadCoordinator(handle, previous, initialEntry, video, initialSource, requestedThreads)
             }
             handle.jobRef.set(job)
             job.start()
@@ -324,12 +429,13 @@ class Mp4DownloadManager(
         onRevisionChanged()
     }
 
-    private suspend fun runDownloadLoop(
+    private suspend fun runDownloadCoordinator(
         handle: ActiveHandle,
         previous: ActiveHandle?,
         initialEntry: Mp4DownloadEntry,
         video: Video,
-        initialSource: PlaybackSource?
+        initialSource: PlaybackSource?,
+        requestedThreads: Int
     ) {
         try {
             previous?.jobRef?.get()?.join()
@@ -341,66 +447,41 @@ class Mp4DownloadManager(
                 ?: resolveFreshSourceOrReport(handle, initialEntry, video)
                 ?: return
 
-            var refreshed403Once = false
-            var resetFromZeroOnce = false
-            var consecutiveIoRetries = 0
-            var totalIoRetries = 0
+            val existingSinglePartLen = store.partFileOf(initialEntry.fileName)
+                .let { if (it.isFile) it.length() else 0L }
+            val hasExistingSegments = initialEntry.segments.isNotEmpty()
+            val shouldAttemptSegmented = hasExistingSegments ||
+                (requestedThreads > 1 && existingSinglePartLen <= 0L)
 
-            while (isCurrent(handle)) {
-                currentCoroutineContext().ensureActive()
-                val beforeBytes = store.partFileOf(initialEntry.fileName)
-                    .let { if (it.isFile) it.length() else 0L }
-                val result = try {
-                    executeDownloadAttempt(handle, initialEntry.taskKey, activeSource)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (ioe: IOException) {
-                    if (!isCurrent(handle)) throw CancellationException("MP4 下载已暂停或取消", ioe)
-                    val afterBytes = store.partFileOf(initialEntry.fileName)
-                        .let { if (it.isFile) it.length() else 0L }
-                    if (afterBytes - beforeBytes >= IO_RETRY_PROGRESS_RESET_BYTES) {
-                        consecutiveIoRetries = 0
-                    }
-                    if (consecutiveIoRetries < MAX_CONSECUTIVE_IO_RETRIES &&
-                        totalIoRetries < MAX_TOTAL_IO_RETRIES
-                    ) {
-                        val backoffMs = IO_RETRY_BACKOFFS_MS
-                            .getOrElse(consecutiveIoRetries) { IO_RETRY_BACKOFFS_MS.last() }
-                        consecutiveIoRetries++
-                        totalIoRetries++
-                        delay(backoffMs)
-                        continue
-                    }
-                    throw ioe
-                }
-                when (result) {
-                    AttemptResult.Completed -> {
-                        markCompleted(handle)
+            if (shouldAttemptSegmented) {
+                when (val segResult = runSegmentedFlow(handle, initialEntry, video, activeSource, requestedThreads)) {
+                    is SegmentedRunResult.Completed -> {
+                        markSegmentedCompleted(handle, segResult.segments, segResult.totalBytes)
                         return
                     }
-                    is AttemptResult.RetryFreshSource -> {
-                        if (refreshed403Once || sourceResolver == null) {
-                            markFailed(handle, result.reason, null, activeSource.url, "")
-                            return
-                        }
-                        refreshed403Once = true
-                        activeSource = resolveFreshSourceOrReport(handle, initialEntry, video) ?: return
-                    }
-                    is AttemptResult.RetryFromZero -> {
-                        if (resetFromZeroOnce) {
-                            markFailed(handle, result.reason, null, activeSource.url, "")
-                            return
-                        }
-                        resetFromZeroOnce = true
-                        store.partFileOf(initialEntry.fileName).delete()
-                        updateEntry(handle) { it.copy(downloadedBytes = 0L) }
-                    }
-                    is AttemptResult.Failed -> {
-                        markFailed(handle, result.message, result.httpCode, result.url, result.snippet)
+                    is SegmentedRunResult.Failed -> {
+                        markFailed(handle, segResult.message, segResult.httpCode, segResult.url, segResult.snippet)
                         return
                     }
+                    is SegmentedRunResult.FallbackSingleThread -> {
+                        if (!isCurrent(handle)) return
+                        store.deleteSegmentPartFiles(initialEntry.fileName)
+                        updateEntry(handle) { cur ->
+                            cur.copy(
+                                threadCount = 1,
+                                segments = emptyList(),
+                                downloadedBytes = 0L
+                            )
+                        }
+                        persistEntries()
+                        // 降级后重新走单线程整片下载
+                    }
                 }
+            } else if (initialEntry.threadCount != 1) {
+                updateEntry(handle) { it.copy(threadCount = 1) }
             }
+
+            runSingleThreadLoop(handle, initialEntry, video, activeSource)
         } catch (ce: CancellationException) {
             throw ce
         } catch (wrongIp: GuruWrongIpException) {
@@ -421,6 +502,569 @@ class Mp4DownloadManager(
                 activeHandles.remove(handle.key, handle)
             }
         }
+    }
+
+    private suspend fun runSegmentedFlow(
+        handle: ActiveHandle,
+        initialEntry: Mp4DownloadEntry,
+        video: Video,
+        initialSource: PlaybackSource,
+        requestedThreads: Int
+    ): SegmentedRunResult {
+        var sourceGen = 0L
+        var refreshesUsed = 0
+        var activeSource = initialSource
+
+        // 1. 主协调器先执行一次轻量 Range 探测（0-0）并预解析 302 最终 CDN 直链
+        var target: ResolvedTarget? = null
+        var probeAttempts = 0
+        while (isCurrent(handle) && target == null) {
+            probeAttempts++
+            val probe = try {
+                probeSourceAndResolveRedirect(handle, activeSource, sourceGen)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (ioe: IOException) {
+                if (!isCurrent(handle)) throw CancellationException("MP4 下载已暂停或取消", ioe)
+                if (probeAttempts <= MAX_PROBE_IO_RETRIES) {
+                    delay(IO_RETRY_BACKOFFS_MS[(probeAttempts - 1).coerceAtMost(IO_RETRY_BACKOFFS_MS.lastIndex)])
+                    continue
+                }
+                throw ioe
+            }
+            when (probe) {
+                is ProbeResult.Ready -> target = probe.target
+                ProbeResult.RetryFreshSource -> {
+                    if (refreshesUsed >= MAX_403_REFRESHES || sourceResolver == null) {
+                        return SegmentedRunResult.Failed("播放授权已失效（HTTP 403）", 403, activeSource.url)
+                    }
+                    refreshesUsed++
+                    val fresh = resolveFreshSourceOrThrow(handle, initialEntry, video)
+                        ?: return SegmentedRunResult.Failed("无法获取最新 MP4 播放地址", null, initialEntry.sourcePageUrl)
+                    activeSource = fresh
+                    sourceGen++
+                }
+                is ProbeResult.Failed -> {
+                    return SegmentedRunResult.Failed(probe.message, probe.httpCode, probe.url, probe.snippet)
+                }
+            }
+        }
+        val initialTarget = target ?: return SegmentedRunResult.FallbackSingleThread("任务已取消")
+
+        val hasExistingSegments = initialEntry.segments.isNotEmpty()
+        if (!initialTarget.supportsRange || initialTarget.totalBytes <= 0L) {
+            return SegmentedRunResult.FallbackSingleThread("服务端不支持 Range 分片下载")
+        }
+        if (!hasExistingSegments && initialTarget.totalBytes < minMultiThreadFileBytes) {
+            return SegmentedRunResult.FallbackSingleThread("文件较小，自动切换为单线程")
+        }
+
+        // 若续传前持久化 totalBytes 与新探测结果不一致，说明远端文件变更，需重置分片
+        val plannedSegments = if (hasExistingSegments &&
+            (initialEntry.totalBytes <= 0L || initialEntry.totalBytes == initialTarget.totalBytes)
+        ) {
+            reconcileSegmentsFromDisk(initialEntry.copy(totalBytes = initialTarget.totalBytes))
+        } else {
+            if (hasExistingSegments) {
+                store.deleteSegmentPartFiles(initialEntry.fileName)
+            }
+            val created = planMp4Segments(
+                totalBytes = initialTarget.totalBytes,
+                requestedThreads = requestedThreads,
+                minSegmentBytes = minSegmentBytes
+            )
+            if (created.size <= 1) {
+                return SegmentedRunResult.FallbackSingleThread("文件较小，自动切换为单线程")
+            }
+            created
+        }
+
+        val concurrency = requestedThreads.coerceIn(1, plannedSegments.size)
+        val totalBytes = initialTarget.totalBytes
+        val segmentStates = Array(plannedSegments.size) { plannedSegments[it] }
+        val stateLock = Any()
+        val refreshMutex = Mutex()
+        val targetRef = AtomicReference(initialTarget)
+        val fatalRef = AtomicReference<SegmentedRunResult?>(null)
+        val fallbackFlag = AtomicBoolean(false)
+        val lastNotifyMs = AtomicLong(0L)
+        val lastPersistMs = AtomicLong(System.currentTimeMillis())
+        val bytesSincePersist = AtomicLong(0L)
+        val pendingCount = AtomicInteger(plannedSegments.count { !it.completed })
+
+        fun snapshotSegments(): List<Mp4SegmentState> = synchronized(stateLock) {
+            segmentStates.toList()
+        }
+
+        fun publishProgress(force: Boolean, deltaBytes: Long = 0L) {
+            val now = System.currentTimeMillis()
+            val accumulated = bytesSincePersist.addAndGet(deltaBytes)
+            val prevNotify = lastNotifyMs.get()
+            if (force || now - prevNotify >= PROGRESS_NOTIFY_THROTTLE_MS) {
+                if (force || lastNotifyMs.compareAndSet(prevNotify, now)) {
+                    val segs = snapshotSegments()
+                    val downloaded = segs.sumOf { it.downloaded }
+                    updateEntry(handle) { cur ->
+                        cur.copy(
+                            downloadedBytes = downloaded,
+                            totalBytes = totalBytes,
+                            threadCount = concurrency,
+                            segments = segs
+                        )
+                    }
+                    _progressRevision.update { it + 1L }
+                }
+            }
+            val prevPersist = lastPersistMs.get()
+            if (force ||
+                now - prevPersist >= INDEX_PERSIST_INTERVAL_MS ||
+                accumulated >= INDEX_PERSIST_BYTES_THRESHOLD
+            ) {
+                if (force || lastPersistMs.compareAndSet(prevPersist, now)) {
+                    bytesSincePersist.set(0L)
+                    persistEntries()
+                }
+            }
+        }
+
+        updateEntry(handle) { cur ->
+            cur.copy(
+                downloadedBytes = plannedSegments.sumOf { it.downloaded },
+                totalBytes = totalBytes,
+                threadCount = concurrency,
+                segments = plannedSegments
+            )
+        }
+        persistEntries()
+
+        if (pendingCount.get() == 0) {
+            return SegmentedRunResult.Completed(snapshotSegments(), totalBytes)
+        }
+
+        // single-flight 刷新 token 与 302 直链，避免多线程同时风暴重拉详情
+        suspend fun refreshSourceSingleFlight(failedGeneration: Long): ResolvedTarget? {
+            return refreshMutex.withLock {
+                val current = targetRef.get()
+                if (current.generation > failedGeneration) {
+                    return@withLock current
+                }
+                if (refreshesUsed >= MAX_403_REFRESHES || sourceResolver == null) {
+                    return@withLock null
+                }
+                refreshesUsed++
+                val fresh = resolveFreshSourceOrThrow(handle, initialEntry, video)
+                    ?: return@withLock null
+                val nextGen = current.generation + 1L
+                when (val probe = probeSourceAndResolveRedirect(handle, fresh, nextGen)) {
+                    is ProbeResult.Ready -> {
+                        if (!probe.target.supportsRange || probe.target.totalBytes != totalBytes) {
+                            fallbackFlag.set(true)
+                            fatalRef.compareAndSet(
+                                null,
+                                SegmentedRunResult.FallbackSingleThread("刷新地址后远端不支持 Range 或文件长度变更")
+                            )
+                            handle.cancelAllCalls()
+                            return@withLock null
+                        }
+                        targetRef.set(probe.target)
+                        probe.target
+                    }
+                    ProbeResult.RetryFreshSource -> null
+                    is ProbeResult.Failed -> {
+                        fatalRef.compareAndSet(
+                            null,
+                            SegmentedRunResult.Failed(probe.message, probe.httpCode, probe.url, probe.snippet)
+                        )
+                        handle.cancelAllCalls()
+                        null
+                    }
+                }
+            }
+        }
+
+        val semaphore = Semaphore(concurrency)
+        coroutineScope {
+            plannedSegments
+                .filter { !it.completed }
+                .map { seg ->
+                    async(dispatcher) {
+                        semaphore.withPermit {
+                            if (!isCurrent(handle) || fatalRef.get() != null || fallbackFlag.get()) {
+                                return@withPermit
+                            }
+                            var consecutiveIoRetries = 0
+                            var totalIoRetries = 0
+                            while (isCurrent(handle) && fatalRef.get() == null && !fallbackFlag.get()) {
+                                currentCoroutineContext().ensureActive()
+                                val currentSeg = synchronized(stateLock) { segmentStates[seg.index] }
+                                if (currentSeg.completed) return@withPermit
+                                val segFile = store.segmentPartFileOf(initialEntry.fileName, seg.index)
+                                val beforeBytes = if (segFile.isFile) segFile.length().coerceIn(0L, currentSeg.totalBytes) else 0L
+                                val activeTarget = targetRef.get()
+
+                                val attempt = try {
+                                    executeSegmentAttempt(
+                                        handle = handle,
+                                        segFile = segFile,
+                                        segment = currentSeg,
+                                        target = activeTarget,
+                                        expectedTotalBytes = totalBytes,
+                                        onBytesDelta = { newDiskLen, delta ->
+                                            synchronized(stateLock) {
+                                                val s = segmentStates[seg.index]
+                                                segmentStates[seg.index] = s.copy(
+                                                    downloaded = newDiskLen.coerceIn(0L, s.totalBytes),
+                                                    completed = newDiskLen >= s.totalBytes
+                                                )
+                                            }
+                                            publishProgress(force = false, deltaBytes = delta)
+                                        }
+                                    )
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (ioe: IOException) {
+                                    if (!isCurrent(handle) || fatalRef.get() != null || fallbackFlag.get()) {
+                                        return@withPermit
+                                    }
+                                    val afterBytes = if (segFile.isFile) segFile.length().coerceIn(0L, currentSeg.totalBytes) else 0L
+                                    if (afterBytes - beforeBytes >= IO_RETRY_PROGRESS_RESET_BYTES) {
+                                        consecutiveIoRetries = 0
+                                    }
+                                    if (consecutiveIoRetries < MAX_CONSECUTIVE_IO_RETRIES &&
+                                        totalIoRetries < MAX_TOTAL_IO_RETRIES
+                                    ) {
+                                        val backoff = IO_RETRY_BACKOFFS_MS
+                                            .getOrElse(consecutiveIoRetries) { IO_RETRY_BACKOFFS_MS.last() }
+                                        consecutiveIoRetries++
+                                        totalIoRetries++
+                                        delay(backoff)
+                                        continue
+                                    }
+                                    fatalRef.compareAndSet(
+                                        null,
+                                        SegmentedRunResult.Failed(
+                                            message = AppError.from(ioe).detailMessage ?: ioe.message ?: "分片下载失败",
+                                            url = activeTarget.url
+                                        )
+                                    )
+                                    handle.cancelAllCalls()
+                                    return@withPermit
+                                }
+
+                                when (attempt) {
+                                    SegmentAttemptResult.Completed -> {
+                                        synchronized(stateLock) {
+                                            val s = segmentStates[seg.index]
+                                            segmentStates[seg.index] = s.copy(
+                                                downloaded = s.totalBytes,
+                                                completed = true
+                                            )
+                                        }
+                                        publishProgress(force = true)
+                                        return@withPermit
+                                    }
+                                    is SegmentAttemptResult.RetryWithRefreshedSource -> {
+                                        val refreshed = try {
+                                            refreshSourceSingleFlight(attempt.failedGeneration)
+                                        } catch (wrongIp: GuruWrongIpException) {
+                                            fatalRef.compareAndSet(
+                                                null,
+                                                SegmentedRunResult.Failed(MP4_WRONG_IP_MESSAGE, 403, wrongIp.url, "Wrong IP")
+                                            )
+                                            handle.cancelAllCalls()
+                                            return@withPermit
+                                        }
+                                        if (refreshed == null) {
+                                            if (!fallbackFlag.get() && fatalRef.get() == null) {
+                                                fatalRef.compareAndSet(
+                                                    null,
+                                                    SegmentedRunResult.Failed(
+                                                        message = attempt.reason,
+                                                        httpCode = 403,
+                                                        url = activeTarget.url
+                                                    )
+                                                )
+                                            }
+                                            handle.cancelAllCalls()
+                                            return@withPermit
+                                        }
+                                    }
+                                    is SegmentAttemptResult.FallbackSingleThread -> {
+                                        fallbackFlag.set(true)
+                                        fatalRef.compareAndSet(
+                                            null,
+                                            SegmentedRunResult.FallbackSingleThread(attempt.reason)
+                                        )
+                                        handle.cancelAllCalls()
+                                        return@withPermit
+                                    }
+                                    is SegmentAttemptResult.Failed -> {
+                                        fatalRef.compareAndSet(
+                                            null,
+                                            SegmentedRunResult.Failed(
+                                                message = attempt.message,
+                                                httpCode = attempt.httpCode,
+                                                url = attempt.url,
+                                                snippet = attempt.snippet
+                                            )
+                                        )
+                                        handle.cancelAllCalls()
+                                        return@withPermit
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .awaitAll()
+        }
+
+        if (!isCurrent(handle)) {
+            throw CancellationException("MP4 下载已暂停或取消")
+        }
+        fatalRef.get()?.let { return it }
+        if (fallbackFlag.get()) {
+            return SegmentedRunResult.FallbackSingleThread("服务端中止 Range 支持")
+        }
+
+        val finalSegments = snapshotSegments()
+        return if (finalSegments.all { it.completed }) {
+            SegmentedRunResult.Completed(finalSegments, totalBytes)
+        } else {
+            SegmentedRunResult.Failed("部分分片未完成，请重试续传")
+        }
+    }
+
+    private fun probeSourceAndResolveRedirect(
+        handle: ActiveHandle,
+        source: PlaybackSource,
+        generation: Long
+    ): ProbeResult {
+        val reqBuilder = buildBaseRequest(source.url, source.headers)
+        reqBuilder.header("Range", "bytes=0-0")
+        val call = httpClient.newCall(reqBuilder.build())
+        handle.activeCalls.add(call)
+        return try {
+            val response = try {
+                call.execute()
+            } catch (ioe: IOException) {
+                if (!isCurrent(handle) || call.isCanceled()) {
+                    throw CancellationException("MP4 下载已暂停或取消", ioe)
+                }
+                throw ioe
+            }
+            response.use { resp ->
+                val code = resp.code
+                val finalUrl = resp.request.url.toString()
+                if (code == 403) {
+                    val snippet = readBoundedSnippet(resp)
+                    return@use if (isMp4WrongIpError(code, snippet)) {
+                        ProbeResult.Failed(MP4_WRONG_IP_MESSAGE, 403, finalUrl, snippet)
+                    } else {
+                        ProbeResult.RetryFreshSource
+                    }
+                }
+                if (code != 200 && code != 206) {
+                    val snippet = readBoundedSnippet(resp)
+                    return@use ProbeResult.Failed("下载失败（HTTP $code）", code, finalUrl, snippet)
+                }
+                val resolvedHeaders = buildResolvedHeaders(
+                    originalUrl = source.url,
+                    resolvedUrl = finalUrl,
+                    sourceHeaders = source.headers
+                )
+                val contentRange = parseContentRangeHeader(resp.header("Content-Range"))
+                val totalBytes = when {
+                    code == 206 && contentRange != null && contentRange.total > 0L -> contentRange.total
+                    code == 200 -> resp.body.contentLength().takeIf { it > 0L } ?: -1L
+                    else -> -1L
+                }
+                val supportsRange = (code == 206 && contentRange != null && totalBytes > 0L)
+                ProbeResult.Ready(
+                    ResolvedTarget(
+                        url = finalUrl,
+                        headers = resolvedHeaders,
+                        totalBytes = totalBytes,
+                        supportsRange = supportsRange,
+                        generation = generation
+                    )
+                )
+            }
+        } finally {
+            handle.activeCalls.remove(call)
+        }
+    }
+
+    private fun executeSegmentAttempt(
+        handle: ActiveHandle,
+        segFile: File,
+        segment: Mp4SegmentState,
+        target: ResolvedTarget,
+        expectedTotalBytes: Long,
+        onBytesDelta: (newDiskLen: Long, delta: Long) -> Unit
+    ): SegmentAttemptResult {
+        val rawLen = if (segFile.isFile) segFile.length().coerceAtLeast(0L) else 0L
+        val existingLen = if (rawLen > segment.totalBytes) {
+            runCatching { segFile.delete() }
+            0L
+        } else {
+            rawLen
+        }
+        if (existingLen >= segment.totalBytes) {
+            return SegmentAttemptResult.Completed
+        }
+        val reqStart = segment.start + existingLen
+        val reqEnd = segment.end
+        val reqBuilder = buildBaseRequest(target.url, target.headers)
+        reqBuilder.header("Range", "bytes=$reqStart-$reqEnd")
+        val call = httpClient.newCall(reqBuilder.build())
+        handle.activeCalls.add(call)
+        return try {
+            val response = try {
+                call.execute()
+            } catch (ioe: IOException) {
+                if (!isCurrent(handle) || call.isCanceled()) {
+                    throw CancellationException("MP4 下载已暂停或取消", ioe)
+                }
+                throw ioe
+            }
+            response.use { resp ->
+                val code = resp.code
+                val finalUrl = resp.request.url.toString()
+                if (code == 403) {
+                    val snippet = readBoundedSnippet(resp)
+                    return@use if (isMp4WrongIpError(code, snippet)) {
+                        SegmentAttemptResult.Failed(MP4_WRONG_IP_MESSAGE, 403, finalUrl, snippet)
+                    } else {
+                        SegmentAttemptResult.RetryWithRefreshedSource(
+                            failedGeneration = target.generation,
+                            reason = "播放授权已失效（HTTP 403）"
+                        )
+                    }
+                }
+                if (code == 200) {
+                    return@use SegmentAttemptResult.FallbackSingleThread("服务端忽略 Range 请求（HTTP 200）")
+                }
+                if (code != 206) {
+                    val snippet = readBoundedSnippet(resp)
+                    return@use SegmentAttemptResult.Failed("分片下载失败（HTTP $code）", code, finalUrl, snippet)
+                }
+                val contentRange = parseContentRangeHeader(resp.header("Content-Range"))
+                if (contentRange == null || contentRange.start != reqStart) {
+                    return@use SegmentAttemptResult.FallbackSingleThread("服务端返回的分片区间不匹配")
+                }
+                if (contentRange.total > 0L && contentRange.total != expectedTotalBytes) {
+                    return@use SegmentAttemptResult.FallbackSingleThread("远端文件总长度发生变化")
+                }
+
+                var written = existingLen
+                val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
+                resp.body.byteStream().use { input ->
+                    FileOutputStream(segFile, existingLen > 0L).use { output ->
+                        while (written < segment.totalBytes) {
+                            if (!isCurrent(handle)) {
+                                output.flush()
+                                throw CancellationException("MP4 下载已暂停或取消")
+                            }
+                            val remaining = (segment.totalBytes - written).coerceAtMost(buffer.size.toLong()).toInt()
+                            val read = input.read(buffer, 0, remaining)
+                            if (read == -1) break
+                            if (read == 0) continue
+                            output.write(buffer, 0, read)
+                            written += read.toLong()
+                            onBytesDelta(written, read.toLong())
+                        }
+                        output.flush()
+                    }
+                }
+                if (written < segment.totalBytes) {
+                    throw IOException("分片提前结束（$written/${segment.totalBytes} B）")
+                }
+                SegmentAttemptResult.Completed
+            }
+        } finally {
+            handle.activeCalls.remove(call)
+        }
+    }
+
+    private suspend fun runSingleThreadLoop(
+        handle: ActiveHandle,
+        initialEntry: Mp4DownloadEntry,
+        video: Video,
+        initialSource: PlaybackSource
+    ) {
+        var activeSource = initialSource
+        var refreshed403Once = false
+        var resetFromZeroOnce = false
+        var consecutiveIoRetries = 0
+        var totalIoRetries = 0
+
+        while (isCurrent(handle)) {
+            currentCoroutineContext().ensureActive()
+            val beforeBytes = store.partFileOf(initialEntry.fileName)
+                .let { if (it.isFile) it.length() else 0L }
+            val result = try {
+                executeSingleThreadAttempt(handle, initialEntry.taskKey, activeSource)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (ioe: IOException) {
+                if (!isCurrent(handle)) throw CancellationException("MP4 下载已暂停或取消", ioe)
+                val afterBytes = store.partFileOf(initialEntry.fileName)
+                    .let { if (it.isFile) it.length() else 0L }
+                if (afterBytes - beforeBytes >= IO_RETRY_PROGRESS_RESET_BYTES) {
+                    consecutiveIoRetries = 0
+                }
+                if (consecutiveIoRetries < MAX_CONSECUTIVE_IO_RETRIES &&
+                    totalIoRetries < MAX_TOTAL_IO_RETRIES
+                ) {
+                    val backoffMs = IO_RETRY_BACKOFFS_MS
+                        .getOrElse(consecutiveIoRetries) { IO_RETRY_BACKOFFS_MS.last() }
+                    consecutiveIoRetries++
+                    totalIoRetries++
+                    delay(backoffMs)
+                    continue
+                }
+                throw ioe
+            }
+            when (result) {
+                AttemptResult.Completed -> {
+                    markSingleThreadCompleted(handle)
+                    return
+                }
+                is AttemptResult.RetryFreshSource -> {
+                    if (refreshed403Once || sourceResolver == null) {
+                        markFailed(handle, result.reason, null, activeSource.url, "")
+                        return
+                    }
+                    refreshed403Once = true
+                    activeSource = resolveFreshSourceOrReport(handle, initialEntry, video) ?: return
+                }
+                is AttemptResult.RetryFromZero -> {
+                    if (resetFromZeroOnce) {
+                        markFailed(handle, result.reason, null, activeSource.url, "")
+                        return
+                    }
+                    resetFromZeroOnce = true
+                    store.partFileOf(initialEntry.fileName).delete()
+                    updateEntry(handle) { it.copy(downloadedBytes = 0L) }
+                }
+                is AttemptResult.Failed -> {
+                    markFailed(handle, result.message, result.httpCode, result.url, result.snippet)
+                    return
+                }
+            }
+        }
+    }
+
+    private suspend fun resolveFreshSourceOrThrow(
+        handle: ActiveHandle,
+        entry: Mp4DownloadEntry,
+        video: Video
+    ): PlaybackSource? {
+        val resolver = sourceResolver ?: return null
+        val resolved = resolver.invoke(video, entry.episodeIndex)
+        if (!isCurrent(handle)) throw CancellationException("MP4 下载已暂停或取消")
+        return resolved?.takeIf { it.url.isNotBlank() }
     }
 
     private suspend fun resolveFreshSourceOrReport(
@@ -452,7 +1096,7 @@ class Mp4DownloadManager(
         }
     }
 
-    private suspend fun executeDownloadAttempt(
+    private suspend fun executeSingleThreadAttempt(
         handle: ActiveHandle,
         taskKey: String,
         source: PlaybackSource
@@ -461,178 +1105,218 @@ class Mp4DownloadManager(
         val partFile = store.partFileOf(entry.fileName)
         val requestedOffset = if (partFile.isFile) partFile.length().coerceAtLeast(0L) else 0L
 
-        val routedHeaders = headerRouter(source.url)
+        val reqBuilder = buildBaseRequest(source.url, source.headers)
+        if (requestedOffset > 0L) {
+            reqBuilder.header("Range", "bytes=$requestedOffset-")
+        }
+
+        val call = httpClient.newCall(reqBuilder.build())
+        handle.activeCalls.add(call)
+        return try {
+            val response: Response = try {
+                call.execute()
+            } catch (ioe: IOException) {
+                if (!isCurrent(handle) || call.isCanceled()) {
+                    throw CancellationException("MP4 下载已暂停或取消", ioe)
+                }
+                throw ioe
+            }
+
+            response.use { resp ->
+                val code = resp.code
+                val finalUrl = resp.request.url.toString()
+                if (code == 403) {
+                    val snippet = readBoundedSnippet(resp)
+                    return@use if (isMp4WrongIpError(code, snippet)) {
+                        AttemptResult.Failed(
+                            message = MP4_WRONG_IP_MESSAGE,
+                            httpCode = 403,
+                            url = finalUrl,
+                            snippet = snippet
+                        )
+                    } else {
+                        AttemptResult.RetryFreshSource("HTTP 403")
+                    }
+                }
+
+                if (code == 416) {
+                    val parsedRange = parseContentRangeHeader(resp.header("Content-Range"))
+                    return@use when (decideMp4RangeAction(code, requestedOffset, parsedRange)) {
+                        Mp4RangeResponseAction.ALREADY_COMPLETE -> AttemptResult.Completed
+                        else -> AttemptResult.RetryFromZero("Range 失效（HTTP 416）")
+                    }
+                }
+
+                if (code != 200 && code != 206) {
+                    val snippet = readBoundedSnippet(resp)
+                    return@use AttemptResult.Failed(
+                        message = "下载失败（HTTP $code）",
+                        httpCode = code,
+                        url = finalUrl,
+                        snippet = snippet
+                    )
+                }
+
+                val contentRange = parseContentRangeHeader(resp.header("Content-Range"))
+                val body = resp.body
+                val contentLength = body.contentLength()
+                val action = if (requestedOffset > 0L) {
+                    decideMp4RangeAction(code, requestedOffset, contentRange)
+                } else {
+                    Mp4RangeResponseAction.RESTART_FROM_ZERO
+                }
+
+                val appendMode: Boolean
+                var writtenBytes: Long
+                var knownTotalBytes: Long
+                when (action) {
+                    Mp4RangeResponseAction.APPEND -> {
+                        appendMode = true
+                        writtenBytes = requestedOffset
+                        knownTotalBytes = when {
+                            contentRange != null && contentRange.total > 0L -> contentRange.total
+                            contentLength >= 0L -> requestedOffset + contentLength
+                            else -> entry.totalBytes
+                        }
+                    }
+                    Mp4RangeResponseAction.RESTART_FROM_ZERO -> {
+                        appendMode = false
+                        writtenBytes = 0L
+                        knownTotalBytes = when {
+                            code == 206 && contentRange != null && contentRange.total > 0L -> contentRange.total
+                            contentLength >= 0L -> contentLength
+                            else -> -1L
+                        }
+                    }
+                    Mp4RangeResponseAction.ALREADY_COMPLETE -> return@use AttemptResult.Completed
+                    Mp4RangeResponseAction.INVALID_RANGE -> {
+                        return@use AttemptResult.RetryFromZero("服务端返回的字节区间与本地断点不匹配")
+                    }
+                }
+
+                updateEntry(handle) { cur ->
+                    cur.copy(
+                        downloadedBytes = writtenBytes,
+                        totalBytes = if (knownTotalBytes > 0L) knownTotalBytes else cur.totalBytes
+                    )
+                }
+                persistEntries()
+
+                val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
+                var lastNotifyMs = 0L
+                var lastPersistMs = System.currentTimeMillis()
+                var bytesSincePersist = 0L
+
+                body.byteStream().use { input ->
+                    FileOutputStream(partFile, appendMode).use { output ->
+                        while (true) {
+                            if (!isCurrent(handle)) {
+                                output.flush()
+                                throw CancellationException("MP4 下载已暂停或取消")
+                            }
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            if (read == 0) continue
+                            output.write(buffer, 0, read)
+                            writtenBytes += read.toLong()
+                            bytesSincePersist += read.toLong()
+
+                            val now = System.currentTimeMillis()
+                            if (now - lastNotifyMs >= PROGRESS_NOTIFY_THROTTLE_MS) {
+                                lastNotifyMs = now
+                                updateEntry(handle) { cur ->
+                                    cur.copy(
+                                        downloadedBytes = writtenBytes,
+                                        totalBytes = if (knownTotalBytes > 0L) knownTotalBytes else cur.totalBytes
+                                    )
+                                }
+                                _progressRevision.update { it + 1L }
+                            }
+                            if (now - lastPersistMs >= INDEX_PERSIST_INTERVAL_MS ||
+                                bytesSincePersist >= INDEX_PERSIST_BYTES_THRESHOLD
+                            ) {
+                                output.flush()
+                                lastPersistMs = now
+                                bytesSincePersist = 0L
+                                persistEntries()
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+
+                if (knownTotalBytes > 0L && writtenBytes < knownTotalBytes) {
+                    return@use AttemptResult.Failed(
+                        message = "下载中断，文件未完整（${writtenBytes}/${knownTotalBytes} B）",
+                        url = finalUrl
+                    )
+                }
+                updateEntry(handle) { cur ->
+                    cur.copy(
+                        downloadedBytes = writtenBytes,
+                        totalBytes = if (knownTotalBytes > 0L) knownTotalBytes else writtenBytes
+                    )
+                }
+                AttemptResult.Completed
+            }
+        } finally {
+            handle.activeCalls.remove(call)
+        }
+    }
+
+    private fun buildBaseRequest(url: String, sourceHeaders: Map<String, String>): Request.Builder {
+        val routedHeaders = headerRouter(url)
         val effectiveHeaders = buildMap {
             putAll(routedHeaders)
-            putAll(source.headers)
+            putAll(sourceHeaders)
         }
         val reqBuilder = Request.Builder()
-            .url(source.url)
+            .url(url)
             .header("User-Agent", effectiveHeaders["User-Agent"] ?: defaultUserAgent)
         effectiveHeaders.forEach { (k, v) ->
             if (!k.equals("User-Agent", ignoreCase = true) && !k.equals("Range", ignoreCase = true)) {
                 reqBuilder.header(k, v)
             }
         }
-        if (requestedOffset > 0L) {
-            reqBuilder.header("Range", "bytes=$requestedOffset-")
-        }
+        return reqBuilder
+    }
 
-        val call = httpClient.newCall(reqBuilder.build())
-        handle.callRef.set(call)
-        val response: Response = try {
-            call.execute()
-        } catch (ioe: IOException) {
-            if (!isCurrent(handle) || call.isCanceled()) {
-                throw CancellationException("MP4 下载已暂停或取消", ioe)
-            }
-            throw ioe
-        }
-
-        return response.use { resp ->
-            val code = resp.code
-            val finalUrl = resp.request.url.toString()
-            if (code == 403) {
-                val snippet = readBoundedSnippet(resp)
-                return@use if (isMp4WrongIpError(code, snippet)) {
-                    AttemptResult.Failed(
-                        message = MP4_WRONG_IP_MESSAGE,
-                        httpCode = 403,
-                        url = finalUrl,
-                        snippet = snippet
-                    )
-                } else {
-                    AttemptResult.RetryFreshSource("HTTP 403")
+    private fun buildResolvedHeaders(
+        originalUrl: String,
+        resolvedUrl: String,
+        sourceHeaders: Map<String, String>
+    ): Map<String, String> {
+        val origHost = originalUrl.toHttpUrlOrNull()?.host
+        val resolvedHost = resolvedUrl.toHttpUrlOrNull()?.host
+        val sameHost = origHost != null && resolvedHost != null && origHost.equals(resolvedHost, ignoreCase = true)
+        return buildMap {
+            putAll(headerRouter(resolvedUrl))
+            sourceHeaders.forEach { (k, v) ->
+                if (!k.equals("Range", ignoreCase = true) &&
+                    (sameHost || !k.equals("Cookie", ignoreCase = true))
+                ) {
+                    put(k, v)
                 }
             }
-
-            if (code == 416) {
-                val parsedRange = parseContentRangeHeader(resp.header("Content-Range"))
-                return@use when (decideMp4RangeAction(code, requestedOffset, parsedRange)) {
-                    Mp4RangeResponseAction.ALREADY_COMPLETE -> AttemptResult.Completed
-                    else -> AttemptResult.RetryFromZero("Range 失效（HTTP 416）")
-                }
-            }
-
-            if (code != 200 && code != 206) {
-                val snippet = readBoundedSnippet(resp)
-                return@use AttemptResult.Failed(
-                    message = "下载失败（HTTP $code）",
-                    httpCode = code,
-                    url = finalUrl,
-                    snippet = snippet
-                )
-            }
-
-            val contentRange = parseContentRangeHeader(resp.header("Content-Range"))
-            val body = resp.body
-            val contentLength = body.contentLength()
-            val action = if (requestedOffset > 0L) {
-                decideMp4RangeAction(code, requestedOffset, contentRange)
-            } else {
-                Mp4RangeResponseAction.RESTART_FROM_ZERO
-            }
-
-            val appendMode: Boolean
-            var writtenBytes: Long
-            var knownTotalBytes: Long
-            when (action) {
-                Mp4RangeResponseAction.APPEND -> {
-                    appendMode = true
-                    writtenBytes = requestedOffset
-                    knownTotalBytes = when {
-                        contentRange != null && contentRange.total > 0L -> contentRange.total
-                        contentLength >= 0L -> requestedOffset + contentLength
-                        else -> entry.totalBytes
-                    }
-                }
-                Mp4RangeResponseAction.RESTART_FROM_ZERO -> {
-                    appendMode = false
-                    writtenBytes = 0L
-                    knownTotalBytes = when {
-                        code == 206 && contentRange != null && contentRange.total > 0L -> contentRange.total
-                        contentLength >= 0L -> contentLength
-                        else -> -1L
-                    }
-                }
-                Mp4RangeResponseAction.ALREADY_COMPLETE -> return@use AttemptResult.Completed
-                Mp4RangeResponseAction.INVALID_RANGE -> {
-                    return@use AttemptResult.RetryFromZero("服务端返回的字节区间与本地断点不匹配")
-                }
-            }
-
-            updateEntry(handle) { cur ->
-                cur.copy(
-                    downloadedBytes = writtenBytes,
-                    totalBytes = if (knownTotalBytes > 0L) knownTotalBytes else cur.totalBytes
-                )
-            }
-            persistEntries()
-
-            val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
-            var lastNotifyMs = 0L
-            var lastPersistMs = System.currentTimeMillis()
-            var bytesSincePersist = 0L
-
-            body.byteStream().use { input ->
-                FileOutputStream(partFile, appendMode).use { output ->
-                    while (true) {
-                        if (!isCurrent(handle)) {
-                            output.flush()
-                            throw CancellationException("MP4 下载已暂停或取消")
-                        }
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        if (read == 0) continue
-                        output.write(buffer, 0, read)
-                        writtenBytes += read.toLong()
-                        bytesSincePersist += read.toLong()
-
-                        val now = System.currentTimeMillis()
-                        if (now - lastNotifyMs >= PROGRESS_NOTIFY_THROTTLE_MS) {
-                            lastNotifyMs = now
-                            updateEntry(handle) { cur ->
-                                cur.copy(
-                                    downloadedBytes = writtenBytes,
-                                    totalBytes = if (knownTotalBytes > 0L) knownTotalBytes else cur.totalBytes
-                                )
-                            }
-                            _progressRevision.update { it + 1L }
-                        }
-                        if (now - lastPersistMs >= INDEX_PERSIST_INTERVAL_MS ||
-                            bytesSincePersist >= INDEX_PERSIST_BYTES_THRESHOLD
-                        ) {
-                            output.flush()
-                            lastPersistMs = now
-                            bytesSincePersist = 0L
-                            persistEntries()
-                        }
-                    }
-                    output.flush()
-                }
-            }
-
-            if (knownTotalBytes > 0L && writtenBytes < knownTotalBytes) {
-                return@use AttemptResult.Failed(
-                    message = "下载中断，文件未完整（${writtenBytes}/${knownTotalBytes} B）",
-                    url = finalUrl
-                )
-            }
-            updateEntry(handle) { cur ->
-                cur.copy(
-                    downloadedBytes = writtenBytes,
-                    totalBytes = if (knownTotalBytes > 0L) knownTotalBytes else writtenBytes
-                )
-            }
-            AttemptResult.Completed
         }
     }
+
+    private fun reconcileSegmentsFromDisk(entry: Mp4DownloadEntry): List<Mp4SegmentState> =
+        entry.segments.map { seg ->
+            val maxLen = seg.totalBytes
+            val diskLen = store.segmentPartFileOf(entry.fileName, seg.index)
+                .let { if (it.isFile) it.length().coerceIn(0L, maxLen) else 0L }
+            seg.copy(
+                downloaded = diskLen,
+                completed = maxLen > 0L && diskLen == maxLen
+            )
+        }
 
     private fun readBoundedSnippet(response: Response): String = runCatching {
         response.peekBody(MAX_ERROR_SNIPPET_BYTES).string()
     }.getOrDefault("")
 
-    private fun markCompleted(handle: ActiveHandle) {
+    private fun markSingleThreadCompleted(handle: ActiveHandle) {
         val current = synchronized(lock) {
             if (!isCurrentLocked(handle)) return
             entriesMap[handle.key] ?: return
@@ -642,6 +1326,27 @@ class Mp4DownloadManager(
             markFailed(handle, "提交离线 MP4 文件失败", null, "", "")
             return
         }
+        finishCompleted(handle, current)
+    }
+
+    private fun markSegmentedCompleted(
+        handle: ActiveHandle,
+        segments: List<Mp4SegmentState>,
+        expectedTotalBytes: Long
+    ) {
+        val current = synchronized(lock) {
+            if (!isCurrentLocked(handle)) return
+            entriesMap[handle.key] ?: return
+        }
+        val committed = store.commitSegmentedFiles(current.fileName, segments, expectedTotalBytes)
+        if (!committed) {
+            markFailed(handle, "合并离线 MP4 分片文件失败，请重试", null, "", "")
+            return
+        }
+        finishCompleted(handle, current)
+    }
+
+    private fun finishCompleted(handle: ActiveHandle, current: Mp4DownloadEntry) {
         val finalSize = store.finalFileOf(current.fileName).length().coerceAtLeast(0L)
         val updated = synchronized(lock) {
             if (!isCurrentLocked(handle)) return
@@ -650,6 +1355,7 @@ class Mp4DownloadManager(
                 downloadedBytes = finalSize,
                 totalBytes = finalSize,
                 errorMessage = null,
+                segments = emptyList(),
                 updatedAtMs = System.currentTimeMillis()
             ).also {
                 entriesMap[handle.key] = it
@@ -673,10 +1379,20 @@ class Mp4DownloadManager(
         val entry = synchronized(lock) {
             if (!isCurrentLocked(handle)) return
             val cur = entriesMap[handle.key] ?: return
-            val diskPartLen = store.partFileOf(cur.fileName).let { if (it.isFile) it.length() else cur.downloadedBytes }
+            val reconciledSegments = if (cur.segments.isNotEmpty()) {
+                reconcileSegmentsFromDisk(cur)
+            } else {
+                emptyList()
+            }
+            val diskBytes = if (reconciledSegments.isNotEmpty()) {
+                reconciledSegments.sumOf { it.downloaded }
+            } else {
+                store.partFileOf(cur.fileName).let { if (it.isFile) it.length() else cur.downloadedBytes }
+            }
             cur.copy(
                 status = OfflineDownloadStatus.FAILED,
-                downloadedBytes = diskPartLen,
+                downloadedBytes = diskBytes,
+                segments = reconciledSegments,
                 errorMessage = message,
                 updatedAtMs = System.currentTimeMillis()
             ).also {
@@ -732,20 +1448,24 @@ class Mp4DownloadManager(
         private const val READ_TIMEOUT_SECONDS = 30L
         private const val MAX_CONSECUTIVE_IO_RETRIES = 2
         private const val MAX_TOTAL_IO_RETRIES = 6
+        private const val MAX_PROBE_IO_RETRIES = 2
+        private const val MAX_403_REFRESHES = 2
         private const val IO_RETRY_PROGRESS_RESET_BYTES = 64L * 1024L
+        private const val MAX_CONNECTION_POOL_IDLE = 36
         private val IO_RETRY_BACKOFFS_MS = longArrayOf(1_000L, 2_000L)
 
         /**
          * 构造大文件 MP4 下载专用 OkHttpClient：
          * 必须显式关闭继承自 `HttpClient.client` 的 `callTimeout(30s)`，否则任何超过 30 秒的整片下载
          * 都会被强制重置中断（HTTP/2 报 `stream was reset: CANCEL`）。
-         * 保留 `connectTimeout` / `readTimeout` 以检测建连与读流卡死。
+         * 保留 `connectTimeout` / `readTimeout` 以检测建连与读流卡死，并扩大连接池以支撑最高 32 线程并发。
          */
         internal fun buildDownloadHttpClient(baseClient: OkHttpClient = HttpClient.client): OkHttpClient =
             baseClient.newBuilder()
                 .callTimeout(0L, TimeUnit.SECONDS)
                 .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .connectionPool(ConnectionPool(MAX_CONNECTION_POOL_IDLE, 2L, TimeUnit.MINUTES))
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .build()
