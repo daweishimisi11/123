@@ -418,7 +418,7 @@ internal class DetailViewModel(
         initialHistoryCommitted = false,
         initialDiskCacheCommitted = context?.let {
             if (siteCapabilities.streamProtocol == StreamProtocol.PROGRESSIVE_MP4) {
-                Mp4RangeCache.isDiskCacheUnlocked(it, storageVideoKey)
+                Mp4RangeCache.peekDiskCacheUnlocked(storageVideoKey)
             } else {
                 MediaCache.isVideoDiskCacheUnlocked(it, storageVideoKey)
             }
@@ -481,6 +481,17 @@ internal class DetailViewModel(
             scheduleSilentCacheValidation(episodeIndex = _selectedEpisodeIndex.value, source = cached)
         }
         viewModelScope.launch {
+            if (siteCapabilities.streamProtocol == StreamProtocol.PROGRESSIVE_MP4 &&
+                !thresholdTracker.diskCacheCommitted
+            ) {
+                val ctx = context
+                if (ctx != null) {
+                    val unlocked = withContext(ioDispatcher) {
+                        Mp4RangeCache.isDiskCacheUnlocked(ctx, storageVideoKey)
+                    }
+                    if (unlocked) thresholdTracker.markDiskCacheCommitted()
+                }
+            }
             val saved = historyRepository.getSavedProgress(videoId, normalizedSiteId)
             _resumePositionMs.value = saved.positionMs
             _startPositionMs.value = saved.positionMs

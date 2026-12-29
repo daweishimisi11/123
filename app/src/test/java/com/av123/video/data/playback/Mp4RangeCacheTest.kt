@@ -360,6 +360,107 @@ class Mp4RangeCacheTest {
         assertEquals(0L, store.totalBytes())
     }
 
+    @Test
+    fun defaults_alignToFourMiBWithZeroFragmentPolicy() {
+        val fourMiB = 4 * 1024 * 1024
+        assertEquals(fourMiB, DEFAULT_MP4_RANGE_BLOCK_BYTES)
+        assertEquals(DEFAULT_MP4_RANGE_BLOCK_BYTES, DEFAULT_MP4_RANGE_MIN_FLUSH_BYTES)
+        assertEquals(fourMiB.toLong(), Mp4RangeCache.MAX_PRE_UNLOCK_BYTES)
+    }
+
+    @Test
+    fun dataSource_midStreamCloseUnderFourMiBProducesNoFragmentsIncludingStartZero() {
+        val dir = tempDir.newFolder("ds-no-frag")
+        val store = Mp4RangeCacheStore(dir)
+        val totalSize = 10 * 1024 * 1024 // 10 MiB
+        val payload = ByteArray(totalSize) { (it % 251).toByte() }
+        val meta = Mp4RangeEntryMeta(
+            cacheKey = "guru:nofrag#0:/get_file/0/nofrag.mp4/",
+            videoId = "guru:nofrag",
+            siteId = "guru"
+        )
+        val upstream = FakeByteRangeDataSource(payload)
+
+        // 1. 从 start == 0L 读取 1 MiB 后中途 close（非 EOF）-> 不得产生任何 .blk 碎文件
+        val sessionStart0 = Mp4RangeStreamSession(
+            storeProvider = { store },
+            upstream = upstream,
+            metaProvider = { meta },
+            canWriteDisk = { true }
+        )
+        val head1MiB = ByteArray(1024 * 1024)
+        sessionStart0.open("https://www.guru.porn/get_file/0/nofrag.mp4/", 0L, C.LENGTH_UNSET.toLong())
+        var readTotal = 0
+        while (readTotal < head1MiB.size) {
+            val n = sessionStart0.read(head1MiB, readTotal, minOf(64 * 1024, head1MiB.size - readTotal))
+            assertTrue(n > 0)
+            readTotal += n
+        }
+        sessionStart0.close()
+        assertEquals(0L, store.totalBytes())
+        assertTrue(store.listEntries().isEmpty())
+
+        // 2. 从 start == 0L 连续读取 9.5 MiB 后中途 close -> 仅落盘 2 个完整的 4 MiB 块，丢弃末尾 1.5 MiB 非 EOF 缓冲
+        val sessionMid = Mp4RangeStreamSession(
+            storeProvider = { store },
+            upstream = upstream,
+            metaProvider = { meta },
+            canWriteDisk = { true }
+        )
+        val buf = ByteArray(64 * 1024)
+        val targetRead = 9 * 1024 * 1024 + 512 * 1024
+        sessionMid.open("https://www.guru.porn/get_file/0/nofrag.mp4/", 0L, C.LENGTH_UNSET.toLong())
+        var readMid = 0
+        while (readMid < targetRead) {
+            val n = sessionMid.read(buf, 0, minOf(buf.size, targetRead - readMid))
+            assertTrue(n > 0)
+            readMid += n
+        }
+        sessionMid.close()
+        val midSpans = store.listEntries().single().spans
+        assertEquals(2, midSpans.size)
+        assertEquals(0L to 4L * 1024L * 1024L, midSpans[0].start to midSpans[0].end)
+        assertEquals(4L * 1024L * 1024L to 8L * 1024L * 1024L, midSpans[1].start to midSpans[1].end)
+        assertEquals(8L * 1024L * 1024L, store.totalBytes())
+
+        // 3. 读取剩余 [8 MiB, 10 MiB) 直至真实 EOF -> 尾块 2 MiB 正常落盘
+        val sessionEof = Mp4RangeStreamSession(
+            storeProvider = { store },
+            upstream = upstream,
+            metaProvider = { meta },
+            canWriteDisk = { true }
+        )
+        val tail = readAll(sessionEof, "https://www.guru.porn/get_file/0/nofrag.mp4/", 8L * 1024L * 1024L, C.LENGTH_UNSET.toLong())
+        assertArrayEquals(payload.copyOfRange(8 * 1024 * 1024, totalSize), tail)
+        val finalSpans = store.listEntries().single().spans
+        assertEquals(3, finalSpans.size)
+        assertEquals(8L * 1024L * 1024L to totalSize.toLong(), finalSpans[2].start to finalSpans[2].end)
+        assertEquals(totalSize.toLong(), store.totalBytes())
+    }
+
+    @Test
+    fun dataSource_lazyStoreProviderDefersStoreCreationUntilOpen() {
+        val dir = tempDir.newFolder("ds-lazy")
+        var initCount = 0
+        val payload = ByteArray(128 * 1024) { (it % 113).toByte() }
+        val meta = Mp4RangeEntryMeta(cacheKey = "guru:lazy#0:/lazy.mp4/", videoId = "guru:lazy", siteId = "guru")
+        val session = Mp4RangeStreamSession(
+            storeProvider = {
+                initCount++
+                Mp4RangeCacheStore(dir)
+            },
+            upstream = FakeByteRangeDataSource(payload),
+            metaProvider = { meta },
+            canWriteDisk = { false },
+            isMemoryOnlyMode = { true }
+        )
+        assertEquals("Store must not initialize on construction", 0, initCount)
+        session.close()
+        assertEquals("Closing unopened session must not initialize store", 0, initCount)
+        assertArrayEquals(payload, readAll(session, "https://www.guru.porn/lazy.mp4/", 0L, C.LENGTH_UNSET.toLong()))
+        assertEquals(1, initCount)
+    }
+
     private fun readAll(ds: Mp4RangeStreamSession, uri: String, start: Long, length: Long): ByteArray {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(16 * 1024)

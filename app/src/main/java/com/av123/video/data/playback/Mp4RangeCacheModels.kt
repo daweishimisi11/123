@@ -9,11 +9,11 @@ const val MP4_RANGE_CACHE_DIR_NAME = "mp4-range-cache"
 /** 独立在线 MP4 Range 缓存索引文件名 */
 const val MP4_RANGE_CACHE_INDEX_FILE_NAME = "mp4-range-cache-index.json"
 
-/** 单次流式写盘分块目标大小（1 MiB），保证内存缓冲严格 O(1) */
-const val DEFAULT_MP4_RANGE_BLOCK_BYTES: Int = 1024 * 1024
+/** 单次流式写盘分块目标大小（4 MiB），对齐 4KiB/16KiB 内存页与 2 MiB F2FS Segment，moov 单块覆盖且 fsync 次数降至 1/4 */
+const val DEFAULT_MP4_RANGE_BLOCK_BYTES: Int = 4 * 1024 * 1024
 
-/** 提前 close 时允许落盘的最小尾块大小（64 KiB），避免快速拖动产生大量碎文件 */
-const val DEFAULT_MP4_RANGE_MIN_FLUSH_BYTES: Int = 64 * 1024
+/** 允许落盘的最小块大小（与 [DEFAULT_MP4_RANGE_BLOCK_BYTES] 齐平为 4 MiB，仅满块或真实 EOF 才落盘，杜绝碎文件） */
+const val DEFAULT_MP4_RANGE_MIN_FLUSH_BYTES: Int = DEFAULT_MP4_RANGE_BLOCK_BYTES
 
 /** 独立在线 MP4 Range 缓存池默认容量上限（1.0 GB） */
 const val DEFAULT_MP4_RANGE_CACHE_BYTES: Long = 1L * 1024L * 1024L * 1024L

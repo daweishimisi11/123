@@ -5,6 +5,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -18,8 +19,13 @@ import java.util.concurrent.atomic.AtomicInteger
 @UnstableApi
 object Mp4RangeCache {
 
-    /** 单个视频解锁前允许暂存在内存中的字节上限（4 MiB，足以覆盖 Guru `1.2–2.3 MiB` `moov` 文件头） */
+    /** 单个视频解锁前允许暂存在内存中的字节上限（4 MiB，与 [DEFAULT_MP4_RANGE_BLOCK_BYTES] 齐平，足以覆盖 `moov` 文件头） */
     internal const val MAX_PRE_UNLOCK_BYTES: Long = 4L * 1024L * 1024L
+
+    /** 串行后台维护线程，避免释放播放器时触发的延迟淘汰/目录扫描阻塞主线程 */
+    private val maintenanceExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "mp4-range-cache-io").apply { isDaemon = true }
+    }
 
     @Volatile
     private var store: Mp4RangeCacheStore? = null
@@ -122,7 +128,10 @@ object Mp4RangeCache {
                 pendingTrim = false
                 val ctx = appContextRef
                 if (ctx != null) {
-                    runCatching { getStore(ctx).setMaxBytes(maxBytes) }
+                    val limit = maxBytes
+                    maintenanceExecutor.execute {
+                        runCatching { getStore(ctx).setMaxBytes(limit) }
+                    }
                 }
             }
         }
@@ -130,6 +139,19 @@ object Mp4RangeCache {
 
     fun isVideoPlaybackActive(videoId: String): Boolean =
         if (videoId.isBlank()) isPlaybackActive else (activeVideoCounts[videoId] ?: 0) > 0
+
+    /** 仅查询内存状态与已加载索引，不做磁盘目录扫描，可安全在主线程调用 */
+    fun peekDiskCacheUnlocked(videoId: String): Boolean {
+        if (videoId.isBlank()) return false
+        if (videoId in unlockedDiskVideos) return true
+        val existingStore = store ?: return false
+        val hasDisk = existingStore.hasCachedSpansForVideo(videoId)
+        if (hasDisk) {
+            unlockedDiskVideos.add(videoId)
+            return true
+        }
+        return false
+    }
 
     fun isDiskCacheUnlocked(context: Context, videoId: String): Boolean {
         if (videoId.isBlank()) return false
@@ -225,9 +247,9 @@ object Mp4RangeCache {
         videoMeta: MediaCacheVideoMeta?
     ): DataSource.Factory {
         val appContext = context.applicationContext
-        val cacheStore = getStore(appContext)
+        // 惰性获取 store：确保首次目录扫描与索引对账发生在 ExoPlayer 后台加载线程，不阻塞主线程
         return Mp4RangeCacheDataSourceFactory(
-            store = cacheStore,
+            storeProvider = { getStore(appContext) },
             upstreamFactory = upstreamFactory,
             metaProvider = { uri ->
                 val uriString = uri.toString()

@@ -20,24 +20,53 @@ internal interface Mp4RangeUpstream {
 
 /**
  * 在线 MP4 字节块 Range 缓存流式会话（纯逻辑，零 Android `Uri` 依赖）：
- * - 对任意长度的 `Range: bytes=0-`（`C.LENGTH_UNSET`）采用固定 1 MiB 流式写盘缓冲，
- *   彻底避免整段内存暂存溢出；
+ * - 对任意长度的 `Range: bytes=0-`（`C.LENGTH_UNSET`）采用固定 4 MiB 惰性流式写盘缓冲，
+ *   严控内存占用为 O(1)，且仅在满块（4 MiB）或真实 EOF 时才落盘，彻底杜绝碎文件；
  * - 命中已缓存字节块时直接从磁盘 `.blk` 零流量读取并更新 LRU；
  * - 遇到未缓存空洞时，若后方已有缓存块则自动将上游 `Range` 裁剪至空洞末尾，避免重复下载；
  * - 上游抛出的异常（如 `HttpDataSource.InvalidResponseCodeException` 403 / `'Wrong IP'`）原样透传；
  * - 写入受 [canWriteDisk] 门禁控制（兼容 30 秒观看门槛与「仅内存不写闪存」设置），已落盘块仍保持只读命中。
+ * - 存储实例通过 [storeProvider] 惰性获取，确保目录扫描与索引对账发生在 ExoPlayer 加载线程而非主线程。
  */
 @UnstableApi
 internal class Mp4RangeStreamSession(
-    private val store: Mp4RangeCacheStore,
+    private val storeProvider: () -> Mp4RangeCacheStore,
     private val upstream: Mp4RangeUpstream,
     private val metaProvider: (uriString: String) -> Mp4RangeEntryMeta,
     private val canWriteDisk: (videoId: String) -> Boolean,
     private val onPreUnlockChunk: ((meta: Mp4RangeEntryMeta, start: Long, data: ByteArray, length: Int, totalLength: Long) -> Unit)? = null,
     private val isMemoryOnlyMode: () -> Boolean = { false },
     blockBytes: Int = DEFAULT_MP4_RANGE_BLOCK_BYTES,
-    private val minFlushBytes: Int = DEFAULT_MP4_RANGE_MIN_FLUSH_BYTES
+    minFlushBytes: Int = DEFAULT_MP4_RANGE_MIN_FLUSH_BYTES
 ) {
+    constructor(
+        store: Mp4RangeCacheStore,
+        upstream: Mp4RangeUpstream,
+        metaProvider: (uriString: String) -> Mp4RangeEntryMeta,
+        canWriteDisk: (videoId: String) -> Boolean,
+        onPreUnlockChunk: ((meta: Mp4RangeEntryMeta, start: Long, data: ByteArray, length: Int, totalLength: Long) -> Unit)? = null,
+        isMemoryOnlyMode: () -> Boolean = { false },
+        blockBytes: Int = DEFAULT_MP4_RANGE_BLOCK_BYTES,
+        minFlushBytes: Int = DEFAULT_MP4_RANGE_MIN_FLUSH_BYTES
+    ) : this(
+        storeProvider = { store },
+        upstream = upstream,
+        metaProvider = metaProvider,
+        canWriteDisk = canWriteDisk,
+        onPreUnlockChunk = onPreUnlockChunk,
+        isMemoryOnlyMode = isMemoryOnlyMode,
+        blockBytes = blockBytes,
+        minFlushBytes = minFlushBytes
+    )
+
+    @Volatile
+    private var storeInstance: Mp4RangeCacheStore? = null
+
+    private fun ensureStore(): Mp4RangeCacheStore =
+        storeInstance ?: synchronized(this) {
+            storeInstance ?: storeProvider().also { storeInstance = it }
+        }
+
     private var opened: Boolean = false
     private var currentUriString: String? = null
     private var currentMeta: Mp4RangeEntryMeta? = null
@@ -54,8 +83,10 @@ internal class Mp4RangeStreamSession(
     private var upstreamEndExclusive: Long = -1L
     private var upstreamHadError: Boolean = false
 
-    // 固定大小（默认 1 MiB）流式写盘缓冲：严控内存占用为 O(1)
-    private val writeBuffer: ByteArray = ByteArray(blockBytes.coerceAtLeast(64 * 1024))
+    // 固定大小（默认 4 MiB）惰性流式写盘缓冲：仅在实际缓冲回源字节时按需分配，严格 O(1)
+    private val writeBufferSize: Int = blockBytes.coerceAtLeast(64 * 1024)
+    private val effectiveMinFlushBytes: Int = minFlushBytes.coerceIn(1, writeBufferSize)
+    private var writeBuffer: ByteArray? = null
     private var writeBufferStart: Long = -1L
     private var writeBufferLen: Int = 0
 
@@ -72,6 +103,7 @@ internal class Mp4RangeStreamSession(
         currentMeta = meta
         position = startPosition.coerceAtLeast(0L)
         bytesRemaining = length
+        val store = ensureStore()
         knownTotalLength = store.getTotalLength(meta.cacheKey)
         upstreamHadError = false
 
@@ -138,15 +170,15 @@ internal class Mp4RangeStreamSession(
                 if (readCount == C.RESULT_END_OF_INPUT) {
                     val wasBoundedGap = upstreamBoundedToNextSpan
                     val reachedGapEnd = upstreamEndExclusive > 0L && position >= upstreamEndExclusive
-                    flushWriteBuffer(meta, force = true)
+                    if (!(wasBoundedGap && reachedGapEnd) && knownTotalLength <= 0L && position > 0L) {
+                        knownTotalLength = position
+                        ensureStore().updateTotalLength(meta, knownTotalLength)
+                    }
+                    flushWriteBuffer(meta)
                     closeUpstream()
                     if (wasBoundedGap && reachedGapEnd) {
                         if (!advanceToNextSource(meta)) return C.RESULT_END_OF_INPUT
                         continue
-                    }
-                    if (knownTotalLength <= 0L && position > 0L) {
-                        knownTotalLength = position
-                        store.updateTotalLength(meta, knownTotalLength)
                     }
                     return C.RESULT_END_OF_INPUT
                 }
@@ -185,7 +217,7 @@ internal class Mp4RangeStreamSession(
         if (knownTotalLength > 0L && position >= knownTotalLength) {
             return false
         }
-        return when (val lookup = store.lookupSpan(meta.cacheKey, position)) {
+        return when (val lookup = ensureStore().lookupSpan(meta.cacheKey, position)) {
             is Mp4RangeLookupResult.Hit -> {
                 openCacheSpan(meta, lookup)
                 true
@@ -203,7 +235,7 @@ internal class Mp4RangeStreamSession(
         raf.seek(seekOffset)
         cacheFile = raf
         cacheSpanEnd = hit.span.end
-        store.touchSpan(meta.cacheKey, hit.span.fileName)
+        ensureStore().touchSpan(meta.cacheKey, hit.span.fileName)
     }
 
     private fun openUpstreamForGap(meta: Mp4RangeEntryMeta, nextSpanStart: Long?) {
@@ -240,7 +272,7 @@ internal class Mp4RangeStreamSession(
         }
         if (resolvedTotal > 0L) {
             knownTotalLength = resolvedTotal
-            store.updateTotalLength(meta, resolvedTotal)
+            ensureStore().updateTotalLength(meta, resolvedTotal)
         }
     }
 
@@ -259,6 +291,7 @@ internal class Mp4RangeStreamSession(
             return
         }
 
+        val buf = writeBuffer ?: ByteArray(writeBufferSize).also { writeBuffer = it }
         var remaining = len
         var srcCursor = srcOffset
         var posCursor = chunkStart
@@ -267,49 +300,49 @@ internal class Mp4RangeStreamSession(
                 writeBufferStart = posCursor
                 writeBufferLen = 0
             } else if (writeBufferStart + writeBufferLen.toLong() != posCursor) {
-                flushWriteBuffer(meta, force = false)
+                flushWriteBuffer(meta)
                 writeBufferStart = posCursor
                 writeBufferLen = 0
             }
-            val space = writeBuffer.size - writeBufferLen
+            val space = buf.size - writeBufferLen
             val copyLen = minOf(remaining, space)
-            System.arraycopy(src, srcCursor, writeBuffer, writeBufferLen, copyLen)
+            System.arraycopy(src, srcCursor, buf, writeBufferLen, copyLen)
             writeBufferLen += copyLen
             srcCursor += copyLen
             posCursor += copyLen
             remaining -= copyLen
-            if (writeBufferLen >= writeBuffer.size) {
-                flushWriteBuffer(meta, force = true)
+            if (writeBufferLen >= buf.size) {
+                flushWriteBuffer(meta)
             }
         }
     }
 
-    private fun flushWriteBuffer(meta: Mp4RangeEntryMeta, force: Boolean) {
+    private fun flushWriteBuffer(meta: Mp4RangeEntryMeta) {
+        val buf = writeBuffer
         val len = writeBufferLen
         val start = writeBufferStart
-        if (start < 0L || len <= 0) {
+        if (buf == null || start < 0L || len <= 0) {
             resetWriteBuffer()
             return
         }
-        val shouldFlush = force ||
-            start == 0L ||
-            len >= minFlushBytes ||
-            (knownTotalLength > 0L && start + len.toLong() >= knownTotalLength)
-        if (!shouldFlush) {
+        // 零碎片策略：仅当凑满完整块（默认 4 MiB）或真正到达文件末尾 EOF 时才落盘
+        val isFullBlock = len >= effectiveMinFlushBytes
+        val isRealEof = knownTotalLength > 0L && start + len.toLong() >= knownTotalLength
+        if (!isFullBlock && !isRealEof) {
             resetWriteBuffer()
             return
         }
         val allowDisk = canWriteDisk(meta.videoId)
         if (allowDisk) {
-            store.commitChunk(
+            ensureStore().commitChunk(
                 meta = meta,
                 start = start,
-                data = writeBuffer,
+                data = buf,
                 length = len,
                 totalLength = knownTotalLength
             )
         } else if (!isMemoryOnlyMode()) {
-            onPreUnlockChunk?.invoke(meta, start, writeBuffer, len, knownTotalLength)
+            onPreUnlockChunk?.invoke(meta, start, buf, len, knownTotalLength)
         }
         resetWriteBuffer()
     }
@@ -337,14 +370,14 @@ internal class Mp4RangeStreamSession(
     private fun closeInternal(flushBuffer: Boolean) {
         val meta = currentMeta
         if (flushBuffer && meta != null && upstreamOpen) {
-            flushWriteBuffer(meta, force = false)
+            flushWriteBuffer(meta)
         } else {
             resetWriteBuffer()
         }
         closeCacheSpan()
         closeUpstream()
         if (meta != null) {
-            store.flushPendingTouches()
+            storeInstance?.flushPendingTouches()
         }
     }
 
@@ -362,7 +395,7 @@ internal class Mp4RangeStreamSession(
 /** 独立在线 MP4 字节块 Range 缓存数据源（Media3 `DataSource` 薄适配器） */
 @UnstableApi
 internal class Mp4RangeCacheDataSource(
-    store: Mp4RangeCacheStore,
+    storeProvider: () -> Mp4RangeCacheStore,
     private val upstream: DataSource,
     private val metaProvider: (Uri) -> Mp4RangeEntryMeta,
     canWriteDisk: (videoId: String) -> Boolean,
@@ -375,7 +408,7 @@ internal class Mp4RangeCacheDataSource(
     private var baseDataSpec: DataSpec? = null
 
     private val session = Mp4RangeStreamSession(
-        store = store,
+        storeProvider = storeProvider,
         upstream = object : Mp4RangeUpstream {
             override fun open(position: Long, length: Long): Long {
                 val spec = baseDataSpec ?: throw IOException("Missing base DataSpec")
@@ -435,7 +468,7 @@ internal class Mp4RangeCacheDataSource(
 /** [Mp4RangeCacheDataSource] 的 Media3 工厂 */
 @UnstableApi
 internal class Mp4RangeCacheDataSourceFactory(
-    private val store: Mp4RangeCacheStore,
+    private val storeProvider: () -> Mp4RangeCacheStore,
     private val upstreamFactory: DataSource.Factory,
     private val metaProvider: (Uri) -> Mp4RangeEntryMeta,
     private val canWriteDisk: (videoId: String) -> Boolean,
@@ -445,7 +478,7 @@ internal class Mp4RangeCacheDataSourceFactory(
     private val minFlushBytes: Int = DEFAULT_MP4_RANGE_MIN_FLUSH_BYTES
 ) : DataSource.Factory {
     override fun createDataSource(): DataSource = Mp4RangeCacheDataSource(
-        store = store,
+        storeProvider = storeProvider,
         upstream = upstreamFactory.createDataSource(),
         metaProvider = metaProvider,
         canWriteDisk = canWriteDisk,
