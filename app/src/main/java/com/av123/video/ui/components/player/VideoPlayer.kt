@@ -192,7 +192,8 @@ fun VideoPlayer(
             videoTitle = videoTitle,
             videoCode = videoCode,
             videoCoverUrl = videoCoverUrl,
-            useMediaCache = uiConfig.useMediaCache
+            useMediaCache = uiConfig.useMediaCache,
+            useMp4RangeCache = uiConfig.useMp4RangeCache
         )
     }
     LaunchedEffect(uiConfig.wifiBufferSize, uiConfig.cellularBufferSize) {

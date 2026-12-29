@@ -867,6 +867,29 @@ private fun StorageCompositionCard(
                 )
             }
 
+            CacheKind.MP4_RANGE -> {
+                StorageMetricRow(
+                    label = stringResource(R.string.storage_mp4_range_blocks),
+                    value = stringResource(R.string.storage_mp4_range_count_blocks, breakdown?.mp4RangeSpanCount ?: 0)
+                )
+                StorageMetricRow(
+                    label = stringResource(R.string.storage_mp4_range_entries),
+                    value = stringResource(R.string.storage_mp4_range_count_entries, breakdown?.mp4RangeEntryCount ?: 0)
+                )
+                StorageMetricRow(
+                    label = stringResource(R.string.storage_mp4_range_limit),
+                    value = formatMediaCacheLimitGb(settings.mp4RangeCacheLimitBytes)
+                )
+                StorageMetricRow(
+                    label = stringResource(R.string.storage_share),
+                    value = share
+                )
+                StorageMetricRow(
+                    label = stringResource(R.string.storage_media_policy),
+                    value = stringResource(R.string.storage_mp4_range_policy_value)
+                )
+            }
+
             CacheKind.IMAGE -> {
                 StorageMetricRow(
                     label = stringResource(R.string.storage_image_count),

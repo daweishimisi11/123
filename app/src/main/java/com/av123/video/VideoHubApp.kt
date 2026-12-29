@@ -253,6 +253,7 @@ class AppContainer(context: Context) {
     val settingsStore: SettingsStore = SettingsStore(appContext)
     private val startupSettings = settingsStore.readStartupSettings().also {
         MediaCache.setMemoryOnlySegmentCache(it.memoryOnlySegmentCache)
+        com.av123.video.data.playback.Mp4RangeCache.setMemoryOnlySegmentCache(it.memoryOnlySegmentCache)
     }
 
     /** Room 数据库 + 首页/列表磁盘缓存 */
@@ -272,6 +273,9 @@ class AppContainer(context: Context) {
     val siteRegistry: SiteRegistry = SiteRegistry(siteConfigStore).also { registry ->
         HttpClient.siteHeaderRouter = { url -> registry.routeHeadersForUrl(url) }
         MediaCache.siteEphemeralParamsRouter = { siteId, url ->
+            registry.ephemeralQueryParamsFor(siteId, url)
+        }
+        com.av123.video.data.playback.Mp4RangeCache.siteEphemeralParamsRouter = { siteId, url ->
             registry.ephemeralQueryParamsFor(siteId, url)
         }
     }
@@ -586,7 +590,10 @@ class AppContainer(context: Context) {
      * `loaded` 与设置值在同一状态里原子发布，内容区据此决定何时可以渲染。
      */
     val appSettingsState: StateFlow<AppSettingsState> = settingsStore.settings
-        .onEach { MediaCache.setMemoryOnlySegmentCache(it.memoryOnlySegmentCache) }
+        .onEach {
+            MediaCache.setMemoryOnlySegmentCache(it.memoryOnlySegmentCache)
+            com.av123.video.data.playback.Mp4RangeCache.setMemoryOnlySegmentCache(it.memoryOnlySegmentCache)
+        }
         .map { AppSettingsState(settings = it, loaded = true) }
         // 读取失败时退回默认设置并放行，避免启动屏一直遮挡
         .catch { emit(AppSettingsState(loaded = true)) }
@@ -640,6 +647,7 @@ class AppContainer(context: Context) {
                 .map {
                     CategoryCacheLimits(
                         mediaLimitBytes = it.mediaCacheLimitBytes,
+                        mp4RangeLimitBytes = it.mp4RangeCacheLimitBytes,
                         imageLimitBytes = it.imageCacheLimitBytes,
                         pageMaxEntries = it.pageCacheMaxEntries
                     )

@@ -474,6 +474,8 @@ data class AppSettings(
     val progressBarActressAvatarBorderDp: Float = DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP,
     /** 媒体分片（自动视频缓存）上限，单位字节（不含独立离线/锁定视频缓存池） */
     val mediaCacheLimitBytes: Long = DEFAULT_MEDIA_CACHE_BYTES,
+    /** 在线 MP4 Range 字节块缓存上限，单位字节（独立于 HLS 视频分片与手动离线 MP4） */
+    val mp4RangeCacheLimitBytes: Long = DEFAULT_MEDIA_CACHE_BYTES,
     /** 图片缓存（封面与头像磁盘缓存）上限，单位 MB */
     val imageCacheLimitMb: Int = DEFAULT_IMAGE_CACHE_MB,
     /** 页面缓存（首页/列表/详情 JSON）最多保留条数 */
@@ -624,6 +626,9 @@ class SettingsStore(context: Context) {
                     ?: DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP
             ),
             mediaCacheLimitBytes = resolveMediaCacheLimitBytes(prefs),
+            mp4RangeCacheLimitBytes = prefs[KEY_MP4_RANGE_CACHE_LIMIT_BYTES]
+                ?.let(::clampMediaCacheLimitBytes)
+                ?: DEFAULT_MEDIA_CACHE_BYTES,
             imageCacheLimitMb = clampImageCacheLimitMb(
                 prefs[KEY_IMAGE_CACHE_LIMIT_MB] ?: DEFAULT_IMAGE_CACHE_MB
             ),
@@ -790,6 +795,11 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_MEDIA_CACHE_LIMIT_BYTES] = clamped }
     }
 
+    suspend fun setMp4RangeCacheLimitBytes(bytes: Long) {
+        val clamped = clampMediaCacheLimitBytes(bytes)
+        store.edit { it[KEY_MP4_RANGE_CACHE_LIMIT_BYTES] = clamped }
+    }
+
     suspend fun setImageCacheLimitMb(mb: Int) {
         val clamped = clampImageCacheLimitMb(mb)
         startupPrefs.edit().putInt(STARTUP_KEY_IMAGE_CACHE_LIMIT_MB, clamped).apply()
@@ -948,6 +958,7 @@ class SettingsStore(context: Context) {
             floatPreferencesKey("progress_bar_actress_avatar_border_dp")
         val KEY_CACHE_BUDGET_PRESET = stringPreferencesKey("cache_budget_preset")
         val KEY_MEDIA_CACHE_LIMIT_BYTES = longPreferencesKey("media_cache_limit_bytes")
+        val KEY_MP4_RANGE_CACHE_LIMIT_BYTES = longPreferencesKey("mp4_range_cache_limit_bytes")
         val KEY_IMAGE_CACHE_LIMIT_MB = intPreferencesKey("image_cache_limit_mb")
         val KEY_PAGE_CACHE_MAX_ENTRIES = intPreferencesKey("page_cache_max_entries")
         val KEY_WIFI_ONLY_OFFLINE_DOWNLOAD = booleanPreferencesKey("wifi_only_offline_download")

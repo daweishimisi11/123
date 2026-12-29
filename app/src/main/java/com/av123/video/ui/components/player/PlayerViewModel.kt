@@ -149,6 +149,7 @@ class PlayerViewModel : ViewModel() {
     private var initializedKey: MediaKey? = null
     private var initializedEpisodeIndex: Int = -1
     private var activeVideoId: String = ""
+    private var usingMp4RangeCache: Boolean = false
     private val activeHeadersRef = AtomicReference<Map<String, String>>(emptyMap())
 
     @Volatile
@@ -303,7 +304,8 @@ class PlayerViewModel : ViewModel() {
         videoTitle: String = "",
         videoCode: String = "",
         videoCoverUrl: String = "",
-        useMediaCache: Boolean = true
+        useMediaCache: Boolean = true,
+        useMp4RangeCache: Boolean = false
     ): ExoPlayer {
         updateBufferConfig(wifiBufferSize, cellularBufferSize)
         val key = MediaKey(videoId, url, headers.toMap())
@@ -369,12 +371,18 @@ class PlayerViewModel : ViewModel() {
             )
         }
         // 先读本地分片缓存，未命中回源并写回；
-        // PROGRESSIVE_MP4 站点（如 Guru）暂绕过 HLS 分片缓存直接流式播放并跟随 302，
+        // PROGRESSIVE_MP4 站点（如 Guru）走独立字节块 Range 缓存池（与 exo-media、offline-mp4 三池隔离），
         // 若为本地已下载 MP4（file://），经 DefaultDataSource 直接走 FileDataSource 离线播放。
         val isLocalFile = isLocalFilePlaybackUrl(url)
+        val attachMp4RangeCache = !isLocalFile && useMp4RangeCache
         val dataSourceFactory: DataSource.Factory = when {
             isLocalFile -> DefaultDataSource.Factory(appContext, httpDataSourceFactory)
             useMediaCache -> MediaCache.cacheDataSourceFactory(
+                context = appContext,
+                upstreamFactory = httpDataSourceFactory,
+                videoMeta = videoMeta
+            )
+            attachMp4RangeCache -> com.av123.video.data.playback.Mp4RangeCache.dataSourceFactory(
                 context = appContext,
                 upstreamFactory = httpDataSourceFactory,
                 videoMeta = videoMeta
@@ -422,7 +430,11 @@ class PlayerViewModel : ViewModel() {
         initializedKey = key
         initializedEpisodeIndex = episodeIndex
         activeVideoId = videoId
+        usingMp4RangeCache = attachMp4RangeCache
         MediaCache.onPlayerCreated(videoId)
+        if (attachMp4RangeCache) {
+            com.av123.video.data.playback.Mp4RangeCache.onPlayerCreated(videoId)
+        }
         return newPlayer
     }
 
@@ -472,12 +484,16 @@ class PlayerViewModel : ViewModel() {
         progressReporter = null
         if (player != null) {
             MediaCache.onPlayerReleased(activeVideoId)
+            if (usingMp4RangeCache) {
+                com.av123.video.data.playback.Mp4RangeCache.onPlayerReleased(activeVideoId)
+            }
         }
         player?.release()
         player = null
         initializedKey = null
         initializedEpisodeIndex = -1
         activeVideoId = ""
+        usingMp4RangeCache = false
         detachState.clear()
         if (clearEvictedSnapshot) {
             evictedSnapshot = null

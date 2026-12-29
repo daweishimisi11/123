@@ -956,6 +956,22 @@
     <string name="downloads_mode_mp4_full">整片下载</string>
     <string name="storage_media_mp4_meta_watch">整片 MP4 · 已看 %1$d%%</string>
     <string name="storage_media_mp4_delete_body">将删除「%1$s」的整片 MP4 离线文件（%2$s），观看记录与收藏会保留。</string>
+    <string name="storage_kind_mp4_range">在线 MP4 缓存</string>
+    <string name="storage_mp4_range_sub">%1$d 个字节块</string>
+    <string name="storage_mp4_range_sub_busy">%1$d 个字节块 · 播放中</string>
+    <string name="storage_mp4_range_blocks">已缓存字节块</string>
+    <string name="storage_mp4_range_entries">已缓存条目</string>
+    <string name="storage_mp4_range_count_blocks">%1$d 块</string>
+    <string name="storage_mp4_range_count_entries">%1$d 条</string>
+    <string name="storage_mp4_range_limit">独立缓存上限</string>
+    <string name="storage_mp4_range_policy_value">按字节块最久未访问淘汰</string>
+    <string name="storage_hint_mp4_range">在线播放渐进式 MP4（如 Guru）时按字节块独立缓存，与 123/LTX 的 HLS 分片池及手动整片离线下载完全隔离，避免大文件挤压或内存溢出。</string>
+    <string name="storage_limit_mp4_range_title">在线 MP4 缓存上限</string>
+    <string name="storage_limit_mp4_range_desc">独立于视频分片上限，超出按字节块最久未访问淘汰</string>
+    <string name="storage_limit_custom_mp4_range_title">自定义在线 MP4 缓存上限</string>
+    <string name="storage_limit_mp4_range_deferred">新在线 MP4 缓存上限 %1$s 已保存，播放结束后生效</string>
+    <string name="storage_limit_mp4_range_applied">在线 MP4 缓存上限已调整为 %1$s</string>
+    <string name="storage_limit_mp4_range_applied_trimmed">在线 MP4 缓存上限已调整为 %1$s（已清理 %2$s）</string>
 
     <!-- 离线与下载管理页 -->
     <string name="downloads_title">离线与下载</string>

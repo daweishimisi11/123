@@ -1043,6 +1043,7 @@ fun DetailScreen(
                             isCachePinned = isCachePinned,
                             memoryOnlySegmentCache = appSettings.memoryOnlySegmentCache,
                             useMediaCache = !isProgressiveMp4,
+                            useMp4RangeCache = isProgressiveMp4,
                             externalQualityOptions = externalQualityOptions,
                             selectedExternalQualityIndex = selectedEpisodeIndex
                         )

@@ -74,6 +74,16 @@ class CacheManagerClearRouteTest {
         assertFalse(other.clearActressAvatarNegatives)
         assertFalse(other.clearImage)
         assertFalse(other.clearMedia)
+        assertFalse(other.clearMp4Range)
+
+        val mp4Range = resolveCacheClearRoute(setOf(CacheKind.MP4_RANGE))
+        assertTrue(mp4Range.clearMp4Range)
+        assertFalse(mp4Range.clearMedia)
+        assertFalse(mp4Range.clearImage)
+        assertFalse(mp4Range.clearPage)
+        assertFalse(mp4Range.clearPeerVideoHints)
+        assertFalse(mp4Range.clearActressAvatarNegatives)
+        assertFalse(mp4Range.clearOther)
     }
 
     @Test

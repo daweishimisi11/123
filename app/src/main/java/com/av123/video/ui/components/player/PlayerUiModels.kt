@@ -44,6 +44,8 @@ data class PlayerUiConfig(
     val isCachePinned: Boolean = false,
     val memoryOnlySegmentCache: Boolean = false,
     val useMediaCache: Boolean = true,
+    /** 为 true 时改用独立的在线 MP4 字节块 Range 缓存池（与 `exo-media` 及 `offline-mp4` 隔离） */
+    val useMp4RangeCache: Boolean = false,
     /** 非空时播放器清晰度按钮改用外部档位列表切换（替代 ExoPlayer 内置轨道与下方选集栏） */
     val externalQualityOptions: List<ExternalQualityOption> = emptyList(),
     val selectedExternalQualityIndex: Int = 0

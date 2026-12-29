@@ -12,7 +12,9 @@ import com.av123.video.data.model.WatchRecord
 import com.av123.video.data.playback.CachedVideoMedia
 import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaStorageKeys
+import com.av123.video.data.playback.MP4_RANGE_CACHE_DIR_NAME
 import com.av123.video.data.playback.Mp4DownloadManager
+import com.av123.video.data.playback.Mp4RangeCache
 import com.av123.video.data.prefs.BYTES_PER_MB
 import com.av123.video.data.prefs.DEFAULT_IMAGE_CACHE_BYTES
 import com.av123.video.data.prefs.DEFAULT_MEDIA_CACHE_BYTES
@@ -29,11 +31,11 @@ import java.util.Locale
 
 /** 可单独查看/清理的存储分区；DOWNLOADS 是手动下载专属入口，不参与一键清理 */
 enum class CacheKind {
-    MEDIA, IMAGE, PAGE, OTHER, DOWNLOADS;
+    MEDIA, MP4_RANGE, IMAGE, PAGE, OTHER, DOWNLOADS;
 
     companion object {
         /** 参与一键清理与占用环的自动缓存分区（手动下载永不在此列） */
-        val clearableKinds: List<CacheKind> = listOf(MEDIA, IMAGE, PAGE, OTHER)
+        val clearableKinds: List<CacheKind> = listOf(MEDIA, MP4_RANGE, IMAGE, PAGE, OTHER)
     }
 }
 
@@ -47,6 +49,7 @@ data class CompletedCacheClearResult(
 /** 分类自动缓存上限配置（不含独立离线/锁定池与网页临时文件） */
 data class CategoryCacheLimits(
     val mediaLimitBytes: Long = DEFAULT_MEDIA_CACHE_BYTES,
+    val mp4RangeLimitBytes: Long = DEFAULT_MEDIA_CACHE_BYTES,
     val imageLimitBytes: Long = DEFAULT_IMAGE_CACHE_BYTES,
     val pageMaxEntries: Int = DEFAULT_PAGE_CACHE_ENTRIES
 )
@@ -104,14 +107,20 @@ data class CacheBreakdown(
     val offlineCount: Int = 0,
     /** 手动下载占用：独立统计，不计入 [totalBytes]，不受自动缓存上限裁剪 */
     val manualDownloadBytes: Long = 0L,
-    val manualDownloadCount: Int = 0
+    val manualDownloadCount: Int = 0,
+    /** 在线 MP4 字节块 Range 缓存池占用（独立配额，与 `exo-media` 及 `offline-mp4` 隔离） */
+    val mp4RangeBytes: Long = 0L,
+    val mp4RangeSpanCount: Int = 0,
+    val mp4RangeEntryCount: Int = 0,
+    val mp4RangeClearable: Boolean = true
 ) {
     val pageBytes: Long get() = pageStats.totalBytes
     val otherBytes: Long get() = webViewBytes + tempBytes
-    val totalBytes: Long get() = mediaBytes + imageBytes + pageBytes + otherBytes
+    val totalBytes: Long get() = mediaBytes + mp4RangeBytes + imageBytes + pageBytes + otherBytes
 
     fun bytesOf(kind: CacheKind): Long = when (kind) {
         CacheKind.MEDIA -> mediaBytes
+        CacheKind.MP4_RANGE -> mp4RangeBytes
         CacheKind.IMAGE -> imageBytes
         CacheKind.PAGE -> pageBytes
         CacheKind.OTHER -> otherBytes
@@ -120,14 +129,19 @@ data class CacheBreakdown(
 
     fun countOf(kind: CacheKind): Int = when (kind) {
         CacheKind.MEDIA -> mediaCount
+        CacheKind.MP4_RANGE -> mp4RangeSpanCount
         CacheKind.IMAGE -> imageCount
         CacheKind.PAGE -> pageStats.feedCount + pageStats.listCount + pageStats.detailCount
         CacheKind.OTHER -> 0
         CacheKind.DOWNLOADS -> manualDownloadCount
     }
 
-    fun clearableOf(kind: CacheKind): Boolean =
-        kind != CacheKind.DOWNLOADS && (kind != CacheKind.MEDIA || mediaClearable)
+    fun clearableOf(kind: CacheKind): Boolean = when (kind) {
+        CacheKind.DOWNLOADS -> false
+        CacheKind.MEDIA -> mediaClearable
+        CacheKind.MP4_RANGE -> mp4RangeClearable
+        else -> true
+    }
 }
 
 /**
@@ -149,10 +163,12 @@ class CacheManager(
         var imageCount = 0
         var mediaBytes = 0L
         var mediaCount = 0
+        var mp4RangeBytes = 0L
+        var mp4RangeSpanCount = 0
         var webViewBytes = 0L
         var tempBytes = 0L
 
-        // 单次遍历 cacheRoot、按顶层目录归类到四桶，替代旧实现「image/media/webView 各扫一遍、
+        // 单次遍历 cacheRoot、按顶层目录归类到五桶，替代旧实现「image/media/webView 各扫一遍、
         // 再为 temp 把整个根目录扫一遍」的重复扫盘；applyCategoryLimits 冷启动最多调用 1 次。
         runCatching {
             cacheRoot.listFiles()?.forEach { top ->
@@ -169,6 +185,11 @@ class CacheManager(
                         if (it.name.endsWith(".exo")) mediaCount++
                     }
 
+                    top.name == MP4_RANGE_CACHE_DIR_NAME -> files.forEach {
+                        mp4RangeBytes += it.length()
+                        if (it.name.endsWith(".blk")) mp4RangeSpanCount++
+                    }
+
                     top.name == WEBVIEW_CACHE_DIR -> files.forEach {
                         webViewBytes += it.length()
                     }
@@ -179,6 +200,9 @@ class CacheManager(
                 }
             }
         }
+        val mp4RangeEntryCount = runCatching {
+            if (mp4RangeBytes > 0L) Mp4RangeCache.stats(context).entryCount else 0
+        }.getOrDefault(0)
 
         var offlineBytes = 0L
         var offlineCount = 0
@@ -219,7 +243,11 @@ class CacheManager(
             offlineBytes = offlineBytes,
             offlineCount = offlineCount,
             manualDownloadBytes = manualDownloadBytes,
-            manualDownloadCount = manualDownloadCount
+            manualDownloadCount = manualDownloadCount,
+            mp4RangeBytes = mp4RangeBytes,
+            mp4RangeSpanCount = mp4RangeSpanCount,
+            mp4RangeEntryCount = mp4RangeEntryCount,
+            mp4RangeClearable = !Mp4RangeCache.isPlaybackActive
         )
     }
 
@@ -262,10 +290,15 @@ class CacheManager(
         } else {
             true
         }
+        val mp4RangeCleared = if (route.clearMp4Range) {
+            Mp4RangeCache.tryClear(context)
+        } else {
+            true
+        }
         if (route.clearOther) {
             clearOtherFiles()
         }
-        CacheClearResult(mediaCacheCleared = mediaCleared)
+        CacheClearResult(mediaCacheCleared = mediaCleared && mp4RangeCleared)
     }
 
     suspend fun clear(): CacheClearResult = clear(CacheKind.clearableKinds.toSet())
@@ -435,13 +468,35 @@ class CacheManager(
     }
 
     /**
-     * 按三类独立上限（媒体分片容量 / 图片缓存容量 / 页面缓存条数）下发并裁剪自动缓存；
-     * 网页与临时文件不做自动上限裁剪，离线/锁定缓存池（`offline-media`、`offline-covers`）完全隔离。
+     * 更新在线 MP4 字节块 Range 缓存上限并立即按块级 LRU 裁剪（播放中则推迟至释放后生效）；
+     * 不影响 `exo-media` 与 `filesDir/offline-mp4`。
+     */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    suspend fun applyMp4RangeLimit(limitBytes: Long): MediaLimitApply = withContext(Dispatchers.IO) {
+        val safeLimit = clampMediaCacheLimitBytes(limitBytes)
+        Mp4RangeCache.setMaxBytes(safeLimit)
+        val deferred = Mp4RangeCache.isPlaybackActive
+        val trimmed = if (!deferred) {
+            runCatching { Mp4RangeCache.trimIfNeeded(context) }.getOrDefault(0L)
+        } else {
+            0L
+        }
+        MediaLimitApply(
+            capBytes = safeLimit,
+            deferred = deferred,
+            trimmedBytes = trimmed
+        )
+    }
+
+    /**
+     * 按四类独立上限（HLS 媒体分片容量 / 在线 MP4 Range 缓存容量 / 图片缓存容量 / 页面缓存条数）下发并裁剪自动缓存；
+     * 网页与临时文件不做自动上限裁剪，离线/锁定缓存池（`offline-media`、`offline-covers`、`offline-mp4`）完全隔离。
      */
     suspend fun applyCategoryLimits(
         limits: CategoryCacheLimits = CategoryCacheLimits()
     ): CacheBudgetApply = withContext(Dispatchers.IO) {
         val mediaRes = applyMediaLimit(limits.mediaLimitBytes)
+        applyMp4RangeLimit(limits.mp4RangeLimitBytes)
         val imageRes = applyImageLimit(limits.imageLimitBytes)
         val pageRes = applyPageLimit(limits.pageMaxEntries)
         CacheBudgetApply(
@@ -462,10 +517,13 @@ class CacheManager(
         }.getOrDefault(0L)
     }
 
-    /** 网页缓存与临时文件：删掉 cacheDir 下除图片、媒体与锁文件外的内容 */
+    /** 网页缓存与临时文件：删掉 cacheDir 下除图片、媒体、MP4 在线 Range 缓存与锁文件外的内容 */
     private fun clearOtherFiles() {
         context.cacheDir.listFiles()?.forEach { child ->
-            if (child.name == IMAGE_CACHE_DIR || child.name == MEDIA_CACHE_DIR) return@forEach
+            if (child.name == IMAGE_CACHE_DIR ||
+                child.name == MEDIA_CACHE_DIR ||
+                child.name == MP4_RANGE_CACHE_DIR_NAME
+            ) return@forEach
             if (child.name.endsWith(".lck")) return@forEach
             runCatching { child.deleteRecursively() }
         }
@@ -515,6 +573,7 @@ internal data class CacheClearRoute(
     val clearPeerVideoHints: Boolean,
     val clearActressAvatarNegatives: Boolean,
     val clearMedia: Boolean,
+    val clearMp4Range: Boolean,
     val clearOther: Boolean
 )
 
@@ -524,6 +583,7 @@ internal fun resolveCacheClearRoute(kinds: Set<CacheKind>): CacheClearRoute = Ca
     clearPeerVideoHints = CacheKind.PAGE in kinds,
     clearActressAvatarNegatives = CacheKind.PAGE in kinds,
     clearMedia = CacheKind.MEDIA in kinds,
+    clearMp4Range = CacheKind.MP4_RANGE in kinds,
     clearOther = CacheKind.OTHER in kinds
 )
 

@@ -20,6 +20,7 @@ import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaCacheVideoMeta
+import com.av123.video.data.playback.Mp4RangeCache
 import com.av123.video.data.playback.WatchThresholdTracker
 import com.av123.video.data.playback.isLocalFilePlaybackUrl
 import com.av123.video.data.prefs.DefaultVideoQuality
@@ -416,7 +417,11 @@ internal class DetailViewModel(
     private val thresholdTracker = WatchThresholdTracker(
         initialHistoryCommitted = false,
         initialDiskCacheCommitted = context?.let {
-            MediaCache.isVideoDiskCacheUnlocked(it, storageVideoKey)
+            if (siteCapabilities.streamProtocol == StreamProtocol.PROGRESSIVE_MP4) {
+                Mp4RangeCache.isDiskCacheUnlocked(it, storageVideoKey)
+            } else {
+                MediaCache.isVideoDiskCacheUnlocked(it, storageVideoKey)
+            }
         } == true
     )
     private val progressVersion = AtomicLong(0L)
@@ -578,6 +583,12 @@ internal class DetailViewModel(
     private fun commitDiskCacheNow() {
         val ctx = context ?: return
         if (MediaCache.isMemoryOnlySegmentCacheEnabled()) return
+        if (siteCapabilities.streamProtocol == StreamProtocol.PROGRESSIVE_MP4) {
+            viewModelScope.launch(ioDispatcher) {
+                Mp4RangeCache.unlockDiskCache(ctx, storageVideoKey)
+            }
+            return
+        }
         val video = _video.value
         if (video == null) pendingDiskMetaUpdate = true
         val ep = _selectedEpisodeIndex.value

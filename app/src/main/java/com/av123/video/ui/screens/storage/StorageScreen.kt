@@ -96,7 +96,7 @@ import com.av123.video.ui.util.rememberResumeTick
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-private enum class CacheLimitCategory { MEDIA, IMAGE, PAGE }
+private enum class CacheLimitCategory { MEDIA, MP4_RANGE, IMAGE, PAGE }
 
 /**
  * 存储空间总览：环形占用 + 行内勾选 + 分类自动缓存上限调节。
@@ -124,6 +124,7 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
     LaunchedEffect(
         resumeTick,
         appSettings.mediaCacheLimitBytes,
+        appSettings.mp4RangeCacheLimitBytes,
         appSettings.imageCacheLimitMb,
         appSettings.pageCacheMaxEntries
     ) {
@@ -382,6 +383,31 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
         }
     }
 
+    fun applyMp4RangeLimitChange(limitBytes: Long) {
+        scope.launch {
+            container.settingsStore.setMp4RangeCacheLimitBytes(limitBytes)
+            val applied = container.cacheManager.applyMp4RangeLimit(limitBytes)
+            breakdown = runCatching { container.cacheManager.breakdown() }.getOrNull()
+            val label = formatMediaCacheLimitGb(applied.capBytes)
+            val (msg, tone) = when {
+                applied.deferred -> resources.getString(
+                    R.string.storage_limit_mp4_range_deferred,
+                    label
+                ) to SnackbarTone.Neutral
+                applied.trimmedBytes > 0L -> resources.getString(
+                    R.string.storage_limit_mp4_range_applied_trimmed,
+                    label,
+                    formatCacheSize(applied.trimmedBytes)
+                ) to SnackbarTone.Success
+                else -> resources.getString(
+                    R.string.storage_limit_mp4_range_applied,
+                    label
+                ) to SnackbarTone.Success
+            }
+            snackbarHostState.showAppSnackbar(message = msg, tone = tone)
+        }
+    }
+
     fun applyImageLimitChange(limitMb: Int) {
         scope.launch {
             container.settingsStore.setImageCacheLimitMb(limitMb)
@@ -428,6 +454,10 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
                 activeLimitSheet = null
                 applyMediaLimitChange(bytes)
             },
+            onSelectMp4Range = { bytes ->
+                activeLimitSheet = null
+                applyMp4RangeLimitChange(bytes)
+            },
             onSelectImage = { mb ->
                 activeLimitSheet = null
                 applyImageLimitChange(mb)
@@ -452,6 +482,10 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
             onConfirmMedia = { bytes ->
                 activeCustomDialog = null
                 applyMediaLimitChange(bytes)
+            },
+            onConfirmMp4Range = { bytes ->
+                activeCustomDialog = null
+                applyMp4RangeLimitChange(bytes)
             },
             onConfirmImage = { mb ->
                 activeCustomDialog = null
@@ -578,6 +612,13 @@ private fun StorageBudgetCard(
         )
         StorageDivider()
         StorageLimitSettingRow(
+            title = stringResource(R.string.storage_limit_mp4_range_title),
+            subtitle = stringResource(R.string.storage_limit_mp4_range_desc),
+            value = formatMediaCacheLimitGb(settings.mp4RangeCacheLimitBytes),
+            onClick = { onOpenCategoryLimitPicker(CacheLimitCategory.MP4_RANGE) }
+        )
+        StorageDivider()
+        StorageLimitSettingRow(
             title = stringResource(R.string.storage_limit_image_title),
             subtitle = stringResource(R.string.storage_limit_image_desc),
             value = formatImageCacheLimitMb(settings.imageCacheLimitMb),
@@ -668,6 +709,7 @@ private fun CacheLimitPickerSheet(
     category: CacheLimitCategory,
     settings: AppSettings,
     onSelectMedia: (Long) -> Unit,
+    onSelectMp4Range: (Long) -> Unit,
     onSelectImage: (Int) -> Unit,
     onSelectPage: (Int) -> Unit,
     onOpenCustom: () -> Unit,
@@ -676,11 +718,13 @@ private fun CacheLimitPickerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val titleRes = when (category) {
         CacheLimitCategory.MEDIA -> R.string.storage_limit_media_title
+        CacheLimitCategory.MP4_RANGE -> R.string.storage_limit_mp4_range_title
         CacheLimitCategory.IMAGE -> R.string.storage_limit_image_title
         CacheLimitCategory.PAGE -> R.string.storage_limit_page_title
     }
     val descRes = when (category) {
         CacheLimitCategory.MEDIA -> R.string.storage_limit_media_desc
+        CacheLimitCategory.MP4_RANGE -> R.string.storage_limit_mp4_range_desc
         CacheLimitCategory.IMAGE -> R.string.storage_limit_image_desc
         CacheLimitCategory.PAGE -> R.string.storage_limit_page_desc
     }
@@ -688,11 +732,15 @@ private fun CacheLimitPickerSheet(
         CacheLimitCategory.MEDIA -> MEDIA_CACHE_LIMIT_PRESETS_BYTES.any {
             abs(it - settings.mediaCacheLimitBytes) <= 1024L
         }
+        CacheLimitCategory.MP4_RANGE -> MEDIA_CACHE_LIMIT_PRESETS_BYTES.any {
+            abs(it - settings.mp4RangeCacheLimitBytes) <= 1024L
+        }
         CacheLimitCategory.IMAGE -> settings.imageCacheLimitMb in IMAGE_CACHE_LIMIT_PRESETS_MB
         CacheLimitCategory.PAGE -> settings.pageCacheMaxEntries in PAGE_CACHE_LIMIT_PRESETS
     }
     val currentLabel = when (category) {
         CacheLimitCategory.MEDIA -> formatMediaCacheLimitGb(settings.mediaCacheLimitBytes)
+        CacheLimitCategory.MP4_RANGE -> formatMediaCacheLimitGb(settings.mp4RangeCacheLimitBytes)
         CacheLimitCategory.IMAGE -> formatImageCacheLimitMb(settings.imageCacheLimitMb)
         CacheLimitCategory.PAGE -> stringResource(R.string.storage_limit_page_value, settings.pageCacheMaxEntries)
     }
@@ -728,6 +776,16 @@ private fun CacheLimitPickerSheet(
                             label = formatMediaCacheLimitGb(presetBytes),
                             selected = isSelected,
                             onClick = { onSelectMedia(presetBytes) }
+                        )
+                    }
+                }
+                CacheLimitCategory.MP4_RANGE -> {
+                    MEDIA_CACHE_LIMIT_PRESETS_BYTES.forEach { presetBytes ->
+                        val isSelected = abs(presetBytes - settings.mp4RangeCacheLimitBytes) <= 1024L
+                        LimitPresetRadioRow(
+                            label = formatMediaCacheLimitGb(presetBytes),
+                            selected = isSelected,
+                            onClick = { onSelectMp4Range(presetBytes) }
                         )
                     }
                 }
@@ -819,6 +877,7 @@ private fun CustomCacheLimitDialog(
     category: CacheLimitCategory,
     settings: AppSettings,
     onConfirmMedia: (Long) -> Unit,
+    onConfirmMp4Range: (Long) -> Unit,
     onConfirmImage: (Int) -> Unit,
     onConfirmPage: (Int) -> Unit,
     onDismiss: () -> Unit
@@ -827,6 +886,7 @@ private fun CustomCacheLimitDialog(
     val initialText = remember(category, settings) {
         when (category) {
             CacheLimitCategory.MEDIA -> formatMediaCacheInputGb(settings.mediaCacheLimitBytes)
+            CacheLimitCategory.MP4_RANGE -> formatMediaCacheInputGb(settings.mp4RangeCacheLimitBytes)
             CacheLimitCategory.IMAGE -> settings.imageCacheLimitMb.toString()
             CacheLimitCategory.PAGE -> settings.pageCacheMaxEntries.toString()
         }
@@ -836,21 +896,22 @@ private fun CustomCacheLimitDialog(
 
     val titleRes = when (category) {
         CacheLimitCategory.MEDIA -> R.string.storage_limit_custom_media_title
+        CacheLimitCategory.MP4_RANGE -> R.string.storage_limit_custom_mp4_range_title
         CacheLimitCategory.IMAGE -> R.string.storage_limit_custom_image_title
         CacheLimitCategory.PAGE -> R.string.storage_limit_custom_page_title
     }
     val labelRes = when (category) {
-        CacheLimitCategory.MEDIA -> R.string.storage_limit_media_input_label
+        CacheLimitCategory.MEDIA, CacheLimitCategory.MP4_RANGE -> R.string.storage_limit_media_input_label
         CacheLimitCategory.IMAGE -> R.string.storage_limit_image_input_label
         CacheLimitCategory.PAGE -> R.string.storage_limit_page_input_label
     }
     val unitRes = when (category) {
-        CacheLimitCategory.MEDIA -> R.string.storage_limit_unit_gb
+        CacheLimitCategory.MEDIA, CacheLimitCategory.MP4_RANGE -> R.string.storage_limit_unit_gb
         CacheLimitCategory.IMAGE -> R.string.storage_limit_unit_mb
         CacheLimitCategory.PAGE -> R.string.storage_limit_unit_entries
     }
     val rangeHint = when (category) {
-        CacheLimitCategory.MEDIA -> stringResource(
+        CacheLimitCategory.MEDIA, CacheLimitCategory.MP4_RANGE -> stringResource(
             R.string.storage_limit_media_range_hint,
             formatMediaCacheInputGb(com.av123.video.data.prefs.MIN_MEDIA_CACHE_BYTES),
             MAX_MEDIA_CACHE_GB.toInt().toString()
@@ -869,8 +930,14 @@ private fun CustomCacheLimitDialog(
 
     fun submit() {
         when (category) {
-            CacheLimitCategory.MEDIA -> when (val res = parseMediaCacheLimitGbInput(text)) {
-                is CacheLimitParseResult.Valid -> onConfirmMedia(res.value)
+            CacheLimitCategory.MEDIA, CacheLimitCategory.MP4_RANGE -> when (val res = parseMediaCacheLimitGbInput(text)) {
+                is CacheLimitParseResult.Valid -> {
+                    if (category == CacheLimitCategory.MP4_RANGE) {
+                        onConfirmMp4Range(res.value)
+                    } else {
+                        onConfirmMedia(res.value)
+                    }
+                }
                 CacheLimitParseResult.InvalidFormat ->
                     errorText = resources.getString(R.string.storage_limit_error_format)
                 CacheLimitParseResult.OutOfRange ->
@@ -921,7 +988,7 @@ private fun CustomCacheLimitDialog(
                 suffix = { Text(stringResource(unitRes)) },
                 supportingText = { Text(errorText ?: rangeHint) },
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = if (category == CacheLimitCategory.MEDIA) {
+                    keyboardType = if (category == CacheLimitCategory.MEDIA || category == CacheLimitCategory.MP4_RANGE) {
                         KeyboardType.Decimal
                     } else {
                         KeyboardType.Number

@@ -96,6 +96,7 @@ internal fun percentText(bytes: Long, total: Long): String {
 @Composable
 internal fun CacheKind.title(): String = when (this) {
     CacheKind.MEDIA -> stringResource(R.string.storage_kind_media)
+    CacheKind.MP4_RANGE -> stringResource(R.string.storage_kind_mp4_range)
     CacheKind.IMAGE -> stringResource(R.string.storage_kind_image)
     CacheKind.PAGE -> stringResource(R.string.storage_kind_page)
     CacheKind.OTHER -> stringResource(R.string.storage_kind_other)
@@ -105,6 +106,7 @@ internal fun CacheKind.title(): String = when (this) {
 
 internal fun CacheKind.icon(): ImageVector = when (this) {
     CacheKind.MEDIA -> AppIcons.PlayArrowOutline
+    CacheKind.MP4_RANGE -> AppIcons.VideoLibraryOutline
     CacheKind.IMAGE -> AppIcons.ImageOutline
     CacheKind.PAGE -> AppIcons.DescriptionOutline
     CacheKind.OTHER -> AppIcons.LanguageOutline
@@ -157,6 +159,7 @@ internal fun CacheKind.shareColor(): Color {
     val surface = MaterialTheme.colorScheme.surface
     return when (this) {
         CacheKind.MEDIA -> primary
+        CacheKind.MP4_RANGE -> lerp(primary, MaterialTheme.colorScheme.secondary, 0.55f)
         CacheKind.IMAGE -> lerp(primary, surface, 0.45f)
         CacheKind.PAGE -> lerp(primary, surface, 0.68f)
         // 第四类也用主题色系，避免灰图标看起来像没染色
@@ -174,6 +177,11 @@ internal fun CacheKind.subtitle(breakdown: CacheBreakdown?): String {
             stringResource(R.string.storage_media_sub, breakdown.mediaCount)
         } else {
             stringResource(R.string.storage_media_sub_busy, breakdown.mediaCount)
+        }
+        CacheKind.MP4_RANGE -> if (breakdown.mp4RangeClearable) {
+            stringResource(R.string.storage_mp4_range_sub, breakdown.mp4RangeSpanCount)
+        } else {
+            stringResource(R.string.storage_mp4_range_sub_busy, breakdown.mp4RangeSpanCount)
         }
         CacheKind.IMAGE -> stringResource(R.string.storage_image_sub, breakdown.imageCount)
         CacheKind.PAGE -> stringResource(
@@ -194,6 +202,7 @@ internal fun CacheKind.subtitle(breakdown: CacheBreakdown?): String {
 @Composable
 internal fun CacheKind.hint(): String = when (this) {
     CacheKind.MEDIA -> stringResource(R.string.storage_hint_media)
+    CacheKind.MP4_RANGE -> stringResource(R.string.storage_hint_mp4_range)
     CacheKind.IMAGE -> stringResource(R.string.storage_hint_image)
     CacheKind.PAGE -> stringResource(R.string.storage_hint_page)
     CacheKind.OTHER -> stringResource(R.string.storage_hint_other)
