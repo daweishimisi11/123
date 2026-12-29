@@ -961,6 +961,312 @@ class Mp4DownloadTest {
         }
     }
 
+    @Test
+    fun `planMp4SegmentsWithCache marks hit ranges and splits remaining holes evenly`() {
+        val (segs, cachedIdx) = planMp4SegmentsWithCache(
+            totalBytes = 1000L,
+            requestedThreads = 4,
+            cachedIntervals = listOf(ByteInterval(0L, 200L), ByteInterval(500L, 600L)),
+            minSegmentBytes = 100L
+        )
+        assertEquals(1000L, segs.sumOf { it.totalBytes })
+        assertEquals(0L, segs.first().start)
+        assertEquals(999L, segs.last().end)
+        for (i in 1 until segs.size) {
+            assertEquals(segs[i - 1].end + 1L, segs[i].start)
+        }
+        val cachedRanges = cachedIdx.map { segs[it].start to (segs[it].end + 1L) }
+        assertEquals(listOf(0L to 200L, 500L to 600L), cachedRanges)
+        val networkCount = segs.size - cachedIdx.size
+        assertTrue("Expected network chunks <= requestedThreads, got $networkCount", networkCount in 2..4)
+
+        // 100% 命中时无网络分片
+        val (fullSegs, fullCached) = planMp4SegmentsWithCache(
+            totalBytes = 1000L,
+            requestedThreads = 4,
+            cachedIntervals = listOf(ByteInterval(0L, 1000L)),
+            minSegmentBytes = 100L
+        )
+        assertEquals(1, fullSegs.size)
+        assertEquals(setOf(0), fullCached)
+    }
+
+    @Test
+    fun `download reuses online cache skipping hit ranges matches SHA-256 and clears cache on complete`() = runBlocking {
+        val dir = Files.createTempDirectory("mp4-dl-reuse-ok").toFile()
+        val cacheDir = Files.createTempDirectory("mp4-cache-reuse-ok").toFile()
+        val payload = ByteArray(192 * 1024 + 19) { idx -> ((idx * 13 + 7) % 251).toByte() }
+        val expectedHash = sha256Hex(payload)
+        val requestedRanges = mutableListOf<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/video.mp4") { exchange ->
+            val range = exchange.requestHeaders.getFirst("Range")
+            if (range != null) {
+                synchronized(requestedRanges) { requestedRanges += range }
+            }
+            serveByteRange(exchange, payload)
+        }
+        server.start()
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/video.mp4?v-acctoken=fresh123"
+            val video = sampleGuruVideo("vid-reuse-ok")
+            val storageKey = MediaStorageKeys.storageKey(GURU_SITE_ID, video.id)
+            val key = OfflineDownloadManager.taskKey(storageKey, 0)
+            val cacheStore = Mp4RangeCacheStore(cacheDir)
+            val bridge = createTestOnlineCacheBridge(cacheStore)
+            val cacheKey = bridge.cacheKeyFor(url, video, 0)
+            val meta = Mp4RangeEntryMeta(cacheKey = cacheKey, videoId = storageKey, siteId = GURU_SITE_ID)
+
+            // 预置在线缓存：[0, 64KB) 与 [128KB, 160KB)（模拟在线观看后中途 Seek）
+            cacheStore.commitChunk(meta, 0L, payload.copyOfRange(0, 64 * 1024), 64 * 1024, payload.size.toLong())
+            cacheStore.commitChunk(meta, 128L * 1024L, payload.copyOfRange(128 * 1024, 160 * 1024), 32 * 1024, payload.size.toLong())
+            assertEquals(96L * 1024L, cacheStore.totalBytes())
+
+            val manager = Mp4DownloadManager(
+                baseDir = dir,
+                scope = scope,
+                httpClient = OkHttpClient(),
+                minMultiThreadFileBytes = 16 * 1024L,
+                minSegmentBytes = 16 * 1024L,
+                onlineCacheBridge = bridge
+            )
+            manager.startDownload(video, 0, PlaybackSource(url), threadCount = 4)
+            withTimeout(15_000L) {
+                manager.tasks.first { it[key]?.status == OfflineDownloadStatus.COMPLETED }
+            }
+
+            // 1. 校验最终文件 SHA-256 与全量下载完全一致，无残余 .part / .merge
+            val finalFile = manager.getCompletedFile(storageKey, 0)
+            assertNotNull(finalFile)
+            assertEquals(expectedHash, sha256Hex(finalFile!!.readBytes()))
+            assertTrue(dir.listFiles()?.none { it.name.contains(".part") || it.name.endsWith(".merge") } == true)
+
+            // 2. 校验除 probe (bytes=0-0) 外，网络请求严格跳过 [0, 64KB) 和 [128KB, 160KB)
+            val bodyRanges = requestedRanges.filterNot { it == "bytes=0-0" }.map { r ->
+                val parts = r.removePrefix("bytes=").split('-')
+                parts[0].toLong() to parts[1].toLong()
+            }
+            assertTrue("Expected network download for holes only", bodyRanges.isNotEmpty())
+            val cachedByteCount = 64L * 1024L + 32L * 1024L
+            val downloadedBytes = bodyRanges.sumOf { (s, e) -> e - s + 1L }
+            assertEquals(payload.size.toLong() - cachedByteCount, downloadedBytes)
+            assertTrue(bodyRanges.none { (s, e) -> s < 64L * 1024L && e >= 0L })
+            assertTrue(bodyRanges.none { (s, e) -> s < 160L * 1024L && e >= 128L * 1024L })
+
+            // 3. 完成后在线缓存池对应视频字节块立即被清空
+            assertEquals(0L, cacheStore.totalBytes())
+            assertTrue(cacheStore.listEntries().isEmpty())
+        } finally {
+            scope.cancel()
+            server.stop(0)
+            dir.deleteRecursively()
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `download ignores online cache when totalLength mismatches and clears cache on complete`() = runBlocking {
+        val dir = Files.createTempDirectory("mp4-dl-reuse-mismatch").toFile()
+        val cacheDir = Files.createTempDirectory("mp4-cache-reuse-mismatch").toFile()
+        val payload = ByteArray(96 * 1024) { idx -> (idx % 239).toByte() }
+        val requestedRanges = mutableListOf<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/video.mp4") { exchange ->
+            exchange.requestHeaders.getFirst("Range")?.let { r ->
+                synchronized(requestedRanges) { requestedRanges += r }
+            }
+            serveByteRange(exchange, payload)
+        }
+        server.start()
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/video.mp4"
+            val video = sampleGuruVideo("vid-reuse-mismatch")
+            val storageKey = MediaStorageKeys.storageKey(GURU_SITE_ID, video.id)
+            val key = OfflineDownloadManager.taskKey(storageKey, 0)
+            val cacheStore = Mp4RangeCacheStore(cacheDir)
+            val bridge = createTestOnlineCacheBridge(cacheStore)
+            val cacheKey = bridge.cacheKeyFor(url, video, 0)
+            val meta = Mp4RangeEntryMeta(cacheKey = cacheKey, videoId = storageKey, siteId = GURU_SITE_ID)
+
+            // 写入错误的 totalLength（比真实文件大 100 字节）和错误内容
+            cacheStore.commitChunk(meta, 0L, ByteArray(32 * 1024) { 0x55 }, 32 * 1024, payload.size.toLong() + 100L)
+
+            val manager = Mp4DownloadManager(
+                baseDir = dir,
+                scope = scope,
+                httpClient = OkHttpClient(),
+                minMultiThreadFileBytes = 16 * 1024L,
+                minSegmentBytes = 16 * 1024L,
+                onlineCacheBridge = bridge
+            )
+            manager.startDownload(video, 0, PlaybackSource(url), threadCount = 4)
+            withTimeout(15_000L) {
+                manager.tasks.first { it[key]?.status == OfflineDownloadStatus.COMPLETED }
+            }
+
+            // 必须全量下载（字节数等于 payload.size），绝不复用脏缓存
+            val bodyBytes = requestedRanges.filterNot { it == "bytes=0-0" }.sumOf { r ->
+                val parts = r.removePrefix("bytes=").split('-')
+                parts[1].toLong() - parts[0].toLong() + 1L
+            }
+            assertEquals(payload.size.toLong(), bodyBytes)
+            assertArrayEquals(payload, manager.getCompletedFile(storageKey, 0)!!.readBytes())
+            assertEquals(0L, cacheStore.totalBytes())
+        } finally {
+            scope.cancel()
+            server.stop(0)
+            dir.deleteRecursively()
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `download discards pre-filled cache segments on 200 OK fallback and clears online cache`() = runBlocking {
+        val dir = Files.createTempDirectory("mp4-dl-reuse-200").toFile()
+        val cacheDir = Files.createTempDirectory("mp4-cache-reuse-200").toFile()
+        val payload = ByteArray(96 * 1024) { idx -> ((idx * 9) % 241).toByte() }
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/video.mp4") { exchange ->
+            val range = exchange.requestHeaders.getFirst("Range")
+            if (range == "bytes=0-0") {
+                // probe 返回 206 使缓存预填生效，后续正文请求返回 200 模拟忽略 Range 降级
+                exchange.responseHeaders.add("Content-Range", "bytes 0-0/${payload.size}")
+                exchange.sendResponseHeaders(206, 1L)
+                exchange.responseBody.use { it.write(payload, 0, 1) }
+            } else {
+                exchange.sendResponseHeaders(200, payload.size.toLong())
+                exchange.responseBody.use { it.write(payload) }
+            }
+        }
+        server.start()
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/video.mp4"
+            val video = sampleGuruVideo("vid-reuse-200")
+            val storageKey = MediaStorageKeys.storageKey(GURU_SITE_ID, video.id)
+            val key = OfflineDownloadManager.taskKey(storageKey, 0)
+            val cacheStore = Mp4RangeCacheStore(cacheDir)
+            val bridge = createTestOnlineCacheBridge(cacheStore)
+            val cacheKey = bridge.cacheKeyFor(url, video, 0)
+            val meta = Mp4RangeEntryMeta(cacheKey = cacheKey, videoId = storageKey, siteId = GURU_SITE_ID)
+
+            // 预置前 32KB 在线缓存
+            cacheStore.commitChunk(meta, 0L, payload.copyOfRange(0, 32 * 1024), 32 * 1024, payload.size.toLong())
+
+            val manager = Mp4DownloadManager(
+                baseDir = dir,
+                scope = scope,
+                httpClient = OkHttpClient(),
+                minMultiThreadFileBytes = 16 * 1024L,
+                minSegmentBytes = 16 * 1024L,
+                onlineCacheBridge = bridge
+            )
+            manager.startDownload(video, 0, PlaybackSource(url), threadCount = 1)
+            val done = withTimeout(15_000L) {
+                manager.tasks.first { it[key]?.status == OfflineDownloadStatus.COMPLETED }
+            }
+
+            assertEquals(1, done[key]?.threadCount)
+            assertEquals(sha256Hex(payload), sha256Hex(manager.getCompletedFile(storageKey, 0)!!.readBytes()))
+            assertTrue(dir.listFiles()?.none { it.name.contains(".part") || it.name.endsWith(".merge") } == true)
+            assertEquals(0L, cacheStore.totalBytes())
+        } finally {
+            scope.cancel()
+            server.stop(0)
+            dir.deleteRecursively()
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `fully cached online video completes with zero body requests and clears duplicate cache`() = runBlocking {
+        val dir = Files.createTempDirectory("mp4-dl-reuse-full").toFile()
+        val cacheDir = Files.createTempDirectory("mp4-cache-reuse-full").toFile()
+        val payload = ByteArray(64 * 1024) { idx -> (idx % 197).toByte() }
+        val nonProbeHits = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/video.mp4") { exchange ->
+            if (exchange.requestHeaders.getFirst("Range") != "bytes=0-0") {
+                nonProbeHits.incrementAndGet()
+            }
+            serveByteRange(exchange, payload)
+        }
+        server.start()
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/video.mp4"
+            val video = sampleGuruVideo("vid-reuse-full")
+            val storageKey = MediaStorageKeys.storageKey(GURU_SITE_ID, video.id)
+            val key = OfflineDownloadManager.taskKey(storageKey, 0)
+            val cacheStore = Mp4RangeCacheStore(cacheDir)
+            val bridge = createTestOnlineCacheBridge(cacheStore)
+            val cacheKey = bridge.cacheKeyFor(url, video, 0)
+            val meta = Mp4RangeEntryMeta(cacheKey = cacheKey, videoId = storageKey, siteId = GURU_SITE_ID)
+            cacheStore.commitChunk(meta, 0L, payload, payload.size, payload.size.toLong())
+
+            val manager = Mp4DownloadManager(
+                baseDir = dir,
+                scope = scope,
+                httpClient = OkHttpClient(),
+                onlineCacheBridge = bridge
+            )
+            manager.startDownload(video, 0, PlaybackSource(url), threadCount = 1)
+            withTimeout(10_000L) {
+                manager.tasks.first { it[key]?.status == OfflineDownloadStatus.COMPLETED }
+            }
+
+            assertEquals(0, nonProbeHits.get())
+            assertEquals(sha256Hex(payload), sha256Hex(manager.getCompletedFile(storageKey, 0)!!.readBytes()))
+            assertEquals(0L, cacheStore.totalBytes())
+        } finally {
+            scope.cancel()
+            server.stop(0)
+            dir.deleteRecursively()
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    private fun createTestOnlineCacheBridge(cacheStore: Mp4RangeCacheStore): Mp4OnlineCacheBridge =
+        object : Mp4OnlineCacheBridge {
+            override fun cacheKeyFor(uriString: String, video: Video, episodeIndex: Int): String {
+                val storageId = MediaStorageKeys.storageKey(video.siteId, video.id)
+                return buildMediaCacheKey(
+                    uriString = uriString,
+                    videoScope = "$storageId#$episodeIndex",
+                    extraEphemeralQueryParams = setOf("v-acctoken")
+                )
+            }
+
+            override fun hasPotentialCache(cacheKey: String): Boolean =
+                cacheStore.hasPotentialCache(cacheKey)
+
+            override fun cachedContiguousIntervals(
+                cacheKey: String,
+                expectedTotalLength: Long
+            ): List<ByteInterval> = cacheStore.cachedContiguousIntervals(cacheKey, expectedTotalLength)
+
+            override fun copyRangeToFile(
+                cacheKey: String,
+                expectedTotalLength: Long,
+                start: Long,
+                endExclusive: Long,
+                destFile: File
+            ): Boolean = cacheStore.copyRangeToFile(cacheKey, expectedTotalLength, start, endExclusive, destFile)
+
+            override fun removeVideo(storageVideoKey: String) {
+                cacheStore.removeVideo(storageVideoKey)
+            }
+        }
+
     private fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }

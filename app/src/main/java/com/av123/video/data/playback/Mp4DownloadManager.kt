@@ -72,7 +72,8 @@ class Mp4DownloadManager(
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val onErrorDiagnostic: ((Mp4DownloadEntry, Throwable, Int?, String, String) -> Unit)? = null,
     private val minMultiThreadFileBytes: Long = DEFAULT_MIN_MP4_SEGMENT_BYTES * 2L,
-    private val minSegmentBytes: Long = DEFAULT_MIN_MP4_SEGMENT_BYTES
+    private val minSegmentBytes: Long = DEFAULT_MIN_MP4_SEGMENT_BYTES,
+    private val onlineCacheBridge: Mp4OnlineCacheBridge? = null
 ) {
     private class ActiveHandle(
         val key: String,
@@ -450,8 +451,18 @@ class Mp4DownloadManager(
             val existingSinglePartLen = store.partFileOf(initialEntry.fileName)
                 .let { if (it.isFile) it.length() else 0L }
             val hasExistingSegments = initialEntry.segments.isNotEmpty()
+            val hasPotentialOnlineCache = if (onlineCacheBridge != null &&
+                !hasExistingSegments &&
+                existingSinglePartLen <= 0L
+            ) {
+                val key = onlineCacheBridge.cacheKeyFor(activeSource.url, video, initialEntry.episodeIndex)
+                key.isNotBlank() && onlineCacheBridge.hasPotentialCache(key)
+            } else {
+                false
+            }
             val shouldAttemptSegmented = hasExistingSegments ||
-                (requestedThreads > 1 && existingSinglePartLen <= 0L)
+                (requestedThreads > 1 && existingSinglePartLen <= 0L) ||
+                hasPotentialOnlineCache
 
             if (shouldAttemptSegmented) {
                 when (val segResult = runSegmentedFlow(handle, initialEntry, video, activeSource, requestedThreads)) {
@@ -555,9 +566,6 @@ class Mp4DownloadManager(
         if (!initialTarget.supportsRange || initialTarget.totalBytes <= 0L) {
             return SegmentedRunResult.FallbackSingleThread("服务端不支持 Range 分片下载")
         }
-        if (!hasExistingSegments && initialTarget.totalBytes < minMultiThreadFileBytes) {
-            return SegmentedRunResult.FallbackSingleThread("文件较小，自动切换为单线程")
-        }
 
         // 若续传前持久化 totalBytes 与新探测结果不一致，说明远端文件变更，需重置分片
         val plannedSegments = if (hasExistingSegments &&
@@ -568,15 +576,66 @@ class Mp4DownloadManager(
             if (hasExistingSegments) {
                 store.deleteSegmentPartFiles(initialEntry.fileName)
             }
-            val created = planMp4Segments(
-                totalBytes = initialTarget.totalBytes,
-                requestedThreads = requestedThreads,
-                minSegmentBytes = minSegmentBytes
-            )
-            if (created.size <= 1) {
-                return SegmentedRunResult.FallbackSingleThread("文件较小，自动切换为单线程")
+            // 在线 MP4 缓存复用：按 cacheKey + totalLength 精确匹配，命中的连续区间直接拷贝进 .part.{index}
+            val cacheMatch = if (onlineCacheBridge != null) {
+                val candidateUrls = listOf(activeSource.url, initialTarget.url).distinct()
+                candidateUrls.firstNotNullOfOrNull { candidateUrl ->
+                    val cacheKey = onlineCacheBridge.cacheKeyFor(candidateUrl, video, initialEntry.episodeIndex)
+                    val intervals = if (cacheKey.isNotBlank()) {
+                        onlineCacheBridge.cachedContiguousIntervals(cacheKey, initialTarget.totalBytes)
+                    } else {
+                        emptyList()
+                    }
+                    if (intervals.isNotEmpty()) cacheKey to intervals else null
+                }
+            } else {
+                null
             }
-            created
+
+            if (cacheMatch != null) {
+                val (matchedKey, cachedIntervals) = cacheMatch
+                val (rawSegments, cachedIndices) = planMp4SegmentsWithCache(
+                    totalBytes = initialTarget.totalBytes,
+                    requestedThreads = requestedThreads,
+                    cachedIntervals = cachedIntervals,
+                    minSegmentBytes = minSegmentBytes
+                )
+                if (rawSegments.isEmpty()) {
+                    return SegmentedRunResult.FallbackSingleThread("无法规划复用分片")
+                }
+                rawSegments.map { seg ->
+                    if (seg.index in cachedIndices && onlineCacheBridge != null) {
+                        val destFile = store.segmentPartFileOf(initialEntry.fileName, seg.index)
+                        val copied = onlineCacheBridge.copyRangeToFile(
+                            cacheKey = matchedKey,
+                            expectedTotalLength = initialTarget.totalBytes,
+                            start = seg.start,
+                            endExclusive = seg.end + 1L,
+                            destFile = destFile
+                        )
+                        if (copied) {
+                            seg.copy(downloaded = seg.totalBytes, completed = true)
+                        } else {
+                            seg
+                        }
+                    } else {
+                        seg
+                    }
+                }
+            } else {
+                if (requestedThreads <= 1 || initialTarget.totalBytes < minMultiThreadFileBytes) {
+                    return SegmentedRunResult.FallbackSingleThread("文件较小，自动切换为单线程")
+                }
+                val created = planMp4Segments(
+                    totalBytes = initialTarget.totalBytes,
+                    requestedThreads = requestedThreads,
+                    minSegmentBytes = minSegmentBytes
+                )
+                if (created.size <= 1) {
+                    return SegmentedRunResult.FallbackSingleThread("文件较小，自动切换为单线程")
+                }
+                created
+            }
         }
 
         val concurrency = requestedThreads.coerceIn(1, plannedSegments.size)
@@ -1364,6 +1423,8 @@ class Mp4DownloadManager(
         }
         if (updated.status == OfflineDownloadStatus.COMPLETED) {
             persistEntries()
+            // 整片离线提交完成后立即清理在线 MP4 缓存池中的重复字节块，归还磁盘空间
+            runCatching { onlineCacheBridge?.removeVideo(current.videoId) }
             onRevisionChanged()
         }
     }
@@ -1513,6 +1574,51 @@ class Mp4DownloadManager(
                         responseSnippet = snippet.ifBlank { appErr.responseSnippet.orEmpty() },
                         stackTrace = appErr.stackTrace.orEmpty()
                     )
+                },
+                onlineCacheBridge = object : Mp4OnlineCacheBridge {
+                    override fun cacheKeyFor(uriString: String, video: Video, episodeIndex: Int): String {
+                        val storageId = MediaStorageKeys.storageKey(
+                            video.siteId.trim().ifBlank { DEFAULT_SITE_ID },
+                            video.id
+                        )
+                        return Mp4RangeCache.cacheKeyFor(
+                            uriString = uriString,
+                            videoMeta = MediaCacheVideoMeta(
+                                videoId = storageId,
+                                episodeIndex = episodeIndex,
+                                title = video.title,
+                                code = video.code,
+                                coverUrl = video.coverUrl
+                            )
+                        )
+                    }
+
+                    override fun hasPotentialCache(cacheKey: String): Boolean =
+                        Mp4RangeCache.getStore(appContext).hasPotentialCache(cacheKey)
+
+                    override fun cachedContiguousIntervals(
+                        cacheKey: String,
+                        expectedTotalLength: Long
+                    ): List<ByteInterval> =
+                        Mp4RangeCache.getStore(appContext).cachedContiguousIntervals(cacheKey, expectedTotalLength)
+
+                    override fun copyRangeToFile(
+                        cacheKey: String,
+                        expectedTotalLength: Long,
+                        start: Long,
+                        endExclusive: Long,
+                        destFile: File
+                    ): Boolean = Mp4RangeCache.getStore(appContext).copyRangeToFile(
+                        cacheKey = cacheKey,
+                        expectedTotalLength = expectedTotalLength,
+                        start = start,
+                        endExclusive = endExclusive,
+                        destFile = destFile
+                    )
+
+                    override fun removeVideo(storageVideoKey: String) {
+                        Mp4RangeCache.removeVideo(appContext, storageVideoKey, ignoreActivePlayback = true)
+                    }
                 }
             )
         }

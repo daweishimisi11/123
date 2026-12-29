@@ -287,8 +287,12 @@ object Mp4RangeCache {
         return true
     }
 
-    fun removeVideo(context: Context, videoId: String): Boolean {
-        if (isVideoPlaybackActive(videoId)) return false
+    fun removeVideo(
+        context: Context,
+        videoId: String,
+        ignoreActivePlayback: Boolean = false
+    ): Boolean {
+        if (!ignoreActivePlayback && isVideoPlaybackActive(videoId)) return false
         getStore(context).removeVideo(videoId)
         unlockedDiskVideos.remove(videoId)
         clearPreUnlock(videoId)

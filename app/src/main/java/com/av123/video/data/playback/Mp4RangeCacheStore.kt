@@ -3,6 +3,8 @@ package com.av123.video.data.playback
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.io.RandomAccessFile
 
 /** 缓存查询结果 */
 internal sealed interface Mp4RangeLookupResult {
@@ -220,6 +222,138 @@ internal class Mp4RangeCacheStore(
         videoId.isNotBlank() && entriesByKey.values.any { it.videoId == videoId && it.spans.isNotEmpty() }
     }
 
+    /** 快速检查索引中是否存在该 [cacheKey] 的潜在缓存（不扫磁盘），用于决定是否需要预探测复用 */
+    fun hasPotentialCache(cacheKey: String): Boolean = synchronized(lock) {
+        if (cacheKey.isBlank()) return@synchronized false
+        val entry = entriesByKey[cacheKey] ?: return@synchronized false
+        entry.totalLength > 0L && entry.spans.isNotEmpty()
+    }
+
+    /**
+     * 在 [lock] 保护下返回与 `cacheKey + expectedTotalLength` 严格匹配的已落盘连续区间（只读快照）。
+     * 会逐块校验磁盘 `.blk` 文件存在且长度精确匹配 `span.length`。
+     */
+    fun cachedContiguousIntervals(
+        cacheKey: String,
+        expectedTotalLength: Long
+    ): List<ByteInterval> = synchronized(lock) {
+        if (cacheKey.isBlank() || expectedTotalLength <= 0L) return@synchronized emptyList()
+        val entry = entriesByKey[cacheKey] ?: return@synchronized emptyList()
+        if (entry.totalLength != expectedTotalLength) return@synchronized emptyList()
+        val valid = entry.spans
+            .filter { span ->
+                span.start >= 0L &&
+                    span.end > span.start &&
+                    span.start < expectedTotalLength &&
+                    spanFileOf(entry.entryId, span.fileName).let { f ->
+                        f.isFile && f.length() == span.length
+                    }
+            }
+            .map { span ->
+                ByteInterval(
+                    start = span.start,
+                    end = span.end.coerceAtMost(expectedTotalLength)
+                )
+            }
+        mergeContiguousByteIntervals(valid)
+    }
+
+    /**
+     * 在 [lock] 保护下严格按 `cacheKey + expectedTotalLength` 匹配并将 `[start, endExclusive)`
+     * 安全拷贝至 [destFile]（先写同目录临时文件再原子重命名），彻底杜绝与 LRU 淘汰/一键清理并发竞态。
+     * 仅当区间被完整覆盖且拷贝字节数精确一致时返回 `true`。
+     */
+    fun copyRangeToFile(
+        cacheKey: String,
+        expectedTotalLength: Long,
+        start: Long,
+        endExclusive: Long,
+        destFile: File
+    ): Boolean = synchronized(lock) {
+        if (cacheKey.isBlank() ||
+            expectedTotalLength <= 0L ||
+            start < 0L ||
+            endExclusive <= start ||
+            endExclusive > expectedTotalLength
+        ) {
+            return@synchronized false
+        }
+        val entry = entriesByKey[cacheKey] ?: return@synchronized false
+        if (entry.totalLength != expectedTotalLength) return@synchronized false
+
+        val candidate = ByteInterval(start = start, end = endExclusive)
+        val validSpans = entry.spans
+            .filter { span ->
+                span.end > start &&
+                    span.start < endExclusive &&
+                    spanFileOf(entry.entryId, span.fileName).let { f ->
+                        f.isFile && f.length() == span.length
+                    }
+            }
+            .sortedBy { it.start }
+        if (validSpans.isEmpty()) return@synchronized false
+        if (subtractByteIntervals(candidate, validSpans.map { it.toInterval() }).isNotEmpty()) {
+            return@synchronized false
+        }
+
+        val parentDir = destFile.parentFile ?: baseDir
+        if (!parentDir.exists() && !parentDir.mkdirs()) return@synchronized false
+        val tmpFile = File(parentDir, "${destFile.name}.copytmp")
+        val expectedBytes = endExclusive - start
+        val buffer = ByteArray(COPY_BUFFER_BYTES)
+
+        val copiedOk = runCatching {
+            if (tmpFile.exists()) tmpFile.delete()
+            var cursor = start
+            var totalCopied = 0L
+            FileOutputStream(tmpFile, false).use { out ->
+                for (span in validSpans) {
+                    if (cursor >= endExclusive) break
+                    if (span.end <= cursor) continue
+                    val copyStart = maxOf(span.start, cursor)
+                    val copyEnd = minOf(span.end, endExclusive)
+                    val toCopy = copyEnd - copyStart
+                    if (toCopy <= 0L) continue
+                    val spanFile = spanFileOf(entry.entryId, span.fileName)
+                    RandomAccessFile(spanFile, "r").use { raf ->
+                        raf.seek(copyStart - span.start)
+                        var remaining = toCopy
+                        while (remaining > 0L) {
+                            val chunk = minOf(remaining, buffer.size.toLong()).toInt()
+                            val n = raf.read(buffer, 0, chunk)
+                            if (n <= 0) {
+                                throw IOException("Unexpected EOF while copying cached span ${span.fileName}")
+                            }
+                            out.write(buffer, 0, n)
+                            remaining -= n.toLong()
+                            totalCopied += n.toLong()
+                        }
+                    }
+                    cursor = copyEnd
+                }
+                out.fd.sync()
+            }
+            if (totalCopied != expectedBytes || !tmpFile.isFile || tmpFile.length() != expectedBytes) {
+                tmpFile.delete()
+                return@runCatching false
+            }
+            if (destFile.exists() && !destFile.delete()) {
+                tmpFile.delete()
+                return@runCatching false
+            }
+            if (!tmpFile.renameTo(destFile)) {
+                tmpFile.copyTo(destFile, overwrite = true)
+                tmpFile.delete()
+            }
+            destFile.isFile && destFile.length() == expectedBytes
+        }.getOrDefault(false)
+
+        if (!copiedOk) {
+            runCatching { tmpFile.delete() }
+        }
+        copiedOk
+    }
+
     fun getTotalLength(cacheKey: String): Long = synchronized(lock) {
         entriesByKey[cacheKey]?.totalLength ?: -1L
     }
@@ -400,5 +534,6 @@ internal class Mp4RangeCacheStore(
     private companion object {
         const val TOUCH_PERSIST_BATCH = 8
         const val TOUCH_PERSIST_INTERVAL_MS = 10_000L
+        const val COPY_BUFFER_BYTES = 64 * 1024
     }
 }

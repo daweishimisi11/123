@@ -461,6 +461,64 @@ class Mp4RangeCacheTest {
         assertEquals(1, initCount)
     }
 
+    @Test
+    fun mergeContiguousByteIntervals_mergesAdjacentAndOverlapping() {
+        val merged = mergeContiguousByteIntervals(
+            listOf(
+                ByteInterval(200, 300),
+                ByteInterval(0, 100),
+                ByteInterval(100, 150),
+                ByteInterval(140, 180),
+                ByteInterval(400, 400) // empty ignored
+            )
+        )
+        assertEquals(listOf(ByteInterval(0, 180), ByteInterval(200, 300)), merged)
+    }
+
+    @Test
+    fun store_cachedIntervalsAndCopyRangeToFile_strictlyMatchesTotalLengthAndCopiesAtomically() {
+        val cacheDir = tempDir.newFolder("copy-cache")
+        val outDir = tempDir.newFolder("copy-out")
+        val store = Mp4RangeCacheStore(cacheDir)
+        val total = 150_000
+        val payload = ByteArray(total) { idx -> ((idx * 17 + 3) and 0xFF).toByte() }
+        val meta = Mp4RangeEntryMeta(
+            cacheKey = "guru:copy#0:/get_file/0/copy.mp4/",
+            videoId = "guru:copy",
+            siteId = "guru"
+        )
+        // 写入相邻两块 [0, 50_000) 与 [50_000, 100_000) + 独立尾块 [120_000, 150_000)
+        store.commitChunk(meta, 0L, payload.copyOfRange(0, 50_000), 50_000, total.toLong())
+        store.commitChunk(meta, 50_000L, payload.copyOfRange(50_000, 100_000), 50_000, total.toLong())
+        store.commitChunk(meta, 120_000L, payload.copyOfRange(120_000, 150_000), 30_000, total.toLong())
+
+        // totalLength 不匹配时严格拒绝
+        assertTrue(store.cachedContiguousIntervals(meta.cacheKey, total.toLong() + 1L).isEmpty())
+        assertTrue(store.cachedContiguousIntervals(meta.cacheKey, -1L).isEmpty())
+
+        // 严格匹配时应将相邻两块合并为 [0, 100_000)
+        assertEquals(
+            listOf(ByteInterval(0L, 100_000L), ByteInterval(120_000L, 150_000L)),
+            store.cachedContiguousIntervals(meta.cacheKey, total.toLong())
+        )
+
+        // 跨两块精确子区间拷贝 [20_000, 80_000)
+        val destOk = File(outDir, "part.0")
+        assertTrue(store.copyRangeToFile(meta.cacheKey, total.toLong(), 20_000L, 80_000L, destOk))
+        assertArrayEquals(payload.copyOfRange(20_000, 80_000), destOk.readBytes())
+        assertTrue(outDir.listFiles()?.none { it.name.endsWith(".copytmp") } == true)
+
+        // totalLength 不匹配拒绝拷贝
+        val destBadLen = File(outDir, "part.badlen")
+        assertFalse(store.copyRangeToFile(meta.cacheKey, total.toLong() + 1L, 0L, 50_000L, destBadLen))
+        assertFalse(destBadLen.exists())
+
+        // 请求区间跨未缓存空洞 [90_000, 130_000) 拒绝拷贝
+        val destGap = File(outDir, "part.gap")
+        assertFalse(store.copyRangeToFile(meta.cacheKey, total.toLong(), 90_000L, 130_000L, destGap))
+        assertFalse(destGap.exists())
+    }
+
     private fun readAll(ds: Mp4RangeStreamSession, uri: String, start: Long, length: Long): ByteArray {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(16 * 1024)

@@ -5,6 +5,7 @@ import com.av123.video.data.model.Episode
 import com.av123.video.data.model.Video
 import com.av123.video.data.source.GuruParsers
 import kotlinx.serialization.Serializable
+import java.io.File
 import java.security.MessageDigest
 
 /** 独立 MP4 整片离线下载目录名（位于 `filesDir/` 下，不受自动缓存配额与一键清理影响） */
@@ -239,6 +240,21 @@ internal fun buildMp4FileName(taskKey: String): String {
 internal fun isMp4WrongIpError(httpCode: Int, bodySnippet: String): Boolean =
     GuruParsers.isWrongIpResponse(httpCode, bodySnippet)
 
+/** 在线 MP4 Range 缓存复用与去重桥接接口（无 Android Context 依赖，便于纯 JVM 单测注入） */
+interface Mp4OnlineCacheBridge {
+    fun cacheKeyFor(uriString: String, video: Video, episodeIndex: Int): String
+    fun hasPotentialCache(cacheKey: String): Boolean
+    fun cachedContiguousIntervals(cacheKey: String, expectedTotalLength: Long): List<ByteInterval>
+    fun copyRangeToFile(
+        cacheKey: String,
+        expectedTotalLength: Long,
+        start: Long,
+        endExclusive: Long,
+        destFile: File
+    ): Boolean
+    fun removeVideo(storageVideoKey: String)
+}
+
 /**
  * 将完整字节长度 `[0, totalBytes - 1]` 切分为若干连续无重叠的闭区间分片：
  * - 若文件小于 `minSegmentBytes * 2` 或请求线程数 `<= 1`，返回空列表（走单线程）；
@@ -262,6 +278,104 @@ internal fun planMp4Segments(
         offset = end + 1L
         seg
     }
+}
+
+/**
+ * 结合在线 MP4 缓存已命中的连续半开区间规划下载分片：
+ * - 先合并并裁剪 [cachedIntervals] 至 `[0, totalBytes)`，再用 [subtractByteIntervals] 得出剩余空洞；
+ * - 命中区间作为独立预填分片返回其索引集合（零网络请求，后续直接从缓存安全拷贝到 `.part.{index}`）；
+ * - 剩余空洞按 [requestedThreads] 均匀切分（单线程模式每个空洞保持完整一段）；
+ * - 最终全部分片严格连续覆盖 `[0, totalBytes - 1]`，可直接沿用现有 `.merge` 原子合并流程；
+ * - 若不存在有效缓存区间，则退化为 [planMp4Segments] 并返回空缓存索引集合。
+ */
+internal fun planMp4SegmentsWithCache(
+    totalBytes: Long,
+    requestedThreads: Int,
+    cachedIntervals: List<ByteInterval>,
+    minSegmentBytes: Long = DEFAULT_MIN_MP4_SEGMENT_BYTES
+): Pair<List<Mp4SegmentState>, Set<Int>> {
+    if (totalBytes <= 0L) return emptyList<Mp4SegmentState>() to emptySet()
+    val clampedCached = mergeContiguousByteIntervals(
+        cachedIntervals.mapNotNull { interval ->
+            val s = interval.start.coerceAtLeast(0L)
+            val e = interval.end.coerceAtMost(totalBytes)
+            if (e > s) ByteInterval(s, e) else null
+        }
+    )
+    if (clampedCached.isEmpty()) {
+        return planMp4Segments(totalBytes, requestedThreads, minSegmentBytes) to emptySet()
+    }
+
+    val safeMin = minSegmentBytes.coerceAtLeast(1L)
+    val safeThreads = requestedThreads.coerceAtLeast(1)
+    val holes = subtractByteIntervals(ByteInterval(0L, totalBytes), clampedCached)
+    val networkChunks = ArrayList<ByteInterval>()
+    when {
+        holes.isEmpty() -> Unit
+        safeThreads <= 1 -> networkChunks += holes
+        holes.size == 1 -> {
+            val hole = holes[0]
+            val sub = planMp4Segments(hole.length, safeThreads, safeMin)
+            if (sub.isEmpty()) {
+                networkChunks += hole
+            } else {
+                sub.forEach { seg ->
+                    networkChunks += ByteInterval(hole.start + seg.start, hole.start + seg.end + 1L)
+                }
+            }
+        }
+        else -> {
+            val alloc = IntArray(holes.size) { 1 }
+            var remainingExtra = (safeThreads - holes.size).coerceAtLeast(0)
+            while (remainingExtra > 0) {
+                var bestIdx = -1
+                var bestScore = 0L
+                for (i in holes.indices) {
+                    val nextParts = alloc[i] + 1
+                    val avgSize = holes[i].length / nextParts
+                    if (avgSize >= safeMin && avgSize > bestScore) {
+                        bestScore = avgSize
+                        bestIdx = i
+                    }
+                }
+                if (bestIdx == -1) break
+                alloc[bestIdx]++
+                remainingExtra--
+            }
+            for (i in holes.indices) {
+                val hole = holes[i]
+                val parts = alloc[i]
+                if (parts <= 1) {
+                    networkChunks += hole
+                } else {
+                    val baseSize = hole.length / parts
+                    var offset = hole.start
+                    for (p in 0 until parts) {
+                        val end = if (p == parts - 1) hole.end else offset + baseSize
+                        networkChunks += ByteInterval(offset, end)
+                        offset = end
+                    }
+                }
+            }
+        }
+    }
+
+    data class TaggedInterval(val interval: ByteInterval, val isCached: Boolean)
+    val combined = ArrayList<TaggedInterval>(clampedCached.size + networkChunks.size)
+    clampedCached.forEach { combined += TaggedInterval(it, isCached = true) }
+    networkChunks.forEach { combined += TaggedInterval(it, isCached = false) }
+    combined.sortBy { it.interval.start }
+
+    val cachedIndices = LinkedHashSet<Int>()
+    val segments = combined.mapIndexed { idx, tagged ->
+        if (tagged.isCached) cachedIndices += idx
+        Mp4SegmentState(
+            index = idx,
+            start = tagged.interval.start,
+            end = tagged.interval.end - 1L
+        )
+    }
+    return segments to cachedIndices
 }
 
 /**

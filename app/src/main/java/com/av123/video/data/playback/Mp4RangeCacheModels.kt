@@ -136,6 +136,34 @@ internal fun subtractByteIntervals(
     return result
 }
 
+/**
+ * 将一组半开字节区间 `[start, end)` 按 `start` 排序并合并相邻或重叠区间，
+ * 返回互不重叠、按升序排列的最大连续区间列表。
+ */
+internal fun mergeContiguousByteIntervals(intervals: List<ByteInterval>): List<ByteInterval> {
+    if (intervals.isEmpty()) return emptyList()
+    val sorted = intervals
+        .filter { it.end > it.start }
+        .sortedBy { it.start }
+    if (sorted.isEmpty()) return emptyList()
+
+    val merged = ArrayList<ByteInterval>(sorted.size)
+    var curStart = sorted[0].start
+    var curEnd = sorted[0].end
+    for (i in 1 until sorted.size) {
+        val next = sorted[i]
+        if (next.start <= curEnd) {
+            if (next.end > curEnd) curEnd = next.end
+        } else {
+            merged += ByteInterval(start = curStart, end = curEnd)
+            curStart = next.start
+            curEnd = next.end
+        }
+    }
+    merged += ByteInterval(start = curStart, end = curEnd)
+    return merged
+}
+
 /** 查找覆盖字节位置 [offset] 的缓存块（要求 `start <= offset < end`） */
 internal fun findCoveringSpan(spans: List<Mp4RangeSpan>, offset: Long): Mp4RangeSpan? {
     if (offset < 0L || spans.isEmpty()) return null
