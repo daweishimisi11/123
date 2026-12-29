@@ -70,7 +70,8 @@ data class OfflineDownloadTask(
     val isCoverResolvedFromPeer: Boolean = false,
     val isManualCover: Boolean = false,
     val totalBytes: Long = 0L,
-    val isByteProgress: Boolean = false
+    val isByteProgress: Boolean = false,
+    val durationText: String = ""
 ) {
     val progress: Float
         get() = if (isByteProgress) {
@@ -183,7 +184,8 @@ class OfflineDownloadManager(
             episodeCount = video.episodeCount.coerceAtLeast(1),
             fallbackCoverUrl = video.fallbackCoverUrl,
             isCoverResolvedFromPeer = video.isCoverResolvedFromPeer,
-            isManualCover = video.isManualCover
+            isManualCover = video.isManualCover,
+            durationText = video.durationText
         )
         synchronized(jobLock) {
             jobParams[key] = DownloadJobParams(

@@ -37,7 +37,8 @@ data class Mp4DownloadEntry(
     val downloadedBytes: Long = 0L,
     val status: OfflineDownloadStatus = OfflineDownloadStatus.DOWNLOADING,
     val errorMessage: String? = null,
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val durationText: String = ""
 ) {
     /** 转为通用任务模型供下载页、详情页与个人页统一展示 */
     fun toOfflineDownloadTask(): OfflineDownloadTask = OfflineDownloadTask(
@@ -62,7 +63,8 @@ data class Mp4DownloadEntry(
         isCoverResolvedFromPeer = false,
         isManualCover = isManualCover,
         totalBytes = totalBytes.coerceAtLeast(0L),
-        isByteProgress = true
+        isByteProgress = true,
+        durationText = durationText
     )
 
     /** 构造最小 Video 快照，供进程重启续传时重新解析最新播放地址与匹配清晰度档位 */
@@ -85,7 +87,8 @@ data class Mp4DownloadEntry(
             sourcePageUrl = sourcePageUrl,
             detailPath = detailPath,
             episodes = episodes,
-            isManualCover = isManualCover
+            isManualCover = isManualCover,
+            durationText = durationText
         )
     }
 
@@ -114,7 +117,8 @@ data class Mp4DownloadEntry(
         isCoverResolvedFromPeer = false,
         isManualCover = isManualCover,
         kind = KIND_DOWNLOAD,
-        isMp4File = true
+        isMp4File = true,
+        durationText = durationText
     )
 }
 

@@ -135,7 +135,8 @@ class Mp4DownloadManager(
             downloadedBytes = partLen,
             status = OfflineDownloadStatus.DOWNLOADING,
             errorMessage = null,
-            updatedAtMs = System.currentTimeMillis()
+            updatedAtMs = System.currentTimeMillis(),
+            durationText = video.durationText.ifBlank { existing?.durationText.orEmpty() }
         )
         launchDownload(entry, video, source)
     }
