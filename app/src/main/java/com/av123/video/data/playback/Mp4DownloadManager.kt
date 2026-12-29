@@ -365,7 +365,13 @@ class Mp4DownloadManager(
 
     fun getCompletedPlaybackSource(storageKey: String, episodeIndex: Int): PlaybackSource? {
         val file = getCompletedFile(storageKey, episodeIndex) ?: return null
-        return PlaybackSource(url = file.toURI().toString())
+        val rawUri = file.toURI().toString()
+        val canonicalUri = if (rawUri.startsWith("file:/") && !rawUri.startsWith("file://")) {
+            "file:///" + rawUri.removePrefix("file:/")
+        } else {
+            rawUri
+        }
+        return PlaybackSource(url = canonicalUri)
     }
 
     /** 返回该视频任意已完成离线下载的 MP4 条目（优先最新更新时间），供断网兜底打开详情页 */

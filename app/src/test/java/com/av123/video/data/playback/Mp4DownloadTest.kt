@@ -1287,6 +1287,53 @@ class Mp4DownloadTest {
         }
     }
 
+    @Test
+    fun `isLocalFilePlaybackUrl handles both canonical file triple slash and Java single slash`() {
+        assertTrue(isLocalFilePlaybackUrl("file:///data/user/0/pkg/files/offline-mp4/a.mp4"))
+        assertTrue(isLocalFilePlaybackUrl("file:/data/user/0/pkg/files/offline-mp4/a.mp4"))
+        assertTrue(isLocalFilePlaybackUrl("  FILE:/data/a.mp4"))
+        assertFalse(isLocalFilePlaybackUrl("https://cdn.example.com/a.mp4"))
+        assertFalse(isLocalFilePlaybackUrl("file:not-a-path"))
+    }
+
+    @Test
+    fun `getCompletedPlaybackSource returns canonical triple slash file URI`() = runBlocking {
+        val dir = Files.createTempDirectory("mp4-dl-uri").toFile()
+        val payload = ByteArray(1024) { idx -> (idx % 127).toByte() }
+        val server = startRangeServer(payload)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val manager = Mp4DownloadManager(
+                baseDir = dir,
+                httpClient = OkHttpClient(),
+                scope = scope
+            )
+            val video = sampleGuruVideo("vid-uri")
+            val storageKey = MediaStorageKeys.storageKey(GURU_SITE_ID, video.id)
+            val key = OfflineDownloadManager.taskKey(storageKey, 0)
+            manager.startDownload(
+                video = video,
+                episodeIndex = 0,
+                source = PlaybackSource("http://127.0.0.1:${server.address.port}/video.mp4"),
+                threadCount = 1
+            )
+            withTimeout(10_000L) {
+                manager.tasks.first { it[key]?.status == OfflineDownloadStatus.COMPLETED }
+            }
+            val source = manager.getCompletedPlaybackSource(storageKey, 0)
+            assertNotNull(source)
+            assertTrue(
+                "期望标准 file:/// 前缀，实际为: ${source!!.url}",
+                source.url.startsWith("file:///")
+            )
+            assertTrue(isLocalFilePlaybackUrl(source.url))
+        } finally {
+            scope.cancel()
+            server.stop(0)
+            dir.deleteRecursively()
+        }
+    }
+
     private fun startClosedRangeServer(payload: ByteArray): HttpServer {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.executor = Executors.newCachedThreadPool()

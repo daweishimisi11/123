@@ -54,9 +54,12 @@ private fun isEphemeralAuthQueryParam(
         nameLowercase in extraEphemeralParamsLowercase ||
         EPHEMERAL_AUTH_QUERY_PREFIXES.any { prefix -> nameLowercase.startsWith(prefix) }
 
-/** 判断是否为本地文件播放地址（如已离线下载的整片 MP4） */
-internal fun isLocalFilePlaybackUrl(url: String): Boolean =
-    url.trimStart().startsWith("file://", ignoreCase = true)
+/** 判断是否为本地文件播放地址（兼容标准 `file:///` 与 Java `File.toURI()` 的单斜杠 `file:/`） */
+internal fun isLocalFilePlaybackUrl(url: String): Boolean {
+    val normalized = url.trimStart()
+    return normalized.startsWith("file://", ignoreCase = true) ||
+        normalized.startsWith("file:/", ignoreCase = true)
+}
 
 /** 判断 URI 是否为播放列表（`.m3u8` 或 LTX 新版 `/p/{token}`），避免分片失败误回退 m3u8 文本 */
 internal fun isPlaylistFallbackUri(uri: String): Boolean {
