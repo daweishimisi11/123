@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.av123.video.data.db.AppJson
 import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.model.Episode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -344,6 +345,66 @@ internal val DEFAULT_SECURE_SCREEN_ENABLED: Boolean = !BuildConfig.DEBUG
 /** 应用锁默认值：debug 与 release 均默认关闭 */
 internal const val DEFAULT_APP_LOCK_ENABLED: Boolean = false
 
+/** MP4 多清晰度站点（如 Guru）首次打开视频时的默认清晰度策略 */
+enum class DefaultVideoQuality {
+    HIGHEST,
+    P720,
+    P480,
+    SITE_DEFAULT
+}
+
+/** 从清晰度标签解析垂直像素高度（`"2160p"`/`"4K"` → 2160，`"1080p"` → 1080，其余无匹配 → 0） */
+internal fun parseQualityHeight(label: String): Int {
+    val clean = label.trim().lowercase(Locale.ROOT)
+    if (clean == "4k" || clean == "uhd") return 2160
+    val match = Regex("""(\d{3,4})\s*p?""").find(clean)
+    return match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+}
+
+/**
+ * 按用户偏好的 [DefaultVideoQuality] 从可用清晰度列表选择默认档位下标（无匹配时优雅降级）。
+ * - [DefaultVideoQuality.HIGHEST]：最高分辨率（并列取最前项）
+ * - [DefaultVideoQuality.P720]：优先 720p，其次不超过 720p 的最高档，最后回退最低档
+ * - [DefaultVideoQuality.P480]：优先 480p，其次不超过 480p 的最高档，最后回退最低档
+ * - [DefaultVideoQuality.SITE_DEFAULT]：优先匹配 [preferredUrlHint]（网页默认 `selected` 源），其次 720p，最后回退首项
+ */
+internal fun selectPreferredQualityIndex(
+    episodes: List<Episode>,
+    preference: DefaultVideoQuality,
+    preferredUrlHint: String = ""
+): Int {
+    if (episodes.size <= 1) return 0
+    val heights = episodes.map { parseQualityHeight(it.name) }
+    return when (preference) {
+        DefaultVideoQuality.HIGHEST -> {
+            heights.withIndex().maxByOrNull { it.value }?.index ?: 0
+        }
+        DefaultVideoQuality.P720 -> pickClosestTargetQuality(heights, targetHeight = 720)
+        DefaultVideoQuality.P480 -> pickClosestTargetQuality(heights, targetHeight = 480)
+        DefaultVideoQuality.SITE_DEFAULT -> {
+            if (preferredUrlHint.isNotBlank()) {
+                val hintIdx = episodes.indexOfFirst { it.url.isNotBlank() && it.url == preferredUrlHint }
+                if (hintIdx >= 0) return hintIdx
+            }
+            val exact720 = heights.indexOfFirst { it == 720 }
+            if (exact720 >= 0) exact720 else 0
+        }
+    }
+}
+
+private fun pickClosestTargetQuality(heights: List<Int>, targetHeight: Int): Int {
+    val exact = heights.indexOfFirst { it == targetHeight }
+    if (exact >= 0) return exact
+    val atOrBelow = heights.withIndex()
+        .filter { it.value in 1..targetHeight }
+        .maxByOrNull { it.value }
+    if (atOrBelow != null) return atOrBelow.index
+    return heights.withIndex()
+        .filter { it.value > 0 }
+        .minByOrNull { it.value }
+        ?.index ?: 0
+}
+
 /** 全局外观与播放设置 */
 data class AppSettings(
     val dynamicColor: Boolean = false,
@@ -423,7 +484,9 @@ data class AppSettings(
     /** 「我的关注」各筛选视图独立的优先显示站源（key = "all" / "ungrouped" / "group:<id>"，未设置时默认优先 LTX） */
     val followedViewSitePreferences: Map<String, FollowedSitePreference> = emptyMap(),
     /** 「我的关注」二级页视频卡片样式（单列横卡 / 单列大图卡片） */
-    val followedCardLayout: FollowedCardLayout = FollowedCardLayout.COMPACT_ROW
+    val followedCardLayout: FollowedCardLayout = FollowedCardLayout.COMPACT_ROW,
+    /** MP4 多清晰度站点（如 Guru）首次打开视频时的默认清晰度 */
+    val defaultVideoQuality: DefaultVideoQuality = DefaultVideoQuality.HIGHEST
 ) {
     val imageCacheLimitBytes: Long
         get() = imageMbToBytes(imageCacheLimitMb)
@@ -563,7 +626,10 @@ class SettingsStore(context: Context) {
             followedViewSitePreferences = parseFollowedViewSitePreferences(prefs[KEY_FOLLOWED_VIEW_SITE_PREFS]),
             followedCardLayout = prefs[KEY_FOLLOWED_CARD_LAYOUT]
                 ?.let { raw -> runCatching { FollowedCardLayout.valueOf(raw) }.getOrNull() }
-                ?: FollowedCardLayout.COMPACT_ROW
+                ?: FollowedCardLayout.COMPACT_ROW,
+            defaultVideoQuality = prefs[KEY_DEFAULT_VIDEO_QUALITY]
+                ?.let { raw -> runCatching { DefaultVideoQuality.valueOf(raw) }.getOrNull() }
+                ?: DefaultVideoQuality.HIGHEST
     )
 
     private fun resolveMediaCacheLimitBytes(prefs: Preferences): Long {
@@ -742,6 +808,10 @@ class SettingsStore(context: Context) {
         store.edit { it[KEY_GURU_TPDB_AUTO_ENRICH_ENABLED] = enabled }
     }
 
+    suspend fun setDefaultVideoQuality(quality: DefaultVideoQuality) {
+        store.edit { it[KEY_DEFAULT_VIDEO_QUALITY] = quality.name }
+    }
+
     suspend fun setTpdbApiToken(token: String) {
         store.edit { it[KEY_TPDB_API_TOKEN] = token.trim() }
     }
@@ -862,6 +932,7 @@ class SettingsStore(context: Context) {
         val KEY_TPDB_API_TOKEN = stringPreferencesKey("tpdb_api_token")
         val KEY_FOLLOWED_VIEW_SITE_PREFS = stringPreferencesKey("followed_view_site_prefs")
         val KEY_FOLLOWED_CARD_LAYOUT = stringPreferencesKey("followed_card_layout")
+        val KEY_DEFAULT_VIDEO_QUALITY = stringPreferencesKey("default_video_quality")
 
         /** 密钥类键：绝不进入非密钥设置备份，仅走独立的 `BackupSecrets`。 */
         val SECRET_PREF_KEY_NAMES: Set<String> = setOf(KEY_TPDB_API_TOKEN.name)

@@ -46,6 +46,7 @@ import com.av123.video.R
 import com.av123.video.data.playback.SegmentCacheState
 import com.av123.video.data.prefs.AVAILABLE_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
+import com.av123.video.data.prefs.DefaultVideoQuality
 import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP
 import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP
 import com.av123.video.data.prefs.MAX_PROGRESS_BAR_ACTRESS_AVATAR_DP
@@ -812,6 +813,106 @@ internal fun ProgressBarAvatarSheet(
                 onCheckedChange = onDragZoomEnabledChange,
                 enabled = enabled
             )
+        }
+    }
+}
+
+@Composable
+internal fun defaultVideoQualityLabel(quality: DefaultVideoQuality): String = when (quality) {
+    DefaultVideoQuality.HIGHEST -> stringResource(R.string.profile_default_quality_highest)
+    DefaultVideoQuality.P720 -> stringResource(R.string.profile_default_quality_720p)
+    DefaultVideoQuality.P480 -> stringResource(R.string.profile_default_quality_480p)
+    DefaultVideoQuality.SITE_DEFAULT -> stringResource(R.string.profile_default_quality_site_default)
+}
+
+@Composable
+private fun defaultVideoQualityOptionDesc(quality: DefaultVideoQuality): String = when (quality) {
+    DefaultVideoQuality.HIGHEST -> stringResource(R.string.profile_default_quality_highest_desc)
+    DefaultVideoQuality.P720 -> stringResource(R.string.profile_default_quality_720p_desc)
+    DefaultVideoQuality.P480 -> stringResource(R.string.profile_default_quality_480p_desc)
+    DefaultVideoQuality.SITE_DEFAULT -> stringResource(R.string.profile_default_quality_site_default_desc)
+}
+
+/** 默认清晰度选择弹窗（适用于多清晰度 MP4 站点，如 Guru） */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DefaultVideoQualitySheet(
+    current: DefaultVideoQuality,
+    onSelect: (DefaultVideoQuality) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = rememberAppHaptics()
+    AppModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.profile_default_quality),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = stringResource(R.string.profile_default_quality_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
+            DefaultVideoQuality.entries.forEach { option ->
+                val selected = option == current
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(AppShapes.Medium)
+                        .background(
+                            if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                Color.Transparent
+                            }
+                        )
+                        .clickable {
+                            haptics.tick()
+                            onSelect(option)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = defaultVideoQualityLabel(option),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                        Text(
+                            text = defaultVideoQualityOptionDesc(option),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (selected) {
+                        Spacer(Modifier.width(8.dp))
+                        Icon(
+                            imageVector = AppIcons.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -244,6 +244,9 @@ fun DetailScreen(
                 container.mp4DownloadManager.getAnyCompletedEntry(key)?.let { entry ->
                     entry.episodeIndex to entry.toVideoSnapshot()
                 }
+            },
+            defaultVideoQualityProvider = {
+                container.appSettingsState.value.settings.defaultVideoQuality
             }
         )
     }

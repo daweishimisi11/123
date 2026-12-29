@@ -107,6 +107,7 @@ fun SettingsCategoryScreen(
     var showLockUnavailableDialog by remember { mutableStateOf(false) }
     var showLockTimeoutSheet by remember { mutableStateOf(false) }
     var showSeekSensitivitySheet by remember { mutableStateOf(false) }
+    var showDefaultQualitySheet by remember { mutableStateOf(false) }
     var showBufferSizeSheet by remember { mutableStateOf(false) }
     var showPlayerButtonsSheet by remember { mutableStateOf(false) }
     var showSpeedOptionsSheet by remember { mutableStateOf(false) }
@@ -264,6 +265,7 @@ fun SettingsCategoryScreen(
                     onSetAutoPlayNext = { enabled ->
                         scope.launch { container.settingsStore.setAutoPlayNext(enabled) }
                     },
+                    onOpenDefaultQualitySheet = { showDefaultQualitySheet = true },
                     onOpenSeekSensitivitySheet = { showSeekSensitivitySheet = true },
                     onOpenBufferSizeSheet = { showBufferSizeSheet = true },
                     onSetShowBufferHealth = { enabled ->
@@ -465,6 +467,17 @@ fun SettingsCategoryScreen(
                 scope.launch { container.settingsStore.setSeekGestureSensitivity(sensitivity) }
                 showSeekSensitivitySheet = false
             }
+        )
+    }
+
+    if (showDefaultQualitySheet) {
+        DefaultVideoQualitySheet(
+            current = settings.defaultVideoQuality,
+            onSelect = { quality ->
+                scope.launch { container.settingsStore.setDefaultVideoQuality(quality) }
+                showDefaultQualitySheet = false
+            },
+            onDismiss = { showDefaultQualitySheet = false }
         )
     }
 

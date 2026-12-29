@@ -22,6 +22,8 @@ import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.MediaCacheVideoMeta
 import com.av123.video.data.playback.WatchThresholdTracker
 import com.av123.video.data.playback.isLocalFilePlaybackUrl
+import com.av123.video.data.prefs.DefaultVideoQuality
+import com.av123.video.data.prefs.selectPreferredQualityIndex
 import com.av123.video.data.repository.DetailRepository
 import com.av123.video.data.repository.DetailResult
 import com.av123.video.data.repository.FavoriteGroup
@@ -212,7 +214,8 @@ internal class DetailViewModel(
     private val tpdbTokenProvider: () -> String = { "" },
     private val guruTpdbAutoEnrichEnabledProvider: () -> Boolean = { true },
     private val offlineMp4SourceProvider: ((storageKey: String, episodeIndex: Int) -> PlaybackSource?)? = null,
-    private val offlineMp4SnapshotProvider: ((storageKey: String) -> Pair<Int, Video>?)? = null
+    private val offlineMp4SnapshotProvider: ((storageKey: String) -> Pair<Int, Video>?)? = null,
+    private val defaultVideoQualityProvider: () -> DefaultVideoQuality = { DefaultVideoQuality.HIGHEST }
 ) : ViewModel() {
 
     private data class PendingProgress(
@@ -300,6 +303,8 @@ internal class DetailViewModel(
 
     /** 历史记录里上次停留的选集下标（0 起）；详情到达后据此自动切回该集 */
     private var resumeEpisodeIndex = 0
+    /** 是否命中过已有观看历史（用于区分「新打开视频按默认清晰度」与「续播历史档位」） */
+    private var hasSavedHistoryRecord = false
 
     /** 本会话内每集最后停留的位置：换回看过的集时从那里续播，而不是从头开始 */
     private val episodePositions = mutableMapOf<Int, Long>()
@@ -475,6 +480,7 @@ internal class DetailViewModel(
             _resumePositionMs.value = saved.positionMs
             _startPositionMs.value = saved.positionMs
             resumeEpisodeIndex = saved.episodeIndex
+            hasSavedHistoryRecord = saved.positionMs > 0L || saved.episodeIndex > 0
             loadDetailOnce()
         }
     }
@@ -771,14 +777,34 @@ internal class DetailViewModel(
         when (val result = videoRepository.getVideo(videoId, normalizedSiteId)) {
             is DetailResult.Success -> {
                 applyDetail(result)
+                val currentEpIdx = _selectedEpisodeIndex.value
+                val currentIsLocalMp4 = isLocalFilePlaybackUrl(_playback.value?.url.orEmpty())
                 val savedIndex = resumeEpisodeIndex
-                if (savedIndex > 0 &&
-                    savedIndex < result.video.episodes.size &&
-                    _selectedEpisodeIndex.value == 0
-                ) {
-                    switchEpisode(savedIndex, keepResumePosition = true)
+                val savedHasLocalMp4 = savedIndex in result.video.episodes.indices &&
+                    offlineMp4SourceProvider?.invoke(storageVideoKey, savedIndex) != null
+                val targetIndex = when {
+                    // 若当前已挂载本地离线 MP4，仅当历史记录对应档位也已离线时才切回，
+                    // 避免联网拉取详情后自动切到未下载档位变成在线播放。
+                    currentIsLocalMp4 -> {
+                        if (savedIndex != currentEpIdx && savedHasLocalMp4) savedIndex else currentEpIdx
+                    }
+                    savedIndex > 0 && savedIndex < result.video.episodes.size && currentEpIdx == 0 -> savedIndex
+                    siteCapabilities.streamProtocol == StreamProtocol.PROGRESSIVE_MP4 &&
+                        !hasSavedHistoryRecord &&
+                        currentEpIdx == 0 &&
+                        result.video.episodes.size > 1 -> {
+                        selectPreferredQualityIndex(
+                            episodes = result.video.episodes,
+                            preference = defaultVideoQualityProvider(),
+                            preferredUrlHint = result.video.embedUrl
+                        )
+                    }
+                    else -> currentEpIdx
+                }
+                if (targetIndex != currentEpIdx) {
+                    switchEpisode(targetIndex, keepResumePosition = true)
                 } else if (_playback.value == null) {
-                    tryResolveDirectPlayback(result.video, _selectedEpisodeIndex.value)
+                    tryResolveDirectPlayback(result.video, currentEpIdx)
                 }
                 if (result.staleFromDisk) silentRefreshDetail()
             }

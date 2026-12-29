@@ -16,10 +16,12 @@ import com.av123.video.data.model.CategoryPage
 import com.av123.video.data.model.HomeFeed
 import com.av123.video.data.model.Video
 import com.av123.video.data.net.ErrorReporter
+import com.av123.video.data.prefs.DefaultVideoQuality
 import com.av123.video.data.repository.FavoriteRepository
 import com.av123.video.data.repository.HistoryRepository
 import com.av123.video.data.repository.ManualCoverRepository
 import com.av123.video.data.repository.PageCacheStore
+import com.av123.video.data.repository.PlaybackSource
 import com.av123.video.data.repository.VideoRepository
 import com.av123.video.data.source.VideoDataSource
 import com.av123.video.data.source.VideoDetail
@@ -266,7 +268,10 @@ internal fun createDetailViewModel(
     videoRepository: VideoRepository? = null,
     playbackValidator: suspend (url: String, headers: Map<String, String>) -> Boolean = { _, _ -> true },
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    manualCoverRepository: ManualCoverRepository? = null
+    manualCoverRepository: ManualCoverRepository? = null,
+    offlineMp4SourceProvider: ((storageKey: String, episodeIndex: Int) -> PlaybackSource?)? = null,
+    offlineMp4SnapshotProvider: ((storageKey: String) -> Pair<Int, Video>?)? = null,
+    defaultVideoQualityProvider: () -> DefaultVideoQuality = { DefaultVideoQuality.HIGHEST }
 ): DetailViewModel {
     val scope = CoroutineScope(Dispatchers.Default)
     val pageCacheDao = FakePageCacheDao()
@@ -286,6 +291,9 @@ internal fun createDetailViewModel(
         progressSink = sink,
         playbackValidator = playbackValidator,
         ioDispatcher = ioDispatcher,
-        manualCoverRepository = manualCoverRepository
+        manualCoverRepository = manualCoverRepository,
+        offlineMp4SourceProvider = offlineMp4SourceProvider,
+        offlineMp4SnapshotProvider = offlineMp4SnapshotProvider,
+        defaultVideoQualityProvider = defaultVideoQualityProvider
     )
 }

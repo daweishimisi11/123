@@ -293,6 +293,16 @@
     <string name="profile_pip_desc">全屏播放时按 Home 键或切换应用，自动以小窗继续播放</string>
     <string name="profile_auto_next">片尾自动连播</string>
     <string name="profile_auto_next_desc">当前选集播放结束后自动播放下一集</string>
+    <string name="profile_default_quality">默认清晰度</string>
+    <string name="profile_default_quality_desc">多清晰度直链站点（如 Guru）首次打开视频时默认选用</string>
+    <string name="profile_default_quality_highest">最高清晰度</string>
+    <string name="profile_default_quality_highest_desc">优先选用最高可用分辨率（如 1080p）</string>
+    <string name="profile_default_quality_720p">720p</string>
+    <string name="profile_default_quality_720p_desc">优先选用 720p，无此档时回退相近清晰度</string>
+    <string name="profile_default_quality_480p">480p</string>
+    <string name="profile_default_quality_480p_desc">优先选用 480p，节省流量</string>
+    <string name="profile_default_quality_site_default">网页默认</string>
+    <string name="profile_default_quality_site_default_desc">跟随原站默认勾选的清晰度档位（通常为 720p）</string>
     <string name="profile_seek_sensitivity">横滑微调灵敏度</string>
     <string name="profile_seek_sensitivity_fine">精细</string>
     <string name="profile_seek_sensitivity_standard">适中</string>

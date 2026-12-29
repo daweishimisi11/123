@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import com.av123.video.R
 import com.av123.video.data.prefs.AppSettings
+import com.av123.video.data.prefs.DefaultVideoQuality
 import com.av123.video.data.prefs.formatPlaybackSpeed
 import com.av123.video.ui.components.videoBackBufferSizeLabel
 import com.av123.video.ui.components.videoBufferSizeLabel
@@ -17,6 +18,7 @@ internal fun LazyListScope.playbackSettingsItems(
     iconTint: Color,
     onSetPipEnabled: (Boolean) -> Unit,
     onSetAutoPlayNext: (Boolean) -> Unit,
+    onOpenDefaultQualitySheet: () -> Unit,
     onOpenSeekSensitivitySheet: () -> Unit,
     onOpenBufferSizeSheet: () -> Unit,
     onSetShowBufferHealth: (Boolean) -> Unit,
@@ -53,6 +55,18 @@ internal fun LazyListScope.playbackSettingsItems(
                         onCheckedChange = onSetAutoPlayNext
                     )
                 }
+            )
+            SettingsDivider()
+            SettingsItem(
+                icon = AppIcons.VideoLibrary,
+                iconContainerColor = iconBg,
+                iconTint = iconTint,
+                title = stringResource(R.string.profile_default_quality),
+                subtitle = stringResource(R.string.profile_default_quality_desc),
+                trailing = {
+                    ValueChevronTrailing(defaultVideoQualityLabel(settings.defaultVideoQuality))
+                },
+                onClick = onOpenDefaultQualitySheet
             )
             SettingsDivider()
             SettingsItem(
