@@ -7,6 +7,7 @@
 - **规划日期**：2026-12-27
 - **起点分支 / 提交**：`main` @ `7172292`（v2.4.0 液态玻璃 UI 与性能优化后）
 - **规划时已知工作区未提交项**：`docs/plans/v2.4.0-liquid-glass-explore/PROGRESS.md`、`VERIFY.md`、`docs/plans/liquid-glass-performance-followup/`（与 Guru 接入无关，执行时勿误提交）
+- **真机验证证据**：统一归档于 `verify/verify-batch*/`（已由 `.gitignore` 忽略，仅本地留存，不随代码提交）
 
 ## 批次进度总表
 
@@ -19,7 +20,7 @@
 | Batch 5 | 统计总览、合并备份与三站等宽图标 | 已完成 | `30d3289` / `3bb654b` / `835511a` / `6fc6417` | 全套通过（899/899 单测 + androidTest/release 编译 + lintDebug + assembleDebug + 弹窗扫描） | 真机通过（`b67bb66c` / `com.av123.video.glass.debug`，0 崩溃） | 新增跨空间统计总览 Tab、`BackupBundle` 双空间合并备份与旧版单库兼容、`SiteSwitcherIcons` 三站字标图标（`123` / `LTX` / `GRU` 自然等比）；审阅收尾修复见 `6fc6417` |
 | Batch 6 | MP4 Range 缓存与整片离线下载器 | 已完成 | `7796c2c` / `4e60aeb` / `5824a2e` / `91ce4f0` / `fbac27c` | 全套通过（911+2 新增单测 + androidTest/release 编译 + lintDebug + assembleDebug + 弹窗扫描） | 真机通过（`b67bb66c` / `com.av123.video.glass.debug`，0 崩溃） | 接入站点级 `ephemeralQueryParams`、完成在线 Range 缓存评估、实现独立 `Mp4DownloadManager` 整片下载（不做时间段下载）；真机修复 `callTimeout` 30s 中断（P0）与无编号 slug 前缀（P2），137.9 MB 整片下载/暂停/强杀续传/离线播放/清理闭环全通 |
 | Batch 7 | MP4 多线程分片下载（可选增强） | 已完成 | `4ca7f81` / `1565786` / `3eadd83` | 全套通过（932/932 单测 + androidTest/release 编译 + lintDebug + assembleDebug + 弹窗扫描） | 真机通过（`b67bb66c` / `com.av123.video.glass.debug`，0 崩溃） | 开工前双节点 1/2/4 线程实测确认提速且 0 次 `403`/`429`/`'Wrong IP'`；实现默认不勾选、记住开关与 `2/4/8/16/32` 档位（默认 `4`）、302 预解析、`.part.{index}` 分片精确对账与合并、single-flight `403` 刷新；真机 4 线程稳态提速 **3.34×**（`210.8 → 704.6 KB/s`），强杀续传、`ftypisom` 与 `sha256sum` 校验通过，并修复任务卡片排版与勾选无障碍语义 |
-| Batch 8 | 独立在线 MP4 字节块 Range 缓存池 | 已完成（待复测优化项） | `6c7c2d5` / `5a9bf18` / `eddde7e` / `bdcfa67` / `5ab5cfa` | 全套通过（951/951 单测 + androidTest/release 编译 + lintDebug + assembleDebug + 弹窗扫描） | 首轮真机通过；UI 与 3 项性能优化待真机复测 | 新建 `cacheDir/mp4-range-cache/`（已升级 4 MiB 零碎片 + 惰性 IO 初始化、离线下载复用在线缓存与完成后去重清理、存储页 UI 细节修复），与 `exo-media`、`offline-mp4` 三池隔离 |
+| Batch 8 | 独立在线 MP4 字节块 Range 缓存池 | 已完成 | `6c7c2d5` / `5a9bf18` / `eddde7e` / `bdcfa67` / `5ab5cfa` / `698484d` / `15a5ab6` / `341fe4f` | 全套通过（956/956 单测 + androidTest/release 编译 + lintDebug + assembleDebug + 弹窗扫描） | 真机复测全部通过（`b67bb66c` / `com.av123.video.glass.debug`，0 崩溃） | 新建 `cacheDir/mp4-range-cache/`（4 MiB 零碎片 + 惰性 IO 初始化、离线下载复用在线缓存与完成后去重清理、存储页 UI 精简与空索引归零、离线 `file:/` 规范化与跨数据源播放器重建），与 `exo-media`、`offline-mp4` 三池隔离 |
 
 ## 已完成实测基线（开工前无需重测）
 
@@ -182,10 +183,10 @@
     - `3bb654b` — `fix(ui): 加宽 Guru 矢量图标以对齐三站视觉宽度`（`radiusX 6.30f → 7.10f`）
     - `835511a` — `fix(ui): 微调 Guru 矢量图标宽度以对齐三站等宽`（`radiusX 7.10f → 7.80f`）
   - **门禁**：`:app:testDebugUnitTest`（**892/892**，0 失败）、`:app:compileDebugAndroidTestKotlin`、`:app:compileReleaseKotlin`、`:app:lintDebug`、`:app:assembleDebug` 全通过；`git grep` 弹窗原生调用仅 `AppLockGate.kt:830`。
-  - **独立真机 ADB 验收结果（`b67bb66c` / `com.av123.video.glass.debug`，证据在 `verify-batch5/`）**：
+  - **独立真机 ADB 验收结果（`b67bb66c` / `com.av123.video.glass.debug`，证据在 `verify/verify-batch5/`）**：
     - **通过**：覆盖安装保留数据、冷启动与全程 0 崩溃 / 0 ANR；首页/频道/搜索顶栏三枚矢量图标在浅/深色与 361dp 窄屏下无裁切/重叠，最终像素测量 `123=15.7dp`、`LTX=16.3dp`、`G=15.7dp`（最大差 0.6dp）、高度约 11dp；统计页「全部空间 / 当前空间」切换正常，实测全部空间累计 `27小时44分钟` = 默认 `27小时39分钟` + Guru `5分钟`（DB 原始毫秒值精确吻合），各空间明细两行展示正常；备份导出弹窗提示合并导出全部空间，导出 JSON 顶层含 `bundleVersion=1` 与 `appSettings`，`spaces` 同时含 `default`/`guru` 且空间内无重复设置/密钥；导入往返预览显示「包含空间：默认空间、Guru 空间」，导入前后两库各表计数与 `watch_daily` 毫秒值完全不变；旧版单库 JSON 预览提示导入到「默认空间」，导入后仅 `videohub.db` 新增测试搜索词、`space_guru.db` 保持隔离；统计页与备份弹窗浅/深色可读性正常，测试后已恢复系统浅色模式。
     - **已知非阻断观察**：搜索页搜索历史按既有设计统一读取主库 `videohub.db` 单列表（三站共享展示），与 `space_guru.db` 内历史搜索词不互通；备份导出仍按空间表分别导出 `searchKeywords`，属既有 UI 设计与备份口径差异，不在 Batch 5 范围内改动。
-  - **下批（Batch 6）注意**：`docs/plans/v2.5.0-guru-integration/` 及 `verify-batch5/` 仍保持未跟踪状态；Batch 6 涉及 `MediaCache` 站点级缓存键参数、MP4 Range 缓存评估与独立 `Mp4DownloadManager`（不做时间段下载），真机验收需另开新对话按 `PROMPTS.md` 执行。
+  - **下批（Batch 6）注意**：`docs/plans/v2.5.0-guru-integration/` 及 `verify/verify-batch5/` 仍保持未跟踪状态；Batch 6 涉及 `MediaCache` 站点级缓存键参数、MP4 Range 缓存评估与独立 `Mp4DownloadManager`（不做时间段下载），真机验收需另开新对话按 `PROMPTS.md` 执行。
 
 - **2026-12-28（Batch 5 代码审阅收尾修复，分支 `release/v2.4.5-glass`）**
   - **提交**：`6fc6417` — `fix(backup,stats,ui): 优化三站字标比例、备份导入复用与统计空态口径`
@@ -195,8 +196,8 @@
     - **空间名映射与导出文案**：新增 [WorkspaceNames.kt](../../../app/src/main/java/com/av123/video/ui/util/WorkspaceNames.kt) 统一 `workspaceDisplayName` 映射；[SettingsCategoryScreen.kt](../../../app/src/main/java/com/av123/video/ui/screens/settings/SettingsCategoryScreen.kt)、[StatsScreen.kt](../../../app/src/main/java/com/av123/video/ui/screens/stats/StatsScreen.kt)、[WorkspaceSwitcherChip.kt](../../../app/src/main/java/com/av123/video/ui/components/WorkspaceSwitcherChip.kt)、[ProfileScreen.kt](../../../app/src/main/java/com/av123/video/ui/screens/profile/ProfileScreen.kt) 复用该映射；`backup_export_all_spaces_note` 改为按实际导出空间动态拼接，并在导入预览/导入摘要展示跳过未知空间提示（[BackupDialogs.kt](../../../app/src/main/java/com/av123/video/ui/screens/settings/BackupDialogs.kt)、[strings.xml](../../../app/src/main/res/values/strings.xml)）。
     - **统计页空态与切换器**：[WatchStats.kt](../../../app/src/main/java/com/av123/video/data/repository/WatchStats.kt) 新增 `WatchStats.hasWatchData`（`totalVideos > 0 || totalMs > 0L`）；[StatsScreen.kt](../../../app/src/main/java/com/av123/video/ui/screens/stats/StatsScreen.kt) 空态判断改用该口径（仅有 `watch_daily` 时不再误显空态），`StatsScopeSwitcher` 改为渐变底 + 细描边的轻量玻璃外观（无模糊/阴影额外开销，颜色过渡 `tween(180)`）。
     - **单测补充**：[BackupBundleTest.kt](../../../app/src/test/java/com/av123/video/data/repository/BackupBundleTest.kt) 新增未知空间跳过与预览、空间过滤顺序、部分导入失败文案、`maxSchemaVersion` 实际值、`hasBackupSecrets` 口径与空白 Token 预览 6 项；[WatchStatsTest.kt](../../../app/src/test/java/com/av123/video/data/repository/WatchStatsTest.kt) 新增仅有 `watch_daily` 无历史记录的统计结果与 `hasWatchData` 口径 1 项。
-  - **门禁**：`:app:testDebugUnitTest`（**899/899**，0 失败）、`:app:compileDebugAndroidTestKotlin`、`:app:compileReleaseKotlin`、`:app:lintDebug`、`:app:assembleDebug` 全通过；`git grep` 弹窗原生调用仅 `AppLockGate.kt:830`；真机 `b67bb66c` 覆盖安装并补拍浅/深色顶栏截图 `verify-batch5/fix_icon_light.png` / `fix_icon_dark.png`，确认 `123` / `LTX` / `GRU` 自然比例、居中无裁切且 `logcat -b crash` 无崩溃。
-  - **清理**：`docs/plans/v2.5.0-guru-integration/verify-batch5/` 等临时截图/XML 保持未跟踪，未混入代码提交。
+  - **门禁**：`:app:testDebugUnitTest`（**899/899**，0 失败）、`:app:compileDebugAndroidTestKotlin`、`:app:compileReleaseKotlin`、`:app:lintDebug`、`:app:assembleDebug` 全通过；`git grep` 弹窗原生调用仅 `AppLockGate.kt:830`；真机 `b67bb66c` 覆盖安装并补拍浅/深色顶栏截图 `verify/verify-batch5/fix_icon_light.png` / `fix_icon_dark.png`，确认 `123` / `LTX` / `GRU` 自然比例、居中无裁切且 `logcat -b crash` 无崩溃。
+  - **清理**：`docs/plans/v2.5.0-guru-integration/verify/verify-batch5/` 等临时截图/XML 保持未跟踪，未混入代码提交。
 
 - **2026-12-28（Batch 6 代码完成，待真机验收，分支 `release/v2.4.5-glass`）**
   - **提交 1**：`7796c2c` — `feat(cache): 接入站点级 ephemeralQueryParams 缓存键过滤与本地 MP4 播放支持`
@@ -231,7 +232,7 @@
       - [Mp4DownloadTest.kt](../../../app/src/test/java/com/av123/video/data/playback/Mp4DownloadTest.kt) 新增 2 项单测验证 `callTimeoutMillis == 0` 与中途断流自动 Range 续传完整落盘。
     - `fbac27c` — `fix(ui): 无编号 MP4 下载条目不再拼接大写 slug 前缀`
       - [DownloadsScreen.kt](../../../app/src/main/java/com/av123/video/ui/screens/downloads/DownloadsScreen.kt) 与 [StorageDetailScreen.kt](../../../app/src/main/java/com/av123/video/ui/screens/storage/StorageDetailScreen.kt) 对 `code` 为空的 MP4 下载任务/已完成条目及标题预览弹窗不再拼装大写 slug 前缀。
-  - **独立真机 ADB 验收结果（`b67bb66c` / `com.av123.video.glass.debug`，证据在 `verify-batch6/`）**：
+  - **独立真机 ADB 验收结果（`b67bb66c` / `com.av123.video.glass.debug`，证据在 `verify/verify-batch6/`）**：
     - **首轮（`5824a2e`）**：冷启动、Guru 详情对称双按钮「收藏 / 离线」、弹层仅保留「整片下载」（无时间段滑块与锁定选项）、字节进度刷新、暂停与 `am force-stop` 强杀进程恢复 `PAUSED`（`12,320,768` B 精确一致）、续传、取消清理 `.part` 与索引、深浅色可读性、`123`/`LTX` 回归与 `0` 崩溃均通过；精准发现 30s `callTimeout` 中断（P0）与无编号 slug 前缀（P2）。
     - **复测（`fbac27c`）全部通过**：
       - 样本 `[BrattySis] - Angel Gostosa Deepthroats My Dick - S32:E1`（`22:09`、`480p`、`144,646,137` B / `137.9 MB`）：`23:27:01` 启动，突破 30s（78.7s 时单击「暂停」立即停在 `14,811,136` B 与 `.part` 完全一致，单击「继续缓存」立即续传），最终于 `23:42:36` 完成并由 `.part` 原子提交为 `823a18a3e0c6cdc64099b189.mp4`（`144,646,137` B），索引 `status=COMPLETED`；
@@ -246,7 +247,7 @@
     3. ~~删除弹窗对 Guru 多清晰度 MP4 显示 `（选集 3）`，可优先取 `episodeLabel`（如 `480p`）~~ → 已在 `StorageDetailScreen` 与 `DownloadsScreen` 优先使用 `episodeLabel`；
     4. ~~断网从「手动下载」刚进入详情页时，先尝试联网拉取详情约 10s 后才回退本地 MP4 起播~~ → 已在 `DetailViewModel.init` 直接优先挂载已完成离线 MP4（同步更新 `episodeSwitchState`），实现本地秒开；
     5. 同步调整备份导出策略：**导出备份不再包含搜索历史（`searchKeywords`）**，导入旧版备份仍保留兼容还原。
-  - **清理与后续**：`docs/plans/v2.5.0-guru-integration/`（含 `verify-batch5/`、`verify-batch6/` 临时截图）仍保持未跟踪；**Batch 1–6 及 P3 体验修复已完成，Batch 7（MP4 多线程分片下载，开工前务必先提示用户测速）与 Batch 8（独立在线 MP4 字节块 Range 缓存池）已登记为后续规划。**
+  - **清理与后续**：`docs/plans/v2.5.0-guru-integration/`（含 `verify/verify-batch5/`、`verify/verify-batch6/` 临时截图）仍保持未跟踪；**Batch 1–6 及 P3 体验修复已完成，Batch 7（MP4 多线程分片下载，开工前务必先提示用户测速）与 Batch 8（独立在线 MP4 字节块 Range 缓存池）已登记为后续规划。**
   - **补充记录（2026-12-29）**：
     - 已提交 `0021521`（导出备份不再包含搜索历史，导入保留旧版兼容）与 `5ced472`（修复上述 4 条 P3 离线 MP4 体验问题）；门禁 914/914 单测、`compileReleaseKotlin`、`lintDebug` 与弹窗扫描全部通过。
     - 确认 `WesternTpdbAutoEnricher.persistToWorkspaceOverrideDao()` 在视频详情页自动补全时已一次写入全部 TPDB 扩展字段到 `space_guru.db` 的 `actress_overrides`，无需在创作者详情页重复手动拉取。
@@ -268,7 +269,7 @@
     - **UI 接入**：[DetailOfflineSheet.kt](../../../app/src/main/java/com/av123/video/ui/screens/detail/DetailOfflineSheet.kt)、[DetailScreen.kt](../../../app/src/main/java/com/av123/video/ui/screens/detail/DetailScreen.kt)、[DownloadsScreen.kt](../../../app/src/main/java/com/av123/video/ui/screens/downloads/DownloadsScreen.kt)、[strings.xml](../../../app/src/main/res/values/strings.xml)：默认不勾选多线程，勾选展开 `2 / 4 / 8 / 16 / 32` 芯片并记忆选择（暂停/失败续传态也可调整）；进度行与任务卡展示 `N线程` 标识。
     - **单测**：[Mp4DownloadTest.kt](../../../app/src/test/java/com/av123/video/data/playback/Mp4DownloadTest.kt) 新增 9 项用例（设置默认值/归一化、分片切分、`.part.*` 对账、4/16/32 线程 SHA-256 完整性、302 单次预解析、`200` 降级单线程、多线程暂停重启续传、single-flight `403` 刷新、`'Wrong IP'` 熔断清理）。
   - **门禁**：`:app:testDebugUnitTest`（**932/932**，0 失败）、`:app:compileDebugAndroidTestKotlin`、`:app:lintDebug`、`:app:assembleDebug`、`:app:compileReleaseKotlin` 全通过；`git grep` 弹窗原生调用仅 `AppLockGate.kt:830`。
-  - **独立真机 ADB 验收结果（`b67bb66c` / `com.av123.video.glass.debug`，证据在 `verify-batch7/`）**：
+  - **独立真机 ADB 验收结果（`b67bb66c` / `com.av123.video.glass.debug`，证据在 `verify/verify-batch7/`）**：
     - 测试样本：`Brunette and Redhead Quickie Blowjob`（`11:23`、`480p`、`75,624,970` B / `72.1 MB`）；
     - **UI 与记忆**：默认未勾选隐藏档位；勾选展开 `2/4/8/16/32` 且默认选中 `4`（浅/深色无裁切重叠）；切换 `8` 后 `force-stop` 重启仍保持勾选与 `8线程`；
     - **测速对比（0 → 30.5s）**：单线程总平均 `180.5 KB/s`（稳态 `210.8 KB/s`） vs **4 线程总平均 `604.3 KB/s`（`3.35×`） / 稳态 `704.6 KB/s`（`3.34×`）**，续传阶段达 `882.6 KB/s`；
@@ -294,7 +295,7 @@
     - [StorageComponents.kt](../../../app/src/main/java/com/av123/video/ui/screens/storage/StorageComponents.kt)、[StorageScreen.kt](../../../app/src/main/java/com/av123/video/ui/screens/storage/StorageScreen.kt)、[StorageDetailScreen.kt](../../../app/src/main/java/com/av123/video/ui/screens/storage/StorageDetailScreen.kt)、[strings.xml](../../../app/src/main/res/values/strings.xml)：存储空间页新增「在线 MP4 缓存」分区行、环形占比、独立上限设置弹窗（预设 `0.5/1/2/4 GB` + 自定义）与明细页（字节块数、条目数、独立上限、块级 LRU 策略）。
     - [CacheManagerClearRouteTest.kt](../../../app/src/test/java/com/av123/video/data/repository/CacheManagerClearRouteTest.kt)：补充 `CacheKind.MP4_RANGE` 隔离路由断言。
   - **门禁**：`:app:testDebugUnitTest`（**941/941**，0 失败）、`:app:compileDebugAndroidTestKotlin`、`:app:lintDebug`（0 错误）、`:app:assembleDebug`、`:app:compileReleaseKotlin` 全通过；`git grep` 弹窗原生调用仅 `AppLockGate.kt:830`。
-  - **独立真机 ADB 验收结果（`b67bb66c` / `com.av123.video.glass.debug`，证据在 `verify-batch8/`）**：
+  - **独立真机 ADB 验收结果（`b67bb66c` / `com.av123.video.glass.debug`，证据在 `verify/verify-batch8/`）**：
     - **基线**：`cache/exo-media` = `295` 文件 / `426,997,120` B；`cache/mp4-range-cache` = 不存在（`0`）；`files/offline-mp4` = `15` 文件 / `2,616,544,369` B。
     - **30s 写盘门槛与时效参数剥离**：播放未离线样本 `Ellie Nova Refuses to Take No - Stepsis Seduction`（1080p，`851,140,678` B），全程无 `403` / `'Wrong IP'`；`<25s`（`00:10`）时 `mp4-range-cache` 为 `0` 个 `.blk` 无索引；`>35s` 后瞬间（`54ms`）将 4 MiB 头部暂存块（`0-1048576.blk`..`3145728-4194304.blk`）刷盘并续写 1 MiB 顺序块，`cacheKey` 已完整剥离 `v-acctoken` 等时效参数，所有 `.blk` 字节严格等于 `end - start` 且无 `.tmp` 残留。
     - **拖动 Seek 与重开复用**：回拖 `00:00` 秒开；前拖至 61%（`20:06`）续播 20s 后索引共 `53` 块、`0` 重叠、`2` 处稀疏空洞；退出重开同视频完全复用同一 `entryId=28f34cf95d7c1fbf918a0aef` 与 `cacheKey`，头部块 `lastTouchMs` 命中更新（确认未因 `v-acctoken` 刷新分裂新条目）。最终落盘 `73` 个 `.blk` + `1` 索引 JSON（`75,704,254` B / `72.2 MB`）。
@@ -320,7 +321,19 @@
     - [Mp4DownloadModels.kt](../../../app/src/main/java/com/av123/video/data/playback/Mp4DownloadModels.kt)、[Mp4DownloadManager.kt](../../../app/src/main/java/com/av123/video/data/playback/Mp4DownloadManager.kt)：新增 `Mp4OnlineCacheBridge` 接口与 `planMp4SegmentsWithCache()`（复用 `subtractByteIntervals()` 计算空洞，命中区间直接安全拷贝进 `.part.{index}` 并标为 `completed = true`，剩余空洞按线程数均匀切分并发 Range 下载，最终复用 `.merge` 原子合并；服务端返回 `200 OK` 降级单线程时自动丢弃预填分片从 0 重下）；单线程与多线程在原子提交 `COMPLETED` 后均立即调用 `removeVideo(ignoreActivePlayback = true)` 释放重复在线缓存。
     - [Mp4RangeCacheTest.kt](../../../app/src/test/java/com/av123/video/data/playback/Mp4RangeCacheTest.kt)（+2 项）、[Mp4DownloadTest.kt](../../../app/src/test/java/com/av123/video/data/playback/Mp4DownloadTest.kt)（+5 项）：覆盖区间合并、`copyRangeToFile` 严格长度校验与跨块原子拷贝、缓存复用跳过命中字节且 SHA-256 一致、`totalLength` 不匹配拒绝复用、`200 OK` 降级丢弃预填并单线程完成去重、100% 命中零正文请求完成去重。
   - **门禁**：`:app:testDebugUnitTest`（**951/951**，144 suites，0 失败，0 跳过）、`:app:compileDebugAndroidTestKotlin`、`:app:lintDebug`、`:app:assembleDebug`、`:app:compileReleaseKotlin`（串行）全部通过；`git grep` 弹窗原生调用仅 `AppLockGate.kt:830`。
-  - **待真机复测项**：
-    1. 存储总览顶部 `FlowRow` 配额摘要（含 `在线 MP4`、无 `页 / 面` 断行）、自定义弹窗标题「自定义 MP4 缓存上限」及三行副标题在浅/深色 `1264px` 屏宽下无省略号/无落单字；
-    2. 在线播放 Guru 视频 >4 MiB 确认 `.blk` 为 4 MiB 完整块、无 <4 MiB 非 EOF 碎文件；
-    3. 转整片离线下载后确认直接跳过已缓存段，完成后 `mp4-range-cache` 中该视频占用归零且 `exo-media` 不受影响。
+  - **真机复测发现并修复（2026-12-30，分支 `release/v2.4.5-glass`，证据在 `verify/verify-batch8-opt/`）**：
+    - **首轮复测（`5ab5cfa`）**：
+      - 通过：存储总览顶部 `FlowRow` 居中展示 4 项不折行配额（含 `在线 MP4`，无 `页 / 面` 断行）；自定义弹窗标题「自定义 MP4 缓存上限」单行无孤字；4 MiB 零碎片策略（前 47s 未达门槛/满块产生 0 个 `.blk`，达标后落盘 4 个精确 `4,194,304` B `.blk`，共 `16,777,216` B，无碎块与 `.tmp` 残留）；4 线程离线下载在 `5.3s` 直接复用 `[9037548, 25814763]` 预填 `.part.1`（`completed=true`，零重复拉取）；`72.7s` 完成后（`75,624,970` B 整片落盘，播放器仍挂载且中途又补写了 2 个 `.blk`）在线缓存条目目录被立即彻底清除（仅剩 32 B 空索引 JSON）；`cache/exo-media` 全程维持 **`295` 文件 / `426,997,120` B**（100% 未受影响）。
+      - 检出 2 项问题：① `页面数据` 与 `网页与临时文件` 副标题因拼接 ` · <0.1%` 仍触发省略号截断，且空索引 JSON（32 B）显示 `0 个字节块 · <0.1% / 32 B`、`页面缓存上限` 说明末尾落单「数」字；② 离线本地播放触发 `ClassCastException: FileURLConnection cannot be cast to HttpURLConnection`（误经 `Mp4RangeCacheDataSource`）。
+    - **修复提交 4**：`698484d` — `fix(player): 切换本地与在线数据源时重建播放器避免误用 HTTP 数据源`
+      - [PlayerViewModel.kt](../../../app/src/main/java/com/av123/video/ui/components/player/PlayerViewModel.kt) 新增纯函数 `shouldReusePlayerInPlace()`，仅当本地 `file://`、HLS 缓存与 MP4 Range 缓存管线完全一致时才允许原地 `setMediaItem` 复用既有 `ExoPlayer`，跨类型切换时自动重建并保留当前位置与播停意图；[PlayerViewModelDetachTest.kt](../../../app/src/test/java/com/av123/video/ui/components/player/PlayerViewModelDetachTest.kt) 补充 3 项单测。
+    - **修复提交 5**：`15a5ab6` — `fix(storage): 精简存储空间副标题避免截断并将空 MP4 索引按 0 B 展示`
+      - [strings.xml](../../../app/src/main/res/values/strings.xml) 精简 `storage_page_sub`（`列 %1$d · 详 %2$d`）、`storage_other_sub`（`网页与临时`）、`storage_limit_page_desc`（`页面 JSON 最多保留条数`）；[CacheManager.kt](../../../app/src/main/java/com/av123/video/data/repository/CacheManager.kt) 在 `mp4RangeSpanCount == 0` 时归零 `mp4RangeBytes`。
+    - **修复提交 6**：`341fe4f` — `fix(playback): 兼容单斜杠 file:/ 并规范化离线 MP4 播放 URI 为 file:///`
+      - 复测冷启动直开离线播放时定位到根因：Java `File.toURI().toString()` 输出单斜杠 `file:/data/...`，而 `isLocalFilePlaybackUrl()` 原先仅匹配双斜杠 `file://` 导致所有离线 MP4（含冷启动）均误判为远端地址。同步修改 [MediaCacheKeyAndEviction.kt](../../../app/src/main/java/com/av123/video/data/playback/MediaCacheKeyAndEviction.kt) 兼容 `file:/` 与 `file:///`，并将 [Mp4DownloadManager.kt](../../../app/src/main/java/com/av123/video/data/playback/Mp4DownloadManager.kt) `getCompletedPlaybackSource()` 输出规范化为标准 `file:///`；[Mp4DownloadTest.kt](../../../app/src/test/java/com/av123/video/data/playback/Mp4DownloadTest.kt) 补充 2 项回归单测。
+    - **最终门禁**：`:app:testDebugUnitTest`（**956/956**，144 suites，0 失败，0 跳过）、`:app:compileDebugAndroidTestKotlin`、`:app:lintDebug`、`:app:assembleDebug`、`:app:compileReleaseKotlin`（串行）全部通过；`git grep` 弹窗原生调用仅 `AppLockGate.kt:830`。
+    - **最终真机验收全部通过（`b67bb66c` / `com.av123.video.glass.debug`）**：
+      - 存储空间页浅/深色（`10-storage-fixed-light.png` / `11-storage-budget-fixed-light.png` / `12-storage-fixed-dark.png`）：空索引显示 `0 个字节块 · 0% / 0 B`，`列 32 · 详 68 · <0.1%` 与 `网页与临时 · <0.1%` 完整无截断，`页面 JSON 最多保留条数` 单行无孤字；
+      - 冷启动离线 MP4 播放与 Seek（`14-cold-offline-playback-pass.png` / `14b-cold-seek-pass.png`）：`1080p` 实帧起播 `02:30 → 02:32 / 41:04`，拖动秒跳 `16:29 / 41:04`（`0.00 KB/s`）；
+      - 在线切离线播放（`15-online-to-offline-pass.png`）：在线观看约 4s 后切换离线 `1080p` 流畅续播 `16:40 → 16:42 / 41:04`；
+      - 稳定性与三池隔离：日志零 `ClassCastException` / `FileURLConnection` / `LoadTask` / ANR，`logcat -b crash` 为空；`cache/exo-media`（`295` 文件 / `426,997,120` B）与 `files/offline-mp4`（`15` 文件 / `2,616,544,369` B）与基线 100% 一致；在线测试样本在 `mp4-range-cache` 中再次写出 `11` 个精确 `4,194,304` B `.blk`（零碎片、零 `.tmp`）；测试临时下载已清理，系统已恢复浅色模式。
