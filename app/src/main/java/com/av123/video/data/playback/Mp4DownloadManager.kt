@@ -393,7 +393,7 @@ class Mp4DownloadManager(
                         }
                         resetFromZeroOnce = true
                         store.partFileOf(initialEntry.fileName).delete()
-                        updateEntry(handle) { it.copy(downloadedBytes = 0L, updatedAtMs = System.currentTimeMillis()) }
+                        updateEntry(handle) { it.copy(downloadedBytes = 0L) }
                     }
                     is AttemptResult.Failed -> {
                         markFailed(handle, result.message, result.httpCode, result.url, result.snippet)
@@ -564,8 +564,7 @@ class Mp4DownloadManager(
             updateEntry(handle) { cur ->
                 cur.copy(
                     downloadedBytes = writtenBytes,
-                    totalBytes = if (knownTotalBytes > 0L) knownTotalBytes else cur.totalBytes,
-                    updatedAtMs = System.currentTimeMillis()
+                    totalBytes = if (knownTotalBytes > 0L) knownTotalBytes else cur.totalBytes
                 )
             }
             persistEntries()
@@ -595,8 +594,7 @@ class Mp4DownloadManager(
                             updateEntry(handle) { cur ->
                                 cur.copy(
                                     downloadedBytes = writtenBytes,
-                                    totalBytes = if (knownTotalBytes > 0L) knownTotalBytes else cur.totalBytes,
-                                    updatedAtMs = now
+                                    totalBytes = if (knownTotalBytes > 0L) knownTotalBytes else cur.totalBytes
                                 )
                             }
                             _progressRevision.update { it + 1L }
@@ -623,8 +621,7 @@ class Mp4DownloadManager(
             updateEntry(handle) { cur ->
                 cur.copy(
                     downloadedBytes = writtenBytes,
-                    totalBytes = if (knownTotalBytes > 0L) knownTotalBytes else writtenBytes,
-                    updatedAtMs = System.currentTimeMillis()
+                    totalBytes = if (knownTotalBytes > 0L) knownTotalBytes else writtenBytes
                 )
             }
             AttemptResult.Completed

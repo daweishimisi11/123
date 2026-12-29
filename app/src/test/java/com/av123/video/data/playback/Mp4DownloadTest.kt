@@ -491,6 +491,54 @@ class Mp4DownloadTest {
         }
     }
 
+    @Test
+    fun `in-flight progress updates keep updatedAtMs stable to prevent list reordering`() = runBlocking {
+        val dir = Files.createTempDirectory("mp4-dl-stable-ts").toFile()
+        val chunk = ByteArray(64 * 1024) { idx -> (idx % 181).toByte() }
+        val allowFinish = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/slow.mp4") { exchange ->
+            exchange.sendResponseHeaders(200, (chunk.size * 2).toLong())
+            exchange.responseBody.use { out ->
+                out.write(chunk)
+                out.flush()
+                allowFinish.await(5, TimeUnit.SECONDS)
+                out.write(chunk)
+            }
+        }
+        server.start()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val video = sampleGuruVideo("vid-stable-ts")
+            val storageKey = MediaStorageKeys.storageKey(GURU_SITE_ID, video.id)
+            val key = OfflineDownloadManager.taskKey(storageKey, 0)
+            val manager = Mp4DownloadManager(
+                baseDir = dir,
+                scope = scope,
+                httpClient = OkHttpClient()
+            )
+            manager.startDownload(video, 0, PlaybackSource("http://127.0.0.1:${server.address.port}/slow.mp4"))
+            val initialUpdatedAt = manager.tasks.value[key]!!.updatedAtMs
+            val progressed = withTimeout(5_000L) {
+                manager.tasks.first {
+                    val task = it[key]
+                    task != null && task.status == OfflineDownloadStatus.DOWNLOADING && task.bytesDownloaded > 0L
+                }
+            }
+            assertEquals(initialUpdatedAt, progressed[key]!!.updatedAtMs)
+            allowFinish.countDown()
+            val completed = withTimeout(10_000L) {
+                manager.tasks.first { it[key]?.status == OfflineDownloadStatus.COMPLETED }
+            }
+            assertTrue(completed[key]!!.updatedAtMs >= initialUpdatedAt)
+        } finally {
+            allowFinish.countDown()
+            scope.cancel()
+            server.stop(0)
+            dir.deleteRecursively()
+        }
+    }
+
     private fun sampleGuruVideo(id: String): Video = Video(
         id = id,
         title = "Sample $id",

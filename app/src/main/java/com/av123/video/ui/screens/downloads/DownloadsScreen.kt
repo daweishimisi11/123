@@ -146,7 +146,10 @@ fun DownloadsScreen(
                     it.status == OfflineDownloadStatus.PAUSED ||
                     it.status == OfflineDownloadStatus.FAILED
             }
-            .sortedByDescending { it.updatedAtMs }
+            .sortedWith(
+                compareByDescending<OfflineDownloadTask> { it.updatedAtMs }
+                    .thenBy { it.taskKey }
+            )
     }
     val rawActiveCoverKeys = remember(rawActiveTasks) {
         rawActiveTasks.map { task ->
@@ -1406,7 +1409,10 @@ private fun ActiveDownloadTaskCard(
                             )
                             Text(
                                 text = progressText,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.5.sp,
+                                    fontFeatureSettings = "tnum"
+                                ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1
                             )
