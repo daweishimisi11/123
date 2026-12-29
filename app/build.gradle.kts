@@ -62,6 +62,7 @@ android {
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "SITE_CONFIG_URL", "\"$escapedSiteConfigUrl\"")
+        buildConfigField("boolean", "BENCHMARK_BUILD", "false")
     }
 
     signingConfigs {
@@ -101,6 +102,10 @@ android {
         // Macrobenchmark 专用：release 级优化 + debug 签名，保证可安装且非 debuggable
         create("benchmark") {
             initWith(getByName("release"))
+            // 独立包名/版本名：与正式包、调试包同机共存互不影响
+            applicationIdSuffix = ".benchmark"
+            versionNameSuffix = "-benchmark"
+            buildConfigField("boolean", "BENCHMARK_BUILD", "true")
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
             isDebuggable = false

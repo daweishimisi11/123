@@ -42,6 +42,6 @@ class StartupBenchmark {
     }
 
     private companion object {
-        const val PACKAGE_NAME = "com.av123.video"
+        const val PACKAGE_NAME = "com.av123.video.glass.benchmark"
     }
 }

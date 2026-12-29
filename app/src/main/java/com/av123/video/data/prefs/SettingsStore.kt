@@ -339,8 +339,9 @@ internal fun resolveLegacyMediaLimitBytes(legacyPresetName: String?): Long? {
     return bytes?.let(::clampMediaCacheLimitBytes)
 }
 
-/** 阻止截屏默认值：release 默认开启，debug 默认关闭以便真机调试与截图 */
-internal val DEFAULT_SECURE_SCREEN_ENABLED: Boolean = !BuildConfig.DEBUG
+/** 阻止截屏默认值：release 默认开启；debug 与 benchmark 包默认关闭，便于真机调试、截图与性能采样 */
+internal val DEFAULT_SECURE_SCREEN_ENABLED: Boolean =
+    !BuildConfig.DEBUG && !BuildConfig.BENCHMARK_BUILD
 
 /** 应用锁默认值：debug 与 release 均默认关闭 */
 internal const val DEFAULT_APP_LOCK_ENABLED: Boolean = false
