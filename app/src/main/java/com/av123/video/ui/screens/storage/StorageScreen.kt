@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -503,6 +505,7 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
 private fun eligibleKinds(breakdown: CacheBreakdown): Set<CacheKind> =
     CacheKind.clearableKinds.filter { breakdown.bytesOf(it) > 0 && breakdown.clearableOf(it) }.toSet()
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StorageSummaryCard(
     breakdown: CacheBreakdown?,
@@ -520,32 +523,54 @@ private fun StorageSummaryCard(
 
         Spacer(Modifier.height(10.dp))
         val mediaLimitLabel = formatMediaCacheLimitGb(settings.mediaCacheLimitBytes)
+        val mp4RangeLimitLabel = formatMediaCacheLimitGb(settings.mp4RangeCacheLimitBytes)
         val imageLimitLabel = formatImageCacheLimitMb(settings.imageCacheLimitMb)
-        val summaryLimitsText = if (breakdown != null) {
-            stringResource(
-                R.string.storage_summary_limits,
-                formatCacheSize(breakdown.mediaBytes),
-                mediaLimitLabel,
-                formatCacheSize(breakdown.imageBytes),
-                imageLimitLabel,
-                breakdown.countOf(CacheKind.PAGE),
-                settings.pageCacheMaxEntries
+        val summaryLimitItems = if (breakdown != null) {
+            listOf(
+                stringResource(
+                    R.string.storage_summary_limit_media,
+                    formatCacheSize(breakdown.mediaBytes),
+                    mediaLimitLabel
+                ),
+                stringResource(
+                    R.string.storage_summary_limit_mp4_range,
+                    formatCacheSize(breakdown.mp4RangeBytes),
+                    mp4RangeLimitLabel
+                ),
+                stringResource(
+                    R.string.storage_summary_limit_image,
+                    formatCacheSize(breakdown.imageBytes),
+                    imageLimitLabel
+                ),
+                stringResource(
+                    R.string.storage_summary_limit_page,
+                    breakdown.countOf(CacheKind.PAGE),
+                    settings.pageCacheMaxEntries
+                )
             )
         } else {
-            stringResource(
-                R.string.storage_summary_limits_preset,
-                mediaLimitLabel,
-                imageLimitLabel,
-                settings.pageCacheMaxEntries
+            listOf(
+                stringResource(R.string.storage_summary_limit_media_preset, mediaLimitLabel),
+                stringResource(R.string.storage_summary_limit_mp4_range_preset, mp4RangeLimitLabel),
+                stringResource(R.string.storage_summary_limit_image_preset, imageLimitLabel),
+                stringResource(R.string.storage_summary_limit_page_preset, settings.pageCacheMaxEntries)
             )
         }
-        Text(
-            text = summaryLimitsText,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            textAlign = TextAlign.Center
-        )
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            summaryLimitItems.forEach { item ->
+                Text(
+                    text = item,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
 
         Spacer(Modifier.height(6.dp))
         val caption = when {
