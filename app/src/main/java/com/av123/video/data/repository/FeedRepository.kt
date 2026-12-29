@@ -139,9 +139,7 @@ class FeedRepository(
     private fun decodeHydratedEntries(entries: List<PageCacheEntity>) {
         entries.forEach { entity ->
             if (!PageCacheStore.isFeedKey(entity.cacheKey)) return@forEach
-            val decoded = runCatching {
-                AppJson.decodeFromString(HomeFeed.serializer(), entity.payloadJson)
-            }.getOrNull() ?: return@forEach
+            val decoded = pageCacheStore.decodeFeed(entity.payloadJson) ?: return@forEach
             val resolvedSiteId = decoded.siteId.ifBlank { DEFAULT_SITE_ID }
             val normalizedFeed = if (decoded.siteId.isBlank()) decoded.copy(siteId = resolvedSiteId) else decoded
             val sanitizedFeed = com.av123.video.data.source.GuruParsers.sanitizeHomeFeedNav(normalizedFeed)

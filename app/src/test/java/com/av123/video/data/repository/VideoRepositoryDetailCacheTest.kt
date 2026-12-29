@@ -190,14 +190,22 @@ class VideoRepositoryDetailCacheTest {
 
     @Test
     fun hydration_excludesDetailEntries() = runBlocking {
-        dao.entries[PageCacheStore.FEED_KEY] =
-            PageCacheEntity(PageCacheStore.FEED_KEY, "{}", 1)
+        val store = PageCacheStore(dao)
+        store.putFeed(
+            HomeFeed(
+                categories = emptyList(),
+                featured = emptyList(),
+                hot = emptyList(),
+                latest = emptyList(),
+                byCategory = emptyMap()
+            )
+        )
         dao.entries[PageCacheStore.detailKey("v1")] =
             PageCacheEntity(PageCacheStore.detailKey("v1"), "{}", 2)
 
-        val hydrated = PageCacheStore(dao).getForHydration()
+        val hydrated = store.getForHydration()
 
-        assertTrue(hydrated.any { it.cacheKey == PageCacheStore.FEED_KEY })
+        assertTrue(hydrated.any { PageCacheStore.isFeedKey(it.cacheKey) })
         assertTrue(hydrated.none { PageCacheStore.isDetailKey(it.cacheKey) })
     }
 

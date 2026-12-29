@@ -28,18 +28,30 @@ data class PageCacheStats(
     val listLikeCount: Int get() = feedCount + listCount
 }
 
+/** 页面缓存解析版本号：解析结构调整时递增，旧版本缓存读取时自动失效重拉 */
+internal const val CURRENT_PAGE_CACHE_PARSER_VERSION = 1
+
+/** 首页缓存信封：在不改 Room 表结构的前提下携带解析版本号 */
+@Serializable
+internal data class CachedFeedEnvelope(
+    val parserVersion: Int = 0,
+    val feed: HomeFeed
+)
+
 /** 列表页缓存载荷：label 为分栏栏目的显示名（分类页为 null） */
 @Serializable
 internal data class CachedListPage(
     val label: String? = null,
-    val page: CategoryPage
+    val page: CategoryPage,
+    val parserVersion: Int = 0
 )
 
 /** 详情页缓存载荷：合并后的完整影片 + 静态相关推荐（详情页 SWR 缓存） */
 @Serializable
 internal data class CachedDetail(
     val video: Video,
-    val related: List<Video> = emptyList()
+    val related: List<Video> = emptyList(),
+    val parserVersion: Int = 0
 )
 
 /**
@@ -59,13 +71,23 @@ class PageCacheStore(private val dao: PageCacheDao) {
     /** 全部缓存条目（诊断/兼容用途） */
     suspend fun getAll(): List<PageCacheEntity> = dao.getAll()
 
-    /** 冷启动水合：只取首页/列表页，避免把详情缓存整包读进内存 */
+    /** 冷启动水合：只取首页/列表页，避免把详情缓存整包读进内存；自动跳过旧解析版本缓存 */
     suspend fun getForHydration(): List<PageCacheEntity> =
-        dao.getAllForHydration().map { entity ->
-            if (!isFeedKey(entity.cacheKey)) entity
-            else {
-                val normalizedFeed = decodeFeed(entity.payloadJson) ?: return@map entity
-                entity.copy(payloadJson = AppJson.encodeToString(HomeFeed.serializer(), normalizedFeed))
+        dao.getAllForHydration().mapNotNull { entity ->
+            if (!isFeedKey(entity.cacheKey)) {
+                decodeList(entity.payloadJson) ?: return@mapNotNull null
+                entity
+            } else {
+                val normalizedFeed = decodeFeed(entity.payloadJson) ?: return@mapNotNull null
+                entity.copy(
+                    payloadJson = AppJson.encodeToString(
+                        CachedFeedEnvelope.serializer(),
+                        CachedFeedEnvelope(
+                            parserVersion = CURRENT_PAGE_CACHE_PARSER_VERSION,
+                            feed = normalizedFeed
+                        )
+                    )
+                )
             }
         }
 
@@ -137,8 +159,10 @@ class PageCacheStore(private val dao: PageCacheDao) {
             ?.let { entity -> decodeFeed(entity.payloadJson) }
 
     internal fun decodeFeed(json: String): HomeFeed? =
-        runCatching { AppJson.decodeFromString<HomeFeed>(json) }
+        runCatching { AppJson.decodeFromString(CachedFeedEnvelope.serializer(), json) }
             .getOrNull()
+            ?.takeIf { it.parserVersion == CURRENT_PAGE_CACHE_PARSER_VERSION }
+            ?.feed
             ?.let(::normalizeHomeFeed)
 
     suspend fun putFeed(feed: HomeFeed) {
@@ -146,7 +170,13 @@ class PageCacheStore(private val dao: PageCacheDao) {
             dao.upsert(
                 PageCacheEntity(
                     cacheKey = feedKey(feed.siteId),
-                    payloadJson = AppJson.encodeToString(HomeFeed.serializer(), feed),
+                    payloadJson = AppJson.encodeToString(
+                        CachedFeedEnvelope.serializer(),
+                        CachedFeedEnvelope(
+                            parserVersion = CURRENT_PAGE_CACHE_PARSER_VERSION,
+                            feed = feed
+                        )
+                    ),
                     cachedAt = System.currentTimeMillis()
                 )
             )
@@ -159,10 +189,11 @@ class PageCacheStore(private val dao: PageCacheDao) {
             decodeList(entity.payloadJson)?.let { it to entity.cachedAt }
         }
 
-    /** 反序列化列表页缓存载荷（损坏返回 null，调用方按无缓存处理） */
+    /** 反序列化列表页缓存载荷（损坏或解析版本过期返回 null，调用方按无缓存处理） */
     internal fun decodeList(json: String): CachedListPage? =
         runCatching { AppJson.decodeFromString(CachedListPage.serializer(), json) }
             .getOrNull()
+            ?.takeIf { it.parserVersion == CURRENT_PAGE_CACHE_PARSER_VERSION }
             ?.let { cached ->
                 val normalizedVideos = cached.page.videos.map(VideoCodeNormalizer::normalizeVideoPresentation)
                 if (normalizedVideos == cached.page.videos) cached
@@ -190,7 +221,11 @@ class PageCacheStore(private val dao: PageCacheDao) {
                     cacheKey = cacheKey,
                     payloadJson = AppJson.encodeToString(
                         CachedListPage.serializer(),
-                        CachedListPage(label = label, page = page)
+                        CachedListPage(
+                            label = label,
+                            page = page,
+                            parserVersion = CURRENT_PAGE_CACHE_PARSER_VERSION
+                        )
                     ),
                     cachedAt = System.currentTimeMillis()
                 )
@@ -211,13 +246,15 @@ class PageCacheStore(private val dao: PageCacheDao) {
         return entity?.let { row ->
             runCatching {
                 AppJson.decodeFromString(CachedDetail.serializer(), row.payloadJson)
-            }.getOrNull()?.let { detail ->
-                val normalized = detail.copy(
-                    video = VideoCodeNormalizer.normalizeVideoPresentation(detail.video),
-                    related = detail.related.map(VideoCodeNormalizer::normalizeVideoPresentation)
-                )
-                normalized to row.cachedAt
-            }
+            }.getOrNull()
+                ?.takeIf { it.parserVersion == CURRENT_PAGE_CACHE_PARSER_VERSION }
+                ?.let { detail ->
+                    val normalized = detail.copy(
+                        video = VideoCodeNormalizer.normalizeVideoPresentation(detail.video),
+                        related = detail.related.map(VideoCodeNormalizer::normalizeVideoPresentation)
+                    )
+                    normalized to row.cachedAt
+                }
         }
     }
 
@@ -254,7 +291,11 @@ class PageCacheStore(private val dao: PageCacheDao) {
                     cacheKey = detailKey(videoId, siteId),
                     payloadJson = AppJson.encodeToString(
                         CachedDetail.serializer(),
-                        CachedDetail(video, related)
+                        CachedDetail(
+                            video = video,
+                            related = related,
+                            parserVersion = CURRENT_PAGE_CACHE_PARSER_VERSION
+                        )
                     ),
                     cachedAt = System.currentTimeMillis()
                 )
