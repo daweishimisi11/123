@@ -117,6 +117,25 @@ internal fun resolvePlayerResumeAction(
 }
 
 /**
+ * 同一影片同一选集换源（如签名刷新、切码率）时是否允许原地 `setMediaItem` 复用既有 [ExoPlayer]：
+ * 仅当底层数据源类型（本地 `file://`、HLS 分片缓存、在线 MP4 Range 缓存、直连 HTTP）完全一致时才可复用，
+ * 避免在线 MP4 → 本地 `file://` 等跨类型切换时误用 `DefaultHttpDataSource` 触发 `ClassCastException`。
+ */
+internal fun shouldReusePlayerInPlace(
+    sameVideoEpisode: Boolean,
+    currentIsLocalFile: Boolean,
+    targetIsLocalFile: Boolean,
+    currentUseMediaCache: Boolean,
+    targetUseMediaCache: Boolean,
+    currentUseMp4RangeCache: Boolean,
+    targetUseMp4RangeCache: Boolean
+): Boolean =
+    sameVideoEpisode &&
+        currentIsLocalFile == targetIsLocalFile &&
+        currentUseMediaCache == targetUseMediaCache &&
+        currentUseMp4RangeCache == targetUseMp4RangeCache
+
+/**
  * 持有 [ExoPlayer] 实例，跨 Activity 配置变更（旋转、分屏等）时保持播放状态，
  * 避免切换横竖屏时重新加载 m3u8。
  */
@@ -149,6 +168,8 @@ class PlayerViewModel : ViewModel() {
     private var initializedKey: MediaKey? = null
     private var initializedEpisodeIndex: Int = -1
     private var activeVideoId: String = ""
+    private var initializedIsLocalFile: Boolean = false
+    private var initializedUseMediaCache: Boolean = false
     private var usingMp4RangeCache: Boolean = false
     private val activeHeadersRef = AtomicReference<Map<String, String>>(emptyMap())
 
@@ -320,10 +341,24 @@ class PlayerViewModel : ViewModel() {
             putAll(routedHeaders)
             putAll(headers)
         }
-        if (existing != null &&
+        val isLocalFile = isLocalFilePlaybackUrl(url)
+        val attachMediaCache = !isLocalFile && useMediaCache
+        val attachMp4RangeCache = !isLocalFile && useMp4RangeCache
+        val sameVideoEpisode = existing != null &&
             videoId.isNotBlank() &&
             initializedKey?.videoId == videoId &&
             initializedEpisodeIndex == episodeIndex
+
+        if (existing != null &&
+            shouldReusePlayerInPlace(
+                sameVideoEpisode = sameVideoEpisode,
+                currentIsLocalFile = initializedIsLocalFile,
+                targetIsLocalFile = isLocalFile,
+                currentUseMediaCache = initializedUseMediaCache,
+                targetUseMediaCache = attachMediaCache,
+                currentUseMp4RangeCache = usingMp4RangeCache,
+                targetUseMp4RangeCache = attachMp4RangeCache
+            )
         ) {
             acquireCoordinatorSlot()
             activeHeadersRef.set(effectiveHeaders)
@@ -338,7 +373,17 @@ class PlayerViewModel : ViewModel() {
 
         // 先向协调器抢占唯一槽位，确保旧页面的 ExoPlayer 与 MediaCodec 在新建实例前释放
         acquireCoordinatorSlot()
-        val pendingEviction = evictedSnapshot?.takeIf {
+        val transitionResume = if (sameVideoEpisode && existing != null) {
+            EvictedResumeSnapshot(
+                videoId = videoId,
+                episodeIndex = episodeIndex,
+                positionMs = existing.currentPosition.coerceAtLeast(0L),
+                wasPlaying = existing.playWhenReady
+            )
+        } else {
+            null
+        }
+        val pendingEviction = transitionResume ?: evictedSnapshot?.takeIf {
             videoId.isNotBlank() && it.videoId == videoId && it.episodeIndex == episodeIndex
         }
         // 首次初始化或切换影片/选集时先释放本 VM 残留的旧播放器（不清空刚抢占到的槽位）
@@ -373,11 +418,9 @@ class PlayerViewModel : ViewModel() {
         // 先读本地分片缓存，未命中回源并写回；
         // PROGRESSIVE_MP4 站点（如 Guru）走独立字节块 Range 缓存池（与 exo-media、offline-mp4 三池隔离），
         // 若为本地已下载 MP4（file://），经 DefaultDataSource 直接走 FileDataSource 离线播放。
-        val isLocalFile = isLocalFilePlaybackUrl(url)
-        val attachMp4RangeCache = !isLocalFile && useMp4RangeCache
         val dataSourceFactory: DataSource.Factory = when {
             isLocalFile -> DefaultDataSource.Factory(appContext, httpDataSourceFactory)
-            useMediaCache -> MediaCache.cacheDataSourceFactory(
+            attachMediaCache -> MediaCache.cacheDataSourceFactory(
                 context = appContext,
                 upstreamFactory = httpDataSourceFactory,
                 videoMeta = videoMeta
@@ -430,6 +473,8 @@ class PlayerViewModel : ViewModel() {
         initializedKey = key
         initializedEpisodeIndex = episodeIndex
         activeVideoId = videoId
+        initializedIsLocalFile = isLocalFile
+        initializedUseMediaCache = attachMediaCache
         usingMp4RangeCache = attachMp4RangeCache
         MediaCache.onPlayerCreated(videoId)
         if (attachMp4RangeCache) {
@@ -493,6 +538,8 @@ class PlayerViewModel : ViewModel() {
         initializedKey = null
         initializedEpisodeIndex = -1
         activeVideoId = ""
+        initializedIsLocalFile = false
+        initializedUseMediaCache = false
         usingMp4RangeCache = false
         detachState.clear()
         if (clearEvictedSnapshot) {
