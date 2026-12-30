@@ -7,7 +7,7 @@
 
 ---
 
-## 0. 全局硬性约束（所有批次必读）
+## 0. 全局硬性约束与已拍板决策（所有批次必读）
 
 1. **前置规范**：涉及 Haze / 玻璃改动前，先阅读 [haze-glass-guide](../../../.agents/skills/haze-glass-guide/SKILL.md) 与 [AGENTS.md](../../../AGENTS.md)。
 2. **观感红线**：未经用户明确确认，**严禁削弱 `ULTRA` 档光学参数**（`refractionDetailIntensity`、`refractionFoldStrength`、`ambientResponse`、`chromaMultiplier`、模糊半径等）。
@@ -15,11 +15,15 @@
    - 保持 `texture_view`，禁止改回 `SurfaceView`；
    - 业务弹窗/菜单/抽屉统一走 `AppModalOverlays.kt`（禁止裸调原生 `AlertDialog` / `ModalBottomSheet` / `DropdownMenu` / `Dialog` / `Popup`，仅 `ui/lock/AppLockGate.kt` 与 `AppModalOverlays.kt` 例外）；
    - 改动弹窗后运行：`git grep -n -E "(^|[^A-Za-z0-9_])(AlertDialog|ModalBottomSheet|DropdownMenu|ExposedDropdownMenu|TooltipBox|Dialog|Popup)\s*\(" app/src/main/java`。
-4. **原子提交与校验**：
-   - 不同目的改动拆分为多笔独立简体中文 Conventional Commits，严禁 `git add -A` / `git add .`；
-   - 触及登记大文件前先按 `AGENTS.md` 综合判定是否需要拆分（须先问用户、拆分与改行为分两笔 commit）；
-   - 校验按 `android-ci-release` 分级表执行：UI 改动至少跑 `.\gradlew.bat compileDebugKotlin lintDebug --console=plain`；改构建/依赖/benchmark 时跑对应完整门禁；纯文档跳过 Gradle。
-5. **进度同步**：每批完成后，同步在排查报告或本文件「状态总览」中标记完成状态、commit 哈希、验证结果与真机结论（如有）。
+4. **已拍板的产品/视觉决策（无人值守直接执行，无需再次询问）**：
+   - **`bannerStyle`（Batch 2）**：**接入 `AppSnackbar.kt`**，将底部提示条升级为液态玻璃胶囊（需传入 `hazeState` / `LocalOverlayHazeState` 并对齐文字与图标配色——因 `bannerStyle` 当前用 `inverseSurface` 底，需配 `onInverseSurface` 或调整为 `surfaceContainerHigh` 语义底；`NONE` 档回退实色）。
+   - **阴影真源（Batch 5）**：**统一使用外层 `Modifier.shadow`**，将仍非透明的 `GlassStyle.edgeShadow` 清零（对齐 `AppDropdownMenu` 在 `78b24bf3` 的先例），消除剩余双重阴影。
+   - **统计页 `StatsScopeSwitcher`（Batch 5）**：**移除列表内大号拟态分段条**；`ProfileComponents.kt:447` 点击某个空间的「今日观看」默认进入**该空间自身**统计，同时在 `StatsScreen` 的 `FloatingGlassHeader` `actions` 槽位新增一个**紧凑小玻璃胶囊**（复用 `WorkspaceSwitcherChip` 风格与 `AppDropdownMenu`）用于在「各空间 / 全部合并」之间切换（单独的合并统计总览入口与摘要卡片留待后续产品需求再评估，不借机大改个人页布局）。
+   - **大文件拆分边界**：由执行 agent 按 `AGENTS.md` 多因素标准**自行评估，仅做最必要的局部拆分**（不硬拆；拆分与改行为严格分两笔 commit）。
+   - **Batch 6（P3）边界**：无人值守阶段**仅产出 `GlassSurfaces.kt` 收口草案与单变量 benchmark 对比数据**，不自动合入破坏性架构重构。
+   - **本地校验与推送/CI**：`.github/workflows/ci.yml` 已配置为同时触发 `main` 与 `release/**`；因此**本地按 `android-ci-release` 分级表只跑必要最小校验**（UI 改动跑 `compileDebugKotlin lintDebug`，纯文档跳过 Gradle），每批校验通过并提交后允许**自动 push 到 `origin/release/v2.4.5-glass`**（严禁 `--force`）。
+5. **原子提交**：不同目的改动拆分为多笔独立简体中文 Conventional Commits，严禁 `git add -A` / `git add .`。
+6. **进度同步**：每批完成后，同步在本文件「状态总览」中标记完成状态、commit 哈希、验证结果与真机结论（如有）。
 
 ---
 
@@ -77,7 +81,7 @@
      - 将 `InWindowOverlayHost.kt:225` 的 `overlayHazeInput()` 内 `HazeSourceSelection.Behind.where { ... }` 按 `layerZIndex` 缓存，避免 4 处浮层每次重组新建 lambda。
   3. **死常量与死样式收口**：
      - `GlassStyles.kt:219/250` 改用 `GlassStyleTokens.BUTTON_BLUR_STANDARD/ULTRA`（若 `10/14dp` 与 `8/11dp` 观感有差异，先保留当前实际值并同步更新 token，避免擅自改变观感）；
-     - 对零调用的 `bannerStyle`（`:672`）：向用户确认是接入 `AppSnackbar.kt:115` 还是直接删除死代码。
+     - 对零调用的 `bannerStyle`（`:672`）：按第 0 节已拍板决策接入 `AppSnackbar.kt:115`（对齐文字/图标配色及 `NONE` 档实色回退）。
   4. **低成本状态/动效缺陷**：
      - `TopLevelTabHost.kt:241-243` 将 `mountedRoutes.add(activeRoute)` 移出组合体（例如 `mutableStateListOf` + `LaunchedEffect` 或确保无组合期副作用）；
      - `AppModalOverlays.kt:759-783` 修复下拉菜单液滴展开 `startScaleX/Y` 在首次 `contentSize == IntSize.Zero` 时锁死为回退值的问题。
@@ -142,7 +146,7 @@
   - `ui/screens/downloads/DownloadsScreen.kt`、`ui/screens/detail/DetailOfflineSheet.kt`、`DetailScreen.kt`
   - `ui/screens/stats/StatsScreen.kt`、`ui/screens/storage/StorageScreen.kt`
 - **核心任务（建议按 4 笔原子 commit 拆分）**：
-  1. **统一单一阴影真源（消除剩余双重阴影）**：统一约定保留 `Modifier.shadow` 还是 `GlassStyle.edgeShadow`（推荐二选一全站一致），处理：`FloatingGlassDock:429`、`FloatingGlassHeader:307/384`、`SiteSwitcherPill:433/468`、`WorkspaceSwitcherChip:131`、`ChannelFilterComponents:164/347`、`SearchScreen:409/644`、`AppModalOverlays:460/668`、`VideoPreviewDialog:409`、`FollowedScreen:727`、`FollowedSplitContent:744/854`。
+  1. **统一单一阴影真源（消除剩余双重阴影）**：按第 0 节已拍板决策统一保留外层 `Modifier.shadow`，将 `GlassStyle` 剩余非透明 `edgeShadow` 清零，处理：`FloatingGlassDock:429`、`FloatingGlassHeader:307/384`、`SiteSwitcherPill:433/468`、`WorkspaceSwitcherChip:131`、`ChannelFilterComponents:164/347`、`SearchScreen:409/644`、`AppModalOverlays:460/668`、`VideoPreviewDialog:409`、`FollowedScreen:727`、`FollowedSplitContent:744/854`。
   2. **统一底色叠加与顶栏遮罩**：
      - 将 `AppModalOverlays.kt:866` 浅色菜单 `0.16f` 底色并入 `GlassStyles.menuStyle`；
      - 将 `ChannelFilterComponents.kt:178/361` 激活态 `activeTint` 并入 `tintedGlassStyle` 或统一胶囊高亮；
@@ -150,7 +154,7 @@
   3. **圆角体系与默认菜单形状统一**：
      - 对齐 `AppModalOverlays.kt:325/503/712` 默认形状与 `AppShapes`，并检查 `WorkspaceSwitcherChip:157`、`ChannelVideoComponents:431`、`DetailOfflineSheet:324`、`DetailScreen:914`、`FollowedScreen:753`；
      - 收口手写圆角：`ChannelFilterComponents:74/338`（18dp/16dp）、`FollowedSplitContent:134`（14dp）、`DownloadsScreen:882-883/906/932`（10/14/5dp）、`DetailOfflineSheet:381/422`（10/5dp）、`StorageScreen:261`（24dp）；
-     - 决定 `StatsScreen.kt:245-315` 的 `StatsScopeSwitcher` 是否收口圆角/材质；
+     - 按第 0 节已拍板决策重构 `StatsScreen.kt:245-315`：移除列表内 `StatsScopeSwitcher` 拟态分段条，从 `ProfileComponents.kt:447`「今日观看」默认进入**当前空间**统计，并在 `StatsScreen` 的 `FloatingGlassHeader` `actions` 槽位新增紧凑小玻璃胶囊（复用 `WorkspaceSwitcherChip` 风格与 `AppDropdownMenu`）用于切换各空间 / 全部合并；
      - 评估在 `GlassStyles` 传显式 `shape` 对齐外部 `clip`。
   4. **`hazeGlassContainer` 合理化**：清理 `FloatingGlassHeader.kt:383` 单成员容器（或拆为多成员合并）；基于 Batch 1 基准决定是否把 `VideoFilterRow`（筛选胶囊 + `FilterResetCircleButton`）及顶栏相邻胶囊并入同一容器。
 - **验收与提交**：
