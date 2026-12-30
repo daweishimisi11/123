@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.av123.video.LocalAppContainer
+import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.model.Video
@@ -819,14 +820,13 @@ private fun SearchHistoryPanel(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .navigationBarsPadding()
             .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(
                 start = 16.dp,
                 end = 16.dp,
                 top = 4.dp,
-                bottom = 24.dp
+                bottom = 24.dp + LocalBottomBarInset.current
             )
     ) {
         Row(
@@ -926,7 +926,7 @@ private fun SearchResults(
             start = 16.dp,
             end = 16.dp,
             top = floatingHeaderTopInset() + 4.dp,
-            bottom = 24.dp
+            bottom = 24.dp + LocalBottomBarInset.current
         ),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(if (listLayout) 8.dp else 12.dp)

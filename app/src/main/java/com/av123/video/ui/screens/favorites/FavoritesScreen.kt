@@ -441,9 +441,7 @@ fun FavoritesScreen(
             snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(
-                    bottom = LocalBottomBarInset.current + if (floatingNavBar) navBarBottom else 0.dp
-                ),
+                .padding(bottom = LocalBottomBarInset.current),
             hazeState = pageHazeState
         )
     }

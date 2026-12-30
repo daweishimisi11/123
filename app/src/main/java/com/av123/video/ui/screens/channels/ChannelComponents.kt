@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.av123.video.data.repository.FollowedActress
+import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
 import com.av123.video.ui.theme.Motion
 import coil.compose.AsyncImage
@@ -197,7 +198,7 @@ internal fun EntriesGrid(
             start = 16.dp,
             end = 16.dp,
             top = topInset + 8.dp,
-            bottom = 24.dp
+            bottom = 24.dp + LocalBottomBarInset.current
         ),
         horizontalArrangement = Arrangement.spacedBy(if (singleColumn) 0.dp else 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)

@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.av123.video.R
+import com.av123.video.ui.components.navigationBarBottomInset
 import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.model.InfoChip
 import com.av123.video.data.model.Video
@@ -263,7 +264,14 @@ internal fun DetailBody(
     supportsPinCache: Boolean = true
 ) {
     val detailTextMetrics = rememberDetailTextMetrics()
-    Column(Modifier.padding(16.dp)) {
+    Column(
+        Modifier.padding(
+            start = 16.dp,
+            end = 16.dp,
+            top = 16.dp,
+            bottom = 16.dp + navigationBarBottomInset()
+        )
+    ) {
         ExpandableTitle(
             text = video.title,
             titleStyle = MaterialTheme.typography.titleMedium.copy(

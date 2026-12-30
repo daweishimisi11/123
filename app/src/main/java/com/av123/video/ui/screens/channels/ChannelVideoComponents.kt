@@ -71,6 +71,7 @@ import com.av123.video.LocalAppContainer
 import com.av123.video.data.crosssite.CrossSiteActressMatch
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.repository.FollowedActress
+import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
 import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.theme.Motion
@@ -924,7 +925,12 @@ internal fun VideosGrid(
         state = gridState,
         columns = GridCells.Fixed(if (listLayout) 1 else 2),
         modifier = modifier,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topInset + 8.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = topInset + 8.dp,
+            bottom = 24.dp + LocalBottomBarInset.current
+        ),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(if (listLayout) 8.dp else 10.dp)
     ) {

@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.av123.video.LocalAppContainer
+import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
 import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.diagnostics.DiagnosticLogStore
@@ -163,13 +164,12 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .hazeSource(state = pageHazeState, zIndex = 0f)
-                    .navigationBarsPadding(),
+                    .hazeSource(state = pageHazeState, zIndex = 0f),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
                     top = floatingHeaderTopInset() + 8.dp,
-                    bottom = 28.dp
+                    bottom = 28.dp + LocalBottomBarInset.current
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

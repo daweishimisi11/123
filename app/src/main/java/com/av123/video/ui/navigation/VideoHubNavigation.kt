@@ -159,25 +159,24 @@ private fun CompactShell() {
         animationSpec = Motion.pageEnter<Dp>(),
         label = "bottomBarReserved"
     )
-    // 悬浮时列表底部要让出胶囊高度
+    // 悬浮时列表底部要让出胶囊高度；二级页与悬浮态内容均贯穿底部手势条，统一通过 LocalBottomBarInset 避让
     val listBottomInset by animateDpAsState(
         targetValue = if (floatingNavBar && showBottomBar) 92.dp else 0.dp,
         animationSpec = Motion.pageEnter<Dp>(),
         label = "bottomBarListInset"
     )
+    val effectiveBottomBarInset = listBottomInset +
+        if (floatingNavBar || !showBottomBar) navBarBottom else 0.dp
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
-            contentWindowInsets = WindowInsets.navigationBars,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = {
                 AppSnackbarHost(
                     snackbarHostState,
                     // 悬浮态或没有底栏（详情等页面）时槽位高度为 0，Scaffold 不会为提示让位：
                     // 手动补上胶囊高度与手势条，提示才不会贴到屏幕最底
-                    modifier = Modifier.padding(
-                        bottom = listBottomInset +
-                            if (floatingNavBar || !showBottomBar) navBarBottom else 0.dp
-                    ),
+                    modifier = Modifier.padding(bottom = effectiveBottomBarInset),
                     hazeState = if (floatingNavBar && currentRoute != Routes.DETAIL && !detailFullscreen) {
                         hazeState
                     } else {
@@ -187,7 +186,7 @@ private fun CompactShell() {
             },
             bottomBar = { Spacer(Modifier.height(reservedBarHeight)) }
         ) { innerPadding ->
-            CompositionLocalProvider(LocalBottomBarInset provides listBottomInset) {
+            CompositionLocalProvider(LocalBottomBarInset provides effectiveBottomBarInset) {
                 NavHost(
                     navController = navController,
                     startDestination = Routes.TOP_LEVEL_HOST,
@@ -351,6 +350,9 @@ private fun ExpandedShell() {
     val listSnackbarGlass = glassMode != LiquidGlassMode.NONE &&
         !detailFullscreen &&
         listRoute != Routes.DETAIL
+    val showLeftBottomBar = !detailFullscreen && (listRoute == Routes.TOP_LEVEL_HOST || listRoute == null)
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val leftBottomBarInset = if (!showLeftBottomBar) navBarBottom else 0.dp
 
     Row(Modifier.fillMaxSize()) {
         // —— 左栏：列表侧（一级 Tab + 收藏/关注/统计/栏目/搜索均在此栏内切换） ——
@@ -360,17 +362,16 @@ private fun ExpandedShell() {
                 .fillMaxHeight()
         ) {
             Scaffold(
-                contentWindowInsets = WindowInsets.navigationBars,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 snackbarHost = {
                     AppSnackbarHost(
                         snackbarHostState,
+                        modifier = Modifier.padding(bottom = leftBottomBarInset),
                         hazeState = if (listSnackbarGlass) listHazeState else null
                     )
                 },
                 bottomBar = {
-                    BottomBarWithAnimation(
-                        visible = !detailFullscreen && (listRoute == Routes.TOP_LEVEL_HOST || listRoute == null)
-                    ) {
+                    BottomBarWithAnimation(visible = showLeftBottomBar) {
                         MorphingAppBottomBar(
                             navController = listNav,
                             currentRoute = activeTabRoute,
@@ -390,37 +391,39 @@ private fun ExpandedShell() {
                     }
                 }
             ) { innerPadding ->
-                NavHost(
-                    navController = listNav,
-                    startDestination = Routes.TOP_LEVEL_HOST,
-                    modifier = Modifier
-                        .padding(innerPadding)
-                        // 与左栏 Scaffold 的 snackbarHost 互为兄弟，供全局提示条采样（右栏详情独立不受影响）
-                        .then(
-                            if (listSnackbarGlass) Modifier.hazeSource(state = listHazeState, zIndex = 0f)
-                            else Modifier
-                        ),
-                    enterTransition = { fadeIn(Motion.FadeThrough) },
-                    exitTransition = { fadeOut(Motion.FadeThrough) },
-                    popEnterTransition = { fadeIn(Motion.FadeThrough) },
-                    popExitTransition = { fadeOut(Motion.FadeThrough) }
-                ) {
-                    listDestinations(
+                CompositionLocalProvider(LocalBottomBarInset provides leftBottomBarInset) {
+                    NavHost(
                         navController = listNav,
-                        scrollToTopTicks = scrollToTopTicks,
-                        bottomBarDestinationsState = bottomBarDestinationsState,
-                        activeTabRouteState = activeTabRouteState,
-                        tabAnimationModeState = tabAnimationModeState,
-                        // 列表点视频：展开态一律在右栏打开
-                        onVideoClick = { siteId, videoId ->
-                            detailNav.navigate(Routes.detail(videoId = videoId, siteId = siteId))
-                        },
-                        onPlayVideoClick = { siteId, videoId ->
-                            detailNav.navigate(
-                                Routes.detail(videoId = videoId, autoPlay = true, siteId = siteId)
-                            )
-                        }
-                    )
+                        startDestination = Routes.TOP_LEVEL_HOST,
+                        modifier = Modifier
+                            .padding(innerPadding)
+                            // 与左栏 Scaffold 的 snackbarHost 互为兄弟，供全局提示条采样（右栏详情独立不受影响）
+                            .then(
+                                if (listSnackbarGlass) Modifier.hazeSource(state = listHazeState, zIndex = 0f)
+                                else Modifier
+                            ),
+                        enterTransition = { fadeIn(Motion.FadeThrough) },
+                        exitTransition = { fadeOut(Motion.FadeThrough) },
+                        popEnterTransition = { fadeIn(Motion.FadeThrough) },
+                        popExitTransition = { fadeOut(Motion.FadeThrough) }
+                    ) {
+                        listDestinations(
+                            navController = listNav,
+                            scrollToTopTicks = scrollToTopTicks,
+                            bottomBarDestinationsState = bottomBarDestinationsState,
+                            activeTabRouteState = activeTabRouteState,
+                            tabAnimationModeState = tabAnimationModeState,
+                            // 列表点视频：展开态一律在右栏打开
+                            onVideoClick = { siteId, videoId ->
+                                detailNav.navigate(Routes.detail(videoId = videoId, siteId = siteId))
+                            },
+                            onPlayVideoClick = { siteId, videoId ->
+                                detailNav.navigate(
+                                    Routes.detail(videoId = videoId, autoPlay = true, siteId = siteId)
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }

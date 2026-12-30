@@ -512,15 +512,7 @@ fun FollowedScreen(
             snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .then(
-                    if (onBack == null) {
-                        Modifier.padding(
-                            bottom = LocalBottomBarInset.current + if (floatingNavBar) navBarBottom else 0.dp
-                        )
-                    } else {
-                        Modifier.navigationBarsPadding()
-                    }
-                ),
+                .padding(bottom = LocalBottomBarInset.current),
             hazeState = pageHazeState
         )
     }

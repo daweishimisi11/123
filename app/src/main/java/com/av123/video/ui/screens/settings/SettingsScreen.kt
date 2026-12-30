@@ -4,8 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import com.av123.video.LocalBottomBarInset
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -103,13 +103,12 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(state = pageHazeState, zIndex = 0f)
-                .navigationBarsPadding(),
+                .hazeSource(state = pageHazeState, zIndex = 0f),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
                 top = floatingHeaderTopInset() + 8.dp,
-                bottom = 28.dp
+                bottom = 28.dp + LocalBottomBarInset.current
             ),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
