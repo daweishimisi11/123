@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -238,13 +239,19 @@ internal fun TopLevelTabHost(
     }
     // 一级 Tab 常驻：访问过的页面保留组合与状态，仅将非可见页以 0 尺寸不放置隐藏（不绘制/不命中），
     // 返回已访问 Tab 时无需重建整页组合与列表项。
-    val mountedRoutes = remember { mutableListOf<String>() }
-    if (activeRoute !in mountedRoutes) {
-        mountedRoutes.add(activeRoute)
+    // 不在组合体内修改列表：首帧通过 renderRoutes 临时包含 activeRoute，持久化写入放到 LaunchedEffect。
+    val mountedRoutes = remember { mutableStateListOf(activeRoute) }
+    LaunchedEffect(activeRoute) {
+        if (activeRoute !in mountedRoutes) {
+            mountedRoutes.add(activeRoute)
+        }
+    }
+    val renderRoutes = remember(mountedRoutes.size, activeRoute) {
+        if (activeRoute in mountedRoutes) mountedRoutes.toList() else mountedRoutes + activeRoute
     }
 
     Box(modifier = modifier.fillMaxSize().background(pageBackground)) {
-        mountedRoutes.forEach { route ->
+        renderRoutes.forEach { route ->
             androidx.compose.runtime.key(route) {
                 val visible = route in visibleRoutes
                 val visibleIndex = visibleRoutes.indexOf(route)
