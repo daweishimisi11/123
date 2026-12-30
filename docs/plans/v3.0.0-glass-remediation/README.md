@@ -32,7 +32,7 @@
 | 批次 | 优先级 | 建议会话方式 | 是否需真机 | 当前状态 |
 | --- | --- | --- | --- | --- |
 | **Batch 1** | P0-A | 独立对话 | **必须**（release/benchmark 测帧） | 已完成（脚本 `31afa6c` + [基线报告](../../baselines/v3.0.0-glass/benchmark-gfxinfo-baseline.md)：`combined` ULTRA 3.66%→3.30% / p95 29→27ms；`home_scroll` 1.8% / 0 miss；`chrome_interact` 为最大热点；`profileinstaller:1.4.0` 已传递打入，自有 Baseline Profile 建议 Batch 5 后补） |
-| **Batch 2** | P0-B | 独立对话 | 可选（深浅色抽检联想面板/菜单） | 待开始 |
+| **Batch 2** | P0-B | 独立对话 | 可选（深浅色抽检联想面板/菜单） | 已完成（`1d29b58`/`24806d3`/`86d5667`/`dba678d`/`49e3a28`：`SearchScreen` 源外化与 `menuStyle`、AAR 核验 `material3()` 已 `remember`、缓存 `HazeBlurStyle`/`HazeSourceSelection`、`BUTTON_BLUR` 收口与 `bannerStyle` 接入 `AppSnackbar`、修复 `mountedRoutes` 副作用与菜单液滴展开起点；`compileDebugKotlin`/`lintDebug`/`InWindowOverlayStackTest` 通过，待按需真机抽检） |
 | **Batch 3** | P1-A | 独立对话 | **建议**（切站跟手与弹窗列表复测） | 待开始 |
 | **Batch 4** | P1-B | 独立对话 | **建议**（切 Tab / 频道搜索 / 底栏切换） | 待开始 |
 | **Batch 5** | P2 | 独立对话 | **必须**（深浅色阴影/圆角/材质核验） | 待开始 |
