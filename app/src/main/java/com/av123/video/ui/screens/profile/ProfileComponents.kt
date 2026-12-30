@@ -64,6 +64,7 @@ import com.av123.video.ui.theme.AppTypeScale
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.theme.appCardContainerColor
+import com.av123.video.ui.theme.appGlassBackdropBlur
 import com.av123.video.ui.util.formatWatchDurationMs
 import com.av123.video.ui.util.relativeTime
 import com.av123.video.ui.util.rememberAppHaptics
@@ -1065,9 +1066,10 @@ private fun StackedFolderFrame(
                         .align(Alignment.BottomEnd)
                         .padding(6.dp)
                         .clip(AppShapes.Small)
-                        .hazeBlur(
-                            input = HazeInput.Sources(coverHazeState),
-                            style = badgeBlurStyle
+                        .appGlassBackdropBlur(
+                            hazeState = coverHazeState,
+                            style = badgeBlurStyle,
+                            fallbackColor = Color.Black.copy(alpha = 0.68f),
                         )
                         .border(
                             width = 0.5.dp,
