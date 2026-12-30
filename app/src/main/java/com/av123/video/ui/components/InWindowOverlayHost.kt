@@ -13,7 +13,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -261,12 +263,22 @@ fun InWindowOverlayHost(
     val rootHazeState = rememberHazeState()
     val isAppLocked = LocalAppLockState.current?.unlocked == false
 
-    val hasAnyOverlay = controller.entries.isNotEmpty()
-    val topCoversAccessibility = controller.entries.lastOrNull()?.blocksBackgroundAccessibility == true
-    val topBackEntryId = resolveTopBackHandlerEntryId(
-        entries = controller.entries.map { it.toMeta() },
-        isAppLocked = isAppLocked
-    )
+    val hasAnyOverlay by remember(controller) {
+        derivedStateOf { controller.entries.isNotEmpty() }
+    }
+    val topCoversAccessibility by remember(controller) {
+        derivedStateOf {
+            controller.entries.lastOrNull()?.blocksBackgroundAccessibility == true
+        }
+    }
+    val topBackEntryId by remember(controller, isAppLocked) {
+        derivedStateOf {
+            resolveTopBackHandlerEntryId(
+                entries = controller.entries.map { it.toMeta() },
+                isAppLocked = isAppLocked
+            )
+        }
+    }
 
     CompositionLocalProvider(
         LocalInWindowOverlayController provides controller,
@@ -308,128 +320,159 @@ fun InWindowOverlayHost(
             }
 
             // 活跃浮层栈：严格按有限递增 zIndex 渲染；锁定期间冻结重绘且不销毁组合树与内部状态
+            val totalEntries = controller.entries.size
             controller.entries.forEachIndexed { index, entry ->
-                val isTop = index == controller.entries.lastIndex
-                val hasOverlayAbove = !isTop
-                val isCoveredByTop = isLayerCoveredByOverlay(index, controller.entries.size) &&
-                    controller.entries.lastOrNull()?.blocksBackgroundAccessibility == true
+                key(entry.id) {
+                    val isTop = index == totalEntries - 1
+                    val hasOverlayAbove = !isTop
+                    val isCoveredByTop = isLayerCoveredByOverlay(index, totalEntries) &&
+                        topCoversAccessibility
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .zIndex(entry.zIndex)
-                        // 仅当上方还有其他浮层时才将本层登记为 Haze 采样源，避免单浮层多余离屏录制
-                        .then(
-                            if (hasOverlayAbove) {
-                                Modifier.hazeSource(
-                                    state = rootHazeState,
-                                    zIndex = entry.zIndex,
-                                    key = entry.id
-                                )
-                            } else {
-                                Modifier
-                            }
-                        )
-                        // 应用锁生效期间冻结浮层重绘，同时完整保留其组合树与输入/滚动/播放状态
-                        .drawWithContent {
-                            if (!isAppLocked) {
-                                drawContent()
-                            }
-                        }
-                        .focusProperties { canFocus = !isAppLocked && !isCoveredByTop }
-                        .then(
-                            if (isCoveredByTop || isAppLocked) {
-                                Modifier.semantics { hideFromAccessibility() }
-                            } else {
-                                Modifier
-                            }
-                        )
-                ) {
-                    // 遮罩层：拦截下层全部点击/拖拽事件，并按配置响应外部点击关闭
-                    val scrimModifier = Modifier
-                        .fillMaxSize()
-                        .then(
-                            if (entry.hasScrim) {
-                                Modifier.drawBehind {
-                                    val scrim = entry.scrimColor()
-                                    if (scrim.alpha > 0f) {
-                                        drawRect(color = scrim)
-                                    }
-                                }
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .then(
-                            if (entry.consumeAllBackgroundInput) {
-                                Modifier.pointerInput(
-                                    entry.id,
-                                    isAppLocked,
-                                    isTop,
-                                    entry.dismissOnClickOutside
-                                ) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                        down.consume()
-                                        val slop = viewConfiguration.touchSlop
-                                        var canceledOrDragged = false
-                                        while (true) {
-                                            val event = awaitPointerEvent()
-                                            event.changes.forEach { change ->
-                                                if (change.id == down.id) {
-                                                    val moved = (change.position - down.position).getDistance()
-                                                    if (moved > slop) canceledOrDragged = true
-                                                }
-                                                change.consume()
-                                            }
-                                            val downChange = event.changes.firstOrNull { it.id == down.id }
-                                            if (downChange == null || !downChange.pressed) {
-                                                break
-                                            }
-                                        }
-                                        if (!canceledOrDragged &&
-                                            !isAppLocked &&
-                                            isTop &&
-                                            entry.dismissOnClickOutside
-                                        ) {
-                                            entry.onDismissRequest?.invoke()
-                                        }
-                                    }
-                                }
-                            } else if (entry.dismissOnClickOutside) {
-                                Modifier.clickable(
-                                    interactionSource = remember(entry.id) {
-                                        MutableInteractionSource()
-                                    },
-                                    indication = null,
-                                    enabled = !isAppLocked && isTop
-                                ) {
-                                    entry.onDismissRequest?.invoke()
-                                }
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .clearAndSetSemantics {}
-
-                    if (entry.hasScrim || entry.consumeAllBackgroundInput || entry.dismissOnClickOutside) {
-                        Box(modifier = scrimModifier)
-                    }
-
-                    // 严格 LIFO 返回栈：置于 entry.content 之前注册，使内容内自定义 BackHandler 仍可优先接管
-                    BackHandler(
-                        enabled = entry.id == topBackEntryId && entry.onDismissRequest != null
-                    ) {
-                        entry.onDismissRequest?.invoke()
-                    }
-
-                    CompositionLocalProvider(LocalCurrentOverlayZIndex provides entry.zIndex) {
-                        entry.content(entry.zIndex)
-                    }
+                    OverlayLayer(
+                        entry = entry,
+                        rootHazeState = rootHazeState,
+                        isAppLocked = isAppLocked,
+                        isTop = isTop,
+                        hasOverlayAbove = hasOverlayAbove,
+                        isCoveredByTop = isCoveredByTop,
+                        isTopBackTarget = entry.id == topBackEntryId
+                    )
                 }
             }
         }
     }
+}
+
+/** 单个浮层容器：将遮罩/输入拦截/返回栈与 [OverlayEntryContentHost] 分层隔离 */
+@Composable
+private fun OverlayLayer(
+    entry: OverlayEntry,
+    rootHazeState: HazeState,
+    isAppLocked: Boolean,
+    isTop: Boolean,
+    hasOverlayAbove: Boolean,
+    isCoveredByTop: Boolean,
+    isTopBackTarget: Boolean
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(entry.zIndex)
+            // 仅当上方还有其他浮层时才将本层登记为 Haze 采样源，避免单浮层多余离屏录制
+            .then(
+                if (hasOverlayAbove) {
+                    Modifier.hazeSource(
+                        state = rootHazeState,
+                        zIndex = entry.zIndex,
+                        key = entry.id
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            // 应用锁生效期间冻结浮层重绘，同时完整保留其组合树与输入/滚动/播放状态
+            .drawWithContent {
+                if (!isAppLocked) {
+                    drawContent()
+                }
+            }
+            .focusProperties { canFocus = !isAppLocked && !isCoveredByTop }
+            .then(
+                if (isCoveredByTop || isAppLocked) {
+                    Modifier.semantics { hideFromAccessibility() }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        // 遮罩层：拦截下层全部点击/拖拽事件，并按配置响应外部点击关闭
+        val scrimModifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (entry.hasScrim) {
+                    Modifier.drawBehind {
+                        val scrim = entry.scrimColor()
+                        if (scrim.alpha > 0f) {
+                            drawRect(color = scrim)
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .then(
+                if (entry.consumeAllBackgroundInput) {
+                    Modifier.pointerInput(
+                        entry.id,
+                        isAppLocked,
+                        isTop,
+                        entry.dismissOnClickOutside
+                    ) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val slop = viewConfiguration.touchSlop
+                            var canceledOrDragged = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                event.changes.forEach { change ->
+                                    if (change.id == down.id) {
+                                        val moved = (change.position - down.position).getDistance()
+                                        if (moved > slop) canceledOrDragged = true
+                                    }
+                                    change.consume()
+                                }
+                                val downChange = event.changes.firstOrNull { it.id == down.id }
+                                if (downChange == null || !downChange.pressed) {
+                                    break
+                                }
+                            }
+                            if (!canceledOrDragged &&
+                                !isAppLocked &&
+                                isTop &&
+                                entry.dismissOnClickOutside
+                            ) {
+                                entry.onDismissRequest?.invoke()
+                            }
+                        }
+                    }
+                } else if (entry.dismissOnClickOutside) {
+                    Modifier.clickable(
+                        interactionSource = remember(entry.id) {
+                            MutableInteractionSource()
+                        },
+                        indication = null,
+                        enabled = !isAppLocked && isTop
+                    ) {
+                        entry.onDismissRequest?.invoke()
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .clearAndSetSemantics {}
+
+        if (entry.hasScrim || entry.consumeAllBackgroundInput || entry.dismissOnClickOutside) {
+            Box(modifier = scrimModifier)
+        }
+
+        // 严格 LIFO 返回栈：置于内容之前注册，使内容内自定义 BackHandler 仍可优先接管
+        BackHandler(
+            enabled = isTopBackTarget && entry.onDismissRequest != null
+        ) {
+            entry.onDismissRequest?.invoke()
+        }
+
+        CompositionLocalProvider(LocalCurrentOverlayZIndex provides entry.zIndex) {
+            OverlayEntryContentHost(entry = entry)
+        }
+    }
+}
+
+/** 独立重启边界：将 [OverlayEntry.content] 的快照读取限定在本层，更新时不会带动宿主与兄弟浮层重组 */
+@Composable
+private fun OverlayEntryContentHost(entry: OverlayEntry) {
+    entry.content(entry.zIndex)
 }
 
 /**
