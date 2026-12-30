@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -142,6 +143,11 @@ internal fun buildHeaderFadeBrush(
 fun statusBarTopInset(): Dp =
     WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
+/** 返回当前底部系统导航栏/手势横条高度（dp），用于边到边滚动列表底部避让 */
+@Composable
+fun navigationBarBottomInset(): Dp =
+    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
 /** 返回悬浮玻璃顶栏实际占据的顶部总高度（状态栏 + 顶栏主行高度） */
 @Composable
 fun floatingHeaderTopInset(barHeight: Dp = FLOATING_HEADER_BAR_HEIGHT): Dp =
@@ -176,7 +182,7 @@ fun FloatingGlassHeader(
     val hasBottom = bottomContent != null && bottomHeight > 0.dp
     val totalBarHeight = statusBarTop + barHeight + if (hasBottom) bottomHeight else 0.dp
     val topAlpha = when (glassMode) {
-        LiquidGlassMode.NONE -> 0.94f
+        LiquidGlassMode.NONE -> 1f
         LiquidGlassMode.STANDARD -> if (isDark) 0.72f else 0.78f
         LiquidGlassMode.ULTRA -> if (isDark) 0.58f else 0.66f
     }

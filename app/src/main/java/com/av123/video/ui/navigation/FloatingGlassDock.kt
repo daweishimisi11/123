@@ -516,17 +516,21 @@ internal fun FloatingGlassDock(
                 }
                 .clip(lensShape)
 
-            // 静止态丝滑圆润底色胶囊，抬升时柔和退去化为通透透镜（透明度在绘制阶段读取）
+            // 静止态丝滑圆润底色胶囊，抬升时柔和退去化为通透透镜（NONE 档保持纯实色无透出）
             Box(
                 modifier = lensBoxModifier.drawBehind {
                     drawRect(
-                        color = scheme.primaryContainer.copy(
-                            alpha = lerp(
-                                if (isDark) 0.62f else 0.78f,
-                                if (glassMode == LiquidGlassMode.NONE) 0.72f else 0.08f,
-                                lift.value
+                        color = if (glassMode == LiquidGlassMode.NONE) {
+                            scheme.primaryContainer
+                        } else {
+                            scheme.primaryContainer.copy(
+                                alpha = lerp(
+                                    if (isDark) 0.62f else 0.78f,
+                                    0.08f,
+                                    lift.value
+                                )
                             )
-                        )
+                        }
                     )
                 }
             )
@@ -548,11 +552,15 @@ internal fun FloatingGlassDock(
         //    - 外层（outside）：排除透镜路径，全部使用 onSurface，并加极轻文字投影提升可读性
         //      （不改动玻璃本体参数，保留 ULTRA 穿透观感）
         val labelShadowBlurPx = with(density) { (if (isDark) 3.5.dp else 3.dp).toPx() }
-        val unselectedLabelShadow = Shadow(
-            color = Color.Black.copy(alpha = if (isDark) 0.45f else 0.24f),
-            offset = Offset(0f, with(density) { 0.5.dp.toPx() }),
-            blurRadius = labelShadowBlurPx
-        )
+        val unselectedLabelShadow = if (glassMode == LiquidGlassMode.NONE) {
+            null
+        } else {
+            Shadow(
+                color = Color.Black.copy(alpha = if (isDark) 0.45f else 0.24f),
+                offset = Offset(0f, with(density) { 0.5.dp.toPx() }),
+                blurRadius = labelShadowBlurPx
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()

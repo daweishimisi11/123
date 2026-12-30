@@ -521,7 +521,11 @@ fun SiteSwitcherPill(
                 translationY = g.centerY - baseLensHeightPx / 2f
                 scaleX = (g.width / baseLensWidthPx).coerceAtLeast(0.01f)
                 scaleY = (g.height / baseLensHeightPx).coerceAtLeast(0.01f)
-                shadowElevation = lerp(1f, if (isDark) 10f else 8f, g.lift).dp.toPx()
+                shadowElevation = if (glassMode == LiquidGlassMode.NONE) {
+                    0f
+                } else {
+                    lerp(1f, if (isDark) 10f else 8f, g.lift).dp.toPx()
+                }
                 shape = pillShape
                 clip = true
                 ambientShadowColor = Color.Black.copy(alpha = if (isDark) 0.38f else 0.16f)
@@ -552,42 +556,37 @@ fun SiteSwitcherPill(
         } else {
             Box(
                 modifier = lensModifier.drawBehind {
-                    val l = computeEffectiveLift()
-                    // 与 STANDARD/ULTRA 静止态及底栏一致使用 primaryContainer，确保内层 primary 前景清晰可读
-                    drawRect(
-                        color = scheme.primaryContainer.copy(
-                            alpha = lerp(1f, if (isDark) 0.24f else 0.20f, l)
-                        )
-                    )
-                    if (l > 0.05f) {
-                        val corner = size.height / 2f
-                        drawRoundRect(
-                            color = scheme.primary.copy(alpha = 0.42f * l),
-                            cornerRadius = CornerRadius(corner, corner),
-                            style = Stroke(width = 0.75.dp.toPx())
-                        )
-                    }
+                    // NONE 档保持纯实色 primaryContainer，按压/拖动也不降透明度发虚，彻底消除残留玻璃感
+                    drawRect(color = scheme.primaryContainer)
                 }
             )
         }
 
         // 3. 双层裁剪文字：
-        //    - 外层（透镜外）：onSurface Medium + 极轻文字投影（不改玻璃参数）
+        //    - 外层（透镜外）：onSurface Medium + 玻璃态极轻文字投影（NONE 档去除投影保持纯实色观感）
         val labelShadowBlurPx = with(density) { (if (isDark) 3.5.dp else 3.dp).toPx() }
         val shadowOffsetYPx = with(density) { 0.5.dp.toPx() }
-        val outerShadow = remember(isDark, labelShadowBlurPx, shadowOffsetYPx) {
-            Shadow(
-                color = Color.Black.copy(alpha = if (isDark) 0.45f else 0.24f),
-                offset = Offset(0f, shadowOffsetYPx),
-                blurRadius = labelShadowBlurPx
-            )
+        val outerShadow = remember(glassMode, isDark, labelShadowBlurPx, shadowOffsetYPx) {
+            if (glassMode == LiquidGlassMode.NONE) {
+                null
+            } else {
+                Shadow(
+                    color = Color.Black.copy(alpha = if (isDark) 0.45f else 0.24f),
+                    offset = Offset(0f, shadowOffsetYPx),
+                    blurRadius = labelShadowBlurPx
+                )
+            }
         }
-        val liftedInnerShadow = remember(isDark, labelShadowBlurPx, shadowOffsetYPx) {
-            Shadow(
-                color = Color.Black.copy(alpha = if (isDark) 0.50f else 0.30f),
-                offset = Offset(0f, shadowOffsetYPx),
-                blurRadius = labelShadowBlurPx
-            )
+        val liftedInnerShadow = remember(glassMode, isDark, labelShadowBlurPx, shadowOffsetYPx) {
+            if (glassMode == LiquidGlassMode.NONE) {
+                null
+            } else {
+                Shadow(
+                    color = Color.Black.copy(alpha = if (isDark) 0.50f else 0.30f),
+                    offset = Offset(0f, shadowOffsetYPx),
+                    blurRadius = labelShadowBlurPx
+                )
+            }
         }
         // drawWithContent 置于 horizontal padding 之前，使裁剪路径与外层胶囊/透镜坐标系精确对齐
         Box(
@@ -664,7 +663,9 @@ fun SiteSwitcherPill(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = 1f - computeEffectiveLift() }
+                        .graphicsLayer {
+                            alpha = if (glassMode == LiquidGlassMode.NONE) 1f else 1f - computeEffectiveLift()
+                        }
                 ) {
                     SiteLabelsRow(
                         sites = stableSites,
@@ -676,20 +677,22 @@ fun SiteSwitcherPill(
                         onAccessibleSelect = null
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = computeEffectiveLift() }
-                ) {
-                    SiteLabelsRow(
-                        sites = stableSites,
-                        activeSiteId = activeSiteId,
-                        tint = scheme.onSurface,
-                        fontWeight = FontWeight.Bold,
-                        textShadow = liftedInnerShadow,
-                        exposeSemantics = false,
-                        onAccessibleSelect = null
-                    )
+                if (glassMode != LiquidGlassMode.NONE) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = computeEffectiveLift() }
+                    ) {
+                        SiteLabelsRow(
+                            sites = stableSites,
+                            activeSiteId = activeSiteId,
+                            tint = scheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            textShadow = liftedInnerShadow,
+                            exposeSemantics = false,
+                            onAccessibleSelect = null
+                        )
+                    }
                 }
             }
         }
