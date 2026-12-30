@@ -9,12 +9,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,7 +28,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
@@ -39,20 +43,28 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.av123.video.LocalBottomBarInset
+import com.av123.video.data.prefs.LiquidGlassMode
+import com.av123.video.ui.components.AppGlassPill
 import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.FloatingHeaderTitle
 import com.av123.video.ui.components.GlassIconButton
+import com.av123.video.ui.components.GlassSurfacePresets
+import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.LocalLiquidGlassMode
+import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import androidx.compose.material3.TopAppBar
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -341,6 +353,13 @@ fun DownloadsScreen(
     }
 
     val pageHazeState = rememberHazeState()
+    val initialPage = if (activeTasks.isNotEmpty()) 0 else 1
+    val pagerState = rememberPagerState(
+        initialPage = initialPage.coerceIn(0, 1),
+        pageCount = { 2 }
+    )
+    val totalHeaderInset = floatingHeaderTopInset() + DOWNLOADS_TAB_BAR_HEIGHT
+    val bottomInset = LocalBottomBarInset.current
     Box(modifier = Modifier.fillMaxSize()) {
         DownloadsPagerContent(
             activeTasks = activeTasks,
@@ -350,7 +369,11 @@ fun DownloadsScreen(
             isMediaVideoActive = isMediaVideoActive,
             deletingVideoKey = deletingVideoKey,
             pinningVideoKey = pinningVideoKey,
-            initialPage = if (activeTasks.isNotEmpty()) 0 else 1,
+            initialPage = initialPage,
+            pagerState = pagerState,
+            showTabBar = false,
+            topInset = totalHeaderInset,
+            bottomInset = bottomInset,
             onOpenVideo = { siteId, rawVideoId ->
                 haptics.tick()
                 onVideoClick(siteId, rawVideoId)
@@ -443,11 +466,23 @@ fun DownloadsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .hazeSource(state = pageHazeState, zIndex = 0f)
-                .padding(top = floatingHeaderTopInset())
         )
 
         FloatingGlassHeader(
             hazeState = pageHazeState,
+            bottomHeight = DOWNLOADS_TAB_BAR_HEIGHT,
+            overflowHeight = 32.dp,
+            bottomContent = {
+                DownloadsGlassTabBar(
+                    pagerState = pagerState,
+                    activeCount = activeTasks.size,
+                    completedCount = offlineVideos.size,
+                    hazeState = pageHazeState,
+                    onSelectPage = { page ->
+                        scope.launch { pagerState.animateScrollToPage(page) }
+                    }
+                )
+            },
             modifier = Modifier.align(Alignment.TopCenter),
             navigationIcon = {
                 GlassIconButton(
@@ -633,9 +668,121 @@ fun DownloadsScreen(
     }
 }
 
+private val DOWNLOADS_TAB_BAR_HEIGHT: Dp = 50.dp
+private val DOWNLOADS_TAB_PILL_HEIGHT: Dp = 40.dp
+private val DOWNLOADS_TAB_PILL_INNER_PADDING: Dp = 3.dp
+
 /**
- * 离线与下载双标签滑动主体：顶部 [PrimaryTabRow] 与下方 [HorizontalPager] 共享同一 [pagerState]，
+ * 离线与下载液态玻璃分段胶囊栏：
+ * - 复用 [AppGlassPill] 与 [GlassStyles.switcherPillStyle]，在 `NONE` 档自动回退纯实色；
+ * - 滑动指示块在 `graphicsLayer` 阶段读取 `pagerState.currentPage + currentPageOffsetFraction`，
+ *   保持与 [HorizontalPager] 的 120Hz 实时跟手同步且避免组合期逐帧重组；
+ * - 显式暴露 `Role.Tab` 与 `selected` 语义，兼容无障碍与界面测试断言。
+ */
+@Composable
+private fun DownloadsGlassTabBar(
+    pagerState: PagerState,
+    activeCount: Int,
+    completedCount: Int,
+    hazeState: HazeState?,
+    onSelectPage: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    val glassMode = LocalLiquidGlassMode.current
+    val haptics = rememberAppHaptics()
+    val density = LocalDensity.current
+    val pillStyle = GlassStyles.switcherPillStyle(mode = glassMode)
+
+    val activeLabel = if (activeCount > 0) {
+        stringResource(R.string.downloads_tab_active_count, activeCount)
+    } else {
+        stringResource(R.string.downloads_tab_active)
+    }
+    val completedLabel = if (completedCount > 0) {
+        stringResource(R.string.downloads_tab_completed_count, completedCount)
+    } else {
+        stringResource(R.string.downloads_tab_completed)
+    }
+    val labels = listOf(activeLabel, completedLabel)
+    val indicatorColor = if (glassMode == LiquidGlassMode.NONE) {
+        scheme.primaryContainer
+    } else {
+        scheme.primaryContainer.copy(alpha = if (isDark) 0.68f else 0.84f)
+    }
+
+    AppGlassPill(
+        hazeState = hazeState,
+        style = pillStyle,
+        shape = AppShapes.Pill,
+        elevation = GlassSurfacePresets.Pill,
+        fallbackColor = scheme.surfaceContainerHigh,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .height(DOWNLOADS_TAB_PILL_HEIGHT)
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(DOWNLOADS_TAB_PILL_INNER_PADDING)
+        ) {
+            val segmentWidth = maxWidth / 2f
+            val segmentWidthPx = with(density) { segmentWidth.toPx() }
+            // 滑动选中底块（图层阶段读取连续翻页偏移，不触发重组）
+            Box(
+                modifier = Modifier
+                    .width(segmentWidth)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        val fraction = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                            .coerceIn(0f, 1f)
+                        translationX = fraction * segmentWidthPx
+                    }
+                    .clip(AppShapes.Pill)
+                    .background(indicatorColor)
+            )
+            Row(modifier = Modifier.fillMaxSize()) {
+                labels.forEachIndexed { index, label ->
+                    val selected = pagerState.currentPage == index
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(AppShapes.Pill)
+                            .selectable(
+                                selected = selected,
+                                role = Role.Tab,
+                                onClick = {
+                                    if (!selected) {
+                                        haptics.tick()
+                                        onSelectPage(index)
+                                    }
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 离线与下载双标签滑动主体：与 [DownloadsGlassTabBar] 共享同一 [pagerState]，
  * 支持点击标签平滑翻页与左右手势滑动切换「正在下载」「已离线」。
+ * 独立调用（如测试场景）且 [showTabBar] 为 true 时自带顶部液态玻璃胶囊栏。
  */
 @Composable
 internal fun DownloadsPagerContent(
@@ -647,6 +794,13 @@ internal fun DownloadsPagerContent(
     deletingVideoKey: String? = null,
     pinningVideoKey: String? = null,
     initialPage: Int = if (activeTasks.isNotEmpty()) 0 else 1,
+    pagerState: PagerState = rememberPagerState(
+        initialPage = initialPage.coerceIn(0, 1),
+        pageCount = { 2 }
+    ),
+    showTabBar: Boolean = true,
+    topInset: Dp = 0.dp,
+    bottomInset: Dp = 0.dp,
     onOpenVideo: (siteId: String, rawVideoId: String) -> Unit = { _, _ -> },
     onPauseTask: (OfflineDownloadTask) -> Unit = {},
     onResumeTask: (OfflineDownloadTask) -> Unit = {},
@@ -658,51 +812,19 @@ internal fun DownloadsPagerContent(
     onRequestDeleteOfflineVideo: (CachedVideoMedia) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val haptics = rememberAppHaptics()
     val scope = rememberCoroutineScope()
-    val pagerState = rememberPagerState(
-        initialPage = initialPage.coerceIn(0, 1),
-        pageCount = { 2 }
-    )
 
     Column(modifier = modifier) {
-        PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
-            Tab(
-                selected = pagerState.currentPage == 0,
-                onClick = {
-                    haptics.tick()
-                    scope.launch { pagerState.animateScrollToPage(0) }
+        if (showTabBar) {
+            DownloadsGlassTabBar(
+                pagerState = pagerState,
+                activeCount = activeTasks.size,
+                completedCount = offlineVideos.size,
+                hazeState = null,
+                onSelectPage = { page ->
+                    scope.launch { pagerState.animateScrollToPage(page) }
                 },
-                text = {
-                    Text(
-                        text = if (activeTasks.isNotEmpty()) {
-                            stringResource(R.string.downloads_tab_active_count, activeTasks.size)
-                        } else {
-                            stringResource(R.string.downloads_tab_active)
-                        },
-                        maxLines = 1
-                    )
-                }
-            )
-            Tab(
-                selected = pagerState.currentPage == 1,
-                onClick = {
-                    haptics.tick()
-                    scope.launch { pagerState.animateScrollToPage(1) }
-                },
-                text = {
-                    Text(
-                        text = if (offlineVideos.isNotEmpty()) {
-                            stringResource(
-                                R.string.downloads_tab_completed_count,
-                                offlineVideos.size
-                            )
-                        } else {
-                            stringResource(R.string.downloads_tab_completed)
-                        },
-                        maxLines = 1
-                    )
-                }
+                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
             )
         }
 
@@ -716,6 +838,8 @@ internal fun DownloadsPagerContent(
             when (page) {
                 0 -> ActiveDownloadsTabPage(
                     activeTasks = activeTasks,
+                    topInset = topInset,
+                    bottomInset = bottomInset,
                     onOpenVideo = onOpenVideo,
                     onPauseTask = onPauseTask,
                     onResumeTask = onResumeTask,
@@ -730,6 +854,8 @@ internal fun DownloadsPagerContent(
                     isMediaVideoActive = isMediaVideoActive,
                     deletingVideoKey = deletingVideoKey,
                     pinningVideoKey = pinningVideoKey,
+                    topInset = topInset,
+                    bottomInset = bottomInset,
                     onOpenVideo = onOpenVideo,
                     onPreviewTitle = onPreviewTitle,
                     onUnpinOfflineVideo = onUnpinOfflineVideo,
@@ -743,6 +869,8 @@ internal fun DownloadsPagerContent(
 @Composable
 private fun ActiveDownloadsTabPage(
     activeTasks: List<OfflineDownloadTask>,
+    topInset: Dp,
+    bottomInset: Dp,
     onOpenVideo: (siteId: String, rawVideoId: String) -> Unit,
     onPauseTask: (OfflineDownloadTask) -> Unit,
     onResumeTask: (OfflineDownloadTask) -> Unit,
@@ -755,7 +883,9 @@ private fun ActiveDownloadsTabPage(
             icon = AppIcons.FileDownload,
             title = stringResource(R.string.downloads_active_empty_title),
             subtitle = stringResource(R.string.downloads_active_empty_hint),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = topInset, bottom = bottomInset)
         )
         return
     }
@@ -768,8 +898,8 @@ private fun ActiveDownloadsTabPage(
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = 12.dp,
-            bottom = 28.dp
+            top = topInset + 8.dp,
+            bottom = 28.dp + bottomInset
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -814,6 +944,8 @@ private fun CompletedOfflineTabPage(
     isMediaVideoActive: (String) -> Boolean,
     deletingVideoKey: String?,
     pinningVideoKey: String?,
+    topInset: Dp,
+    bottomInset: Dp,
     onOpenVideo: (siteId: String, rawVideoId: String) -> Unit,
     onPreviewTitle: (CachedVideoMedia) -> Unit,
     onUnpinOfflineVideo: (CachedVideoMedia) -> Unit,
@@ -824,7 +956,9 @@ private fun CompletedOfflineTabPage(
             icon = AppIcons.CloudDone,
             title = stringResource(R.string.downloads_completed_empty_title),
             subtitle = stringResource(R.string.downloads_completed_empty_hint),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = topInset, bottom = bottomInset)
         )
         return
     }
@@ -836,8 +970,8 @@ private fun CompletedOfflineTabPage(
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = 12.dp,
-            bottom = 28.dp
+            top = topInset + 8.dp,
+            bottom = 28.dp + bottomInset
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
