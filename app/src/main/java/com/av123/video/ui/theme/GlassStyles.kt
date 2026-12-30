@@ -686,13 +686,15 @@ object GlassStyles {
     ): GlassStyle {
         val isDark = colorScheme.surface.luminance() < 0.5f
         val container = colorScheme.surfaceContainerHigh
+        // 深色玻璃态适度压暗并提高底色与染色不透明度，抑制底部亮白文字透出同时保留玻璃质感
+        val darkGlassContainer = lerp(container, Color.Black, 0.32f)
         val effectiveTint = tint ?: if (isDark) {
-            container.copy(alpha = 0.24f)
+            darkGlassContainer.copy(alpha = 0.48f)
         } else {
             Color.White.copy(alpha = 0.36f)
         }
         val base = GlassStyle.regular.material3(containerColor = container, tint = tint)
-        return remember(mode, colorScheme, tint, isDark, container, effectiveTint, base) {
+        return remember(mode, colorScheme, tint, isDark, container, darkGlassContainer, effectiveTint, base) {
             when (mode) {
                 LiquidGlassMode.NONE -> solidFallbackStyle(
                     container = tint?.let { lerp(container, it, 0.22f) } ?: container,
@@ -700,9 +702,16 @@ object GlassStyles {
                     isDark = isDark
                 )
                 LiquidGlassMode.STANDARD -> base.then {
-                    backgroundColor(container.copy(alpha = if (isDark) 0.78f else 0.86f))
+                    backgroundColor(
+                        if (isDark) darkGlassContainer.copy(alpha = 0.90f)
+                        else container.copy(alpha = 0.86f)
+                    )
                     fallbackColor(container)
-                    this.tint(effectiveTint.copy(alpha = effectiveTint.alpha.coerceAtLeast(0.24f)))
+                    this.tint(
+                        effectiveTint.copy(
+                            alpha = effectiveTint.alpha.coerceAtLeast(if (isDark) 0.46f else 0.24f)
+                        )
+                    )
                     optics {
                         copy(
                             refractionStrength = 0.18f,
@@ -721,14 +730,21 @@ object GlassStyles {
                     )
                     edgeShadow(Color.Transparent)
                     ambientResponse(0.14f)
-                    whitePoint(if (isDark) 0f else 0.05f)
+                    whitePoint(if (isDark) -0.10f else 0.05f)
                     chromaMultiplier(1.03f)
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
-                    backgroundColor(container.copy(alpha = if (isDark) 0.70f else 0.78f))
+                    backgroundColor(
+                        if (isDark) darkGlassContainer.copy(alpha = 0.88f)
+                        else container.copy(alpha = 0.78f)
+                    )
                     fallbackColor(container)
-                    this.tint(effectiveTint.copy(alpha = effectiveTint.alpha.coerceAtLeast(0.22f)))
+                    this.tint(
+                        effectiveTint.copy(
+                            alpha = effectiveTint.alpha.coerceAtLeast(if (isDark) 0.48f else 0.22f)
+                        )
+                    )
                     optics {
                         copy(
                             refractionStrength = 0.22f,
@@ -747,7 +763,7 @@ object GlassStyles {
                         topAndBottomStrength = 0f
                     )
                     edgeShadow(Color.Transparent)
-                    whitePoint(if (isDark) 0f else 0.05f)
+                    whitePoint(if (isDark) -0.10f else 0.05f)
                     alpha(1f)
                 }
             }
