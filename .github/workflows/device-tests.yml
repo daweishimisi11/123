@@ -83,10 +83,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: |
-            if [ "${{ matrix.ui-mode }}" = "night" ]; then
-              adb shell cmd uimode night yes
-              adb shell cmd uimode night
-            fi
+            [ "${{ matrix.ui-mode }}" != "night" ] || adb shell cmd uimode night yes
             ./gradlew :app:connectedDebugAndroidTest --console=plain --stacktrace
 
       - name: Run Macrobenchmark

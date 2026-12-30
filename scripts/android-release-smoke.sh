@@ -8,7 +8,7 @@ APK="${1:?用法: android-release-smoke.sh <apk> [out-dir]}"
 OUT_DIR="${2:-release-smoke-artifacts}"
 PKG="${SMOKE_PACKAGE:-com.av123.video.glass}"
 ACTIVITY="$PKG/com.av123.video.MainActivity"
-WAIT_SECONDS="${SMOKE_WAIT_SECONDS:-8}"
+UI_TIMEOUT_SECONDS="${SMOKE_UI_TIMEOUT_SECONDS:-40}"
 
 mkdir -p "$OUT_DIR"
 FAILED=0
@@ -39,8 +39,29 @@ fi
 if ! grep -q 'TotalTime' "$OUT_DIR/launch.log"; then
   fail "冷启动未返回 TotalTime"
 fi
-# 首帧后再等待数据加载与过渡动画收敛
-sleep "$WAIT_SECONDS"
+
+# 模拟器为软件渲染且冷启动较慢：轮询 uiautomator dump 直到首页底部导航标记出现（或超时），
+# 避免在启动过渡/首帧尚未稳定时截图得到黑屏。
+echo "== 等待首屏就绪（底部导航标记）"
+UI_XML="$OUT_DIR/ui.xml"
+UI_READY=0
+ELAPSED=0
+while [ "$ELAPSED" -lt "$UI_TIMEOUT_SECONDS" ]; do
+  if adb shell uiautomator dump /sdcard/release-smoke.xml >/dev/null 2>&1 && \
+     adb pull /sdcard/release-smoke.xml "$UI_XML" >/dev/null 2>&1; then
+    if grep -Eq 'text="首页"|content-desc="首页"' "$UI_XML" && \
+       grep -Eq 'text="我的"|content-desc="我的"' "$UI_XML"; then
+      UI_READY=1
+      break
+    fi
+  fi
+  sleep 2
+  ELAPSED=$((ELAPSED + 2))
+done
+adb shell rm -f /sdcard/release-smoke.xml >/dev/null 2>&1 || true
+if [ "$UI_READY" -ne 1 ]; then
+  fail "首屏在 ${UI_TIMEOUT_SECONDS}s 内未出现底部导航标记（首页/我的）"
+fi
 
 echo "== 进程存活检查"
 PID="$(adb shell pidof "$PKG" | tr -d '\r\n')"
@@ -55,6 +76,16 @@ adb shell dumpsys activity activities > "$OUT_DIR/activities.txt"
 if ! grep -Eq "topResumedActivity.*$PKG|ResumedActivity.*$PKG" "$OUT_DIR/activities.txt"; then
   fail "前台未停留在 $PKG"
 fi
+
+echo "== 设备状态诊断（亮屏 / 窗口标志）"
+adb shell dumpsys power > "$OUT_DIR/power.txt" 2>/dev/null || true
+adb shell dumpsys window windows > "$OUT_DIR/windows.txt" 2>/dev/null || true
+grep -E 'mWakefulness=|mScreenOn|Display Power' "$OUT_DIR/power.txt" | head -5 || true
+grep -E "Window #[0-9]+ Window\{.*$PKG" "$OUT_DIR/windows.txt" | head -5 || true
+# 截图前再次确保屏幕点亮且无锁屏遮挡（无窗口模拟器偶发处于熄屏态，截图会全黑）
+adb shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
+adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
+sleep 1
 
 echo "== 首屏截图与非黑屏校验"
 adb exec-out screencap -p > "$OUT_DIR/home.png"
@@ -86,29 +117,7 @@ print(f'{width}x{height} bytes={len(data)} distinct_sample_values={len(values)}'
 sys.exit(0 if width > 0 and height > 0 and len(values) >= 8 else 1)
 PY
 if [ "$?" -ne 0 ]; then
-  fail "首屏截图疑似黑屏/纯色（防截屏未关闭或渲染异常）"
-fi
-
-echo "== 底部导航标记检查（uiautomator dump）"
-UI_XML="$OUT_DIR/ui.xml"
-DUMP_OK=0
-for attempt in 1 2; do
-  if adb shell uiautomator dump /sdcard/release-smoke.xml >/dev/null 2>&1 && \
-     adb pull /sdcard/release-smoke.xml "$UI_XML" >/dev/null 2>&1; then
-    DUMP_OK=1
-    break
-  fi
-  sleep 1
-done
-adb shell rm -f /sdcard/release-smoke.xml >/dev/null 2>&1 || true
-if [ "$DUMP_OK" -ne 1 ]; then
-  fail "uiautomator dump 失败，无法校验首屏界面"
-else
-  for marker in '首页' '我的'; do
-    if ! grep -Eq "(text|content-desc)=\"$marker\"" "$UI_XML"; then
-      fail "首屏界面缺少底部导航标记：$marker"
-    fi
-  done
+  fail "首屏截图疑似黑屏/纯色（防截屏未关闭、熄屏或渲染异常）"
 fi
 
 echo "== 崩溃日志检查"
