@@ -6,7 +6,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -139,5 +141,44 @@ class InWindowOverlayStackTest {
         assertFalse(placedAbove)
         assertEquals(286, pos.x) // 382 + 4 - 100 = 286（右缘严格对齐按钮组外框）
         assertEquals(27, pos.y)  // 30 - 3 = 27（顶缘不被 12px margin 下推，严格对齐按钮组外框）
+    }
+
+    @Test
+    fun `overlaySourceSelectionFor caches selection per layerZIndex`() {
+        val z1a = overlaySourceSelectionFor(1f)
+        val z1b = overlaySourceSelectionFor(1f)
+        val z2 = overlaySourceSelectionFor(2f)
+
+        assertSame(z1a, z1b)
+        assertNotSame(z1a, z2)
+        // -0.0f 与 0.0f 应归一到同一缓存槽位
+        assertSame(overlaySourceSelectionFor(0f), overlaySourceSelectionFor(-0f))
+    }
+
+    @Test
+    fun `computeMenuDropletStartScale clamps ratios and falls back on zero sizes`() {
+        // 零尺寸回退
+        val (fallbackX, fallbackY) = computeMenuDropletStartScale(IntSize.Zero, IntSize(200, 300))
+        assertEquals(0.72f, fallbackX, 0.001f)
+        assertEquals(0.56f, fallbackY, 0.001f)
+
+        val (fallbackX2, fallbackY2) = computeMenuDropletStartScale(IntSize(48, 48), IntSize.Zero)
+        assertEquals(0.72f, fallbackX2, 0.001f)
+        assertEquals(0.56f, fallbackY2, 0.001f)
+
+        // 正常比例
+        val (normalX, normalY) = computeMenuDropletStartScale(IntSize(100, 50), IntSize(200, 200))
+        assertEquals(0.5f, normalX, 0.001f)
+        assertEquals(0.25f, normalY, 0.001f)
+
+        // 下限夹取（极长/极宽菜单）
+        val (minX, minY) = computeMenuDropletStartScale(IntSize(20, 20), IntSize(500, 800))
+        assertEquals(0.32f, minX, 0.001f)
+        assertEquals(0.16f, minY, 0.001f)
+
+        // 上限夹取（按钮接近或大于菜单）
+        val (maxX, maxY) = computeMenuDropletStartScale(IntSize(300, 200), IntSize(200, 150))
+        assertEquals(0.96f, maxX, 0.001f)
+        assertEquals(0.92f, maxY, 0.001f)
     }
 }

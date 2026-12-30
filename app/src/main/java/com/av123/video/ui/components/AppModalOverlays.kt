@@ -700,6 +700,24 @@ fun AppModalBottomSheet(
     }
 }
 
+/** 计算下拉菜单液滴展开动画的初始 X/Y 缩放比（带安全夹取与零尺寸回退） */
+internal fun computeMenuDropletStartScale(
+    anchorSize: IntSize,
+    contentSize: IntSize
+): Pair<Float, Float> {
+    val startScaleX = if (contentSize.width > 0 && anchorSize.width > 0) {
+        (anchorSize.width.toFloat() / contentSize.width.toFloat()).coerceIn(0.32f, 0.96f)
+    } else {
+        0.72f
+    }
+    val startScaleY = if (contentSize.height > 0 && anchorSize.height > 0) {
+        (anchorSize.height.toFloat() / contentSize.height.toFloat()).coerceIn(0.16f, 0.92f)
+    } else {
+        0.56f
+    }
+    return startScaleX to startScaleY
+}
+
 /** 受应用锁保护的主 Window 内嵌 DropdownMenu（共享锚点边缘液滴展开 + 实时统一玻璃折射） */
 @Composable
 fun AppDropdownMenu(
@@ -752,35 +770,26 @@ fun AppDropdownMenu(
     )
 
     var contentSize by remember { mutableStateOf(IntSize.Zero) }
-    var appeared by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { appeared = true }
+    val ready = contentSize != IntSize.Zero
+    val animScaleX = remember { Animatable(0.72f) }
+    val animScaleY = remember { Animatable(0.56f) }
+    val animAlpha = remember { Animatable(0f) }
 
-    // 液滴粘连展开：以锚点实际宽高比为起点（带下限防止极窄按钮过度压扁），X/Y 交错弹性舒展替换按钮
-    val startScaleX = if (contentSize.width > 0 && anchorBoundsInRoot.width > 0) {
-        (anchorBoundsInRoot.width.toFloat() / contentSize.width.toFloat()).coerceIn(0.32f, 0.96f)
-    } else {
-        0.72f
+    // 液滴粘连展开：等到首次测量拿到真实 contentSize 后再以锚点宽高比为起点启动动画，
+    // 避免首次组合 contentSize == IntSize.Zero 时锁死为回退值；同时在图层阶段读取动画值避免逐帧重组。
+    LaunchedEffect(ready) {
+        if (!ready) return@LaunchedEffect
+        val (startScaleX, startScaleY) = computeMenuDropletStartScale(
+            anchorSize = IntSize(anchorBoundsInRoot.width, anchorBoundsInRoot.height),
+            contentSize = contentSize
+        )
+        animScaleX.snapTo(startScaleX)
+        animScaleY.snapTo(startScaleY)
+        animAlpha.snapTo(0f)
+        launch { animScaleX.animateTo(1f, MenuDropletScaleXSpring) }
+        launch { animScaleY.animateTo(1f, MenuDropletScaleYSpring) }
+        launch { animAlpha.animateTo(1f, tween(durationMillis = 150)) }
     }
-    val startScaleY = if (contentSize.height > 0 && anchorBoundsInRoot.height > 0) {
-        (anchorBoundsInRoot.height.toFloat() / contentSize.height.toFloat()).coerceIn(0.16f, 0.92f)
-    } else {
-        0.56f
-    }
-    val animScaleX by animateFloatAsState(
-        targetValue = if (appeared) 1f else startScaleX,
-        animationSpec = MenuDropletScaleXSpring,
-        label = "dropdownScaleX"
-    )
-    val animScaleY by animateFloatAsState(
-        targetValue = if (appeared) 1f else startScaleY,
-        animationSpec = MenuDropletScaleYSpring,
-        label = "dropdownScaleY"
-    )
-    val animAlpha by animateFloatAsState(
-        targetValue = if (appeared) 1f else 0f,
-        animationSpec = tween(durationMillis = 150),
-        label = "dropdownAlpha"
-    )
 
     RegisterInWindowOverlay(
         type = InWindowOverlayType.MENU,
@@ -808,16 +817,15 @@ fun AppDropdownMenu(
             contentSize = contentSize,
             placedAbove = placedAbove
         )
-        val ready = contentSize != IntSize.Zero
 
         val menuModifier = modifier
             .offset { position }
             .onSizeChanged { contentSize = it }
             .graphicsLayer {
                 transformOrigin = origin
-                scaleX = animScaleX
-                scaleY = animScaleY
-                alpha = if (ready) animAlpha else 0f
+                scaleX = animScaleX.value
+                scaleY = animScaleY.value
+                alpha = if (ready) animAlpha.value else 0f
             }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
