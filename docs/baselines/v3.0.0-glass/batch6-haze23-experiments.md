@@ -93,6 +93,8 @@
 
 **核查结论**：已排除 `blurRadius (10 vs 14dp)`、`contentNormalBlend (0 vs 0.28f)` 及 `BlurInputScalePolicy` / `NATIVE_BLUR_RADIUS_THRESHOLD_PX`。残余 `+2 ms` 的 `gpu50` 差异更可能来自 `GlassStyles.kt` 中 `STANDARD` **未覆盖基座的 `chromaMultiplier = 1.5f` / `ambientResponse = 0.15f`**，或 `Adreno 750` 对不同 alpha/shader 常量组合的着色器特化路径。建议后续若有需求，优先显式补齐 `STANDARD` 的 `chromaMultiplier` 并在真机上做单变量核验（严禁削弱 `ULTRA` 参数）。
 
+> **后续更新**：已显式补齐 `STANDARD` `chromaMultiplier`（及缺失的 `ambientResponse`），待真机复测确认 `gpu50` 是否回落。
+
 ---
 
 ## 4. Haze 2.3 单变量 A/B 基准实验（`ULTRA` / `speed`）

@@ -145,8 +145,10 @@ object GlassStyles {
                         topAndBottomStrength = 0f
                     )
                     edgeShadow(Color.Transparent)
+                    ambientResponse(0.15f)
                     whitePoint(if (isDark) 0f else 0.08f)
                     contrast(if (isDark) 0.04f else 0.01f)
+                    chromaMultiplier(if (isDark) 1.04f else 1.02f)
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
@@ -230,7 +232,9 @@ object GlassStyles {
                         topAndBottomStrength = 0f
                     )
                     edgeShadow(Color.Transparent)
+                    ambientResponse(0.14f)
                     whitePoint(if (isDark) 0f else 0.08f)
+                    chromaMultiplier(if (isDark) 1.03f else 1.02f)
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
@@ -330,7 +334,9 @@ object GlassStyles {
                         topAndBottomStrength = 0f
                     )
                     edgeShadow(Color.Transparent)
+                    ambientResponse(0.14f)
                     whitePoint(if (isDark) 0f else 0.04f)
+                    chromaMultiplier(if (isDark) 1.04f else 1.02f)
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
@@ -409,9 +415,11 @@ object GlassStyles {
                         topAndBottomStrength = 0f
                     )
                     edgeShadow(Color.Transparent)
+                    ambientResponse(0.15f)
                     whitePoint(
                         if (isDark) GlassStyleTokens.DARK_LENS_BRIGHTNESS_MULTIPLIER - 1f else 0.02f
                     )
+                    chromaMultiplier(if (isDark) 1.06f else 1.03f)
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
@@ -625,7 +633,9 @@ object GlassStyles {
                         topAndBottomStrength = 0f
                     )
                     edgeShadow(Color.Transparent)
+                    ambientResponse(0.14f)
                     whitePoint(if (isDark) 0.02f else 0f)
+                    chromaMultiplier(1.03f)
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
@@ -710,7 +720,9 @@ object GlassStyles {
                         topAndBottomStrength = 0f
                     )
                     edgeShadow(Color.Transparent)
+                    ambientResponse(0.14f)
                     whitePoint(if (isDark) 0f else 0.05f)
+                    chromaMultiplier(1.03f)
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
