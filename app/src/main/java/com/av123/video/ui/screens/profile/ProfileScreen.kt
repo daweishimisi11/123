@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -211,11 +212,15 @@ fun ProfileScreen(
     val pageHazeState = rememberHazeState()
     val density = LocalDensity.current
     val heroParallaxRangePx = with(density) { 180.dp.toPx() }.coerceAtLeast(1f)
-    val heroParallaxProgress = remember(listState, heroParallaxRangePx) {
-        {
+    // 经 derivedStateOf 钳位后，滑过 180dp 区间恒定为 1f，避免继续滚动时重复重绘光晕 Canvas 与重录 cardHazeState
+    val heroParallaxState = remember(listState, heroParallaxRangePx) {
+        derivedStateOf {
             if (listState.firstVisibleItemIndex > 0) 1f
             else (listState.firstVisibleItemScrollOffset / heroParallaxRangePx).coerceIn(0f, 1f)
         }
+    }
+    val heroParallaxProgress: () -> Float = remember(heroParallaxState) {
+        { heroParallaxState.value }
     }
 
     ScrollToTopOnTickEffect(
