@@ -40,6 +40,7 @@ import dev.chrisbanes.haze.HazeSourceSelection
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
@@ -221,15 +222,29 @@ val LocalOverlayHazeState =
 internal val LocalCurrentOverlayZIndex =
     compositionLocalOf { OVERLAY_BASE_SOURCE_Z_INDEX }
 
+private const val MAX_CACHED_OVERLAY_SELECTIONS = 32
+private val overlaySelectionCache = ConcurrentHashMap<Float, HazeSourceSelection>()
+
+/** 按 layerZIndex 缓存 HazeSourceSelection，避免浮层每次重组新建 FilteredHazeSourceSelection 与 lambda */
+internal fun overlaySourceSelectionFor(layerZIndex: Float): HazeSourceSelection {
+    val key = if (layerZIndex == 0f) 0f else layerZIndex
+    overlaySelectionCache[key]?.let { return it }
+    val created = HazeSourceSelection.Behind.where { meta ->
+        meta.zIndex.isFinite() && meta.zIndex < key
+    }
+    if (overlaySelectionCache.size < MAX_CACHED_OVERLAY_SELECTIONS) {
+        return overlaySelectionCache.putIfAbsent(key, created) ?: created
+    }
+    return created
+}
+
 /** 构造仅采样严格低于 [layerZIndex] 的 HazeInput（确保多层浮层逐层精确折射且不自采样） */
 internal fun overlayHazeInput(
     hazeState: HazeState,
     layerZIndex: Float
 ): HazeInput = HazeInput.Sources(
     state = hazeState,
-    selection = HazeSourceSelection.Behind.where { meta ->
-        meta.zIndex.isFinite() && meta.zIndex < layerZIndex
-    }
+    selection = overlaySourceSelectionFor(layerZIndex)
 )
 
 /**

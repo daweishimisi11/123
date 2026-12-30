@@ -1034,6 +1034,16 @@ private fun StackedFolderFrame(
                 }
             }
             if (count > 0) {
+                val badgeBlurStyle = remember {
+                    HazeBlurStyle {
+                        backgroundColor(Color.Black.copy(alpha = 0.44f))
+                        colorEffects(
+                            listOf(HazeColorEffect.tint(Color.Black.copy(alpha = 0.34f)))
+                        )
+                        blurRadius(12.dp)
+                        noiseFactor(0.02f)
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -1041,14 +1051,7 @@ private fun StackedFolderFrame(
                         .clip(AppShapes.Small)
                         .hazeBlur(
                             input = HazeInput.Sources(coverHazeState),
-                            style = HazeBlurStyle {
-                                backgroundColor(Color.Black.copy(alpha = 0.44f))
-                                colorEffects(
-                                    listOf(HazeColorEffect.tint(Color.Black.copy(alpha = 0.34f)))
-                                )
-                                blurRadius(12.dp)
-                                noiseFactor(0.02f)
-                            }
+                            style = badgeBlurStyle
                         )
                         .border(
                             width = 0.5.dp,
