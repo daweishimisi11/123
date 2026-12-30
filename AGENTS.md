@@ -69,7 +69,7 @@
 
 ## Debug 默认配置与真机调试经验
 
-- **Debug 默认安全策略**：`debug` 构建包（`com.av123.video.debug`，可与正式版共存安装）默认关闭防截屏（`DEFAULT_SECURE_SCREEN_ENABLED = !BuildConfig.DEBUG`）且默认关闭应用锁（`DEFAULT_APP_LOCK_ENABLED = false`），方便真机调试与自动化截图；**严禁**同步关闭或弱化 `release` 包的防截屏默认值。若设备上的旧 debug 包曾在 DataStore 持久化过 `secure_screen = true`，需在「设置 → 隐私与安全」中关闭或清数据后生效。
+- **默认安全策略**：所有构建包（`debug` / `benchmark` / `release`）默认关闭防截屏（`DEFAULT_SECURE_SCREEN_ENABLED = false`），由用户在「设置 → 隐私与安全」中按需开启，便于真机调试、自动化截图与 release 冒烟测试；应用锁锁定/待重锁期间仍临时启用 `FLAG_SECURE`。应用锁默认关闭（`DEFAULT_APP_LOCK_ENABLED = false`）。若设备上曾持久化过 `secure_screen = true`，需在「设置 → 隐私与安全」中关闭或清数据后生效。
 - **Windows PowerShell 5.1 + ADB 常用技巧**：
   - `adb` 守护进程偶发重连时，命令前先执行 `adb start-server; adb wait-for-device`。
   - 截屏请使用 `adb shell screencap -p /sdcard/x.png` 后 `adb pull`，**禁止**使用 PowerShell `>` 重定向（会损坏 PNG 二进制字节）。
