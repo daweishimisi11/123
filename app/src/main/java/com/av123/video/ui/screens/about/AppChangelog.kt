@@ -9,6 +9,17 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v3.0.1-glass",
+        date = "2026-12-30 21:56",
+        highlights = listOf(
+            "液态玻璃组件层收口：新增 GlassSurfaces 统一收口业务胶囊、下拉胶囊与浮层样式，迁移至 ui/components 消除包层级反向引用；显式设定 STANDARD 档 chromaMultiplier 与 bannerStyle 的 whitePoint，清零残余 edgeShadow、关闭液态玻璃时的半透明与阴影残留，修复个人页与封面计数角标在 NONE 档下的模糊回退",
+            "顶栏与导航体验精修：顶栏背景改为 16 阶 smootherstep 纯渐变遮罩以降低 GPU 开销；修复二级页面与悬浮底栏底部导航栏贯穿避让；优化贴底与悬浮底栏形变材质过渡、隐藏常驻 Tab 时暂停 shimmer 并跳过后台测量；修复关闭液态玻璃时切站胶囊选中项图标与底色同色隐身",
+            "离线下载页与搜索浮层改版：离线下载页顶栏重构为液态玻璃分段胶囊并支持边到边滚动；搜索联想面板展开时隐藏底侧胶囊标题并提高玻璃对比度，切站胶囊与联想面板置于顶栏之上；提高深色提示条底色不透明度改善亮字可读性",
+            "菜单、筛选与卡片细节：修复 AppDropdownMenu 液滴展开起点在首次零尺寸时锁死，透传合法兄弟 hazeState 给全局 AppSnackbarHost；统一圆角体系与外层阴影真源，重构统计页范围切换为顶栏玻璃胶囊，收敛菜单与筛选底色叠加并修复菜单/操作表文字可读性",
+            "性能与基准测试：缓存内联 HazeBlurStyle 与浮层 HazeSourceSelection，隔离 InWindowOverlayHost 单个浮层内容重组范围，移除 GlassButtonGroup 单成员 hazeGlassContainer，收敛个人页卡片光晕视差无效重绘与频道页双顶栏模糊叠加；基准测试包新增 BENCH 角标图标与桌面名称"
+        )
+    ),
+    ChangelogEntry(
         version = "v3.0.0-glass",
         date = "2026-12-30 00:01",
         highlights = listOf(
