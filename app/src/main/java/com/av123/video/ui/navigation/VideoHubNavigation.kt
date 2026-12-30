@@ -50,11 +50,13 @@ import androidx.navigation.compose.rememberNavController
 import com.av123.video.LocalAppContainer
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
+import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.BrandLogo
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.appErrorText
 import com.av123.video.ui.components.showAppSnackbar
+import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.EXPANDED_LIST_PANE_WIDTH_DP
 import com.av123.video.ui.util.rememberIsExpandedScreen
@@ -176,7 +178,11 @@ private fun CompactShell() {
                         bottom = listBottomInset +
                             if (floatingNavBar || !showBottomBar) navBarBottom else 0.dp
                     ),
-                    hazeState = if (floatingNavBar) hazeState else null
+                    hazeState = if (floatingNavBar && currentRoute != Routes.DETAIL && !detailFullscreen) {
+                        hazeState
+                    } else {
+                        null
+                    }
                 )
             },
             bottomBar = { Spacer(Modifier.height(reservedBarHeight)) }
@@ -340,6 +346,11 @@ private fun ExpandedShell() {
     )
 
     val snackbarHostState = rememberGlobalSnackbarHostState()
+    val glassMode = LocalLiquidGlassMode.current
+    val listHazeState = rememberHazeState()
+    val listSnackbarGlass = glassMode != LiquidGlassMode.NONE &&
+        !detailFullscreen &&
+        listRoute != Routes.DETAIL
 
     Row(Modifier.fillMaxSize()) {
         // —— 左栏：列表侧（一级 Tab + 收藏/关注/统计/栏目/搜索均在此栏内切换） ——
@@ -350,7 +361,12 @@ private fun ExpandedShell() {
         ) {
             Scaffold(
                 contentWindowInsets = WindowInsets.navigationBars,
-                snackbarHost = { AppSnackbarHost(snackbarHostState) },
+                snackbarHost = {
+                    AppSnackbarHost(
+                        snackbarHostState,
+                        hazeState = if (listSnackbarGlass) listHazeState else null
+                    )
+                },
                 bottomBar = {
                     BottomBarWithAnimation(
                         visible = !detailFullscreen && (listRoute == Routes.TOP_LEVEL_HOST || listRoute == null)
@@ -377,7 +393,13 @@ private fun ExpandedShell() {
                 NavHost(
                     navController = listNav,
                     startDestination = Routes.TOP_LEVEL_HOST,
-                    modifier = Modifier.padding(innerPadding),
+                    modifier = Modifier
+                        .padding(innerPadding)
+                        // 与左栏 Scaffold 的 snackbarHost 互为兄弟，供全局提示条采样（右栏详情独立不受影响）
+                        .then(
+                            if (listSnackbarGlass) Modifier.hazeSource(state = listHazeState, zIndex = 0f)
+                            else Modifier
+                        ),
                     enterTransition = { fadeIn(Motion.FadeThrough) },
                     exitTransition = { fadeOut(Motion.FadeThrough) },
                     popEnterTransition = { fadeIn(Motion.FadeThrough) },
