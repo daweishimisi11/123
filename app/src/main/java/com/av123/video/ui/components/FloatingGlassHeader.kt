@@ -1,8 +1,8 @@
 package com.av123.video.ui.components
 
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -32,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -44,14 +42,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.GlassSurfaceElevation
+import com.av123.video.ui.theme.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
-import dev.chrisbanes.haze.HazeInput
+import com.av123.video.ui.theme.appGlassBackdropBlur
+import com.av123.video.ui.theme.appGlassSurface
 import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
-import dev.chrisbanes.haze.blur.hazeBlur
-import dev.chrisbanes.haze.glass.hazeGlass
 
 /** 悬浮玻璃顶栏主内容区标准高度 */
 val FLOATING_HEADER_BAR_HEIGHT: Dp = 56.dp
@@ -73,6 +72,13 @@ val GLASS_GROUP_ITEM_SIZE: Dp = 38.dp
 
 /** 融合玻璃按钮组相邻节点自动合并距离 */
 val GLASS_GROUP_MERGE_DISTANCE: Dp = 16.dp
+
+private val HEADER_GROUP_FALLBACK_ELEVATION = GlassSurfaceElevation(
+    darkElevation = 3.dp,
+    lightElevation = 2.dp,
+    darkShadowAlpha = 0.24f,
+    lightShadowAlpha = 0.10f,
+)
 
 /** 顶栏渐进模糊与渐变遮罩长尾缓出曲线（顶部保持清晰承托，中后段平缓归零消除硬界限） */
 private val HeaderSmoothFade = CubicBezierEasing(0.32f, 0f, 0.16f, 1f)
@@ -221,15 +227,10 @@ fun FloatingGlassHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(totalBarHeight + overflowHeight)
-                .then(
-                    if (showBlurBackdrop && glassMode != LiquidGlassMode.NONE && hazeState != null) {
-                        Modifier.hazeBlur(
-                            input = HazeInput.Sources(hazeState),
-                            style = progressiveBlurStyle
-                        )
-                    } else {
-                        Modifier
-                    }
+                .appGlassBackdropBlur(
+                    hazeState = hazeState,
+                    style = progressiveBlurStyle,
+                    enabled = showBlurBackdrop,
                 )
                 .background(fadeBrush)
         )
@@ -299,19 +300,10 @@ fun GlassIconButton(
     val buttonStyle = GlassStyles.buttonStyle(mode = glassMode)
     val interactionSource = remember { MutableInteractionSource() }
     val shape = CircleShape
-    val shadowAlpha = if (isDark) 0.24f else 0.10f
-
-    val containerModifier = modifier
-        .size(size)
-        .elasticPress(enabled = enabled)
-        .shadow(
-            elevation = if (isDark) 5.dp else 4.dp,
-            shape = shape,
-            ambientColor = Color.Black.copy(alpha = shadowAlpha),
-            spotColor = Color.Black.copy(alpha = shadowAlpha)
-        )
-        .clip(shape)
-
+    val fallbackBorder = BorderStroke(
+        width = 0.5.dp,
+        color = scheme.outlineVariant.copy(alpha = if (isDark) 0.16f else 0.20f)
+    )
     val clickableModifier = Modifier.clickable(
         interactionSource = interactionSource,
         indication = ripple(bounded = true, radius = size / 2),
@@ -321,36 +313,22 @@ fun GlassIconButton(
     )
 
     CompositionLocalProvider(LocalContentColor provides contentColor) {
-        if (glassMode != LiquidGlassMode.NONE && hazeState != null) {
-            Box(
-                modifier = containerModifier
-                    .hazeGlass(
-                        input = HazeInput.Sources(hazeState),
-                        style = buttonStyle
-                    )
-                    .then(clickableModifier),
-                contentAlignment = Alignment.Center
-            ) {
-                content()
-            }
-        } else {
-            Surface(
-                modifier = containerModifier
-                    .border(
-                        width = 0.5.dp,
-                        color = scheme.outlineVariant.copy(alpha = if (isDark) 0.16f else 0.20f),
-                        shape = shape
-                    ),
-                shape = shape,
-                color = if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest
-            ) {
-                Box(
-                    modifier = clickableModifier,
-                    contentAlignment = Alignment.Center
-                ) {
-                    content()
-                }
-            }
+        Box(
+            modifier = modifier
+                .size(size)
+                .elasticPress(enabled = enabled)
+                .appGlassSurface(
+                    hazeState = hazeState,
+                    style = buttonStyle,
+                    shape = shape,
+                    elevation = GlassSurfacePresets.HeaderButton,
+                    fallbackColor = if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest,
+                    fallbackBorder = fallbackBorder,
+                )
+                .then(clickableModifier),
+            contentAlignment = Alignment.Center
+        ) {
+            content()
         }
     }
 }
@@ -374,48 +352,28 @@ fun GlassButtonGroup(
     val glassMode = LocalLiquidGlassMode.current
     val buttonStyle = GlassStyles.buttonStyle(mode = glassMode)
     val capsuleShape = RoundedCornerShape(height / 2)
-    val shadowAlpha = if (isDark) 0.24f else 0.10f
+    val fallbackBorder = BorderStroke(
+        width = 0.5.dp,
+        color = scheme.outlineVariant.copy(alpha = if (isDark) 0.16f else 0.20f)
+    )
 
     CompositionLocalProvider(LocalContentColor provides contentColor) {
-        if (glassMode != LiquidGlassMode.NONE && hazeState != null) {
-            Row(
-                modifier = modifier
-                    .shadow(
-                        elevation = if (isDark) 5.dp else 4.dp,
-                        shape = capsuleShape,
-                        ambientColor = Color.Black.copy(alpha = shadowAlpha),
-                        spotColor = Color.Black.copy(alpha = shadowAlpha)
-                    )
-                    .clip(capsuleShape)
-                    .hazeGlass(
-                        input = HazeInput.Sources(hazeState),
-                        style = buttonStyle
-                    )
-                    .height(height)
-                    .padding(horizontal = GLASS_GROUP_HORIZONTAL_PADDING),
-                verticalAlignment = Alignment.CenterVertically,
-                content = content
-            )
-        } else {
-            Surface(
-                modifier = modifier
-                    .height(height)
-                    .border(
-                        width = 0.5.dp,
-                        color = scheme.outlineVariant.copy(alpha = if (isDark) 0.16f else 0.20f),
-                        shape = capsuleShape
-                    ),
-                shape = capsuleShape,
-                color = if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest,
-                shadowElevation = if (isDark) 3.dp else 2.dp
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = GLASS_GROUP_HORIZONTAL_PADDING),
-                    verticalAlignment = Alignment.CenterVertically,
-                    content = content
+        Row(
+            modifier = modifier
+                .appGlassSurface(
+                    hazeState = hazeState,
+                    style = buttonStyle,
+                    shape = capsuleShape,
+                    elevation = GlassSurfacePresets.HeaderButton,
+                    fallbackColor = if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest,
+                    fallbackElevation = HEADER_GROUP_FALLBACK_ELEVATION,
+                    fallbackBorder = fallbackBorder,
                 )
-            }
-        }
+                .height(height)
+                .padding(horizontal = GLASS_GROUP_HORIZONTAL_PADDING),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content
+        )
     }
 }
 

@@ -7,7 +7,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -51,7 +50,6 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheetDefaults
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.contentColorFor
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -65,8 +63,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -93,12 +89,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import com.av123.video.data.prefs.LiquidGlassMode
+import com.av123.video.ui.theme.AppGlassSheet
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.Motion
-import dev.chrisbanes.haze.glass.hazeGlass
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -455,38 +451,22 @@ fun AppAlertDialog(
                     indication = null
                 ) { /* 消费弹窗内点击 */ }
 
-            if (glassMode != LiquidGlassMode.NONE && overlayHazeState != null) {
-                Box(
-                    modifier = cardBaseModifier
-                        .shadow(
-                            elevation = 16.dp,
-                            shape = shape,
-                            ambientColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.16f),
-                            spotColor = Color.Black.copy(alpha = if (isDark) 0.65f else 0.22f)
-                        )
-                        .clip(shape)
-                        .hazeGlass(
-                            input = overlayHazeInput(overlayHazeState, overlayZIndex),
-                            style = glassStyle
-                        )
-                        .border(
-                            width = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f),
-                            shape = shape
-                        )
-                ) {
-                    innerContent()
-                }
-            } else {
-                Surface(
-                    modifier = cardBaseModifier,
-                    shape = shape,
-                    color = containerColor,
-                    tonalElevation = tonalElevation,
-                    shadowElevation = 6.dp
-                ) {
-                    innerContent()
-                }
+            AppGlassSheet(
+                overlayHazeState = overlayHazeState,
+                overlayZIndex = overlayZIndex,
+                style = glassStyle,
+                shape = shape,
+                modifier = cardBaseModifier,
+                elevation = GlassSurfacePresets.SheetOrDialog,
+                fallbackColor = containerColor,
+                fallbackTonalElevation = tonalElevation,
+                fallbackShadowElevation = 6.dp,
+                glassBorder = BorderStroke(
+                    width = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f),
+                ),
+            ) {
+                innerContent()
             }
         }
     }
@@ -663,39 +643,23 @@ fun AppModalBottomSheet(
                     indication = null
                 ) { /* 消费面板内点击，防止误触遮罩关闭 */ }
 
-            if (glassMode != LiquidGlassMode.NONE && overlayHazeState != null) {
-                Box(
-                    modifier = containerModifier
-                        .shadow(
-                            elevation = 16.dp,
-                            shape = shape,
-                            ambientColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.16f),
-                            spotColor = Color.Black.copy(alpha = if (isDark) 0.65f else 0.22f)
-                        )
-                        .clip(shape)
-                        .hazeGlass(
-                            input = overlayHazeInput(overlayHazeState, overlayZIndex),
-                            style = glassStyle
-                        )
-                        .border(
-                            width = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f),
-                            shape = shape
-                        )
-                ) {
-                    sheetBody()
-                }
-            } else {
-                Surface(
-                    modifier = containerModifier,
-                    shape = shape,
-                    color = containerColor,
-                    contentColor = contentColor,
-                    tonalElevation = tonalElevation,
-                    shadowElevation = 8.dp
-                ) {
-                    sheetBody()
-                }
+            AppGlassSheet(
+                overlayHazeState = overlayHazeState,
+                overlayZIndex = overlayZIndex,
+                style = glassStyle,
+                shape = shape,
+                modifier = containerModifier,
+                elevation = GlassSurfacePresets.SheetOrDialog,
+                fallbackColor = containerColor,
+                fallbackContentColor = contentColor,
+                fallbackTonalElevation = tonalElevation,
+                fallbackShadowElevation = 8.dp,
+                glassBorder = BorderStroke(
+                    width = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f),
+                ),
+            ) {
+                sheetBody()
             }
         }
     }
@@ -856,35 +820,24 @@ fun AppDropdownMenu(
             )
         }
 
-        if (glassMode != LiquidGlassMode.NONE && overlayHazeState != null) {
-            Box(
-                modifier = menuModifier
-                    .shadow(
-                        elevation = shadowElevation.coerceAtLeast(8.dp),
-                        shape = shape,
-                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.50f else 0.14f),
-                        spotColor = Color.Black.copy(alpha = if (isDark) 0.60f else 0.20f)
-                    )
-                    .clip(shape)
-                    .hazeGlass(
-                        input = overlayHazeInput(overlayHazeState, overlayZIndex),
-                        style = glassStyle
-                    )
-                    .then(if (border != null) Modifier.border(border, shape) else Modifier)
-            ) {
-                menuBody()
-            }
-        } else {
-            Surface(
-                modifier = menuModifier,
-                shape = shape,
-                color = containerColor,
-                tonalElevation = tonalElevation,
-                shadowElevation = shadowElevation,
-                border = border
-            ) {
-                menuBody()
-            }
+        val menuElevation = shadowElevation.coerceAtLeast(8.dp)
+        AppGlassSheet(
+            overlayHazeState = overlayHazeState,
+            overlayZIndex = overlayZIndex,
+            style = glassStyle,
+            shape = shape,
+            modifier = menuModifier,
+            elevation = GlassSurfacePresets.Menu.copy(
+                darkElevation = menuElevation,
+                lightElevation = menuElevation,
+            ),
+            fallbackColor = containerColor,
+            fallbackTonalElevation = tonalElevation,
+            fallbackShadowElevation = shadowElevation,
+            glassBorder = border,
+            fallbackBorder = border,
+        ) {
+            menuBody()
         }
     }
 }

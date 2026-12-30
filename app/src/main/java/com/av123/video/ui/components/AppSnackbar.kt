@@ -18,29 +18,24 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarVisuals
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.theme.AppGlassPill
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.AppTypeScale
 import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
-import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.glass.hazeGlass
 
 /** 提示语义：决定左侧图标与颜色，不影响容器形状 */
 enum class SnackbarTone { Neutral, Success, Removal, Error }
@@ -107,9 +102,7 @@ private fun AppSnackbar(
     hazeState: HazeState?
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.5f
     val glassMode = LocalLiquidGlassMode.current
-    val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
     val bannerStyle = GlassStyles.bannerStyle(mode = glassMode, colorScheme = scheme)
     val visuals = data.visuals
     val tone = (visuals as? AppSnackbarVisuals)?.tone ?: SnackbarTone.Neutral
@@ -181,33 +174,15 @@ private fun AppSnackbar(
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
-        if (useGlass) {
-            Box(
-                modifier = Modifier
-                    .shadow(
-                        elevation = 8.dp,
-                        shape = AppShapes.Pill,
-                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.34f else 0.12f),
-                        spotColor = Color.Black.copy(alpha = if (isDark) 0.38f else 0.14f)
-                    )
-                    .clip(AppShapes.Pill)
-                    .hazeGlass(
-                        input = HazeInput.Sources(hazeState),
-                        style = bannerStyle
-                    )
-            ) {
-                CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
-                    snackbarContent()
-                }
-            }
-        } else {
-            Surface(
-                shape = AppShapes.Pill,
-                color = scheme.surfaceContainerHigh,
-                contentColor = scheme.onSurface,
-                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.4f)),
-                shadowElevation = 8.dp
-            ) {
+        AppGlassPill(
+            hazeState = hazeState,
+            style = bannerStyle,
+            shape = AppShapes.Pill,
+            elevation = GlassSurfacePresets.Snackbar,
+            fallbackColor = scheme.surfaceContainerHigh,
+            fallbackBorder = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.4f)),
+        ) {
+            CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
                 snackbarContent()
             }
         }

@@ -102,15 +102,15 @@ import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.components.VideoGridCard
 import com.av123.video.ui.components.VideoListRow
 import com.av123.video.ui.components.VideoPreviewDialog
+import com.av123.video.ui.theme.AppGlassPill
 import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
+import com.av123.video.ui.theme.appGlassSurface
 import com.av123.video.ui.util.ScrollToTopOnChangeEffect
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.data.prefs.LiquidGlassMode
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.glass.hazeGlass
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -391,27 +391,16 @@ fun SearchScreen(
                 }
             },
             title = {
-                val capsuleShape = AppShapes.Pill
                 val capsuleModifier = Modifier
                     .fillMaxWidth()
                     .padding(end = 8.dp)
                     .height(42.dp)
-                    .shadow(
-                        elevation = if (isDark) 4.dp else 3.dp,
-                        shape = capsuleShape,
-                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f),
-                        spotColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f)
-                    )
-                    .clip(capsuleShape)
-                    .then(
-                        if (glassMode != LiquidGlassMode.NONE) {
-                            Modifier.hazeGlass(
-                                input = HazeInput.Sources(pageHazeState),
-                                style = inputGlassStyle
-                            )
-                        } else {
-                            Modifier.background(MaterialTheme.colorScheme.surfaceVariant)
-                        }
+                    .appGlassSurface(
+                        hazeState = pageHazeState,
+                        style = inputGlassStyle,
+                        shape = AppShapes.Pill,
+                        elevation = GlassSurfacePresets.FilterChip,
+                        fallbackColor = MaterialTheme.colorScheme.surfaceVariant,
                     )
                     .padding(start = 14.dp, end = 6.dp)
                 Row(
@@ -691,7 +680,6 @@ private fun SearchSuggestionsPanel(
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.5f
     val panelShape = AppShapes.Large
-    val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
     val baseMenuStyle = GlassStyles.menuStyle(mode = glassMode)
     // 联想面板叠在结果列表与亮色封面图之上时，在不削弱全局 ULTRA 光学参数、且不叠加外层底色的前提下，
     // 仅在本面板派生样式内适度提高玻璃内部染色与压低深色白点，确保文字清晰且保留通透毛玻璃质感。
@@ -733,26 +721,14 @@ private fun SearchSuggestionsPanel(
             }
         }
         if (suggestions.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .shadow(
-                        elevation = if (isDark) 8.dp else 6.dp,
-                        shape = panelShape,
-                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.12f),
-                        spotColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.12f)
-                    )
-                    .clip(panelShape)
-                    .then(
-                        if (useGlass) {
-                            Modifier.hazeGlass(
-                                input = HazeInput.Sources(hazeState),
-                                style = panelStyle
-                            )
-                        } else {
-                            Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        }
-                    )
+            AppGlassPill(
+                hazeState = hazeState,
+                style = panelStyle,
+                shape = panelShape,
+                elevation = GlassSurfacePresets.SuggestionPanel,
+                fallbackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentAlignment = Alignment.TopStart,
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
                     modifier = Modifier

@@ -47,7 +47,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -68,7 +67,6 @@ import com.av123.video.R
 import com.av123.video.data.model.Video
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.prefs.FollowedCardLayout
-import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.ui.components.ActressAvatar
 import com.av123.video.ui.components.EmptyState
@@ -81,14 +79,14 @@ import com.av123.video.ui.components.shimmerPlaceholder
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.appCardContainerColor
+import com.av123.video.ui.theme.appGlassSurface
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.rememberAppHaptics
-import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.SurfaceProfile
-import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -724,7 +722,6 @@ private fun AllUpdatesStickyHeader(
 ) {
     val scheme = MaterialTheme.colorScheme
     val glassMode = LocalLiquidGlassMode.current
-    val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
     val glassStyle = GlassStyles.tintedGlassStyle(
         containerColor = scheme.primaryContainer,
         accentColor = scheme.primary,
@@ -735,30 +732,17 @@ private fun AllUpdatesStickyHeader(
         standardDarkAlpha = 0.64f,
         standardLightAlpha = 0.78f
     )
-    val shadowAlpha = if (isDark) 0.28f else 0.08f
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp)
-            .shadow(
-                elevation = if (isDark) 5.dp else 4.dp,
+            .appGlassSurface(
+                hazeState = hazeState,
+                style = glassStyle,
                 shape = RAIL_HEADER_SHAPE,
-                ambientColor = Color.Black.copy(alpha = shadowAlpha),
-                spotColor = Color.Black.copy(alpha = shadowAlpha)
-            )
-            .clip(RAIL_HEADER_SHAPE)
-            .then(
-                if (useGlass) {
-                    Modifier.hazeGlass(
-                        input = HazeInput.Sources(hazeState),
-                        style = glassStyle
-                    )
-                } else {
-                    Modifier.background(
-                        scheme.primaryContainer.copy(alpha = if (isDark) 0.78f else 0.88f)
-                    )
-                }
+                elevation = GlassSurfacePresets.RailHeader,
+                fallbackColor = scheme.primaryContainer.copy(alpha = if (isDark) 0.78f else 0.88f),
             )
             .border(
                 width = 0.75.dp,
@@ -826,7 +810,6 @@ private fun ActressStickyHeader(
 ) {
     val scheme = MaterialTheme.colorScheme
     val glassMode = LocalLiquidGlassMode.current
-    val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
     val containerBase = if (isDark) {
         lerp(scheme.surfaceContainer, scheme.surfaceContainerHigh, 0.55f)
     } else {
@@ -842,7 +825,6 @@ private fun ActressStickyHeader(
         standardDarkAlpha = 0.70f,
         standardLightAlpha = 0.84f
     )
-    val shadowAlpha = if (isDark) 0.28f else 0.08f
     val (primaryName, secondaryName) = remember(actress.name, actress.japaneseName) {
         resolveFeedSectionActressLines(actress)
     }
@@ -851,24 +833,12 @@ private fun ActressStickyHeader(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp)
-            .shadow(
-                elevation = if (isDark) 5.dp else 4.dp,
+            .appGlassSurface(
+                hazeState = hazeState,
+                style = glassStyle,
                 shape = RAIL_HEADER_SHAPE,
-                ambientColor = Color.Black.copy(alpha = shadowAlpha),
-                spotColor = Color.Black.copy(alpha = shadowAlpha)
-            )
-            .clip(RAIL_HEADER_SHAPE)
-            .then(
-                if (useGlass) {
-                    Modifier.hazeGlass(
-                        input = HazeInput.Sources(hazeState),
-                        style = glassStyle
-                    )
-                } else {
-                    Modifier.background(
-                        scheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.86f else 0.92f)
-                    )
-                }
+                elevation = GlassSurfacePresets.RailHeader,
+                fallbackColor = scheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.86f else 0.92f),
             )
             .border(
                 width = 0.75.dp,

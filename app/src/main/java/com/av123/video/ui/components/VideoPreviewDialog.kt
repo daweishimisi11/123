@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -41,7 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -71,12 +69,12 @@ import coil.compose.AsyncImage
 import com.av123.video.R
 import com.av123.video.data.model.Video
 import com.av123.video.data.playback.CoverCacheManager
-import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.ui.lock.LocalAppLockState
+import com.av123.video.ui.theme.AppGlassSheet
 import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.Motion
-import dev.chrisbanes.haze.glass.hazeGlass
 
 /**
  * 封面长按预览弹窗：静音、循环自动播放网页 data-preview 指向的预览视频
@@ -402,33 +400,17 @@ fun VideoPreviewDialog(
                     indication = null
                 ) { /* 消费点击 */ }
 
-            if (glassMode != LiquidGlassMode.NONE && overlayHazeState != null) {
-                val sampleZIndex = if (overlayZIndex > 0f) overlayZIndex else 1f
-                Box(
-                    modifier = cardModifier
-                        .shadow(
-                            elevation = 16.dp,
-                            shape = AppShapes.ExtraLarge,
-                            ambientColor = Color.Black.copy(alpha = if (isDarkTheme) 0.55f else 0.16f),
-                            spotColor = Color.Black.copy(alpha = if (isDarkTheme) 0.65f else 0.22f)
-                        )
-                        .clip(AppShapes.ExtraLarge)
-                        .hazeGlass(
-                            input = overlayHazeInput(overlayHazeState, sampleZIndex),
-                            style = glassStyle
-                        )
-                ) {
-                    previewCardBody()
-                }
-            } else {
-                Surface(
-                    shape = AppShapes.ExtraLarge,
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 6.dp,
-                    modifier = cardModifier.clip(AppShapes.ExtraLarge)
-                ) {
-                    previewCardBody()
-                }
+            AppGlassSheet(
+                overlayHazeState = overlayHazeState,
+                overlayZIndex = if (overlayZIndex > 0f) overlayZIndex else 1f,
+                style = glassStyle,
+                shape = AppShapes.ExtraLarge,
+                modifier = cardModifier,
+                elevation = GlassSurfacePresets.SheetOrDialog,
+                fallbackColor = MaterialTheme.colorScheme.surface,
+                fallbackTonalElevation = 6.dp,
+            ) {
+                previewCardBody()
             }
         }
     }

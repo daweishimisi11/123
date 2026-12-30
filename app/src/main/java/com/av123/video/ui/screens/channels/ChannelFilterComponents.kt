@@ -34,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -57,11 +56,11 @@ import com.av123.video.ui.components.GLASS_ICON_BUTTON_SIZE
 import com.av123.video.ui.components.appOverlayTextShadow
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
-import dev.chrisbanes.haze.HazeInput
+import com.av123.video.ui.theme.appGlassSurface
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.SurfaceProfile
-import dev.chrisbanes.haze.glass.hazeGlass
 
 /** 筛选胶囊固定宽度：所有页面/维度数量下宽度一致恒定，不再拉伸填满整行或随重置按钮挤压 */
 private val FILTER_CAPSULE_WIDTH = 88.dp
@@ -161,7 +160,6 @@ private fun FilterResetCircleButton(
     } else {
         GlassStyles.buttonStyle(mode = glassMode)
     }
-    val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
     val iconTint = if (active) {
         scheme.primary
     } else {
@@ -172,28 +170,20 @@ private fun FilterResetCircleButton(
         modifier = modifier
             .size(FILTER_RESET_BUTTON_SIZE)
             .graphicsLayer { alpha = if (active) 1f else 0.78f }
-            .shadow(
-                elevation = if (active) (if (isDark) 4.dp else 3.dp) else 1.5.dp,
+            .appGlassSurface(
+                hazeState = hazeState,
+                style = buttonStyle,
                 shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.08f),
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.08f)
-            )
-            .clip(CircleShape)
-            .then(
-                if (useGlass) {
-                    Modifier.hazeGlass(
-                        input = HazeInput.Sources(hazeState),
-                        style = buttonStyle
-                    )
+                elevation = if (active) {
+                    GlassSurfacePresets.FilterResetActive
                 } else {
-                    Modifier.background(
-                        if (active) {
-                            scheme.primaryContainer
-                        } else {
-                            scheme.surfaceContainerHigh.copy(alpha = 0.85f)
-                        }
-                    )
-                }
+                    GlassSurfacePresets.FilterResetInactive
+                },
+                fallbackColor = if (active) {
+                    scheme.primaryContainer
+                } else {
+                    scheme.surfaceContainerHigh.copy(alpha = 0.85f)
+                },
             )
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
@@ -341,7 +331,6 @@ internal fun FilterDropdown(
         ?: group.selectedLabel
     val active = selectedValue != (group.options.firstOrNull()?.value ?: "")
     val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.5f
     val glassMode = LocalLiquidGlassMode.current
     val capsuleStyle = if (active) {
         GlassStyles.tintedGlassStyle(
@@ -365,24 +354,12 @@ internal fun FilterDropdown(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer { alpha = capsuleAlpha }
-                .shadow(
-                    elevation = if (isDark) 4.dp else 3.dp,
+                .appGlassSurface(
+                    hazeState = hazeState,
+                    style = capsuleStyle,
                     shape = capsuleShape,
-                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f),
-                    spotColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f)
-                )
-                .clip(capsuleShape)
-                .then(
-                    if (useGlass) {
-                        Modifier.hazeGlass(
-                            input = HazeInput.Sources(hazeState),
-                            style = capsuleStyle
-                        )
-                    } else {
-                        Modifier.background(
-                            if (active) scheme.primaryContainer else scheme.surfaceContainerHigh
-                        )
-                    }
+                    elevation = GlassSurfacePresets.FilterChip,
+                    fallbackColor = if (active) scheme.primaryContainer else scheme.surfaceContainerHigh,
                 )
                 .clickable(enabled = enabled, role = Role.Button) {
                     if (enabled) expanded = true
