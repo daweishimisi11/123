@@ -175,7 +175,8 @@ private fun CompactShell() {
                     modifier = Modifier.padding(
                         bottom = listBottomInset +
                             if (floatingNavBar || !showBottomBar) navBarBottom else 0.dp
-                    )
+                    ),
+                    hazeState = if (floatingNavBar) hazeState else null
                 )
             },
             bottomBar = { Spacer(Modifier.height(reservedBarHeight)) }

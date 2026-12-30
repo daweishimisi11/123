@@ -35,8 +35,8 @@ object GlassStyleTokens {
     val PILL_BLUR_STANDARD = 10.dp
 
     /** 顶栏圆按钮 / 胶囊按钮组模糊半径 */
-    val BUTTON_BLUR_ULTRA = 11.dp
-    val BUTTON_BLUR_STANDARD = 8.dp
+    val BUTTON_BLUR_ULTRA = 14.dp
+    val BUTTON_BLUR_STANDARD = 10.dp
 
     /** 抬起液态透镜边缘微模糊半径 */
     val LENS_BLUR_ULTRA = 3.dp
@@ -216,7 +216,7 @@ object GlassStyles {
                         copy(
                             refractionStrength = 0.14f,
                             refractionHeightFraction = 0.16f,
-                            blurRadius = OpticalSizeValue.Fixed(10.dp)
+                            blurRadius = OpticalSizeValue.Fixed(GlassStyleTokens.BUTTON_BLUR_STANDARD)
                         )
                     }
                     contentNormalBlend(0f)
@@ -247,7 +247,7 @@ object GlassStyles {
                         copy(
                             refractionStrength = 0.18f,
                             refractionHeightFraction = 0.18f,
-                            blurRadius = OpticalSizeValue.Fixed(14.dp),
+                            blurRadius = OpticalSizeValue.Fixed(GlassStyleTokens.BUTTON_BLUR_ULTRA),
                             refractionDetailIntensity = 0.36f
                         )
                     }
@@ -667,7 +667,7 @@ object GlassStyles {
         }
     }
 
-    /** Snackbar 轻通透玻璃条样式（支持语义 tint 着色） */
+    /** Snackbar 轻通透玻璃条样式（与全 App 胶囊统一的 surfaceContainerHigh 语义底，支持语义 tint 着色） */
     @Composable
     fun bannerStyle(
         mode: LiquidGlassMode = LocalLiquidGlassMode.current,
@@ -675,22 +675,22 @@ object GlassStyles {
         tint: Color? = null
     ): GlassStyle {
         val isDark = colorScheme.surface.luminance() < 0.5f
-        val container = colorScheme.inverseSurface
+        val container = colorScheme.surfaceContainerHigh
         val effectiveTint = tint ?: if (isDark) {
-            colorScheme.surfaceContainerHighest.copy(alpha = 0.24f)
+            container.copy(alpha = 0.24f)
         } else {
-            container.copy(alpha = 0.44f)
+            Color.White.copy(alpha = 0.36f)
         }
         val base = GlassStyle.regular.material3(containerColor = container, tint = tint)
         return remember(mode, colorScheme, tint, isDark, container, effectiveTint, base) {
             when (mode) {
                 LiquidGlassMode.NONE -> solidFallbackStyle(
-                    container = tint?.let { lerp(container, it, 0.28f) } ?: container,
-                    outline = Color.White.copy(alpha = 0.08f),
+                    container = tint?.let { lerp(container, it, 0.22f) } ?: container,
+                    outline = colorScheme.outlineVariant,
                     isDark = isDark
                 )
                 LiquidGlassMode.STANDARD -> base.then {
-                    backgroundColor(container.copy(alpha = if (isDark) 0.78f else 0.84f))
+                    backgroundColor(container.copy(alpha = if (isDark) 0.78f else 0.86f))
                     fallbackColor(container)
                     this.tint(effectiveTint.copy(alpha = effectiveTint.alpha.coerceAtLeast(0.24f)))
                     optics {
@@ -701,6 +701,7 @@ object GlassStyles {
                         )
                     }
                     chromaticAberrationStrength(0f)
+                    surfaceProfile(SurfaceProfile.Circle)
                     specularIntensity(0f)
                     rimHighlight(intensity = 0f, width = 0.dp, sides = 0f)
                     edgeOutline(
@@ -708,11 +709,11 @@ object GlassStyles {
                         width = 0.dp,
                         topAndBottomStrength = 0f
                     )
-                    edgeShadow(Color.Black.copy(alpha = 0.22f))
+                    edgeShadow(Color.Transparent)
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
-                    backgroundColor(container.copy(alpha = if (isDark) 0.70f else 0.76f))
+                    backgroundColor(container.copy(alpha = if (isDark) 0.70f else 0.78f))
                     fallbackColor(container)
                     this.tint(effectiveTint.copy(alpha = effectiveTint.alpha.coerceAtLeast(0.22f)))
                     optics {
@@ -732,7 +733,7 @@ object GlassStyles {
                         width = 0.dp,
                         topAndBottomStrength = 0f
                     )
-                    edgeShadow(Color.Black.copy(alpha = 0.26f))
+                    edgeShadow(Color.Transparent)
                     alpha(1f)
                 }
             }

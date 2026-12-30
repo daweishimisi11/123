@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDuration
@@ -20,16 +21,26 @@ import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.AppTypeScale
+import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.LocalLiquidGlassMode
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.glass.hazeGlass
 
 /** 提示语义：决定左侧图标与颜色，不影响容器形状 */
 enum class SnackbarTone { Neutral, Success, Removal, Error }
@@ -79,19 +90,27 @@ private val SnackbarBottomGap = 48.dp
 @Composable
 fun AppSnackbarHost(
     hostState: SnackbarHostState,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hazeState: HazeState? = null
 ) {
     SnackbarHost(
         hostState,
         modifier = modifier.padding(bottom = SnackbarBottomGap)
     ) { data ->
-        AppSnackbar(data)
+        AppSnackbar(data = data, hazeState = hazeState)
     }
 }
 
 @Composable
-private fun AppSnackbar(data: SnackbarData) {
+private fun AppSnackbar(
+    data: SnackbarData,
+    hazeState: HazeState?
+) {
     val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    val glassMode = LocalLiquidGlassMode.current
+    val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
+    val bannerStyle = GlassStyles.bannerStyle(mode = glassMode, colorScheme = scheme)
     val visuals = data.visuals
     val tone = (visuals as? AppSnackbarVisuals)?.tone ?: SnackbarTone.Neutral
     val icon = when (tone) {
@@ -106,65 +125,90 @@ private fun AppSnackbar(data: SnackbarData) {
         SnackbarTone.Neutral -> scheme.onSurfaceVariant
     }
 
+    val snackbarContent: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .padding(
+                    start = 14.dp,
+                    end = if (visuals.actionLabel != null) 6.dp else 14.dp,
+                    top = 9.dp,
+                    bottom = 9.dp
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Text(
+                text = visuals.message,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = AppTypeScale.BodyLarge,
+                    lineHeight = 20.sp
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 272.dp)
+            )
+            visuals.actionLabel?.let { label ->
+                Box(
+                    modifier = Modifier
+                        .clip(AppShapes.Pill)
+                        .clickable { data.performAction() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = AppTypeScale.Body,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = scheme.primary
+                    )
+                }
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
-            shape = AppShapes.Pill,
-            color = scheme.surfaceContainerHigh,
-            contentColor = scheme.onSurface,
-            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.4f)),
-            shadowElevation = 8.dp
-        ) {
-            Row(
+        if (useGlass) {
+            Box(
                 modifier = Modifier
-                    .padding(
-                        start = 14.dp,
-                        end = if (visuals.actionLabel != null) 6.dp else 14.dp,
-                        top = 9.dp,
-                        bottom = 9.dp
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (icon != null) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(16.dp)
+                    .shadow(
+                        elevation = 8.dp,
+                        shape = AppShapes.Pill,
+                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.34f else 0.12f),
+                        spotColor = Color.Black.copy(alpha = if (isDark) 0.38f else 0.14f)
                     )
+                    .clip(AppShapes.Pill)
+                    .hazeGlass(
+                        input = HazeInput.Sources(hazeState),
+                        style = bannerStyle
+                    )
+            ) {
+                CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
+                    snackbarContent()
                 }
-                Text(
-                    text = visuals.message,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = AppTypeScale.BodyLarge,
-                        lineHeight = 20.sp
-                    ),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 272.dp)
-                )
-                visuals.actionLabel?.let { label ->
-                    Box(
-                        modifier = Modifier
-                            .clip(AppShapes.Pill)
-                            .clickable { data.performAction() }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = AppTypeScale.Body,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = scheme.primary
-                        )
-                    }
-                }
+            }
+        } else {
+            Surface(
+                shape = AppShapes.Pill,
+                color = scheme.surfaceContainerHigh,
+                contentColor = scheme.onSurface,
+                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.4f)),
+                shadowElevation = 8.dp
+            ) {
+                snackbarContent()
             }
         }
     }

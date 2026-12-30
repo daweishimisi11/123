@@ -525,7 +525,8 @@ fun FollowedScreen(
                     } else {
                         Modifier.navigationBarsPadding()
                     }
-                )
+                ),
+            hazeState = pageHazeState
         )
     }
 

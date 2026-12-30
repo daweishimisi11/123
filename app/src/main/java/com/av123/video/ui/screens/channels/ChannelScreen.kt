@@ -739,7 +739,8 @@ fun ChannelScreen(
 
         AppSnackbarHost(
             snackbarHostState,
-            modifier = Modifier.align(Alignment.BottomCenter)
+            modifier = Modifier.align(Alignment.BottomCenter),
+            hazeState = pageHazeState
         )
     }
 

@@ -398,7 +398,8 @@ fun SettingsCategoryScreen(
             snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
+                .navigationBarsPadding(),
+            hazeState = pageHazeState
         )
     }
 

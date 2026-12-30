@@ -486,7 +486,8 @@ fun DownloadsScreen(
             snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
+                .navigationBarsPadding(),
+            hazeState = pageHazeState
         )
     }
 

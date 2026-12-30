@@ -443,7 +443,8 @@ fun FavoritesScreen(
                 .align(Alignment.BottomCenter)
                 .padding(
                     bottom = LocalBottomBarInset.current + if (floatingNavBar) navBarBottom else 0.dp
-                )
+                ),
+            hazeState = pageHazeState
         )
     }
 
