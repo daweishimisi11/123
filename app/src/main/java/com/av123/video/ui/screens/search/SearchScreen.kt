@@ -257,10 +257,23 @@ fun SearchScreen(
         else -> SearchSurface.Results
     }
     val hasSwitcherPill = visibleSites.size > 1
-    val showResultsPill by remember(currentSurface, hasSwitcherPill, resultsGridState) {
+    // 已有搜索结果时重新键入新关键词：计算是否显示悬浮联想面板
+    val showFloatingSuggestions = activeSupportsSuggestions &&
+        ui.keyword.isNotBlank() &&
+        input.trim().isNotEmpty() &&
+        input.trim() != ui.keyword &&
+        (suggestions.isNotEmpty() || suggestionsLoading)
+    val showFloatingSuggestionsPanel = showFloatingSuggestions && suggestions.isNotEmpty()
+    val showResultsPill by remember(
+        currentSurface,
+        hasSwitcherPill,
+        resultsGridState,
+        showFloatingSuggestionsPanel
+    ) {
         derivedStateOf {
             currentSurface == SearchSurface.Results &&
                 hasSwitcherPill &&
+                !showFloatingSuggestionsPanel &&
                 resultsGridState.firstVisibleItemIndex == 0
         }
     }
@@ -345,12 +358,13 @@ fun SearchScreen(
                         )
                     }
 
-                    // 结果网格（切站胶囊位于源外兄弟层并随第 0 项同步平移）
+                    // 结果网格（切站胶囊位于源外兄弟层并随第 0 项同步平移；联想面板展开时隐藏标题文字防止重影）
                     SearchSurface.Results -> SearchResults(
                         ui = ui,
                         sites = visibleSites,
                         gridState = resultsGridState,
                         listLayout = listLayout,
+                        hideHeaderForSuggestions = showFloatingSuggestionsPanel,
                         onPreview = { previewVideo = it },
                         onVideoClick = onVideoClick,
                         onPageSelected = { page -> viewModel.search(ui.keyword, page) }
@@ -551,11 +565,6 @@ fun SearchScreen(
         }
 
         // 已有搜索结果时重新键入新关键词：在玻璃顶栏下方悬浮展示联想面板（首行不被顶栏渐进模糊遮盖）
-        val showFloatingSuggestions = activeSupportsSuggestions &&
-            ui.keyword.isNotBlank() &&
-            input.trim().isNotEmpty() &&
-            input.trim() != ui.keyword &&
-            (suggestions.isNotEmpty() || suggestionsLoading)
         if (showFloatingSuggestions) {
             SearchSuggestionsPanel(
                 suggestions = suggestions,
@@ -684,18 +693,31 @@ private fun SearchSuggestionsPanel(
     val panelShape = AppShapes.Large
     val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
     val baseMenuStyle = GlassStyles.menuStyle(mode = glassMode)
-    // 深色模式下亮色视频封面容易穿透发白，在不削弱 ULTRA 光学参数且不叠加外层底色的前提下，
-    // 仅通过 tint / whitePoint 适度加深玻璃内部染色以保证文字可读性。
-    val panelStyle = remember(baseMenuStyle, glassMode, isDark, scheme.surfaceContainer) {
-        if (isDark && glassMode != LiquidGlassMode.NONE) {
-            val darkSurface = lerp(scheme.surfaceContainer, Color.Black, 0.25f)
+    // 联想面板叠在结果列表与亮色封面图之上时，在不削弱全局 ULTRA 光学参数、且不叠加外层底色的前提下，
+    // 仅在本面板派生样式内适度提高玻璃内部染色与压低深色白点，确保文字清晰且保留通透毛玻璃质感。
+    val panelStyle = remember(
+        baseMenuStyle,
+        glassMode,
+        isDark,
+        scheme.surfaceContainer,
+        scheme.surfaceContainerLowest
+    ) {
+        if (glassMode == LiquidGlassMode.NONE) {
+            baseMenuStyle
+        } else if (isDark) {
+            val darkSurface = lerp(scheme.surfaceContainer, Color.Black, 0.45f)
             baseMenuStyle.then {
-                backgroundColor(darkSurface.copy(alpha = if (glassMode == LiquidGlassMode.ULTRA) 0.80f else 0.88f))
-                tint(darkSurface.copy(alpha = if (glassMode == LiquidGlassMode.ULTRA) 0.52f else 0.44f))
-                whitePoint(-0.08f)
+                backgroundColor(darkSurface.copy(alpha = if (glassMode == LiquidGlassMode.ULTRA) 0.90f else 0.94f))
+                tint(darkSurface.copy(alpha = if (glassMode == LiquidGlassMode.ULTRA) 0.70f else 0.62f))
+                whitePoint(-0.16f)
+                contrast(0.06f)
             }
         } else {
-            baseMenuStyle
+            val lightSurface = scheme.surfaceContainerLowest
+            baseMenuStyle.then {
+                backgroundColor(lightSurface.copy(alpha = if (glassMode == LiquidGlassMode.ULTRA) 0.88f else 0.92f))
+                tint(lightSurface.copy(alpha = if (glassMode == LiquidGlassMode.ULTRA) 0.56f else 0.52f))
+            }
         }
     }
     Column(modifier = modifier.fillMaxWidth()) {
@@ -911,6 +933,7 @@ private fun SearchResults(
     sites: List<com.av123.video.data.source.JsoupSiteConfig>,
     gridState: LazyGridState,
     listLayout: Boolean,
+    hideHeaderForSuggestions: Boolean,
     onPreview: (Video) -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
     onPageSelected: (Int) -> Unit
@@ -950,7 +973,9 @@ private fun SearchResults(
                     text = stringResource(R.string.search_result_count, ui.keyword, count),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .graphicsLayer { alpha = if (hideHeaderForSuggestions) 0f else 1f },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
