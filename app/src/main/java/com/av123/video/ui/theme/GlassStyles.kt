@@ -710,6 +710,7 @@ object GlassStyles {
                         topAndBottomStrength = 0f
                     )
                     edgeShadow(Color.Transparent)
+                    whitePoint(if (isDark) 0f else 0.05f)
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
@@ -734,6 +735,7 @@ object GlassStyles {
                         topAndBottomStrength = 0f
                     )
                     edgeShadow(Color.Transparent)
+                    whitePoint(if (isDark) 0f else 0.05f)
                     alpha(1f)
                 }
             }
