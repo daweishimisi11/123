@@ -32,7 +32,7 @@
 | 批次 | 优先级 | 建议会话方式 | 是否需真机 | 当前状态 |
 | --- | --- | --- | --- | --- |
 | **Batch 1** | P0-A | 独立对话 | **必须**（release/benchmark 测帧） | 已完成（脚本 `31afa6c` + [基线报告](../../baselines/v3.0.0-glass/benchmark-gfxinfo-baseline.md)：`combined` ULTRA 3.66%→3.30% / p95 29→27ms；`home_scroll` 1.8% / 0 miss；`chrome_interact` 为最大热点；`profileinstaller:1.4.0` 已传递打入，自有 Baseline Profile 建议 Batch 5 后补） |
-| **Batch 2** | P0-B | 独立对话 | 可选（深浅色抽检联想面板/菜单） | 已完成，待 Round 2 复验（`1d29b58`/`24806d3`/`86d5667`/`dba678d`/`49e3a28` + Round 1 修复 `99a643b`/`82ebbd1`：补齐源外胶囊/联想面板/进度条置于 `FloatingGlassHeader` 之上与结果态 `clipToBounds`、深色联想面板增强受控 `tint`/`whitePoint(-0.08f)`、`bannerStyle` 显式 `whitePoint` 消泛灰；`compileDebugKotlin`/`lintDebug` 通过） |
+| **Batch 2** | P0-B | 独立对话 | 可选（深浅色抽检联想面板/菜单） | 已完成，待终验（`1d29b58`/`24806d3`/`86d5667`/`dba678d`/`49e3a28` + Round 1 `99a643b`/`82ebbd1` + Round 2 `3eec537`：切站胶囊/上滚裁剪/`AppSnackbar` 深色泛灰已过审，本次补齐联想面板展开时隐藏结果态胶囊与标题文字并派生高对比 `panelStyle`；`compileDebugKotlin`/`lintDebug` 通过） |
 | **Batch 3** | P1-A | 独立对话 | **建议**（切站跟手与弹窗列表复测） | 待开始 |
 | **Batch 4** | P1-B | 独立对话 | **建议**（切 Tab / 频道搜索 / 底栏切换） | 待开始 |
 | **Batch 5** | P2 | 独立对话 | **必须**（深浅色阴影/圆角/材质核验） | 待开始 |
