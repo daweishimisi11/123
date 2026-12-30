@@ -55,11 +55,13 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import com.av123.video.R
 import com.av123.video.data.model.FavoriteRecord
+import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.data.repository.FavoriteGroup
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.screens.favorites.FavoriteCoverThumb
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.AppTypeScale
+import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.formatWatchDurationMs
@@ -176,6 +178,8 @@ internal fun WorkspaceOverviewCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.5f
+    val glassMode = LocalLiquidGlassMode.current
+    val useInnerBlur = glassMode != LiquidGlassMode.NONE
     val haptics = rememberAppHaptics()
     val cardHazeState = rememberHazeState()
 
@@ -429,14 +433,20 @@ internal fun WorkspaceOverviewCard(
                     workspaceActionSlot()
                     Spacer(Modifier.width(6.dp))
                 }
-                // 今日观看时长入口（毛玻璃 + 光学描边）
+                // 今日观看时长入口（毛玻璃 + 光学描边；NONE 档跳过模糊回退半透明底色）
                 Row(
                     modifier = Modifier
                         .clip(AppShapes.Medium)
-                        .hazeBlur(
-                        input = HazeInput.Sources(cardHazeState),
-                        style = innerHazeStyle
-                    )
+                        .then(
+                            if (useInnerBlur) {
+                                Modifier.hazeBlur(
+                                    input = HazeInput.Sources(cardHazeState),
+                                    style = innerHazeStyle
+                                )
+                            } else {
+                                Modifier.background(innerBase.copy(alpha = if (isDark) 0.88f else 0.92f))
+                            }
+                        )
                         .border(
                             width = 0.8.dp,
                             brush = rimBrush,
@@ -481,15 +491,21 @@ internal fun WorkspaceOverviewCard(
                 }
             }
 
-            // 内嵌 1×4 光学毛玻璃数据托盘
+            // 内嵌 1×4 光学毛玻璃数据托盘（NONE 档跳过模糊回退半透明底色）
             Row(
                 modifier = Modifier
                     .padding(horizontal = 9.dp)
                     .fillMaxWidth()
                     .clip(AppShapes.Large)
-                    .hazeBlur(
-                        input = HazeInput.Sources(cardHazeState),
-                        style = innerHazeStyle
+                    .then(
+                        if (useInnerBlur) {
+                            Modifier.hazeBlur(
+                                input = HazeInput.Sources(cardHazeState),
+                                style = innerHazeStyle
+                            )
+                        } else {
+                            Modifier.background(innerBase.copy(alpha = if (isDark) 0.88f else 0.92f))
+                        }
                     )
                     .border(
                         width = 0.8.dp,

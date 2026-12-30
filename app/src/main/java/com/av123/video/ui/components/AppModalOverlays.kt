@@ -869,15 +869,6 @@ fun AppDropdownMenu(
                         input = overlayHazeInput(overlayHazeState, overlayZIndex),
                         style = glassStyle
                     )
-                    .then(
-                        if (!isDark) {
-                            Modifier.background(
-                                MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.16f)
-                            )
-                        } else {
-                            Modifier
-                        }
-                    )
                     .then(if (border != null) Modifier.border(border, shape) else Modifier)
             ) {
                 menuBody()

@@ -518,7 +518,7 @@ object GlassStyles {
             when (mode) {
                 LiquidGlassMode.NONE -> solidFallbackStyle(container, colorScheme.outlineVariant, isDark)
                 LiquidGlassMode.STANDARD -> base.then {
-                    backgroundColor(container.copy(alpha = if (isDark) 0.84f else 0.90f))
+                    backgroundColor(container.copy(alpha = if (isDark) 0.84f else 0.92f))
                     fallbackColor(container)
                     tint(
                         if (isDark) container.copy(alpha = 0.28f)
@@ -551,7 +551,7 @@ object GlassStyles {
                     alpha(1f)
                 }
                 LiquidGlassMode.ULTRA -> base.then {
-                    backgroundColor(container.copy(alpha = if (isDark) 0.72f else 0.80f))
+                    backgroundColor(container.copy(alpha = if (isDark) 0.72f else 0.83f))
                     fallbackColor(container)
                     tint(
                         if (isDark) {

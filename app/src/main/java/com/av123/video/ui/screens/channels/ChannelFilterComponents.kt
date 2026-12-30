@@ -59,6 +59,7 @@ import com.av123.video.ui.theme.GlassStyles
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.glass.SurfaceProfile
 import dev.chrisbanes.haze.glass.hazeGlass
 
 /** 筛选胶囊固定宽度：所有页面/维度数量下宽度一致恒定，不再拉伸填满整行或随重置按钮挤压 */
@@ -148,9 +149,21 @@ private fun FilterResetCircleButton(
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.5f
     val glassMode = LocalLiquidGlassMode.current
-    val buttonStyle = GlassStyles.buttonStyle(mode = glassMode)
+    val buttonStyle = if (active) {
+        GlassStyles.tintedGlassStyle(
+            containerColor = scheme.primaryContainer,
+            accentColor = scheme.primary,
+            mode = glassMode,
+            surfaceProfile = SurfaceProfile.Circle,
+            ultraDarkAlpha = 0.55f,
+            ultraLightAlpha = 0.72f,
+            standardDarkAlpha = 0.66f,
+            standardLightAlpha = 0.80f
+        )
+    } else {
+        GlassStyles.buttonStyle(mode = glassMode)
+    }
     val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
-    val activeTint = scheme.primaryContainer.copy(alpha = if (isDark) 0.55f else 0.72f)
     val iconTint = if (active) {
         scheme.primary
     } else {
@@ -170,12 +183,10 @@ private fun FilterResetCircleButton(
             .clip(CircleShape)
             .then(
                 if (useGlass) {
-                    Modifier
-                        .hazeGlass(
-                            input = HazeInput.Sources(hazeState),
-                            style = buttonStyle
-                        )
-                        .background(if (active) activeTint else Color.Transparent)
+                    Modifier.hazeGlass(
+                        input = HazeInput.Sources(hazeState),
+                        style = buttonStyle
+                    )
                 } else {
                     Modifier.background(
                         if (active) {
@@ -334,10 +345,22 @@ internal fun FilterDropdown(
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.5f
     val glassMode = LocalLiquidGlassMode.current
-    val capsuleStyle = GlassStyles.buttonStyle(mode = glassMode)
+    val capsuleStyle = if (active) {
+        GlassStyles.tintedGlassStyle(
+            containerColor = scheme.primaryContainer,
+            accentColor = scheme.primary,
+            mode = glassMode,
+            surfaceProfile = SurfaceProfile.Circle,
+            ultraDarkAlpha = 0.55f,
+            ultraLightAlpha = 0.72f,
+            standardDarkAlpha = 0.66f,
+            standardLightAlpha = 0.80f
+        )
+    } else {
+        GlassStyles.buttonStyle(mode = glassMode)
+    }
     val capsuleShape = RoundedCornerShape(16.dp)
     val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
-    val activeTint = scheme.primaryContainer.copy(alpha = if (isDark) 0.55f else 0.72f)
 
     Box(modifier = modifier) {
         Column(
@@ -353,12 +376,10 @@ internal fun FilterDropdown(
                 .clip(capsuleShape)
                 .then(
                     if (useGlass) {
-                        Modifier
-                            .hazeGlass(
-                                input = HazeInput.Sources(hazeState),
-                                style = capsuleStyle
-                            )
-                            .background(if (active) activeTint else Color.Transparent)
+                        Modifier.hazeGlass(
+                            input = HazeInput.Sources(hazeState),
+                            style = capsuleStyle
+                        )
                     } else {
                         Modifier.background(
                             if (active) scheme.primaryContainer else scheme.surfaceContainerHigh

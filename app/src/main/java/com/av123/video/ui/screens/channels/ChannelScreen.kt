@@ -83,6 +83,7 @@ import com.av123.video.ui.components.PaginationBar
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.VideoPreviewDialog
 import com.av123.video.ui.components.appErrorText
+import com.av123.video.ui.components.appOverlayTextShadow
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.screens.detail.rememberDetailTextMetrics
 import com.av123.video.ui.screens.followed.FollowGroupPickerSheet
@@ -643,8 +644,10 @@ fun ChannelScreen(
                             countSubtitle?.let { subtitle ->
                                 Text(
                                     text = subtitle,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        shadow = appOverlayTextShadow()
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

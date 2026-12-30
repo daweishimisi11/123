@@ -193,7 +193,8 @@ fun FloatingGlassHeader(
             LiquidGlassMode.NONE -> 0.dp
         }
         HazeBlurStyle {
-            backgroundColor(tintColor)
+            // fadeBrush 已在上层提供垂直渐隐底色，此处保持透明避免与实色 backgroundColor 叠加发实
+            backgroundColor(Color.Transparent)
             colorEffects(
                 listOf(
                     HazeColorEffect.tint(
