@@ -1,6 +1,5 @@
 package com.av123.video.ui.components
 
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -44,19 +43,16 @@ import androidx.compose.ui.unit.sp
 import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.ui.theme.GlassStyles
 import com.av123.video.ui.theme.LocalLiquidGlassMode
-import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.HazeColorEffect
 
 /** 悬浮玻璃顶栏主内容区标准高度 */
 val FLOATING_HEADER_BAR_HEIGHT: Dp = 56.dp
 
-/** 悬浮玻璃顶栏底部渐变透明溢出高度（拉长羽化区间，消除底部模糊界限硬边） */
+/** 悬浮玻璃顶栏底部渐变透明溢出高度（拉长羽化区间，确保无硬边自然淡出） */
 val FLOATING_HEADER_OVERFLOW_HEIGHT: Dp = 48.dp
 
-/** 顶栏默认渐变起始比例（低起始点配合长尾缓出羽化，呈现 FlClash 式无界平滑渐进感） */
-const val FLOATING_HEADER_DEFAULT_FADE_START: Float = 0.08f
+/** 顶栏默认渐变起始比例（状态栏上方轻稳承托，随后以五次平滑曲线自然羽化） */
+const val FLOATING_HEADER_DEFAULT_FADE_START: Float = 0.12f
 
 /** 圆形玻璃操作按钮标准直径（FlClash 风格 44dp） */
 val GLASS_ICON_BUTTON_SIZE: Dp = 44.dp
@@ -77,8 +73,14 @@ private val HEADER_GROUP_FALLBACK_ELEVATION = GlassSurfaceElevation(
     lightShadowAlpha = 0.10f,
 )
 
-/** 顶栏渐进模糊与渐变遮罩长尾缓出曲线（顶部保持清晰承托，中后段平缓归零消除硬界限） */
-private val HeaderSmoothFade = CubicBezierEasing(0.32f, 0f, 0.16f, 1f)
+/**
+ * 五次平滑过渡曲线（Perlin smootherstep）：
+ * 起止点一/二阶导数均为 0，配合 16 阶采样消除浅色纯底与深色 OLED 上的明暗阶跃。
+ */
+internal fun headerFadeSmootherstep(t: Float): Float {
+    val x = t.coerceIn(0f, 1f)
+    return x * x * x * (x * (x * 6f - 15f) + 10f)
+}
 
 /**
  * 统一的悬浮顶栏标题组件：全应用一级 Tab 与二级页面共用同一字号、字重与中性主题色，
@@ -107,9 +109,9 @@ fun FloatingHeaderTitle(
 }
 
 /**
- * 构建 8 阶 easeInOut 垂直渐隐色彩数组：
- * 在 `[0f, fadeStart]` 区间保持 [topAlpha]，在 `[fadeStart, 1f]` 区间平滑衰减至 0f，
- * 避免滚动时顶栏下方硬边或标题与背后文字叠糊。
+ * 构建 16 阶 smootherstep 垂直渐隐色彩数组：
+ * 在 `[0f, fadeStart]` 区间保持 [topAlpha]，在 `[fadeStart, 1f]` 区间以零起止斜率平滑衰减至 0f，
+ * 避免纯渐变方案在标题栏或底部溢出边界出现生硬横带。
  */
 internal fun buildHeaderFadeBrush(
     tintColor: Color,
@@ -118,7 +120,7 @@ internal fun buildHeaderFadeBrush(
 ): Brush {
     val clampedStart = fadeStart.coerceIn(0f, 0.85f)
     val clampedTopAlpha = topAlpha.coerceIn(0f, 1f)
-    val steps = 8
+    val steps = 16
     val stops = buildList {
         if (clampedStart > 0f) {
             add(0f to tintColor.copy(alpha = clampedTopAlpha))
@@ -127,7 +129,7 @@ internal fun buildHeaderFadeBrush(
         val span = (1f - clampedStart).coerceAtLeast(0.01f)
         for (i in 0..steps) {
             val t = i / steps.toFloat()
-            val eased = HeaderSmoothFade.transform(t)
+            val eased = headerFadeSmootherstep(t)
             val fraction = if (clampedStart > 0f) clampedStart + span * t else t
             val alpha = clampedTopAlpha * (1f - eased)
             if (isEmpty() || fraction > last().first + 0.001f) {
@@ -155,13 +157,14 @@ fun floatingHeaderTopInset(barHeight: Dp = FLOATING_HEADER_BAR_HEIGHT): Dp =
 
 /**
  * 透明悬浮液态玻璃顶栏（全应用统一参数）：
- * - 背景采用 8 阶 `easeInOut` 轻盈渐变遮罩 + 默认 `24dp` 底部羽化溢出，无硬边模糊、无骤然糊字；
- * - 默认向顶部状态栏延伸背景渐进模糊层，内容层避让状态栏，列表可上穿至手机最顶部（对齐 FlClash）；
+ * - 背景采用 16 阶 smootherstep 纯垂直渐变遮罩 + 默认 `48dp` 底部羽化溢出（零离屏模糊采样，更省 GPU 且更通透自然）；
+ * - 悬浮按钮/胶囊组仍通过 [hazeState] 独立渲染液态玻璃光学效果；
+ * - 默认向顶部状态栏延伸背景渐隐层，内容层避让状态栏，列表可上穿至手机最顶部；
  * - 切记：[hazeState] 必须采样本页内容滚动层独立的 [HazeState]，严禁传入 `LocalOverlayHazeState.current`。
  */
 @Composable
 fun FloatingGlassHeader(
-    hazeState: HazeState?,
+    @Suppress("UNUSED_PARAMETER") hazeState: HazeState?,
     modifier: Modifier = Modifier,
     barHeight: Dp = FLOATING_HEADER_BAR_HEIGHT,
     bottomHeight: Dp = 0.dp,
@@ -169,7 +172,7 @@ fun FloatingGlassHeader(
     overflowHeight: Dp = FLOATING_HEADER_OVERFLOW_HEIGHT,
     fadeStart: Float = FLOATING_HEADER_DEFAULT_FADE_START,
     tintColor: Color = MaterialTheme.colorScheme.surface,
-    showBlurBackdrop: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") showBlurBackdrop: Boolean = false,
     applyStatusBarPadding: Boolean = true,
     contentHorizontalPadding: Dp = 12.dp,
     navigationIcon: (@Composable () -> Unit)? = null,
@@ -183,8 +186,8 @@ fun FloatingGlassHeader(
     val totalBarHeight = statusBarTop + barHeight + if (hasBottom) bottomHeight else 0.dp
     val topAlpha = when (glassMode) {
         LiquidGlassMode.NONE -> 1f
-        LiquidGlassMode.STANDARD -> if (isDark) 0.72f else 0.78f
-        LiquidGlassMode.ULTRA -> if (isDark) 0.58f else 0.66f
+        LiquidGlassMode.STANDARD -> if (isDark) 0.92f else 0.94f
+        LiquidGlassMode.ULTRA -> if (isDark) 0.86f else 0.89f
     }
     val fadeBrush = remember(tintColor, topAlpha, fadeStart) {
         buildHeaderFadeBrush(
@@ -193,47 +196,15 @@ fun FloatingGlassHeader(
             fadeStart = fadeStart
         )
     }
-    val progressiveBlurStyle = remember(tintColor, isDark, glassMode) {
-        val radius = when (glassMode) {
-            LiquidGlassMode.ULTRA -> 10.dp
-            LiquidGlassMode.STANDARD -> 7.dp
-            LiquidGlassMode.NONE -> 0.dp
-        }
-        HazeBlurStyle {
-            // fadeBrush 已在上层提供垂直渐隐底色，此处保持透明避免与实色 backgroundColor 叠加发实
-            backgroundColor(Color.Transparent)
-            colorEffects(
-                listOf(
-                    HazeColorEffect.tint(
-                        tintColor.copy(alpha = if (isDark) 0.12f else 0.14f)
-                    )
-                )
-            )
-            blurRadius(radius)
-            noiseFactor(if (glassMode == LiquidGlassMode.ULTRA) 0.008f else 0f)
-            progressive(
-                HazeProgressive.verticalGradient(
-                    easing = HeaderSmoothFade,
-                    startIntensity = 1f,
-                    endIntensity = 0f
-                )
-            )
-        }
-    }
 
     Box(
         modifier = modifier.fillMaxWidth()
     ) {
-        // 渐变透明遮罩 + 渐进模糊层，向下多溢出 overflowHeight（默认 24dp），轻盈柔和无硬边
+        // 纯垂直渐变遮罩，向下多溢出 overflowHeight（默认 48dp），过渡平滑自然且零模糊采样开销
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(totalBarHeight + overflowHeight)
-                .appGlassBackdropBlur(
-                    hazeState = hazeState,
-                    style = progressiveBlurStyle,
-                    enabled = showBlurBackdrop,
-                )
                 .background(fadeBrush)
         )
 
