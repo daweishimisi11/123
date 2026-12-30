@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -162,111 +163,127 @@ internal fun MorphingAppBottomBar(
             .coerceAtLeast(0.dp)
         val barWidth = lerp(maxWidth, floatingWidth, clampedMorph)
 
-        if (clampedMorph >= 0.98f) {
-            FloatingGlassDock(
-                destinations = destinations,
-                currentRoute = currentRoute,
-                hazeState = hazeState,
-                barWidth = barWidth,
-                barHeight = barHeight,
-                onDestinationClick = handleDestinationClick
-            )
-            return@BoxWithConstraints
-        }
+        // 过渡期平滑混合：0f 仅挂实色底栏、1f 仅挂 FloatingGlassDock；
+        // 0.20f 起预热挂载底层玻璃胶囊，0.25f..0.98f 由上层实色 Surface 淡出至 0f，避免 0.98f 突切材质与双阴影叠加。
+        val solidFadeProgress = ((clampedMorph - 0.25f) / 0.73f).coerceIn(0f, 1f)
+        val solidAlpha = 1f - solidFadeProgress
+        val showGlassDock = clampedMorph > 0.20f
+        val showSolidSurface = clampedMorph < 0.995f
 
-        Surface(
+        Box(
             modifier = Modifier
                 .width(barWidth)
                 .height(barHeight),
-            shape = shape,
-            color = scheme.surfaceContainerHigh,
-            shadowElevation = 6.dp * clampedMorph
+            contentAlignment = Alignment.Center
         ) {
-            Box(Modifier.fillMaxSize()) {
-                if (clampedMorph < 0.99f) {
-                    HorizontalDivider(
-                        modifier = Modifier.align(Alignment.TopCenter),
-                        thickness = 0.6.dp,
-                        color = scheme.outlineVariant.copy(alpha = 0.4f * (1f - clampedMorph))
-                    )
-                }
+            if (showGlassDock) {
+                FloatingGlassDock(
+                    destinations = destinations,
+                    currentRoute = currentRoute,
+                    hazeState = hazeState,
+                    barWidth = barWidth,
+                    barHeight = barHeight,
+                    capsuleShadowFactor = solidFadeProgress,
+                    onDestinationClick = handleDestinationClick
+                )
+            }
 
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val itemWidth = maxWidth / tabCount
-                    val selectedIndex = destinations
-                        .indexOfFirst { it.route == currentRoute }
-                        .coerceAtLeast(0)
-                    val indicatorWidth = (itemWidth - 10.dp)
-                        .coerceAtMost(FLOATING_INDICATOR_MAX_WIDTH)
-                        .coerceAtLeast(48.dp)
-                    val indicatorVerticalPad = lerp(11.dp, 6.dp, clampedMorph)
-                    val indicatorCorner = 26.dp
-                    val indicatorOffset by animateDpAsState(
-                        targetValue = itemWidth * selectedIndex + (itemWidth - indicatorWidth) / 2,
-                        animationSpec = Motion.pageEnter<Dp>(),
-                        label = "tabIndicator"
-                    )
-                    // 贴底与形变过渡期：实色胶囊指示器
-                    Box(
-                        Modifier
-                            .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
-                            .width(indicatorWidth)
-                            .fillMaxHeight()
-                            .padding(vertical = indicatorVerticalPad)
-                            .clip(RoundedCornerShape(indicatorCorner))
-                            .background(scheme.primaryContainer)
-                    )
-                    val haptics = rememberAppHaptics()
-                    Row(Modifier.fillMaxSize()) {
-                        destinations.forEach { destination ->
-                            val selected = currentRoute == destination.route
-                            val tint by animateColorAsState(
-                                targetValue = if (selected) scheme.onPrimaryContainer
-                                else scheme.onSurfaceVariant,
-                                animationSpec = Motion.MorphColorSpring,
-                                label = "tabTint"
+            if (showSolidSurface) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = solidAlpha },
+                    shape = shape,
+                    color = scheme.surfaceContainerHigh,
+                    shadowElevation = 6.dp * clampedMorph * solidAlpha
+                ) {
+                    Box(Modifier.fillMaxSize()) {
+                        if (clampedMorph < 0.99f) {
+                            HorizontalDivider(
+                                modifier = Modifier.align(Alignment.TopCenter),
+                                thickness = 0.6.dp,
+                                color = scheme.outlineVariant.copy(alpha = 0.4f * (1f - clampedMorph))
                             )
+                        }
+
+                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                            val itemWidth = maxWidth / tabCount
+                            val selectedIndex = destinations
+                                .indexOfFirst { it.route == currentRoute }
+                                .coerceAtLeast(0)
+                            val indicatorWidth = (itemWidth - 10.dp)
+                                .coerceAtMost(FLOATING_INDICATOR_MAX_WIDTH)
+                                .coerceAtLeast(48.dp)
+                            val indicatorVerticalPad = lerp(11.dp, 6.dp, clampedMorph)
+                            val indicatorCorner = 26.dp
+                            val indicatorOffset by animateDpAsState(
+                                targetValue = itemWidth * selectedIndex + (itemWidth - indicatorWidth) / 2,
+                                animationSpec = Motion.pageEnter<Dp>(),
+                                label = "tabIndicator"
+                            )
+                            // 贴底与形变过渡期：实色胶囊指示器
                             Box(
-                                modifier = Modifier
-                                    .weight(1f)
+                                Modifier
+                                    .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
+                                    .width(indicatorWidth)
                                     .fillMaxHeight()
-                                    .padding(horizontal = 4.dp, vertical = 6.dp)
-                                    .clip(RoundedCornerShape(24.dp))
-                                    .clickable {
-                                        // 底栏属应用外壳：切换与重复点回顶都给一次轻反馈
-                                        haptics.tick()
-                                        handleDestinationClick(destination, selected)
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Crossfade(
-                                        targetState = selected,
-                                        animationSpec = Motion.FadeThrough,
-                                        label = "tabIcon"
-                                    ) { isSelected ->
-                                        Icon(
-                                            imageVector = if (isSelected) {
-                                                destination.selectedIcon
-                                            } else {
-                                                destination.unselectedIcon
-                                            },
-                                            contentDescription = null,
-                                            tint = tint,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = stringResource(destination.labelRes),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                        ),
-                                        color = tint,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
+                                    .padding(vertical = indicatorVerticalPad)
+                                    .clip(RoundedCornerShape(indicatorCorner))
+                                    .background(scheme.primaryContainer)
+                            )
+                            val haptics = rememberAppHaptics()
+                            Row(Modifier.fillMaxSize()) {
+                                destinations.forEach { destination ->
+                                    val selected = currentRoute == destination.route
+                                    val tint by animateColorAsState(
+                                        targetValue = if (selected) scheme.onPrimaryContainer
+                                        else scheme.onSurfaceVariant,
+                                        animationSpec = Motion.MorphColorSpring,
+                                        label = "tabTint"
                                     )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                                            .clip(RoundedCornerShape(24.dp))
+                                            .clickable {
+                                                // 底栏属应用外壳：切换与重复点回顶都给一次轻反馈
+                                                haptics.tick()
+                                                handleDestinationClick(destination, selected)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Crossfade(
+                                                targetState = selected,
+                                                animationSpec = Motion.FadeThrough,
+                                                label = "tabIcon"
+                                            ) { isSelected ->
+                                                Icon(
+                                                    imageVector = if (isSelected) {
+                                                        destination.selectedIcon
+                                                    } else {
+                                                        destination.unselectedIcon
+                                                    },
+                                                    contentDescription = null,
+                                                    tint = tint,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = stringResource(destination.labelRes),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                                ),
+                                                color = tint,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

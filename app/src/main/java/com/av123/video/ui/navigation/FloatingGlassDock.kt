@@ -122,6 +122,7 @@ internal fun FloatingGlassDock(
     barWidth: Dp,
     barHeight: Dp,
     modifier: Modifier = Modifier,
+    capsuleShadowFactor: Float = 1f,
     onDestinationClick: (destination: TopLevelDestination, isReselect: Boolean) -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -423,11 +424,12 @@ internal fun FloatingGlassDock(
         contentAlignment = Alignment.Center
     ) {
         // 1. 外层悬浮胶囊本体（ULTRA/STANDARD 使用 hazeGlass，NONE 回退实色 Surface）
-        val capsuleShadowAlpha = if (isDark) 0.34f else 0.06f
+        val clampedShadowFactor = capsuleShadowFactor.coerceIn(0f, 1f)
+        val capsuleShadowAlpha = (if (isDark) 0.34f else 0.06f) * clampedShadowFactor
         val glassCapsuleModifier = Modifier
             .fillMaxSize()
             .shadow(
-                elevation = if (isDark) 10.dp else 8.dp,
+                elevation = (if (isDark) 10.dp else 8.dp) * clampedShadowFactor,
                 shape = pillShape,
                 ambientColor = Color.Black.copy(alpha = capsuleShadowAlpha),
                 spotColor = Color.Black.copy(alpha = capsuleShadowAlpha)
@@ -452,7 +454,7 @@ internal fun FloatingGlassDock(
                     ),
                 shape = pillShape,
                 color = scheme.surfaceContainerHigh,
-                shadowElevation = if (isDark) 6.dp else 8.dp
+                shadowElevation = (if (isDark) 6.dp else 8.dp) * clampedShadowFactor
             ) {}
         }
 
