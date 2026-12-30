@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import com.av123.video.data.source.SearchSuggestion
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -53,6 +54,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,6 +111,7 @@ import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.glass.hazeGlass
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 
 /**
@@ -240,25 +243,36 @@ fun SearchScreen(
     }
 
     val pageHazeState = rememberHazeState()
+    val resultsGridState = rememberLazyGridState()
     val glassMode = LocalLiquidGlassMode.current
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val inputGlassStyle = GlassStyles.buttonStyle(mode = glassMode)
+    val currentSurface = when {
+        ui.isLoading && ui.videos.isEmpty() -> SearchSurface.Loading
+        ui.error != null && ui.videos.isEmpty() -> SearchSurface.Error
+        ui.keyword.isBlank() -> SearchSurface.Idle
+        ui.videos.isEmpty() -> SearchSurface.Empty
+        else -> SearchSurface.Results
+    }
+    val hasSwitcherPill = visibleSites.size > 1
+    val showResultsPill by remember(currentSurface, hasSwitcherPill, resultsGridState) {
+        derivedStateOf {
+            currentSurface == SearchSurface.Results &&
+                hasSwitcherPill &&
+                resultsGridState.firstVisibleItemIndex == 0
+        }
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         // 移除整页横滑切换：仅保留 SiteSwitcherPill 按钮自身滑动动画，
         // 同时保持单一 Crossfade 树，彻底消除 LTX ↔ Guru 切换时搜索历史闪现/重挂载。
+        // 玻璃切站胶囊与联想面板均移至本 hazeSource 的兄弟层，杜绝源内自采样。
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .hazeSource(state = pageHazeState, zIndex = 0f)
         ) {
             Crossfade(
-                targetState = when {
-                    ui.isLoading && ui.videos.isEmpty() -> SearchSurface.Loading
-                    ui.error != null && ui.videos.isEmpty() -> SearchSurface.Error
-                    ui.keyword.isBlank() -> SearchSurface.Idle
-                    ui.videos.isEmpty() -> SearchSurface.Empty
-                    else -> SearchSurface.Results
-                },
+                targetState = currentSurface,
                 animationSpec = Motion.FadeThrough,
                 label = "searchSurface"
             ) { surface ->
@@ -286,19 +300,12 @@ fun SearchScreen(
                             error = ui.error
                         )
 
-                    // 尚未发起搜索：顶部提供全部站点切换胶囊；下方展示搜索联想与统一搜索历史
+                    // 尚未发起搜索：下方展示统一搜索历史或空态（顶部胶囊与联想面板在源外兄弟层绘制）
                     SearchSurface.Idle -> {
                         SearchIdlePageContent(
                             query = input.trim(),
                             history = history,
-                            suggestions = if (activeSupportsSuggestions) suggestions else emptyList(),
-                            suggestionsLoading = activeSupportsSuggestions && suggestionsLoading,
-                            onSuggestionClick = handleSuggestionClick,
-                            sites = visibleSites,
-                            activeSiteId = ui.siteId,
-                            selectionFraction = null,
-                            hazeState = pageHazeState,
-                            onSelectSite = switchSearchSite,
+                            hasSwitcherPill = hasSwitcherPill,
                             onKeywordClick = { keyword ->
                                 input = keyword
                                 submitSearch(keyword)
@@ -336,20 +343,78 @@ fun SearchScreen(
                         )
                     }
 
-                    // 结果网格
+                    // 结果网格（切站胶囊位于源外兄弟层并随第 0 项同步平移）
                     SearchSurface.Results -> SearchResults(
                         ui = ui,
                         sites = visibleSites,
-                        onSwitchSite = switchSearchSite,
-                        selectionFraction = null,
+                        gridState = resultsGridState,
                         listLayout = listLayout,
-                        hazeState = pageHazeState,
                         onPreview = { previewVideo = it },
                         onVideoClick = onVideoClick,
                         onPageSelected = { page -> viewModel.search(ui.keyword, page) }
                     )
                 }
             }
+        }
+
+        // 搜索前：切站胶囊与联想面板置于 hazeSource 之外，避免自采样
+        if (currentSurface == SearchSurface.Idle) {
+            val idleQuery = input.trim()
+            val showIdleSuggestions = activeSupportsSuggestions &&
+                idleQuery.isNotEmpty() &&
+                (suggestions.isNotEmpty() || suggestionsLoading)
+            if (hasSwitcherPill || showIdleSuggestions) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(top = floatingHeaderTopInset() + 6.dp)
+                ) {
+                    if (hasSwitcherPill) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SiteSwitcherPill(
+                                sites = visibleSites,
+                                activeSiteId = ui.siteId,
+                                onSelectSite = switchSearchSite,
+                                selectionFraction = null,
+                                hazeState = pageHazeState
+                            )
+                        }
+                    }
+                    if (showIdleSuggestions) {
+                        SearchSuggestionsPanel(
+                            suggestions = suggestions,
+                            isLoading = suggestionsLoading,
+                            hazeState = pageHazeState,
+                            onSuggestionClick = handleSuggestionClick,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 搜索结果态：切站胶囊移出 hazeSource，在图层阶段跟随第 0 项滚动（滑出后卸载不挡点击）
+        if (showResultsPill) {
+            SiteSwitcherPill(
+                sites = visibleSites,
+                activeSiteId = ui.siteId,
+                onSelectSite = switchSearchSite,
+                selectionFraction = null,
+                hazeState = pageHazeState,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = floatingHeaderTopInset() + 8.dp, end = 16.dp)
+                    .graphicsLayer {
+                        translationY = -resultsGridState.firstVisibleItemScrollOffset.toFloat()
+                    }
+            )
         }
 
         // 已有搜索结果时重新键入新关键词：在玻璃顶栏下方悬浮展示联想面板（不抢输入焦点）
@@ -540,21 +605,14 @@ fun SearchScreen(
 }
 
 /**
- * 搜索前页面内容：顶部固定放置站点切换胶囊（搜索前可切换全部站点），
- * 下方根据当前页对应空间的搜索历史展示历史面板或引导空态。
+ * 搜索前页面内容：展示统一搜索历史或引导空态。
+ * 顶部切站胶囊与联想面板已移至 hazeSource 兄弟层，此处仅预留胶囊高度间距。
  */
 @Composable
 private fun SearchIdlePageContent(
     query: String,
     history: List<String>,
-    suggestions: List<SearchSuggestion> = emptyList(),
-    suggestionsLoading: Boolean = false,
-    onSuggestionClick: (SearchSuggestion) -> Unit = {},
-    sites: List<JsoupSiteConfig>,
-    activeSiteId: String,
-    selectionFraction: Float?,
-    hazeState: dev.chrisbanes.haze.HazeState?,
-    onSelectSite: (String) -> Unit,
+    hasSwitcherPill: Boolean,
     onKeywordClick: (String) -> Unit,
     onDeleteKeyword: (String) -> Unit,
     onClearAll: () -> Unit
@@ -566,34 +624,8 @@ private fun SearchIdlePageContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = floatingHeaderTopInset() + 6.dp)
+            .padding(top = floatingHeaderTopInset() + 6.dp + if (hasSwitcherPill) 46.dp else 0.dp)
     ) {
-        if (sites.size > 1) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SiteSwitcherPill(
-                    sites = sites,
-                    activeSiteId = activeSiteId,
-                    onSelectSite = onSelectSite,
-                    selectionFraction = selectionFraction,
-                    hazeState = hazeState
-                )
-            }
-        }
-        if (query.isNotEmpty() && (suggestions.isNotEmpty() || suggestionsLoading)) {
-            SearchSuggestionsPanel(
-                suggestions = suggestions,
-                isLoading = suggestionsLoading,
-                hazeState = hazeState,
-                onSuggestionClick = onSuggestionClick,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-            )
-        }
         when {
             visibleHistory.isNotEmpty() ->
                 SearchHistoryPanel(
@@ -624,6 +656,7 @@ private fun suggestionGroupLabel(group: String): String = when (group.lowercase(
 
 /**
  * 液态玻璃搜索联想建议面板（支持直接跳转实体页，不可导航的 `channels` 组点击提交关键词搜索）。
+ * 进度条与玻璃背景分离在兄弟节点，玻璃层统一使用 [GlassStyles.menuStyle]。
  */
 @Composable
 private fun SearchSuggestionsPanel(
@@ -637,102 +670,108 @@ private fun SearchSuggestionsPanel(
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val panelShape = AppShapes.Large
     val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
-    val panelStyle = GlassStyles.buttonStyle(mode = glassMode)
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .shadow(
-                elevation = if (isDark) 8.dp else 6.dp,
-                shape = panelShape,
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.12f),
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.12f)
+    val panelStyle = GlassStyles.menuStyle(mode = glassMode)
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (isLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+                    .clip(AppShapes.Pill)
             )
-            .clip(panelShape)
-            .then(
-                if (useGlass) {
-                    Modifier
-                        .hazeGlass(
-                            input = HazeInput.Sources(hazeState),
-                            style = panelStyle
-                        )
-                        .background(
-                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(
-                                alpha = if (isDark) 0.72f else 0.82f
-                            )
-                        )
-                } else {
-                    Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                }
-            )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 320.dp)
-                .verticalScroll(rememberScrollState())
-        ) {
-            if (isLoading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            if (suggestions.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
             }
-            suggestions.forEachIndexed { index, item ->
-                if (index > 0) {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                        modifier = Modifier.padding(horizontal = 14.dp)
+        }
+        if (suggestions.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = if (isDark) 8.dp else 6.dp,
+                        shape = panelShape,
+                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.12f),
+                        spotColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.12f)
                     )
-                }
-                Row(
+                    .clip(panelShape)
+                    .then(
+                        if (useGlass) {
+                            Modifier.hazeGlass(
+                                input = HazeInput.Sources(hazeState),
+                                style = panelStyle
+                            )
+                        } else {
+                            Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        }
+                    )
+            ) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onSuggestionClick(item) }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState())
                 ) {
-                    Surface(
-                        shape = AppShapes.Small,
-                        color = if (item.path != null) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
+                    suggestions.forEachIndexed { index, item ->
+                        if (index > 0) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
                         }
-                    ) {
-                        Text(
-                            text = suggestionGroupLabel(item.group),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = if (item.path != null) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSuggestionClick(item) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = AppShapes.Small,
+                                color = if (item.path != null) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                }
+                            ) {
+                                Text(
+                                    text = suggestionGroupLabel(item.group),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (item.path != null) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = item.value,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (item.count > 0) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = item.count.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = if (item.path != null) AppIcons.ChevronRight else AppIcons.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = item.value,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (item.count > 0) {
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = item.count.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Icon(
-                        imageVector = if (item.path != null) AppIcons.ChevronRight else AppIcons.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
                 }
             }
         }
@@ -843,15 +882,12 @@ private fun SearchHistoryPanel(
 private fun SearchResults(
     ui: SearchState,
     sites: List<com.av123.video.data.source.JsoupSiteConfig>,
-    onSwitchSite: (String) -> Unit,
-    selectionFraction: Float? = null,
+    gridState: LazyGridState,
     listLayout: Boolean,
-    hazeState: dev.chrisbanes.haze.HazeState?,
     onPreview: (Video) -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
     onPageSelected: (Int) -> Unit
 ) {
-    val gridState = rememberLazyGridState()
     ScrollToTopOnChangeEffect(
         stateKey = "${ui.siteId}|${ui.keyword}|${ui.page}",
         onScrollToTop = { gridState.scrollToItem(0) }
@@ -871,6 +907,11 @@ private fun SearchResults(
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             val count = ui.totalCount ?: ui.videos.size
+            val pillPlaceholderWidth = if (sites.size > 1) {
+                (43.dp * sites.size) + 6.dp + 8.dp
+            } else {
+                0.dp
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -886,13 +927,13 @@ private fun SearchResults(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                SiteSwitcherPill(
-                    sites = sites,
-                    activeSiteId = ui.siteId,
-                    onSelectSite = onSwitchSite,
-                    selectionFraction = selectionFraction,
-                    hazeState = hazeState
-                )
+                if (sites.size > 1) {
+                    Spacer(
+                        modifier = Modifier
+                            .width(pillPlaceholderWidth)
+                            .height(38.dp)
+                    )
+                }
             }
         }
         items(ui.videos, key = { "${it.siteId}_${it.id}" }) { video ->
