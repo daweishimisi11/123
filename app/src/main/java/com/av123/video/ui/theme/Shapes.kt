@@ -11,6 +11,9 @@ import androidx.compose.ui.unit.dp
  * 除底栏的形变圆角（随 morph 变化）外，新增 UI 一律从这里取值，不要再写具体 dp。
  */
 object AppShapes {
+    /** 封面角标、时长等微缩标签（5dp） */
+    val Badge: Shape = RoundedCornerShape(5.dp)
+
     /** 角标、小标签、小色块 */
     val Small: Shape = RoundedCornerShape(8.dp)
 
@@ -29,6 +32,9 @@ object AppShapes {
 
     /** 头部大卡、锁屏面板 */
     val Hero: Shape = RoundedCornerShape(28.dp)
+
+    /** 底部抽屉顶部圆角（与 Hero 28dp 对齐） */
+    val SheetTop: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
     /** 全圆角胶囊 */
     val Pill: Shape = CircleShape

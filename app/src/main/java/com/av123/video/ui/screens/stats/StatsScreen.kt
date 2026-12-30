@@ -1,21 +1,29 @@
 package com.av123.video.ui.screens.stats
 
-import com.av123.video.ui.components.floatingHeaderTopInset
+import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.FloatingHeaderTitle
+import com.av123.video.ui.components.GLASS_GROUP_ITEM_SIZE
 import com.av123.video.ui.components.GlassIconButton
+import com.av123.video.ui.components.appOverlayTextShadow
+import com.av123.video.ui.components.elasticPress
+import com.av123.video.ui.components.floatingHeaderTopInset
+import com.av123.video.data.prefs.LiquidGlassMode
+import com.av123.video.data.source.GURU_WORKSPACE_ID
+import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.LocalLiquidGlassMode
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.glass.SurfaceProfile
+import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.util.rememberAppHaptics
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,17 +39,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -53,18 +65,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -86,10 +95,12 @@ import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private const val STATS_SCOPE_ALL_KEY = "__all__"
+
 /**
- * 观看统计页：支持「全部空间总览」与「当前空间」切换，累计时长 + 今日/近 7 天、
- * 近 7 天柱图（数值/均值/最佳）、完成度环、分类偏好占比、最近 12 周热力图。
- * 总览并行聚合 `videohub.db` 与 `space_guru.db` 等已存在空间的 `watch_daily` 与历史记录。
+ * 观看统计页：默认展示当前进入空间自身的统计数据，
+ * 可通过顶栏紧凑玻璃胶囊在各空间与「全部空间」合并总览之间切换。
+ * 包含累计时长 + 今日/近 7 天、近 7 天柱图（数值/均值/最佳）、完成度环、分类偏好占比、最近 12 周热力图。
  * 全部数据为本机 Room 聚合，页面进入时一次性快照，右上角可手动刷新。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -107,14 +118,20 @@ fun StatsScreen(
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val haptics = rememberAppHaptics()
-    var scopeName by rememberSaveable { mutableStateOf(StatsScope.ALL.name) }
-    val scope = remember(scopeName) {
-        runCatching { StatsScope.valueOf(scopeName) }.getOrDefault(StatsScope.ALL)
+    var selectedScopeKey by rememberSaveable(activeWorkspaceId) {
+        mutableStateOf(activeWorkspaceId)
     }
+    val isAllScope = selectedScopeKey == STATS_SCOPE_ALL_KEY
+    val scope = if (isAllScope) StatsScope.ALL else StatsScope.CURRENT
 
     val pageHazeState = rememberHazeState()
     Box(modifier = Modifier.fillMaxSize()) {
-        val stats = if (scope == StatsScope.ALL) uiState.overview else uiState.current
+        val stats = if (isAllScope) {
+            uiState.overview
+        } else {
+            uiState.perWorkspace.firstOrNull { it.workspaceId == selectedScopeKey }?.stats
+                ?: uiState.current
+        }
         when {
             // 首屏加载中：骨架卡，避免整页转圈
             uiState.loading && uiState.overview == null ->
@@ -129,12 +146,6 @@ fun StatsScreen(
                 StatsContent(
                     stats = stats,
                     scope = scope,
-                    onSelectScope = { next ->
-                        if (next != scope) {
-                            haptics.tick()
-                            scopeName = next.name
-                        }
-                    },
                     perWorkspace = uiState.perWorkspace,
                     hasOverviewData = uiState.overview?.hasWatchData ?: false,
                     modifier = Modifier
@@ -164,6 +175,19 @@ fun StatsScreen(
                 FloatingHeaderTitle(text = stringResource(R.string.stats_title))
             },
             actions = {
+                if (uiState.perWorkspace.size > 1) {
+                    StatsScopeChip(
+                        selectedScopeKey = selectedScopeKey,
+                        perWorkspace = uiState.perWorkspace,
+                        hazeState = pageHazeState,
+                        onSelectScopeKey = { nextKey ->
+                            if (nextKey != selectedScopeKey) {
+                                haptics.confirm()
+                                selectedScopeKey = nextKey
+                            }
+                        }
+                    )
+                }
                 GlassIconButton(
                     onClick = {
                         haptics.confirm()
@@ -186,7 +210,6 @@ fun StatsScreen(
 private fun StatsContent(
     stats: WatchStats,
     scope: StatsScope,
-    onSelectScope: (StatsScope) -> Unit,
     perWorkspace: List<WorkspaceStatsSummary>,
     hasOverviewData: Boolean,
     modifier: Modifier = Modifier
@@ -201,12 +224,6 @@ private fun StatsContent(
         ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item {
-            StatsScopeSwitcher(
-                selected = scope,
-                onSelect = onSelectScope
-            )
-        }
         if (!stats.hasWatchData) {
             item {
                 EmptyState(
@@ -240,93 +257,173 @@ private fun StatsContent(
     }
 }
 
-/** 统计范围切换胶囊：轻量玻璃质感（渐变底 + 细描边，无模糊开销） */
+/** 顶栏紧凑统计范围切换胶囊（复用 WorkspaceSwitcherChip 样式与 AppDropdownMenu） */
 @Composable
-private fun StatsScopeSwitcher(
-    selected: StatsScope,
-    onSelect: (StatsScope) -> Unit,
+private fun StatsScopeChip(
+    selectedScopeKey: String,
+    perWorkspace: List<WorkspaceStatsSummary>,
+    hazeState: HazeState?,
+    onSelectScopeKey: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val pillShape = RoundedCornerShape(50)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(pillShape)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        colorScheme.surfaceContainerHighest.copy(alpha = 0.82f),
-                        colorScheme.surfaceContainerHigh.copy(alpha = 0.62f)
-                    )
-                )
+    var expanded by remember { mutableStateOf(false) }
+    val haptics = rememberAppHaptics()
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    val glassMode = LocalLiquidGlassMode.current
+    val isAlternateSpace = selectedScopeKey == GURU_WORKSPACE_ID
+    val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
+    val glassStyle = if (isAlternateSpace) {
+        GlassStyles.tintedGlassStyle(
+            containerColor = scheme.primaryContainer,
+            accentColor = scheme.primary,
+            mode = glassMode,
+            surfaceProfile = SurfaceProfile.Circle,
+            ultraDarkAlpha = 0.52f,
+            ultraLightAlpha = 0.66f,
+            standardDarkAlpha = 0.66f,
+            standardLightAlpha = 0.78f
+        )
+    } else {
+        GlassStyles.buttonStyle(mode = glassMode)
+    }
+    val contentColor = if (isAlternateSpace) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    val shadowAlpha = if (isDark) 0.26f else 0.10f
+    val chipLabel = when (selectedScopeKey) {
+        STATS_SCOPE_ALL_KEY -> stringResource(R.string.stats_scope_all)
+        GURU_WORKSPACE_ID -> stringResource(R.string.workspace_guru_short)
+        "default" -> stringResource(R.string.workspace_default_short)
+        else -> workspaceDisplayName(selectedScopeKey)
+    }
+
+    val chipBody: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .height(GLASS_GROUP_ITEM_SIZE)
+                .clickable {
+                    haptics.tick()
+                    expanded = true
+                }
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = chipLabel,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    shadow = appOverlayTextShadow()
+                ),
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1
             )
-            .border(
-                width = 0.75.dp,
-                color = colorScheme.outlineVariant.copy(alpha = 0.42f),
-                shape = pillShape
+            Icon(
+                imageVector = AppIcons.KeyboardArrowDown,
+                contentDescription = stringResource(R.string.workspace_switch_cd),
+                tint = contentColor,
+                modifier = Modifier.size(16.dp)
             )
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        StatsScope.entries.forEach { scope ->
-            val isSelected = scope == selected
-            val background by animateColorAsState(
-                targetValue = if (isSelected) {
-                    colorScheme.primaryContainer.copy(alpha = 0.88f)
-                } else {
-                    Color.Transparent
-                },
-                animationSpec = tween(durationMillis = 180),
-                label = "statsScopeBg"
+        }
+    }
+
+    // 触发按钮与 AppDropdownMenu 必须包在同一 Box 内以正确测量锚点边界
+    Box(modifier = modifier) {
+        val containerModifier = Modifier
+            .elasticPress()
+            .shadow(
+                elevation = if (isDark) 5.dp else 4.dp,
+                shape = CircleShape,
+                ambientColor = Color.Black.copy(alpha = shadowAlpha),
+                spotColor = Color.Black.copy(alpha = shadowAlpha)
             )
-            val foreground by animateColorAsState(
-                targetValue = if (isSelected) {
-                    colorScheme.onPrimaryContainer
-                } else {
-                    colorScheme.onSurfaceVariant
-                },
-                animationSpec = tween(durationMillis = 180),
-                label = "statsScopeFg"
-            )
+            .clip(CircleShape)
+        if (useGlass) {
             Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(pillShape)
-                    .background(background)
-                    .then(
-                        if (isSelected) {
-                            Modifier.border(
-                                width = 0.6.dp,
-                                color = colorScheme.primary.copy(alpha = 0.16f),
-                                shape = pillShape
-                            )
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { onSelect(scope) }
-                    )
-                    .semantics {
-                        role = Role.Tab
-                        this.selected = isSelected
-                    }
-                    .padding(vertical = 9.dp),
+                modifier = containerModifier.hazeGlass(
+                    input = HazeInput.Sources(hazeState),
+                    style = glassStyle
+                ),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = stringResource(
-                        if (scope == StatsScope.ALL) R.string.stats_scope_all
-                        else R.string.stats_scope_current
-                    ),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = foreground
+                chipBody()
+            }
+        } else {
+            Surface(
+                shape = CircleShape,
+                color = if (isAlternateSpace) scheme.primaryContainer else scheme.surfaceContainerHigh,
+                modifier = containerModifier
+            ) {
+                chipBody()
+            }
+        }
+        AppDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            perWorkspace.forEach { item ->
+                val isSelected = selectedScopeKey == item.workspaceId
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = workspaceDisplayName(item.workspaceId),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                shadow = appOverlayTextShadow(),
+                                fontWeight = if (isSelected) FontWeight.SemiBold else null
+                            ),
+                            color = if (isSelected) scheme.primary else scheme.onSurface
+                        )
+                    },
+                    trailingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = AppIcons.Check,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectScopeKey(item.workspaceId)
+                    }
                 )
             }
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                color = scheme.outlineVariant.copy(alpha = 0.4f)
+            )
+            val allSelected = selectedScopeKey == STATS_SCOPE_ALL_KEY
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = stringResource(R.string.stats_scope_all),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            shadow = appOverlayTextShadow(),
+                            fontWeight = if (allSelected) FontWeight.SemiBold else null
+                        ),
+                        color = if (allSelected) scheme.primary else scheme.onSurface
+                    )
+                },
+                trailingIcon = if (allSelected) {
+                    {
+                        Icon(
+                            imageVector = AppIcons.Check,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                } else {
+                    null
+                },
+                onClick = {
+                    expanded = false
+                    onSelectScopeKey(STATS_SCOPE_ALL_KEY)
+                }
+            )
         }
     }
 }

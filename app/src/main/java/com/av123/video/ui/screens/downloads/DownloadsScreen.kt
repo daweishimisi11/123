@@ -880,8 +880,8 @@ private fun CompletedOfflineTabPage(
 }
 
 private val DOWNLOAD_CARD_COVER_WIDTH = 122.dp
-private val DOWNLOAD_CARD_COVER_SHAPE = RoundedCornerShape(10.dp)
-private val DOWNLOAD_CARD_SHAPE = RoundedCornerShape(14.dp)
+private val DOWNLOAD_CARD_COVER_SHAPE = AppShapes.Compact
+private val DOWNLOAD_CARD_SHAPE = AppShapes.Large
 
 private fun formatCompactByteProgress(downloaded: Long, total: Long): String {
     val dlText = formatCacheSize(downloaded)
@@ -904,7 +904,7 @@ private fun DownloadCardDurationBadge(
     Box(
         modifier = modifier
             .padding(5.dp)
-            .clip(RoundedCornerShape(5.dp))
+            .clip(AppShapes.Badge)
             .background(Color.Black.copy(alpha = 0.68f))
             .padding(horizontal = 5.dp, vertical = 1.5.dp)
     ) {
@@ -930,7 +930,7 @@ private fun DownloadCardCornerTag(
     Box(
         modifier = modifier
             .padding(5.dp)
-            .clip(RoundedCornerShape(5.dp))
+            .clip(AppShapes.Badge)
             .background(Color.Black.copy(alpha = 0.62f))
             .padding(horizontal = 5.dp, vertical = 1.5.dp)
     ) {

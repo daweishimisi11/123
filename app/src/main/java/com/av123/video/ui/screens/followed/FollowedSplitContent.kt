@@ -130,8 +130,8 @@ internal fun resolveFollowedRailSelection(
 
 private val RAIL_WIDTH = 78.dp
 private val RAIL_AVATAR_SIZE = 46.dp
-private val RAIL_ITEM_SHAPE = RoundedCornerShape(14.dp)
-private val RAIL_HEADER_SHAPE = RoundedCornerShape(14.dp)
+private val RAIL_ITEM_SHAPE = AppShapes.Medium
+private val RAIL_HEADER_SHAPE = AppShapes.Large
 private val STICKY_HEADER_TOP_GAP = 6.dp
 private val STICKY_HEADER_BOTTOM_GAP = 8.dp
 private val ALL_UPDATES_HEADER_DEFAULT_CLEARANCE = 52.dp

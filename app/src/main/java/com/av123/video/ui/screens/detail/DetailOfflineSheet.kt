@@ -378,7 +378,7 @@ internal fun OfflineCacheSheet(
                     modifier = Modifier
                         .width(coverWidth)
                         .aspectRatio(coverAspect)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(AppShapes.Compact)
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center
                 ) {
@@ -419,7 +419,7 @@ internal fun OfflineCacheSheet(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(5.dp)
-                                .clip(RoundedCornerShape(5.dp))
+                                .clip(AppShapes.Badge)
                                 .background(Color.Black.copy(alpha = 0.68f))
                                 .padding(horizontal = 5.dp, vertical = 1.5.dp)
                         ) {

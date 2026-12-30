@@ -55,6 +55,7 @@ import com.av123.video.ui.components.GLASS_GROUP_HORIZONTAL_PADDING
 import com.av123.video.ui.components.GLASS_GROUP_ITEM_SIZE
 import com.av123.video.ui.components.GLASS_ICON_BUTTON_SIZE
 import com.av123.video.ui.components.appOverlayTextShadow
+import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.GlassStyles
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import dev.chrisbanes.haze.HazeInput
@@ -70,9 +71,6 @@ internal val VIDEO_FILTER_ROW_HEIGHT = 46.dp
 
 /** 第二行右侧独立圆形重置按钮直径（对齐双行筛选胶囊高度并留足投影缓冲） */
 private val FILTER_RESET_BUTTON_SIZE = 40.dp
-
-/** 排序下拉菜单圆角（收紧至 18dp，避免窄长菜单底部过于钝圆） */
-private val SORT_MENU_CORNER_RADIUS = 18.dp
 
 /** 双列筛选菜单单列宽度（2 × 104dp = 208dp） */
 private val FILTER_MENU_COLUMN_WIDTH_2 = 104.dp
@@ -303,7 +301,7 @@ internal fun GlassGroupSortButton(
             onDismissRequest = { expanded = false },
             // 补偿外层 GlassButtonGroup 的水平内边距（4dp）与上下居中留白（3dp），使菜单顶/右与胶囊外轮廓齐平
             offset = DpOffset(GLASS_GROUP_HORIZONTAL_PADDING, menuOffsetY - sortGroupVerticalInset),
-            shape = RoundedCornerShape(SORT_MENU_CORNER_RADIUS),
+            shape = AppShapes.Large,
             modifier = Modifier.filterMenuWidth(group, singleMinWidth = SORT_MENU_MIN_WIDTH)
         ) {
             FilterMenuContent(
@@ -359,7 +357,7 @@ internal fun FilterDropdown(
     } else {
         GlassStyles.buttonStyle(mode = glassMode)
     }
-    val capsuleShape = RoundedCornerShape(16.dp)
+    val capsuleShape = AppShapes.Large
     val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
 
     Box(modifier = modifier) {

@@ -258,7 +258,7 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp),
-                    shape = RoundedCornerShape(24.dp)
+                    shape = AppShapes.Hero
                 ) {
                     Text(
                         text = when {
