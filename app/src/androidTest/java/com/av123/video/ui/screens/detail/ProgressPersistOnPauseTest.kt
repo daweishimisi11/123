@@ -16,7 +16,10 @@ import com.av123.video.data.source.VideoDataSource
 import com.av123.video.data.source.VideoDetail
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -80,6 +83,10 @@ class ProgressPersistOnPauseTest {
             appContext = context,
             siteId = video.siteId
         )
+
+        // init 的详情加载在 viewModelScope 异步执行；_video 未就绪时立即落盘会因 video 为空被跳过，
+        // 慢设备上会产生「写入 0」的竞态，先等待详情加载完成再上报进度
+        withTimeout(10_000L) { viewModel.video.filterNotNull().first() }
 
         viewModel.savePlaybackProgress(0, 10_000L, 100_000L)
         viewModel.persistProgressNow(blocking = true)

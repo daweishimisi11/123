@@ -40,7 +40,10 @@ class AboutChangelogDialogTest {
         composeRule.onNodeWithText("更新日志").assertIsDisplayed()
         composeRule.onNodeWithText(APP_CHANGELOG[0].version).assertIsDisplayed()
         composeRule.onNodeWithText(APP_CHANGELOG[0].date).assertIsDisplayed()
-        composeRule.onNodeWithText(APP_CHANGELOG[1].version).performScrollTo().assertIsDisplayed()
+        // 内嵌浮层宿主下弹窗内容会被卡片点击拦截层合并语义，滚动定位需读取未合并语义树
+        composeRule.onNodeWithText(APP_CHANGELOG[1].version, useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithText("全部版本").performClick()
         assertTrue(openedReleases)
         composeRule.onNodeWithText("关闭").performClick()
