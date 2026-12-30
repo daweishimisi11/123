@@ -30,6 +30,7 @@ import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.AppModalBottomSheet
 import com.av123.video.ui.components.AppPopup
+import com.av123.video.ui.components.InWindowOverlayHost
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -176,29 +177,31 @@ class AppLockGateTest {
         val lockState = AppLockState(initialUnlocked = true, relockAfterMs = 30_000L)
         composeRule.setContent {
             AppLockGate(enabled = true, relockAfterMs = 30_000L, lockState = lockState) {
-                var sheetOpen by remember { mutableStateOf(true) }
-                var dialogOpen by remember { mutableStateOf(false) }
-                if (sheetOpen) {
-                    AppModalBottomSheet(onDismissRequest = { sheetOpen = false }) {
-                        var sheetCount by remember { mutableIntStateOf(0) }
-                        Button(onClick = { sheetCount++ }) {
-                            Text("选择封面:$sheetCount")
-                        }
-                        Button(onClick = { dialogOpen = true }) {
-                            Text("打开裁剪框")
-                        }
-                    }
-                }
-                if (dialogOpen) {
-                    AppAlertDialog(
-                        onDismissRequest = { dialogOpen = false },
-                        title = { Text("裁剪头像") },
-                        confirmButton = {
-                            TextButton(onClick = { dialogOpen = false }) {
-                                Text("保存裁剪")
+                InWindowOverlayHost {
+                    var sheetOpen by remember { mutableStateOf(true) }
+                    var dialogOpen by remember { mutableStateOf(false) }
+                    if (sheetOpen) {
+                        AppModalBottomSheet(onDismissRequest = { sheetOpen = false }) {
+                            var sheetCount by remember { mutableIntStateOf(0) }
+                            Button(onClick = { sheetCount++ }) {
+                                Text("选择封面:$sheetCount")
+                            }
+                            Button(onClick = { dialogOpen = true }) {
+                                Text("打开裁剪框")
                             }
                         }
-                    )
+                    }
+                    if (dialogOpen) {
+                        AppAlertDialog(
+                            onDismissRequest = { dialogOpen = false },
+                            title = { Text("裁剪头像") },
+                            confirmButton = {
+                                TextButton(onClick = { dialogOpen = false }) {
+                                    Text("保存裁剪")
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -233,17 +236,19 @@ class AppLockGateTest {
         var showAsyncDialog by mutableStateOf(false)
         composeRule.setContent {
             AppLockGate(enabled = true, relockAfterMs = 30_000L, lockState = lockState) {
-                Text("首页内容")
-                if (showAsyncDialog) {
-                    AppAlertDialog(
-                        onDismissRequest = { showAsyncDialog = false },
-                        title = { Text("异步提示弹窗") },
-                        confirmButton = {
-                            TextButton(onClick = { showAsyncDialog = false }) {
-                                Text("知道了")
+                InWindowOverlayHost {
+                    Text("首页内容")
+                    if (showAsyncDialog) {
+                        AppAlertDialog(
+                            onDismissRequest = { showAsyncDialog = false },
+                            title = { Text("异步提示弹窗") },
+                            confirmButton = {
+                                TextButton(onClick = { showAsyncDialog = false }) {
+                                    Text("知道了")
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -280,22 +285,24 @@ class AppLockGateTest {
         }
         composeRule.setContent {
             AppLockGate(enabled = true, relockAfterMs = 30_000L, lockState = lockState) {
-                Box(contentAlignment = Alignment.Center) {
-                    var menuExpanded by remember { mutableStateOf(true) }
-                    AppDropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("从封面截取头像") },
-                            onClick = { menuExpanded = false }
-                        )
-                    }
-                    AppPopup(
-                        popupPositionProvider = positionProvider,
-                        properties = PopupProperties(focusable = true)
-                    ) {
-                        Text("倍速浮层")
+                InWindowOverlayHost {
+                    Box(contentAlignment = Alignment.Center) {
+                        var menuExpanded by remember { mutableStateOf(true) }
+                        AppDropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("从封面截取头像") },
+                                onClick = { menuExpanded = false }
+                            )
+                        }
+                        AppPopup(
+                            popupPositionProvider = positionProvider,
+                            properties = PopupProperties(focusable = true)
+                        ) {
+                            Text("倍速浮层")
+                        }
                     }
                 }
             }

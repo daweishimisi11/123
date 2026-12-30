@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.av123.video.ui.components.InWindowOverlayHost
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -26,11 +27,13 @@ class AboutChangelogDialogTest {
 
         composeRule.setContent {
             MaterialTheme {
-                ChangelogDialog(
-                    entries = APP_CHANGELOG,
-                    onOpenReleases = { openedReleases = true },
-                    onDismiss = { dismissed = true }
-                )
+                InWindowOverlayHost {
+                    ChangelogDialog(
+                        entries = APP_CHANGELOG,
+                        onOpenReleases = { openedReleases = true },
+                        onDismiss = { dismissed = true }
+                    )
+                }
             }
         }
 

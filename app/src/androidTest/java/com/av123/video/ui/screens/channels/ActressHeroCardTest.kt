@@ -22,6 +22,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.av123.video.data.model.ActressProfile
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.ui.screens.detail.resolveDetailTextMetrics
+import com.av123.video.ui.components.InWindowOverlayHost
 import android.content.res.Configuration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -215,24 +216,26 @@ class ActressHeroCardTest {
 
         composeRule.setContent {
             MaterialTheme {
-                Box(modifier = Modifier.width(320.dp)) {
-                    ActressHeroCard(
-                        profile = profile,
-                        isFollowed = false,
-                        followEnabled = true,
-                        onToggleFollow = {},
-                        tpdbEnabled = true,
-                        targetPeerSiteLabel = "LTX",
-                        onOpenCustomAvatar = { customAvatarClicked = true },
-                        onRestoreDefaultAvatar = {},
-                        onOpenBindPeer = {},
-                        onOpenTpdbMatch = { tpdbClicked = true }
-                    )
+                InWindowOverlayHost {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        ActressHeroCard(
+                            profile = profile,
+                            isFollowed = false,
+                            followEnabled = true,
+                            onToggleFollow = {},
+                            tpdbEnabled = true,
+                            targetPeerSiteLabel = "LTX",
+                            onOpenCustomAvatar = { customAvatarClicked = true },
+                            onRestoreDefaultAvatar = {},
+                            onOpenBindPeer = {},
+                            onOpenTpdbMatch = { tpdbClicked = true }
+                        )
+                    }
                 }
             }
         }
 
-        composeRule.onNodeWithText("鬼頭桃菜").assertIsDisplayed()
+        composeRule.onNodeWithText("鬼頭桃菜", substring = true).assertIsDisplayed()
         composeRule.onNodeWithContentDescription("更多操作").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("从链接截取头像").assertIsDisplayed()
         composeRule.onNodeWithText("恢复默认头像").assertIsDisplayed()

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.av123.video.data.model.Episode
+import com.av123.video.ui.components.InWindowOverlayHost
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -101,16 +102,18 @@ class PlayerControlsTest {
     fun episodePopupMenu_onlyListsEpisodesAndSelectsTarget() {
         var picked = -1
         composeRule.setContent {
-            EpisodePopupMenu(
-                expanded = true,
-                episodes = listOf(
-                    Episode(name = "正片1", url = "https://example.com/1"),
-                    Episode(name = "正片2", url = "https://example.com/2")
-                ),
-                selectedEpisodeIndex = 0,
-                onSelectEpisode = { picked = it },
-                onDismiss = {}
-            )
+            InWindowOverlayHost {
+                EpisodePopupMenu(
+                    expanded = true,
+                    episodes = listOf(
+                        Episode(name = "正片1", url = "https://example.com/1"),
+                        Episode(name = "正片2", url = "https://example.com/2")
+                    ),
+                    selectedEpisodeIndex = 0,
+                    onSelectEpisode = { picked = it },
+                    onDismiss = {}
+                )
+            }
         }
 
         composeRule.onNodeWithText("选集").assertIsDisplayed()
@@ -123,14 +126,16 @@ class PlayerControlsTest {
     @Test
     fun trackPopupMenu_autoDisplaysActiveResolution() {
         composeRule.setContent {
-            TrackPopupMenu(
-                expanded = true,
-                tracks = emptyList(),
-                selected = null,
-                activeHeight = 720,
-                onSelected = {},
-                onDismiss = {}
-            )
+            InWindowOverlayHost {
+                TrackPopupMenu(
+                    expanded = true,
+                    tracks = emptyList(),
+                    selected = null,
+                    activeHeight = 720,
+                    onSelected = {},
+                    onDismiss = {}
+                )
+            }
         }
 
         composeRule.onNodeWithText("自动 (720p)").assertIsDisplayed()
@@ -140,12 +145,14 @@ class PlayerControlsTest {
     fun speedPopupMenu_onlyListsSpeedsAndSelectsTarget() {
         var picked = 1f
         composeRule.setContent {
-            SpeedPopupMenu(
-                expanded = true,
-                selected = 1f,
-                onSelected = { picked = it },
-                onDismiss = {}
-            )
+            InWindowOverlayHost {
+                SpeedPopupMenu(
+                    expanded = true,
+                    selected = 1f,
+                    onSelected = { picked = it },
+                    onDismiss = {}
+                )
+            }
         }
 
         composeRule.onNodeWithText("1.5x").assertIsDisplayed().performClick()
@@ -156,13 +163,15 @@ class PlayerControlsTest {
     @Test
     fun speedPopupMenu_respectsCustomSpeedOptions() {
         composeRule.setContent {
-            SpeedPopupMenu(
-                expanded = true,
-                selected = 1f,
-                speedOptions = listOf(1f, 2f),
-                onSelected = {},
-                onDismiss = {}
-            )
+            InWindowOverlayHost {
+                SpeedPopupMenu(
+                    expanded = true,
+                    selected = 1f,
+                    speedOptions = listOf(1f, 2f),
+                    onSelected = {},
+                    onDismiss = {}
+                )
+            }
         }
 
         composeRule.onAllNodesWithText("1x").assertCountEquals(2)
@@ -178,14 +187,16 @@ class PlayerControlsTest {
         var setBCount = 0
         var clearCount = 0
         composeRule.setContent {
-            AbRepeatPopupMenu(
-                expanded = true,
-                abLoopState = AbLoopState(pointAMs = 12_000L, pointBMs = 45_000L),
-                onSetPointA = { setACount++ },
-                onSetPointB = { setBCount++ },
-                onClear = { clearCount++ },
-                onDismiss = {}
-            )
+            InWindowOverlayHost {
+                AbRepeatPopupMenu(
+                    expanded = true,
+                    abLoopState = AbLoopState(pointAMs = 12_000L, pointBMs = 45_000L),
+                    onSetPointA = { setACount++ },
+                    onSetPointB = { setBCount++ },
+                    onClear = { clearCount++ },
+                    onDismiss = {}
+                )
+            }
         }
 
         composeRule.onNodeWithText("A-B 重复").assertIsDisplayed()
