@@ -144,7 +144,7 @@ object GlassStyles {
                         width = 0.dp,
                         topAndBottomStrength = 0f
                     )
-                    edgeShadow(if (isDark) Color.Black.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.03f))
+                    edgeShadow(Color.Transparent)
                     whitePoint(if (isDark) 0f else 0.08f)
                     contrast(if (isDark) 0.04f else 0.01f)
                     alpha(1f)
@@ -178,7 +178,7 @@ object GlassStyles {
                         width = 0.dp,
                         topAndBottomStrength = 0f
                     )
-                    edgeShadow(if (isDark) Color.Black.copy(alpha = 0.32f) else Color.Black.copy(alpha = 0.03f))
+                    edgeShadow(Color.Transparent)
                     ambientResponse(0.28f)
                     whitePoint(if (isDark) 0f else 0.08f)
                     contrast(if (isDark) 0.05f else 0.01f)
@@ -229,7 +229,7 @@ object GlassStyles {
                         width = 0.dp,
                         topAndBottomStrength = 0f
                     )
-                    edgeShadow(if (isDark) Color.Black.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.03f))
+                    edgeShadow(Color.Transparent)
                     whitePoint(if (isDark) 0f else 0.08f)
                     alpha(1f)
                 }
@@ -262,7 +262,7 @@ object GlassStyles {
                         width = 0.dp,
                         topAndBottomStrength = 0f
                     )
-                    edgeShadow(if (isDark) Color.Black.copy(alpha = 0.26f) else Color.Black.copy(alpha = 0.03f))
+                    edgeShadow(Color.Transparent)
                     ambientResponse(0.24f)
                     whitePoint(if (isDark) 0f else 0.08f)
                     contrast(if (isDark) 0.04f else 0.01f)
@@ -329,7 +329,7 @@ object GlassStyles {
                         width = 0.dp,
                         topAndBottomStrength = 0f
                     )
-                    edgeShadow(if (isDark) Color.Black.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.05f))
+                    edgeShadow(Color.Transparent)
                     whitePoint(if (isDark) 0f else 0.04f)
                     alpha(1f)
                 }
@@ -357,7 +357,7 @@ object GlassStyles {
                         width = 0.dp,
                         topAndBottomStrength = 0f
                     )
-                    edgeShadow(if (isDark) Color.Black.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.05f))
+                    edgeShadow(Color.Transparent)
                     ambientResponse(0.24f)
                     whitePoint(if (isDark) 0f else 0.05f)
                     contrast(if (isDark) 0.04f else 0.01f)
@@ -408,7 +408,7 @@ object GlassStyles {
                         width = 0.dp,
                         topAndBottomStrength = 0f
                     )
-                    edgeShadow(Color.Black.copy(alpha = if (isDark) 0.30f else 0.12f))
+                    edgeShadow(Color.Transparent)
                     whitePoint(
                         if (isDark) GlassStyleTokens.DARK_LENS_BRIGHTNESS_MULTIPLIER - 1f else 0.02f
                     )
@@ -445,7 +445,7 @@ object GlassStyles {
                         width = if (isDark) 0.dp else 0.5.dp,
                         topAndBottomStrength = if (isDark) 0f else 0.7f
                     )
-                    edgeShadow(Color.Black.copy(alpha = if (isDark) 0.34f else 0.18f))
+                    edgeShadow(Color.Transparent)
                     ambientResponse(0.55f)
                     whitePoint(
                         if (isDark) GlassStyleTokens.DARK_LENS_BRIGHTNESS_MULTIPLIER - 1f else 0.03f
@@ -624,7 +624,7 @@ object GlassStyles {
                         width = 0.dp,
                         topAndBottomStrength = 0f
                     )
-                    edgeShadow(Color.Black.copy(alpha = if (isDark) 0.46f else 0.16f))
+                    edgeShadow(Color.Transparent)
                     whitePoint(if (isDark) 0.02f else 0f)
                     alpha(1f)
                 }
@@ -657,7 +657,7 @@ object GlassStyles {
                         width = 0.dp,
                         topAndBottomStrength = 0f
                     )
-                    edgeShadow(Color.Black.copy(alpha = if (isDark) 0.52f else 0.18f))
+                    edgeShadow(Color.Transparent)
                     ambientResponse(0.24f)
                     whitePoint(if (isDark) 0.03f else 0.01f)
                     contrast(if (isDark) 0.05f else 0.02f)

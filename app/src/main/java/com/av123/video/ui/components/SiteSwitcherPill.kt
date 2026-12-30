@@ -227,7 +227,7 @@ fun SiteSwitcherPill(
                 width = 0.dp,
                 topAndBottomStrength = 0f
             )
-            edgeShadow(Color.Black.copy(alpha = if (isDark) 0.30f else 0.12f))
+            edgeShadow(Color.Transparent)
             whitePoint(if (isDark) 0.10f else 0.03f)
             alpha(1f)
         }
