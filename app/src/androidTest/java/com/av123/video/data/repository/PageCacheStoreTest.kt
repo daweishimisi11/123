@@ -39,7 +39,14 @@ class PageCacheStoreTest {
     @Test
     fun hydrationExcludesDetailAndPruneKeepsNewest() = runBlocking {
         val dao = database.pageCacheDao()
-        dao.upsert(PageCacheEntity(PageCacheStore.FEED_KEY, "{}", 1))
+        // 首页缓存必须携带当前 parserVersion 的信封，否则水合时按旧版本缓存丢弃
+        dao.upsert(
+            PageCacheEntity(
+                PageCacheStore.FEED_KEY,
+                """{"parserVersion":1,"feed":{"categories":[],"featured":[],"hot":[],"latest":[],"byCategory":{}}}""",
+                1
+            )
+        )
         repeat(5) { i ->
             val key = PageCacheStore.detailKey("v$i")
             dao.upsert(PageCacheEntity(key, "{}", i.toLong()))

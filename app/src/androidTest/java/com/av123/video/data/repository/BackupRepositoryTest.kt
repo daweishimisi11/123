@@ -69,7 +69,8 @@ class BackupRepositoryTest {
         assertTrue(result is BackupImportResult.Success)
         assertEquals(1, database.favoriteDao().getAll().size)
         assertEquals(1, database.historyDao().count())
-        assertEquals(1, database.searchKeywordDao().getAll().size)
+        // 导出备份不再包含搜索历史：导入后本地搜索词保持清空（旧版备份仍兼容还原）
+        assertEquals(0, database.searchKeywordDao().getAll().size)
         assertEquals(1, database.favoriteGroupDao().getAll().size)
         assertEquals(1, database.favoriteGroupDao().getAllItems().size)
     }
