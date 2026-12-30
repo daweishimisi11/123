@@ -1,7 +1,7 @@
 # GlassSurfaces.kt 组件层收口草案与架构演进备忘（Batch 6）
 
-- **状态**：设计草案（**未合入业务代码**，按 Batch 6 硬性边界仅落盘方案与评估）
-- **代码基线**：`release/v2.4.5-glass` @ `d7bdccc`
+- **状态**：**Step 1 + Step 2 已落地**（`6ccf765` / `88303a9` / `af115b6`；`Step 3` 定制组件按边界保留不动）
+- **代码基线**：`release/v2.4.5-glass` @ `809c58b`（落地前基线）
 - **关联计划**：[v3.0.0-glass 分批修复计划](../../plans/v3.0.0-glass-remediation/README.md)
 - **基准对比**：[Batch 5 vs Batch 1 帧率复测与 Haze 2.3 实验报告](../../baselines/v3.0.0-glass/batch6-haze23-experiments.md)
 
@@ -129,21 +129,22 @@ fun Modifier.appGlassBackdropBlur(
 
 ---
 
-## 3. 渐进迁移顺序与收益预估
+## 3. 迁移落地记录（Step 1 + Step 2 已完成）
 
-建议后续单开 PR 分 3 步增量落地（每步严格遵守 `AGENTS.md` 原子提交，不混入光学参数调整）：
+已按 `AGENTS.md` 原子提交规范落地（纯结构收口，零光学参数回退，未接入 `GlassStyle.pressed` 或改动 `elasticPress()`）：
 
-1. **Step 1 — 零风险去重（最高 ROI）**
-   - 新增 `ui/theme/GlassSurfaces.kt`（纯新增，不影响既有界面）；
-   - 迁移 3 处几乎完全重复的下拉胶囊：`WorkspaceSwitcherChip.kt`、`StatsScreen.kt`（`StatsScopeChip`）、`FollowedScreen.kt`（站点偏好胶囊）；
-   - 顺手将 `ProfileComponents.kt:1068` 封面计数角标接入 `appGlassBackdropBlur` 以补齐 `NONE` 档门控。
-2. **Step 2 — 常规业务胶囊与浮层统一**
-   - 迁移 `AppSnackbar.kt`、`FloatingGlassHeader.kt`（按钮与按钮组）、`ChannelFilterComponents.kt`、`FollowedSplitContent.kt`、`SearchScreen.kt`；
-   - 迁移 `AppModalOverlays.kt`（3 处）与 `VideoPreviewDialog.kt` 到 `AppGlassSheet`（改动后务必跑原生弹窗裸调用 `git grep` 扫描）。
-3. **Step 3 — 保持定制边界**
-   - `FloatingGlassDock` / `SiteSwitcherPill` / `SettingsGlassPicker` 维持现状（或仅复用 `GlassSurfacePresets` 阴影常量），避免为了形式统一增加抽象层复杂度。
+1. **Step 1 — 下拉胶囊与基础收口组件（`6ccf765`）**
+   - 新增 `ui/theme/GlassSurfaces.kt`（269 行，提供 `GlassSurfaceElevation`、`GlassSurfacePresets`、`Modifier.appGlassSurface`、`AppGlassPill`、`AppGlassSheet`、`AppGlassBar`、`Modifier.appGlassBackdropBlur`）；
+   - 迁移 3 处下拉胶囊至 `AppGlassPill`：`WorkspaceSwitcherChip.kt`、`StatsScreen.kt`（`StatsScopeChip`）、`FollowedScreen.kt`（`FollowedSitePreferenceToggle`）。
+2. **漏判修复 — 封面计数角标 `NONE` 档回退（`88303a9`）**
+   - 将 `ProfileComponents.kt` 封面计数角标接入 `appGlassBackdropBlur`（`fallbackColor = Color.Black.copy(alpha = 0.68f)`），补齐 `NONE` 档模糊跳过。
+3. **Step 2 — 常规业务胶囊与浮层统一（`af115b6`）**
+   - 迁移至 `AppGlassPill` / `appGlassSurface` / `appGlassBackdropBlur`：`AppSnackbar.kt`、`FloatingGlassHeader.kt`（渐进遮罩、圆形按钮与按钮组）、`ChannelFilterComponents.kt`（重置圆钮与筛选下拉胶囊）、`FollowedSplitContent.kt`（2 处右侧悬浮分组头）、`SearchScreen.kt`（搜索输入框与联想面板，完整保留 Batch 2 层级顺序、顶边裁剪、隐藏底侧胶囊与高对比度 `panelStyle`）；
+   - 迁移至 `AppGlassSheet`（内建 `overlayHazeInput`）：`AppModalOverlays.kt`（3 处：对话框/底抽屉/下拉菜单）与 `VideoPreviewDialog.kt`。
+4. **Step 3 — 保持定制边界（不迁移）**
+   - `FloatingGlassDock.kt`、`SiteSwitcherPill.kt`、`SettingsGlassPicker.kt` 维持定制结构不动（`ProfileComponents.kt` 个人页两处内嵌卡 `hazeBlur` 已具备 `useInnerBlur` 门控亦暂保留）。
 
-预期收益：消除约 **300–380 行** 重复的 `shadow / clip / hazeGlass / NONE Surface` 样板代码；后续调整阴影规格、无障碍策略或 `HazeSourceRetention` 时只需改 **1 个文件**。
+实际效果：迁出 **16 处 `.hazeGlass` + 2 处 `.hazeBlur`**（共 11 个业务文件，净减约 **275 行**重复样板代码）；后续调整阴影规格或 `HazeSourceRetention` 时只需改 `GlassSurfaces.kt` 单一文件。
 
 ---
 
@@ -161,19 +162,11 @@ fun Modifier.appGlassBackdropBlur(
 
 ### 4.2 `GlassAccessibilitySettings` 与 `LocalGlassAccessibilitySettings`
 
-- **API 与字节码核验（关键避坑）**：
-  - `GlassAccessibilityKt.LocalGlassAccessibilitySettings` 提供 `GlassAccessibilitySettings(reduceTransparency, increaseContrast, showBorders, reducedTransparencyFallbackColor)`；
-  - 经 `javap` 核验 `GlassRenderParamsKt.withAccessibility(...)`：
-    1. `reduceTransparency = true` **并不会跳过模糊或回到纯实色**，而是将 `blurRadiusPx * 1.5f`（钳位至 `[ReducedTransparencyMinimumBlurRadius, 256px]`）并清零折射；
-    2. `increaseContrast = true` 或 `showBorders = true` 会强制抬高 **`contrast >= 0.16f`**、**`specularIntensity >= 0.58f`**、**`edgeShadow.alpha >= 0.32f`**！
-  - **风险结论**：若直接向 `LocalGlassAccessibilitySettings` 透传系统高对比度偏好，**会在深色 OLED 下重新引入我们已专门清零的 12/3/6/9 点高光白弧（`specularIntensity = 0.58f`）并重新引发双重阴影（`edgeShadow.alpha = 0.32f` + 外层 `Modifier.shadow`）**；且 `reduceTransparency = true` 反而增加 GPU 模糊半径开销。
-- **映射草案**：
-  - 继续以本仓 `LocalLiquidGlassMode.current == LiquidGlassMode.NONE` 作为「关闭/减弱透明」主真源（真正跳过模糊与折射、回退 `solidFallbackStyle` 实色表面）；
-  - 后续若接入系统高对比度（如 Android `AccessibilityManager` / `Settings.Secure` 高对比度文本或用户开关），建议在 `GlassStyles.kt` / `GlassSurfaces.kt` 内**显式增强 `edgeOutline` 宽度与文字对比度并保持 `specularIntensity = 0f`、`edgeShadow = Color.Transparent`**，不要直接把 `increaseContrast = true` 交给 Haze `withAccessibility` 兜底。
+按产品决策不做无障碍相关功能，也不做评估。
 
 ---
 
-## 5. `Navigation 3` 迁移与「减弱动效」备忘（低优先级，不改代码）
+## 5. `Navigation 3` 迁移评估备忘（低优先级，不改代码）
 
 ### 5.1 `Navigation 3` 长期评估
 
@@ -185,5 +178,4 @@ fun Modifier.appGlassBackdropBlur(
 
 ### 5.2 系统「减弱动效」（`ANIMATOR_DURATION_SCALE`）
 
-- **现状**：业务代码未读取 `Settings.Global.ANIMATOR_DURATION_SCALE` 对弹性/无限动画降级；Haze `2.3.0` 的 `hazeGlass(..., reducedMotionPolicy = GlassReducedMotionPolicy.System)` 在字节码中会判定 `animatorDurationScale == 0f` 并自动收敛交互态响应。
-- **建议**：维持低优先级备忘。若后续落地 `GlassSurfaces.kt` + 交互态，可顺带暴露 `reducedMotionPolicy = GlassReducedMotionPolicy.System`（零额外代码成本）；业务侧 `shimmer` 与 `Motion.*` 弹簧动画的全局减弱开关暂不介入，以免引入与现有 `SLIDE`/`FADE` Tab 动画设置重叠的产品状态。
+按产品决策不做减弱动效相关功能，也不做评估。

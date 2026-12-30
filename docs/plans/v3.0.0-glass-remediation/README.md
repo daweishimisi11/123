@@ -36,7 +36,7 @@
 | **Batch 3** | P1-A | 独立对话 | **建议**（切站跟手与弹窗列表复测） | 已提交待真机验收（`08fc82c`/`0602652`/`54f9810`：`SiteSwitcherPill` 后移读取阶段与 `graphicsLayer` 透镜、`HomeScreen` 轮播指示点下沉 `Canvas`、`InWindowOverlayHost` 单层重组隔离与 `key(entry.id)`；`FloatingGlassDock` 评估保留 `.layout` 避免非等比缩放破坏 `ULTRA` 圆角与折射；`compileDebugKotlin`/`lintDebug`/单测与裸调用扫描通过） |
 | **Batch 4** | P1-B | 独立对话 | **建议**（切 Tab / 频道搜索 / 底栏切换） | 已提交待真机验收（`1ab6399`/`12dbd2d`/`4ea2f67`/`130e358`：`ChannelScreen` 单顶栏化、`AppBottomBar` 形变平滑淡出、`shimmerPlaceholder` 随 `LocalTabActive` 暂停（覆盖 `Stats`/`History`/`FollowedSplitContent`）且隐藏 Tab 跳过后台 `measure`、`ProfileScreen` 视差进度经 `derivedStateOf` 钳位收敛重绘；`InWindowOverlayHost` 根源保留顶/底栏以保证菜单折射连续性，`DownloadsScreen` 进度条实为确定性 lambda 暂缓改动；`compileDebugKotlin`/`lintDebug` 与裸调用扫描通过） |
 | **Batch 5** | P2 | 独立对话 | **必须**（深浅色阴影/圆角/材质核验） | 已提交待真机深浅色全量验收（`a33d13e`/`ee545bb`/`db71f06`/`d0fe671`/`84622ed`：清零全部非透明 `edgeShadow` 统一外层阴影真源；菜单 0.16f 浅色底并入 `menuStyle`、筛选激活态改用 `tintedGlassStyle`、顶栏模糊移除重复实色 `backgroundColor`（保留 progressive 待真机对比）并补强深色频道副文投影、修复 `ProfileComponents` `NONE` 档跳过 `hazeBlur`；`AppModalOverlays`/手写圆角收口至 `AppShapes`（新增 `Badge`/`SheetTop`）；`StatsScreen` 移除列表分段条、默认进入当前空间自身统计并在顶栏新增 `StatsScopeChip` 玻璃胶囊切换各空间/全部合并；移除 `GlassButtonGroup` 单成员 `hazeGlassContainer`；`compileDebugKotlin`/`lintDebug`/弹窗与 `edgeShadow` 扫描通过） |
-| **Batch 6** | P3 | 按需独立对话 | **必须**（仅基准对比实验项） | 已完成草案与实验（不自动合入破坏性重构；[收口草案](../../designs/v3.0.0-glass-batch6/glass-surfaces-consolidation.md) + [复测与 Haze 2.3 实验报告](../../baselines/v3.0.0-glass/batch6-haze23-experiments.md)：Batch 5 `site_swipe` SlowUI `11→3` / p95 `29→18ms`、`speed` 冷启 `313→240ms`；查明 `STANDARD` `gpu50` 稳态高 `+2~3ms` 并排除 `blurRadius`/`contentNormalBlend`；实测 `ClearWhenUnavailable`/`InputSharing.Auto`/`Backdrop` 并全部回滚，零业务代码改动；核验 `GlassAccessibilitySettings` 会重新触发 OLED 白弧与双重阴影） |
+| **Batch 6** | P3 | 按需独立对话 | **必须**（仅基准对比实验项） | **Step 1 + Step 2 已落地**（`6ccf765` / `88303a9` / `af115b6`；[收口文档](../../designs/v3.0.0-glass-batch6/glass-surfaces-consolidation.md) + [复测与 Haze 2.3 实验报告](../../baselines/v3.0.0-glass/batch6-haze23-experiments.md)：新增 `ui/theme/GlassSurfaces.kt`，完成 11 个业务文件/16 处 `.hazeGlass` + 2 处 `.hazeBlur` 迁移并修复 `ProfileComponents` 封面角标 `NONE` 档回退；`FloatingGlassDock`/`SiteSwitcherPill`/`SettingsGlassPicker` 按 Step 3 边界保留定制；无障碍/减弱动效按产品决策不做；Perfetto 追踪见文末「后续待办」） |
 
 > 原则：不需要把 14 个小项拆成 14 个对话，但也不要全塞进一个对话；按上表 **5 个主批次 + 1 个可选批次** 各自开全新对话，每批内按职责拆成多笔原子提交，既避免上下文稀释，又保持每批可独立审阅与回滚。
 
@@ -189,3 +189,9 @@
   - 深色 / 浅色：`adb shell cmd uimode night yes` / `no`
   - 截屏：`adb shell screencap -p /sdcard/x.png` 后 `adb pull`（禁止 PowerShell `>` 重定向）
   - 崩溃检查：`adb logcat -b crash -d -t 50`
+
+---
+
+## 4. 后续待办（暂不执行）
+
+- **抓取 Perfetto 帧轨迹定位 `chrome_interact`（`ULTRA` p95 40–44ms）具体 UI 录制或 GPU 渲染耗时**（仅记录，先不做；需区分切 Tab / 搜索页转场 / 浮层同帧录制开销，严禁未经确认削弱 `ULTRA` 档光学参数）。

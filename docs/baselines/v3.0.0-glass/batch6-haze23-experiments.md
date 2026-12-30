@@ -5,7 +5,7 @@
 - **被测包**：`com.av123.video.glass.benchmark`（`1.2.0-benchmark`，`isDebuggable = false`，R8 混淆与资源压缩开启）
   - APK 体积：Batch 1 `9,584,586 B`（`9.14 MiB`）→ Batch 5 **`9,518,986 B`（`9.08 MiB`，`-64.1 KiB`）**
 - **采集脚本**：[scripts/glass-gfx-bench.ps1](../../../scripts/glass-gfx-bench.ps1)
-- **组件收口草案**：[GlassSurfaces.kt 收口草案](../../designs/v3.0.0-glass-batch6/glass-surfaces-consolidation.md)
+- **组件收口文档**：[GlassSurfaces.kt 收口文档](../../designs/v3.0.0-glass-batch6/glass-surfaces-consolidation.md)
 
 > **实验边界声明**：本批所有 Haze 2.3 单变量 A/B 改动及 `STANDARD` 排查改动均仅在本地临时编译 `benchmark` 包实测，**每次测量后已立即 `git checkout -- <file>` 回滚**；本报告提交时仓库**零业务代码改动**。
 
@@ -124,15 +124,12 @@
 - 在 OnePlus `PKG110` 上，`dumpsys meminfo` 的 `Graphics` 项（仅输出 `Gfx dev`，未单独拆分 `EGL mtrack`/`GL mtrack`）**未观测到文档提示的 `+25~33 MiB` 暴涨**；
 - 可能原因：① 实际共享缓存分配落在 `Gfx dev` 统计口径之外的 `GraphicBuffer` / `dma-buf` 驱动池；② 首页/搜索当前并存的多个 `hazeSource` 未全部满足 Haze `Auto` 的共享激活阈值（`isActive`: 同源消费者 `>= 2`）。因此**不能仅凭 `Gfx dev` 认定 `Auto` 零内存开销**，后续若考虑开启需补做 Perfetto / `dumpsys gpu` / `dma-buf` 实测。
 
-### 4.3 纯 API 核验项汇总（交互态与无障碍）
+### 4.3 纯 API 核验项汇总（交互态）
 
-详见 [GlassSurfaces.kt 收口草案第 4–5 节](../../designs/v3.0.0-glass-batch6/glass-surfaces-consolidation.md)：
+详见 [GlassSurfaces.kt 收口文档第 4–5 节](../../designs/v3.0.0-glass-batch6/glass-surfaces-consolidation.md)：
 - **`GlassStyle` 交互态（`pressed` / `hovered` / `focused` + `interactionSource`）**：Haze `2.3.0` 已完整实现 `GlassInteractionController`；适合接入 `AppGlassPill` / 顶栏按钮 / 筛选胶囊（注意与 `elasticPress()` 互斥，避免双重缩放），**不适合**叠用于已有自定义果冻透镜物理动画的 `SiteSwitcherPill` 与 `FloatingGlassDock`。
-- **`GlassAccessibilitySettings` / `LocalGlassAccessibilitySettings`**：经 `javap` 核验 `GlassRenderParamsKt.withAccessibility`：
-  - `reduceTransparency = true` **不会回退实色**，反而将模糊半径 **`× 1.5f`**（上限 `256px`）并清零折射；
-  - `increaseContrast` / `showBorders = true` 会强制抬高 **`specularIntensity >= 0.58f`** 与 **`edgeShadow.alpha >= 0.32f`**，**会重新触发深色 OLED 四点高光白弧与双重阴影**！
-  - 故继续以 `LocalLiquidGlassMode.NONE` 作为减弱透明真源，不要直接透传系统高对比度给 Haze 默认 `withAccessibility`。
-- **`Navigation 3` 与 `ANIMATOR_DURATION_SCALE`**：暂维持锁定 `navigation-compose:2.9.8` 与低优先级备忘（详见草案第 5 节）。
+- **无障碍 / 减弱动效**：按产品决策不做相关功能，也不做评估。
+- **`Navigation 3`**：暂维持锁定 `navigation-compose:2.9.8`（详见收口文档第 5 节）。
 
 ---
 
