@@ -23,11 +23,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -370,10 +370,14 @@ private fun OverlayLayer(
                     Modifier
                 }
             )
-            // 应用锁生效期间冻结浮层重绘，同时完整保留其组合树与输入/滚动/播放状态
-            .drawWithContent {
-                if (!isAppLocked) {
-                    drawContent()
+            // 应用锁生效期间不放置浮层内容：既不绘制也不接收输入与无障碍焦点，
+            // 同时完整保留其组合树与输入/滚动/播放状态，解锁后原样恢复
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) {
+                    if (!isAppLocked) {
+                        placeable.place(0, 0)
+                    }
                 }
             }
             .focusProperties { canFocus = !isAppLocked && !isCoveredByTop }
