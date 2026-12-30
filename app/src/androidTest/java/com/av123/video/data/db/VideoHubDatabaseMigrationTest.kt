@@ -41,7 +41,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(16, sqlite.version)
+        assertEquals(CURRENT_DB_VERSION, sqlite.version)
 
         // v1 的历史/收藏/搜索词/列表缓存必须原样保留，并默认补齐 siteId = '123av'
         sqlite.query(
@@ -112,7 +112,7 @@ class VideoHubDatabaseMigrationTest {
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
 
-        assertEquals(16, sqlite.version)
+        assertEquals(CURRENT_DB_VERSION, sqlite.version)
         assertTrue(sqlite.hasTable("cover_mappings"))
         assertTrue(sqlite.hasTable("actress_mappings"))
         assertTrue(sqlite.hasTable("actress_overrides"))
@@ -156,7 +156,7 @@ class VideoHubDatabaseMigrationTest {
         val firstOpen = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = firstOpen.openHelper.writableDatabase
 
-        assertEquals(16, sqlite.version)
+        assertEquals(CURRENT_DB_VERSION, sqlite.version)
         sqlite.execSQL("INSERT INTO followed_actress_groups(groupId, name, createdAt) VALUES(1, '常看', 100)")
         sqlite.execSQL("INSERT INTO followed_actress_group_items(groupId, actressPath, addedAt) VALUES(1, '/cn/actresses/a1', 101)")
         sqlite.execSQL("INSERT INTO followed_actress_feeds(actressPath, siteId, videosJson, updatedAt) VALUES('/cn/actresses/a1', '123av', '[]', 102)")
@@ -189,7 +189,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(16, sqlite.version)
+        assertEquals(CURRENT_DB_VERSION, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT matchKey, normalizedJapaneseName, normalizedEnglishKey, site123avPath FROM actress_mappings").use { c ->
@@ -226,7 +226,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(16, sqlite.version)
+        assertEquals(CURRENT_DB_VERSION, sqlite.version)
         assertTrue(sqlite.hasTable("actress_overrides"))
 
         sqlite.query("SELECT isManualBinding FROM actress_mappings WHERE matchKey = 'en:aika'").use { c ->
@@ -291,7 +291,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(16, sqlite.version)
+        assertEquals(CURRENT_DB_VERSION, sqlite.version)
 
         sqlite.query("SELECT COUNT(*) FROM actress_mappings WHERE matchKey = 'en:alice miyuki'").use { c ->
             assertTrue(c.moveToFirst())
@@ -329,7 +329,7 @@ class VideoHubDatabaseMigrationTest {
 
         val db = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val sqlite = db.openHelper.writableDatabase
-        assertEquals(16, sqlite.version)
+        assertEquals(CURRENT_DB_VERSION, sqlite.version)
 
         sqlite.query("SELECT hasUnreadUpdate FROM followed_actresses WHERE path = '/cn/actresses/a1'").use { c ->
             assertTrue(c.moveToFirst())
@@ -392,13 +392,14 @@ class VideoHubDatabaseMigrationTest {
         )
         // followed_actresses 也必须回到 v12 之前的表结构，否则正式迁移链执行 12 -> 13 时会重复加列
         downgradeFollowedActressesToV12Schema(sqlite)
+        downgradeActressOverridesSchema(sqlite, keepBirthday = false)
         sqlite.version = 10
         initial.close()
         database = null
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(16, after.version)
+        assertEquals(CURRENT_DB_VERSION, after.version)
         after.query("SELECT `name`, `sortOrder` FROM `followed_actress_groups` ORDER BY `sortOrder` ASC")
             .use { cursor ->
                 val names = mutableListOf<String>()
@@ -446,13 +447,14 @@ class VideoHubDatabaseMigrationTest {
         )
         // followed_actresses 也必须回到 v12 之前的表结构，否则正式迁移链执行 12 -> 13 时会重复加列
         downgradeFollowedActressesToV12Schema(sqlite)
+        downgradeActressOverridesSchema(sqlite, keepBirthday = false)
         sqlite.version = 11
         initial.close()
         database = null
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(16, after.version)
+        assertEquals(CURRENT_DB_VERSION, after.version)
         after.query("SELECT `name`, `sortOrder` FROM `favorite_groups` ORDER BY `sortOrder` ASC")
             .use { cursor ->
                 val names = mutableListOf<String>()
@@ -512,13 +514,15 @@ class VideoHubDatabaseMigrationTest {
         )
         sqlite.execSQL("DROP TABLE `followed_actresses`")
         sqlite.execSQL("ALTER TABLE `followed_actresses_v12` RENAME TO `followed_actresses`")
+        // actress_overrides 回到 v16 结构，否则 16 -> 17 / 17 -> 18 会对已存在列重复 ADD COLUMN
+        downgradeActressOverridesSchema(sqlite, keepBirthday = false)
         sqlite.version = 12
         initial.close()
         database = null
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(16, after.version)
+        assertEquals(CURRENT_DB_VERSION, after.version)
 
         after.query(
             "SELECT name, followedAt, primarySiteId, sitePathsJson, hasUnreadUpdate, " +
@@ -616,13 +620,15 @@ class VideoHubDatabaseMigrationTest {
         )
         sqlite.execSQL("DROP TABLE `followed_actresses`")
         sqlite.execSQL("ALTER TABLE `followed_actresses_v13` RENAME TO `followed_actresses`")
+        // actress_overrides 回到 v16 结构，否则 16 -> 17 / 17 -> 18 会对已存在列重复 ADD COLUMN
+        downgradeActressOverridesSchema(sqlite, keepBirthday = false)
         sqlite.version = 13
         initial.close()
         database = null
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(16, after.version)
+        assertEquals(CURRENT_DB_VERSION, after.version)
 
         after.query(
             "SELECT `lastUpdatedAt`, `hasUnreadUpdate` FROM `followed_actresses` WHERE `path` = ?",
@@ -653,13 +659,15 @@ class VideoHubDatabaseMigrationTest {
         )
         // 还原成 v14 结构（无 manual_covers），令正式迁移链只跑 v14 -> v15
         sqlite.execSQL("DROP TABLE `manual_covers`")
+        // actress_overrides 回到 v16 结构，否则 16 -> 17 / 17 -> 18 会对已存在列重复 ADD COLUMN
+        downgradeActressOverridesSchema(sqlite, keepBirthday = false)
         sqlite.version = 14
         initial.close()
         database = null
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(16, after.version)
+        assertEquals(CURRENT_DB_VERSION, after.version)
         assertTrue(after.hasTable("manual_covers"))
 
         after.execSQL(
@@ -695,13 +703,15 @@ class VideoHubDatabaseMigrationTest {
         sqlite.execSQL("DROP INDEX IF EXISTS `index_peer_video_hints_peerSiteId_peerVideoId`")
         sqlite.execSQL("DROP TABLE IF EXISTS `peer_video_hints`")
         sqlite.execSQL("DROP TABLE IF EXISTS `actress_avatar_negatives`")
+        // actress_overrides 回到 v16 结构，否则 16 -> 17 / 17 -> 18 会对已存在列重复 ADD COLUMN
+        downgradeActressOverridesSchema(sqlite, keepBirthday = false)
         sqlite.version = 15
         initial.close()
         database = null
 
         val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val after = migrated.openHelper.writableDatabase
-        assertEquals(16, after.version)
+        assertEquals(CURRENT_DB_VERSION, after.version)
         assertTrue(after.hasTable("peer_video_hints"))
         assertTrue(after.hasIndex("index_peer_video_hints_peerSiteId_peerVideoId"))
         assertTrue(after.hasTable("actress_avatar_negatives"))
@@ -761,7 +771,7 @@ class VideoHubDatabaseMigrationTest {
         database = null
         val reopened = VideoHubDatabase.create(context, TEST_DB).also { database = it }
         val reopenedDb = reopened.openHelper.writableDatabase
-        assertEquals(16, reopenedDb.version)
+        assertEquals(CURRENT_DB_VERSION, reopenedDb.version)
         assertTrue(reopenedDb.hasTable("peer_video_hints"))
         assertTrue(reopenedDb.hasIndex("index_peer_video_hints_peerSiteId_peerVideoId"))
         assertTrue(reopenedDb.hasTable("actress_avatar_negatives"))
@@ -772,6 +782,79 @@ class VideoHubDatabaseMigrationTest {
         reopenedDb.query("SELECT COUNT(*) FROM actress_avatar_negatives WHERE path = '/ja/actresses/neg'").use { cursor ->
             assertTrue(cursor.moveToFirst())
             assertEquals(1, cursor.getInt(0))
+        }
+    }
+
+    @Test
+    fun migrateFromV16_addsTpdbBirthdayColumnPreservingLegacyOverrides() {
+        createV3Database()
+        val initial = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val sqlite = initial.openHelper.writableDatabase
+        sqlite.execSQL(
+            "INSERT INTO actress_overrides(overrideKey, site123avPath, siteLtxPath, normalizedJapaneseName, " +
+                "normalizedEnglishKey, customAvatarUrl, customJapaneseName, tpdbPerformerId, tpdbName, " +
+                "tpdbJapaneseName, tpdbAvatarUrl, forceUseTpdbAvatar, tpdbAge, tpdbHeight, tpdbMeasurements, " +
+                "tpdbCup, tpdbDebut, tpdbAliasesJson, tpdbBio, updatedAt) " +
+                "VALUES('k1', '/cn/actresses/a1', '', 'name', 'name', 'https://example.com/a.jpg', '手動', " +
+                "'p1', 'TPDB', 'TPDB日', '', 1, '25', '160', 'B85', 'D', '2020', '[]', 'bio', 123)"
+        )
+        // 还原成 v16 结构（无 tpdbBirthday 与 v18 扩展列），令正式迁移链只跑 v16 -> v18
+        downgradeActressOverridesSchema(sqlite, keepBirthday = false)
+        sqlite.version = 16
+        initial.close()
+        database = null
+
+        val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val after = migrated.openHelper.writableDatabase
+        assertEquals(CURRENT_DB_VERSION, after.version)
+        after.query(
+            "SELECT customAvatarUrl, customJapaneseName, tpdbAge, tpdbBirthday, tpdbRating, " +
+                "tpdbBirthplace, tpdbWeight FROM actress_overrides WHERE overrideKey = 'k1'"
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("https://example.com/a.jpg", cursor.getString(0))
+            assertEquals("手動", cursor.getString(1))
+            assertEquals("25", cursor.getString(2))
+            // v17/v18 新增列均以空串默认值补齐
+            assertEquals("", cursor.getString(3))
+            assertEquals("", cursor.getString(4))
+            assertEquals("", cursor.getString(5))
+            assertEquals("", cursor.getString(6))
+        }
+    }
+
+    @Test
+    fun migrateFromV17_addsExtendedTpdbColumnsPreservingBirthday() {
+        createV3Database()
+        val initial = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val sqlite = initial.openHelper.writableDatabase
+        sqlite.execSQL(
+            "INSERT INTO actress_overrides(overrideKey, site123avPath, siteLtxPath, normalizedJapaneseName, " +
+                "normalizedEnglishKey, customAvatarUrl, customJapaneseName, tpdbPerformerId, tpdbName, " +
+                "tpdbJapaneseName, tpdbAvatarUrl, forceUseTpdbAvatar, tpdbAge, tpdbBirthday, tpdbHeight, " +
+                "tpdbMeasurements, tpdbCup, tpdbDebut, tpdbAliasesJson, tpdbBio, updatedAt) " +
+                "VALUES('k2', '/cn/actresses/a2', '', 'name2', 'name2', '', '', 'p2', 'TPDB2', 'TPDB日2', " +
+                "'', 0, '', '1995-08-15', '', '', '', '', '[]', '', 456)"
+        )
+        // 还原成 v17 结构（保留 tpdbBirthday，去掉 v18 的 11 个扩展列），令正式迁移链只跑 v17 -> v18
+        downgradeActressOverridesSchema(sqlite, keepBirthday = true)
+        sqlite.version = 17
+        initial.close()
+        database = null
+
+        val migrated = VideoHubDatabase.create(context, TEST_DB).also { database = it }
+        val after = migrated.openHelper.writableDatabase
+        assertEquals(CURRENT_DB_VERSION, after.version)
+        after.query(
+            "SELECT tpdbBirthday, tpdbCareerEndYear, tpdbRating, tpdbBirthplace, tpdbBirthplaceCode, " +
+                "tpdbNationality, tpdbAstrology, tpdbHairColour, tpdbEyeColour, tpdbWeight, tpdbTattoos, " +
+                "tpdbPiercings FROM actress_overrides WHERE overrideKey = 'k2'"
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("1995-08-15", cursor.getString(0))
+            for (index in 1..11) {
+                assertEquals("", cursor.getString(index))
+            }
         }
     }
 
@@ -808,6 +891,73 @@ class VideoHubDatabaseMigrationTest {
         )
         sqlite.execSQL("DROP TABLE `followed_actresses`")
         sqlite.execSQL("ALTER TABLE `followed_actresses_v12` RENAME TO `followed_actresses`")
+    }
+
+    /**
+     * 把 `actress_overrides` 还原成 v16（[keepBirthday] = false）或 v17（[keepBirthday] = true）结构。
+     *
+     * v10-v15 用例的初始库由当前 Room 直接建出，表里已带 v17 的 `tpdbBirthday` 与 v18 的 11 个扩展列；
+     * 若不回退，正式迁移链执行 16 -> 17 / 17 -> 18 时会对已存在的列重复 `ADD COLUMN` 而报错。
+     * 回退时重建表以保留原有数据，并同步重建 4 个二级索引（Room 打开时会校验索引集合）。
+     */
+    private fun downgradeActressOverridesSchema(sqlite: SupportSQLiteDatabase, keepBirthday: Boolean) {
+        val birthdayColumn = if (keepBirthday) "`tpdbBirthday` TEXT NOT NULL DEFAULT ''," else ""
+        sqlite.execSQL(
+            """
+            CREATE TABLE `actress_overrides_downgraded` (
+                `overrideKey` TEXT NOT NULL,
+                `site123avPath` TEXT NOT NULL,
+                `siteLtxPath` TEXT NOT NULL,
+                `normalizedJapaneseName` TEXT NOT NULL,
+                `normalizedEnglishKey` TEXT NOT NULL,
+                `customAvatarUrl` TEXT NOT NULL,
+                `customJapaneseName` TEXT NOT NULL DEFAULT '',
+                `tpdbPerformerId` TEXT NOT NULL,
+                `tpdbName` TEXT NOT NULL,
+                `tpdbJapaneseName` TEXT NOT NULL,
+                `tpdbAvatarUrl` TEXT NOT NULL,
+                `forceUseTpdbAvatar` INTEGER NOT NULL,
+                `tpdbAge` TEXT NOT NULL,
+                `tpdbHeight` TEXT NOT NULL,
+                `tpdbMeasurements` TEXT NOT NULL,
+                `tpdbCup` TEXT NOT NULL,
+                `tpdbDebut` TEXT NOT NULL,
+                `tpdbAliasesJson` TEXT NOT NULL,
+                `tpdbBio` TEXT NOT NULL,
+                `updatedAt` INTEGER NOT NULL,
+                $birthdayColumn
+                PRIMARY KEY(`overrideKey`)
+            )
+            """.trimIndent()
+        )
+        val commonColumns =
+            "`overrideKey`, `site123avPath`, `siteLtxPath`, `normalizedJapaneseName`, `normalizedEnglishKey`, " +
+                "`customAvatarUrl`, `customJapaneseName`, `tpdbPerformerId`, `tpdbName`, `tpdbJapaneseName`, " +
+                "`tpdbAvatarUrl`, `forceUseTpdbAvatar`, `tpdbAge`, `tpdbHeight`, `tpdbMeasurements`, `tpdbCup`, " +
+                "`tpdbDebut`, `tpdbAliasesJson`, `tpdbBio`, `updatedAt`"
+        val copiedColumns = if (keepBirthday) "$commonColumns, `tpdbBirthday`" else commonColumns
+        sqlite.execSQL(
+            "INSERT INTO `actress_overrides_downgraded` ($copiedColumns) " +
+                "SELECT $copiedColumns FROM `actress_overrides`"
+        )
+        sqlite.execSQL("DROP TABLE `actress_overrides`")
+        sqlite.execSQL("ALTER TABLE `actress_overrides_downgraded` RENAME TO `actress_overrides`")
+        sqlite.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_actress_overrides_site123avPath` " +
+                "ON `actress_overrides` (`site123avPath`)"
+        )
+        sqlite.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_actress_overrides_siteLtxPath` " +
+                "ON `actress_overrides` (`siteLtxPath`)"
+        )
+        sqlite.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_actress_overrides_normalizedJapaneseName` " +
+                "ON `actress_overrides` (`normalizedJapaneseName`)"
+        )
+        sqlite.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_actress_overrides_normalizedEnglishKey` " +
+                "ON `actress_overrides` (`normalizedEnglishKey`)"
+        )
     }
 
     private fun SupportSQLiteDatabase.hasTable(table: String): Boolean =
@@ -1297,5 +1447,8 @@ class VideoHubDatabaseMigrationTest {
 
     private companion object {
         const val TEST_DB = "videohub-migration-test.db"
+
+        /** 当前 Room schema 版本，迁移完成后 sqlite.version 必须等于它 */
+        const val CURRENT_DB_VERSION = 18
     }
 }
