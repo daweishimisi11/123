@@ -563,32 +563,58 @@ fun ChannelScreen(
             }
         }
 
-        // 统一悬浮液态玻璃顶栏（正常态 & 搜索展开态）
-        Crossfade(
-            targetState = searchExpanded,
-            animationSpec = Motion.Overlay,
+        // 单套悬浮液态玻璃顶栏：普通态与搜索展开态共用同一 hazeBlur 背景与返回按钮，仅切换内部槽位
+        val showExpandedSearch = searchExpanded && actressSearchField != null
+        val showHeaderActions = actressSearchField != null ||
+            showResetInHeader || sortGroup != null
+        FloatingGlassHeader(
+            hazeState = pageHazeState,
             modifier = Modifier.align(Alignment.TopCenter),
-            label = "channelTopBar"
-        ) { expanded ->
-            if (expanded && actressSearchField != null) {
-                FloatingGlassHeader(
-                    hazeState = pageHazeState,
-                    barHeight = FLOATING_HEADER_BAR_HEIGHT,
-                    navigationIcon = {
-                        GlassIconButton(
-                            onClick = {
-                                haptics.tick()
-                                searchExpanded = false
-                            },
-                            hazeState = pageHazeState
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.ArrowBack,
-                                contentDescription = stringResource(R.string.channel_back)
-                            )
+            barHeight = if (showExpandedSearch) FLOATING_HEADER_BAR_HEIGHT else headerBarHeight,
+            bottomHeight = if (showExpandedSearch) 0.dp else filterRowHeight,
+            bottomContent = if (hasDimensionFilters && !showExpandedSearch) {
+                {
+                    VideoFilterRow(
+                        groups = dimensionFilters,
+                        selections = filterSelections,
+                        enabled = !state.isLoading,
+                        hasActiveFilters = hasActiveFilters,
+                        hazeState = pageHazeState,
+                        onSelect = viewModel::applyFilter,
+                        onResetFilters = {
+                            haptics.tick()
+                            viewModel.resetFilters()
+                        }
+                    )
+                }
+            } else {
+                null
+            },
+            navigationIcon = {
+                GlassIconButton(
+                    onClick = {
+                        haptics.tick()
+                        if (showExpandedSearch) {
+                            searchExpanded = false
+                        } else {
+                            onBack()
                         }
                     },
-                    title = {
+                    hazeState = pageHazeState
+                ) {
+                    Icon(
+                        imageVector = AppIcons.ArrowBack,
+                        contentDescription = stringResource(R.string.channel_back)
+                    )
+                }
+            },
+            title = {
+                Crossfade(
+                    targetState = showExpandedSearch,
+                    animationSpec = Motion.Overlay,
+                    label = "channelHeaderTitle"
+                ) { expanded ->
+                    if (expanded && actressSearchField != null) {
                         ActressSearchExpandedField(
                             hint = actressSearchField.hint,
                             committedQuery = filterSelections[actressSearchField.key].orEmpty(),
@@ -596,46 +622,7 @@ fun ChannelScreen(
                                 viewModel.submitSearch(actressSearchField.key, query)
                             }
                         )
-                    }
-                )
-            } else {
-                FloatingGlassHeader(
-                    hazeState = pageHazeState,
-                    barHeight = headerBarHeight,
-                    bottomHeight = filterRowHeight,
-                    bottomContent = if (hasDimensionFilters) {
-                        {
-                            VideoFilterRow(
-                                groups = dimensionFilters,
-                                selections = filterSelections,
-                                enabled = !state.isLoading,
-                                hasActiveFilters = hasActiveFilters,
-                                hazeState = pageHazeState,
-                                onSelect = viewModel::applyFilter,
-                                onResetFilters = {
-                                    haptics.tick()
-                                    viewModel.resetFilters()
-                                }
-                            )
-                        }
                     } else {
-                        null
-                    },
-                    navigationIcon = {
-                        GlassIconButton(
-                            onClick = {
-                                haptics.tick()
-                                onBack()
-                            },
-                            hazeState = pageHazeState
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.ArrowBack,
-                                contentDescription = stringResource(R.string.channel_back)
-                            )
-                        }
-                    },
-                    title = {
                         Column {
                             if (isActressDetailPage) {
                                 Text(
@@ -663,60 +650,62 @@ fun ChannelScreen(
                                 )
                             }
                         }
-                    },
-                    actions = {
-                        val showHeaderActions = actressSearchField != null ||
-                            showResetInHeader || sortGroup != null
-                        if (showHeaderActions) {
-                            GlassButtonGroup(
-                                hazeState = pageHazeState,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.graphicsLayer { alpha = sortGroupAlpha }
+                    }
+                }
+            },
+            actions = {
+                AnimatedVisibility(
+                    visible = !showExpandedSearch && showHeaderActions,
+                    enter = fadeIn(animationSpec = Motion.Overlay),
+                    exit = fadeOut(animationSpec = Motion.Overlay)
+                ) {
+                    GlassButtonGroup(
+                        hazeState = pageHazeState,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.graphicsLayer { alpha = sortGroupAlpha }
+                    ) {
+                        if (actressSearchField != null) {
+                            GlassGroupIconButton(
+                                onClick = {
+                                    haptics.tick()
+                                    searchExpanded = true
+                                }
                             ) {
-                                if (actressSearchField != null) {
-                                    GlassGroupIconButton(
-                                        onClick = {
-                                            haptics.tick()
-                                            searchExpanded = true
-                                        }
-                                    ) {
-                                        Icon(
-                                            imageVector = AppIcons.Search,
-                                            contentDescription = stringResource(R.string.home_search),
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                                if (showResetInHeader) {
-                                    GlassGroupIconButton(
-                                        onClick = {
-                                            haptics.tick()
-                                            viewModel.resetFilters()
-                                        },
-                                        enabled = !state.isLoading
-                                    ) {
-                                        Icon(
-                                            imageVector = AppIcons.FilterAltOff,
-                                            contentDescription = stringResource(R.string.channel_filters_reset),
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                                sortGroup?.let { group ->
-                                    GlassGroupSortButton(
-                                        group = group,
-                                        selectedValue = selectedSortValue,
-                                        enabled = !state.isLoading,
-                                        onSelect = viewModel::applyFilter,
-                                        onExpandedChange = { sortMenuExpanded = it }
-                                    )
-                                }
+                                Icon(
+                                    imageVector = AppIcons.Search,
+                                    contentDescription = stringResource(R.string.home_search),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
+                        if (showResetInHeader) {
+                            GlassGroupIconButton(
+                                onClick = {
+                                    haptics.tick()
+                                    viewModel.resetFilters()
+                                },
+                                enabled = !state.isLoading
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.FilterAltOff,
+                                    contentDescription = stringResource(R.string.channel_filters_reset),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        sortGroup?.let { group ->
+                            GlassGroupSortButton(
+                                group = group,
+                                selectedValue = selectedSortValue,
+                                enabled = !state.isLoading,
+                                onSelect = viewModel::applyFilter,
+                                onExpandedChange = { sortMenuExpanded = it }
+                            )
+                        }
                     }
-                )
+                }
             }
-        }
+        )
 
         // 悬浮在顶栏底缘间隙内的细加载进度条：不占用网格布局空间、不被玻璃顶栏遮挡，且下拉刷新时让位给圆形指示器
         AnimatedVisibility(
