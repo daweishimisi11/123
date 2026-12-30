@@ -52,7 +52,6 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.glass.hazeGlass
-import dev.chrisbanes.haze.glass.hazeGlassContainer
 
 /** 悬浮玻璃顶栏主内容区标准高度 */
 val FLOATING_HEADER_BAR_HEIGHT: Dp = 56.dp
@@ -357,15 +356,15 @@ fun GlassIconButton(
 }
 
 /**
- * 基于 Haze 原生 [hazeGlassContainer] 的融合玻璃按钮组：
- * 多个相邻操作按钮共用一层融合液态玻璃胶囊轮廓（默认 `mergeDistance = 16.dp`），
+ * 融合玻璃按钮组：
+ * 多个相邻操作按钮共享同一层液态玻璃胶囊轮廓（内部子项无独立 `hazeGlass`，故不再套用单成员 `hazeGlassContainer` 避免零合并额外开销），
  * 并在 `NONE` 档自动回退为实色圆角胶囊容器。
  */
 @Composable
 fun GlassButtonGroup(
     hazeState: HazeState?,
     modifier: Modifier = Modifier,
-    mergeDistance: Dp = GLASS_GROUP_MERGE_DISTANCE,
+    @Suppress("UNUSED_PARAMETER") mergeDistance: Dp = GLASS_GROUP_MERGE_DISTANCE,
     height: Dp = GLASS_ICON_BUTTON_SIZE,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     content: @Composable RowScope.() -> Unit
@@ -381,7 +380,6 @@ fun GlassButtonGroup(
         if (glassMode != LiquidGlassMode.NONE && hazeState != null) {
             Row(
                 modifier = modifier
-                    .hazeGlassContainer(mergeDistance = mergeDistance)
                     .shadow(
                         elevation = if (isDark) 5.dp else 4.dp,
                         shape = capsuleShape,
