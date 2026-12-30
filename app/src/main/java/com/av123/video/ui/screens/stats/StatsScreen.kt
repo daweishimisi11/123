@@ -14,7 +14,6 @@ import com.av123.video.ui.theme.GlassStyles
 import com.av123.video.ui.components.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.glass.SurfaceProfile
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import com.av123.video.ui.icons.AppIcons
@@ -76,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.av123.video.LocalAppContainer
+import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
 import com.av123.video.data.repository.CategoryStat
 import com.av123.video.data.repository.DayWatch
@@ -216,7 +216,7 @@ private fun StatsContent(
             start = 16.dp,
             end = 16.dp,
             top = floatingHeaderTopInset() + 8.dp,
-            bottom = 32.dp
+            bottom = 32.dp + LocalBottomBarInset.current
         ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -266,22 +266,8 @@ private fun StatsScopeChip(
     val haptics = rememberAppHaptics()
     val scheme = MaterialTheme.colorScheme
     val glassMode = LocalLiquidGlassMode.current
-    val isAlternateSpace = selectedScopeKey == GURU_WORKSPACE_ID
-    val glassStyle = if (isAlternateSpace) {
-        GlassStyles.tintedGlassStyle(
-            containerColor = scheme.primaryContainer,
-            accentColor = scheme.primary,
-            mode = glassMode,
-            surfaceProfile = SurfaceProfile.Circle,
-            ultraDarkAlpha = 0.52f,
-            ultraLightAlpha = 0.66f,
-            standardDarkAlpha = 0.66f,
-            standardLightAlpha = 0.78f
-        )
-    } else {
-        GlassStyles.buttonStyle(mode = glassMode)
-    }
-    val contentColor = if (isAlternateSpace) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    val glassStyle = GlassStyles.buttonStyle(mode = glassMode)
+    val contentColor = scheme.onSurfaceVariant
     val chipLabel = when (selectedScopeKey) {
         STATS_SCOPE_ALL_KEY -> stringResource(R.string.stats_scope_all)
         GURU_WORKSPACE_ID -> stringResource(R.string.workspace_guru_short)
@@ -326,7 +312,7 @@ private fun StatsScopeChip(
             style = glassStyle,
             modifier = Modifier.elasticPress(),
             elevation = GlassSurfacePresets.Pill,
-            fallbackColor = if (isAlternateSpace) scheme.primaryContainer else scheme.surfaceContainerHigh,
+            fallbackColor = scheme.surfaceContainerHigh,
         ) {
             chipBody()
         }

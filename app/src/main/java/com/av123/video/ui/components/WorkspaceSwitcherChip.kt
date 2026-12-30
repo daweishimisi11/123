@@ -32,12 +32,11 @@ import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.workspaceDisplayName
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.glass.SurfaceProfile
 
 /**
  * 顶栏紧凑空间切换胶囊（供「关注」总览页与「我的」页复用）。
  * - 复用 [AppDropdownMenu]（与触发按钮同包在一个 [Box] 内，遵循应用锁弹窗规范）；
- * - 默认空间采用中性液态玻璃胶囊，独立空间（Guru）轻度着色便于快速识别当前库；
+ * - 各空间统一使用中性液态玻璃胶囊样式；
  * - 仅在存在多个可用空间时渲染。
  */
 @Composable
@@ -62,21 +61,8 @@ fun WorkspaceSwitcherChip(
     val scheme = MaterialTheme.colorScheme
     val glassMode = LocalLiquidGlassMode.current
     val isAlternateSpace = activeWorkspaceId == GURU_WORKSPACE_ID
-    val glassStyle = if (isAlternateSpace) {
-        GlassStyles.tintedGlassStyle(
-            containerColor = scheme.primaryContainer,
-            accentColor = scheme.primary,
-            mode = glassMode,
-            surfaceProfile = SurfaceProfile.Circle,
-            ultraDarkAlpha = 0.52f,
-            ultraLightAlpha = 0.66f,
-            standardDarkAlpha = 0.66f,
-            standardLightAlpha = 0.78f
-        )
-    } else {
-        GlassStyles.buttonStyle(mode = glassMode)
-    }
-    val contentColor = if (isAlternateSpace) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    val glassStyle = GlassStyles.buttonStyle(mode = glassMode)
+    val contentColor = scheme.onSurfaceVariant
 
     val chipLabel = if (isAlternateSpace) {
         stringResource(R.string.workspace_guru_short)
@@ -120,7 +106,7 @@ fun WorkspaceSwitcherChip(
             style = glassStyle,
             modifier = Modifier.elasticPress(),
             elevation = GlassSurfacePresets.Pill,
-            fallbackColor = if (isAlternateSpace) scheme.primaryContainer else scheme.surfaceContainerHigh,
+            fallbackColor = scheme.surfaceContainerHigh,
         ) {
             chipBody()
         }
