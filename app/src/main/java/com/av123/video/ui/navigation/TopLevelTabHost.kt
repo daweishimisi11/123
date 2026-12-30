@@ -293,9 +293,8 @@ internal fun TopLevelTabHost(
                             if (visible) {
                                 Modifier.zIndex(visibleIndex.toFloat())
                             } else {
-                                // 不放置子节点：不参与绘制/命中/无障碍，但保留测量与组合状态
-                                Modifier.layout { measurable, constraints ->
-                                    measurable.measure(constraints)
+                                // 隐藏 Tab 跳过测量与放置：避免后台数据流更新触发整页 remeasure，同时保留组合树与滚动状态
+                                Modifier.layout { _, _ ->
                                     layout(0, 0) {}
                                 }
                             }

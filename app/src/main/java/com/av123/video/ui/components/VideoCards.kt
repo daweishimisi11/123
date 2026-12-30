@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.av123.video.LocalTabActive
 import com.av123.video.data.model.Video
 import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
@@ -81,6 +82,15 @@ import com.av123.video.ui.util.rememberAppHaptics
  */
 @Composable
 fun Modifier.shimmerPlaceholder(): Modifier {
+    val isTabActive = LocalTabActive.current
+    val baseColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
+    if (!isTabActive) {
+        // 隐藏 Tab 或被浮层遮盖时跳过无限动画，仅保留静态占位底色
+        return this.drawWithContent {
+            drawRect(color = baseColor)
+            drawContent()
+        }
+    }
     val transition = rememberInfiniteTransition(label = "shimmer")
     val progress by transition.animateFloat(
         initialValue = 0f,
@@ -91,7 +101,6 @@ fun Modifier.shimmerPlaceholder(): Modifier {
         ),
         label = "shimmerProgress"
     )
-    val baseColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
     val highlightColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
     return this.drawWithContent {
         drawRect(color = baseColor)
