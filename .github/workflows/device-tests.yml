@@ -15,16 +15,35 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: device-tests-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  # 模拟器仪器测试矩阵：覆盖 minSdk / 当前主力 / targetSdk 三档 API，以及深色模式变体。
+  # 统一使用 google_apis 镜像：ATD 精简镜像缺少 SystemUI 等组件，PiP 平台时序用例存在失败风险。
   connected:
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: api33
+            api-level: 33
+            ui-mode: light
+          - label: api35
+            api-level: 35
+            ui-mode: light
+          - label: api35-night
+            api-level: 35
+            ui-mode: night
+          - label: api36
+            api-level: 36
+            ui-mode: light
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -50,22 +69,28 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run instrumented tests
+      - name: Run instrumented tests (${{ matrix.label }})
         # 覆盖两类只有真机/模拟器才能验证的东西：
         # 1. Compose 布局与几何（胶囊对齐、旋转过渡、顶栏淡出时序）
         # 2. 平台行为假设 —— 重点是 PipPlatformTimingTest：它验证「进入 PiP 不派发 onStop、
         #    关闭 PiP 派发 onStop」，这是 PipDismissDetector 的唯一前提。
         #    模拟器只能证明 AOSP / Google APIs 镜像的行为，证明不了 OEM ROM 的偏差。
+        # ui-mode=night 的矩阵项在跑测试前切到系统深色模式，验证深色主题下的同一套用例。
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: ${{ matrix.api-level }}
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: ./gradlew :app:connectedDebugAndroidTest --console=plain --stacktrace
+          script: |
+            if [ "${{ matrix.ui-mode }}" = "night" ]; then
+              adb shell cmd uimode night yes
+              adb shell cmd uimode night
+            fi
+            ./gradlew :app:connectedDebugAndroidTest --console=plain --stacktrace
 
       - name: Run Macrobenchmark
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark && matrix.label == 'api35' }}
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -121,7 +146,7 @@ jobs:
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary_path:
               with open(summary_path, "a", encoding="utf-8") as fh:
-                  fh.write(f"### Device Tests Summary\n\n{summary}\n\n")
+                  fh.write(f"### Device Tests Summary (${{ matrix.label }})\n\n{summary}\n\n")
                   for test_id, tag, msg, body in failures:
                       fh.write(f"- `{test_id}` ({tag}): {msg}\n")
 
@@ -137,10 +162,81 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: device-test-reports-${{ github.run_number }}
+          name: device-test-reports-${{ github.run_number }}-${{ matrix.label }}
           if-no-files-found: ignore
           path: |
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
             benchmark/build/reports/androidTests/
             benchmark/build/outputs/androidTest-results/
+
+  # Release 签名包冒烟：device-tests 原先只跑 debug 包，R8 混淆/裁剪后的正式包从未上过设备。
+  # 这里用与发布相同的签名凭据构建 release APK，在 API 35 模拟器上安装并验证冷启动、
+  # 首屏截图（防截屏默认关闭，可正常截屏）、底部导航标记与崩溃日志。
+  release-smoke:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Verify signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::未配置 KEYSTORE_BASE64 等签名 Secrets，无法构建签名 release 包"
+            exit 1
+          fi
+
+      - name: Decode keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: echo "$KEYSTORE_BASE64" | base64 -d > app/release.jks
+
+      - name: Build signed release APK
+        env:
+          KEYSTORE_PATH: release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --console=plain --stacktrace
+
+      - name: Run release smoke on emulator
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash scripts/android-release-smoke.sh app/build/outputs/apk/release/app-release.apk release-smoke-artifacts
+
+      - name: Upload release smoke artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-smoke-${{ github.run_number }}
+          if-no-files-found: ignore
+          path: release-smoke-artifacts/
