@@ -553,9 +553,10 @@ fun SiteSwitcherPill(
             Box(
                 modifier = lensModifier.drawBehind {
                     val l = computeEffectiveLift()
+                    // 与 STANDARD/ULTRA 静止态及底栏一致使用 primaryContainer，确保内层 primary 前景清晰可读
                     drawRect(
-                        color = scheme.primary.copy(
-                            alpha = lerp(1f, if (isDark) 0.24f else 0.16f, l)
+                        color = scheme.primaryContainer.copy(
+                            alpha = lerp(1f, if (isDark) 0.24f else 0.20f, l)
                         )
                     )
                     if (l > 0.05f) {
