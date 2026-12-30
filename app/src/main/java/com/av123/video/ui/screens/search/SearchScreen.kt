@@ -109,9 +109,11 @@ import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.data.prefs.LiquidGlassMode
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.glass.hazeGlass
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 
 /**
@@ -357,97 +359,6 @@ fun SearchScreen(
             }
         }
 
-        // 搜索前：切站胶囊与联想面板置于 hazeSource 之外，避免自采样
-        if (currentSurface == SearchSurface.Idle) {
-            val idleQuery = input.trim()
-            val showIdleSuggestions = activeSupportsSuggestions &&
-                idleQuery.isNotEmpty() &&
-                (suggestions.isNotEmpty() || suggestionsLoading)
-            if (hasSwitcherPill || showIdleSuggestions) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .padding(top = floatingHeaderTopInset() + 6.dp)
-                ) {
-                    if (hasSwitcherPill) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SiteSwitcherPill(
-                                sites = visibleSites,
-                                activeSiteId = ui.siteId,
-                                onSelectSite = switchSearchSite,
-                                selectionFraction = null,
-                                hazeState = pageHazeState
-                            )
-                        }
-                    }
-                    if (showIdleSuggestions) {
-                        SearchSuggestionsPanel(
-                            suggestions = suggestions,
-                            isLoading = suggestionsLoading,
-                            hazeState = pageHazeState,
-                            onSuggestionClick = handleSuggestionClick,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 搜索结果态：切站胶囊移出 hazeSource，在图层阶段跟随第 0 项滚动（滑出后卸载不挡点击）
-        if (showResultsPill) {
-            SiteSwitcherPill(
-                sites = visibleSites,
-                activeSiteId = ui.siteId,
-                onSelectSite = switchSearchSite,
-                selectionFraction = null,
-                hazeState = pageHazeState,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = floatingHeaderTopInset() + 8.dp, end = 16.dp)
-                    .graphicsLayer {
-                        translationY = -resultsGridState.firstVisibleItemScrollOffset.toFloat()
-                    }
-            )
-        }
-
-        // 已有搜索结果时重新键入新关键词：在玻璃顶栏下方悬浮展示联想面板（不抢输入焦点）
-        val showFloatingSuggestions = activeSupportsSuggestions &&
-            ui.keyword.isNotBlank() &&
-            input.trim().isNotEmpty() &&
-            input.trim() != ui.keyword &&
-            (suggestions.isNotEmpty() || suggestionsLoading)
-        if (showFloatingSuggestions) {
-            SearchSuggestionsPanel(
-                suggestions = suggestions,
-                isLoading = suggestionsLoading,
-                hazeState = pageHazeState,
-                onSuggestionClick = handleSuggestionClick,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(
-                        top = floatingHeaderTopInset() + 6.dp,
-                        start = 16.dp,
-                        end = 16.dp
-                    )
-            )
-        }
-
-        // 已有结果时再次搜索：顶部细进度条，避免整屏闪烁
-        if (ui.isLoading && ui.videos.isNotEmpty()) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = floatingHeaderTopInset())
-            )
-        }
-
         FloatingGlassHeader(
             hazeState = pageHazeState,
             modifier = Modifier.align(Alignment.TopCenter),
@@ -569,6 +480,107 @@ fun SearchScreen(
                 }
             }
         )
+
+        // 以下源外兄弟浮层均置于 FloatingGlassHeader 之后，避免被顶栏 overflowHeight 渐进模糊遮罩覆盖。
+        // 搜索前：切站胶囊与联想面板
+        if (currentSurface == SearchSurface.Idle) {
+            val idleQuery = input.trim()
+            val showIdleSuggestions = activeSupportsSuggestions &&
+                idleQuery.isNotEmpty() &&
+                (suggestions.isNotEmpty() || suggestionsLoading)
+            if (hasSwitcherPill || showIdleSuggestions) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(top = floatingHeaderTopInset() + 6.dp)
+                ) {
+                    if (hasSwitcherPill) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SiteSwitcherPill(
+                                sites = visibleSites,
+                                activeSiteId = ui.siteId,
+                                onSelectSite = switchSearchSite,
+                                selectionFraction = null,
+                                hazeState = pageHazeState
+                            )
+                        }
+                    }
+                    if (showIdleSuggestions) {
+                        SearchSuggestionsPanel(
+                            suggestions = suggestions,
+                            isLoading = suggestionsLoading,
+                            hazeState = pageHazeState,
+                            onSuggestionClick = handleSuggestionClick,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 搜索结果态：切站胶囊随第 0 项平移；外层 clipToBounds 贴合顶栏底边，向上滚入顶栏下方时干净裁剪不压搜索框
+        if (showResultsPill) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(top = floatingHeaderTopInset())
+                    .clipToBounds()
+            ) {
+                SiteSwitcherPill(
+                    sites = visibleSites,
+                    activeSiteId = ui.siteId,
+                    onSelectSite = switchSearchSite,
+                    selectionFraction = null,
+                    hazeState = pageHazeState,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 8.dp, end = 16.dp, bottom = 8.dp)
+                        .graphicsLayer {
+                            translationY = -resultsGridState.firstVisibleItemScrollOffset.toFloat()
+                        }
+                )
+            }
+        }
+
+        // 已有搜索结果时重新键入新关键词：在玻璃顶栏下方悬浮展示联想面板（首行不被顶栏渐进模糊遮盖）
+        val showFloatingSuggestions = activeSupportsSuggestions &&
+            ui.keyword.isNotBlank() &&
+            input.trim().isNotEmpty() &&
+            input.trim() != ui.keyword &&
+            (suggestions.isNotEmpty() || suggestionsLoading)
+        if (showFloatingSuggestions) {
+            SearchSuggestionsPanel(
+                suggestions = suggestions,
+                isLoading = suggestionsLoading,
+                hazeState = pageHazeState,
+                onSuggestionClick = handleSuggestionClick,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(
+                        top = floatingHeaderTopInset() + 6.dp,
+                        start = 16.dp,
+                        end = 16.dp
+                    )
+            )
+        }
+
+        // 已有结果时再次搜索：顶部细进度条，置于顶栏之上避免被模糊遮罩淡化
+        if (ui.isLoading && ui.videos.isNotEmpty()) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(top = floatingHeaderTopInset())
+            )
+        }
     }
 
     previewVideo?.let { video ->
@@ -667,10 +679,25 @@ private fun SearchSuggestionsPanel(
     modifier: Modifier = Modifier
 ) {
     val glassMode = LocalLiquidGlassMode.current
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
     val panelShape = AppShapes.Large
     val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
-    val panelStyle = GlassStyles.menuStyle(mode = glassMode)
+    val baseMenuStyle = GlassStyles.menuStyle(mode = glassMode)
+    // 深色模式下亮色视频封面容易穿透发白，在不削弱 ULTRA 光学参数且不叠加外层底色的前提下，
+    // 仅通过 tint / whitePoint 适度加深玻璃内部染色以保证文字可读性。
+    val panelStyle = remember(baseMenuStyle, glassMode, isDark, scheme.surfaceContainer) {
+        if (isDark && glassMode != LiquidGlassMode.NONE) {
+            val darkSurface = lerp(scheme.surfaceContainer, Color.Black, 0.25f)
+            baseMenuStyle.then {
+                backgroundColor(darkSurface.copy(alpha = if (glassMode == LiquidGlassMode.ULTRA) 0.80f else 0.88f))
+                tint(darkSurface.copy(alpha = if (glassMode == LiquidGlassMode.ULTRA) 0.52f else 0.44f))
+                whitePoint(-0.08f)
+            }
+        } else {
+            baseMenuStyle
+        }
+    }
     Column(modifier = modifier.fillMaxWidth()) {
         if (isLoading) {
             LinearProgressIndicator(
