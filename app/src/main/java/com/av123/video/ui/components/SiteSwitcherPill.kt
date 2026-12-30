@@ -5,7 +5,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,9 +28,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -60,7 +61,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
@@ -84,9 +84,9 @@ import dev.chrisbanes.haze.glass.OpticalSizeValue
 import dev.chrisbanes.haze.glass.SurfaceProfile
 import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.glass.material3.material3
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /** 站点切换胶囊文案：将主站旧短标 `123av` 统一展示为 `123` */
 internal fun siteSwitcherLabel(site: JsoupSiteConfig): String {
@@ -112,9 +112,57 @@ internal fun switcherSwipeLift(selectionFraction: Float?): Float {
     return (deviation * 4f).coerceIn(0f, 1f)
 }
 
+/** 切站胶囊透镜几何（像素），在布局/绘制/图层阶段按动画状态实时计算，避免组合期逐帧读取 */
+internal data class SwitcherLensGeometry(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val centerX: Float,
+    val centerY: Float,
+    val lift: Float
+) {
+    val width: Float get() = (right - left).coerceAtLeast(1f)
+    val height: Float get() = (bottom - top).coerceAtLeast(1f)
+    val cornerRadius: Float get() = height / 2f
+}
+
+internal fun computeSwitcherLensGeometry(
+    layout: DockLayout,
+    centerX: Float,
+    baseWidthPx: Float,
+    baseVerticalPadPx: Float,
+    lift: Float,
+    maxOutsetPx: Float,
+    jellyScaleX: Float,
+    jellyScaleY: Float
+): SwitcherLensGeometry {
+    val clampedLift = lift.coerceIn(0f, 1f)
+    val clampedCenterX = centerX.coerceIn(layout.minCenterX, layout.maxCenterX)
+    val bounds = layout.lensBounds(
+        centerX = clampedCenterX,
+        baseWidthPx = baseWidthPx,
+        baseVerticalPadPx = baseVerticalPadPx,
+        lift = clampedLift,
+        maxOutsetPx = maxOutsetPx
+    )
+    val halfW = (bounds.width * jellyScaleX) / 2f
+    val halfH = (bounds.height * jellyScaleY) / 2f
+    return SwitcherLensGeometry(
+        left = bounds.centerX - halfW,
+        top = bounds.centerY - halfH,
+        right = bounds.centerX + halfW,
+        bottom = bounds.centerY + halfH,
+        centerX = bounds.centerX,
+        centerY = bounds.centerY,
+        lift = clampedLift
+    )
+}
+
 /**
  * 紧凑双站切换胶囊 `[123 | LTX]`，用于首页顶栏、分栏页与搜索页就地切站。
- * - 保持与 `SiteHorizontalPager` 的 [selectionFraction] 双向实时联动；
+ * - 保持与 `SiteHorizontalPager` 的 [selectionFraction] / [selectionFractionProvider] 双向实时联动；
+ * - 优先使用 [selectionFractionProvider] 将连续切站进度推迟到 `snapshotFlow`/绘制/图层阶段读取，避免父页跟手横滑时逐帧重组；
  * - 增强液态玻璃交互：按压微膨并抬起透明透镜、拖拽切站、速度驱动果冻拉伸/压扁、两端橡皮筋回弹；
  * - 双层裁剪逐像素变色与字重变化；`ULTRA` 档采用温和折射参数确保小字清晰锐利。
  */
@@ -125,7 +173,8 @@ fun SiteSwitcherPill(
     onSelectSite: (String) -> Unit,
     modifier: Modifier = Modifier,
     selectionFraction: Float? = null,
-    hazeState: HazeState? = null
+    hazeState: HazeState? = null,
+    selectionFractionProvider: (() -> Float?)? = null
 ) {
     if (sites.size <= 1) return
 
@@ -137,13 +186,15 @@ fun SiteSwitcherPill(
     val scope = rememberCoroutineScope()
 
     val count = sites.size
+    val maxFraction = (count - 1).coerceAtLeast(0).toFloat()
     val stableSites = remember(sites) { SwitcherSites(sites) }
     val selectedIndex = sites.indexOfFirst { it.id == activeSiteId }.coerceAtLeast(0)
-    val clampedFraction = selectionFraction?.coerceIn(0f, (count - 1).coerceAtLeast(0).toFloat())
 
     val currentSites by rememberUpdatedState(sites)
     val currentSelectedIndex by rememberUpdatedState(selectedIndex)
     val currentOnSelectSite by rememberUpdatedState(onSelectSite)
+    val currentSelectionFraction by rememberUpdatedState(selectionFraction)
+    val currentSelectionFractionProvider by rememberUpdatedState(selectionFractionProvider)
 
     // 与底栏 pillStyle 同源的液态玻璃容器样式（不降低原有透明度/折射/模糊/色散）
     val containerGlassStyle = GlassStyles.switcherPillStyle(mode = glassMode)
@@ -235,22 +286,34 @@ fun SiteSwitcherPill(
     var isDragging by remember { mutableStateOf(false) }
     var isPressing by remember { mutableStateOf(false) }
     var lastHapticSlot by remember { mutableIntStateOf(selectedIndex) }
+    val currentLayout by rememberUpdatedState(layout)
+    val currentIsDragging by rememberUpdatedState(isDragging)
+    val currentIsPressing by rememberUpdatedState(isPressing)
 
-    // 非拖拽态：优先跟随外部 SiteHorizontalPager 的连续 selectionFraction，否则平滑动画至 activeSiteId
-    LaunchedEffect(selectedIndex, clampedFraction, isDragging, layout.widthPx) {
-        if (isDragging) return@LaunchedEffect
-        val targetCenterX = if (clampedFraction != null) {
-            val baseX = layout.slotCenterX(0)
-            baseX + clampedFraction * layout.slotWidthPx
-        } else {
-            layout.slotCenterX(selectedIndex)
+    fun readClampedFraction(): Float? {
+        val raw = currentSelectionFractionProvider?.invoke() ?: currentSelectionFraction
+        return raw?.coerceIn(0f, maxFraction)
+    }
+
+    // 非拖拽态：通过 snapshotFlow 监听外部 SiteHorizontalPager 的连续 selectionFraction，避免高频 key 重启协程
+    LaunchedEffect(layout.slotCount, layout.widthPx, layout.horizontalPaddingPx) {
+        snapshotFlow {
+            Triple(readClampedFraction(), currentIsDragging, currentSelectedIndex)
+        }.collectLatest { (fraction, dragging, targetIdx) ->
+            if (dragging) return@collectLatest
+            val curLayout = currentLayout
+            val targetCenterX = if (fraction != null) {
+                curLayout.slotCenterX(0) + fraction * curLayout.slotWidthPx
+            } else {
+                curLayout.slotCenterX(targetIdx)
+            }
+            if (fraction != null) {
+                lensCenterX.snapTo(targetCenterX)
+            } else {
+                lensCenterX.animateTo(targetCenterX, travelSpring)
+            }
+            lastHapticSlot = targetIdx
         }
-        if (clampedFraction != null) {
-            lensCenterX.snapTo(targetCenterX)
-        } else {
-            lensCenterX.animateTo(targetCenterX, travelSpring)
-        }
-        lastHapticSlot = selectedIndex
     }
 
     val pointerModifier = Modifier.pointerInput(layout.slotCount, layout.widthPx) {
@@ -365,50 +428,33 @@ fun SiteSwitcherPill(
         }
     }
 
-    // 外部切站横滑（Pager selectionFraction 处于槽位之间）同样触发外扩透明透镜
-    val swipeLift = if (!isDragging && !isPressing) switcherSwipeLift(clampedFraction) else 0f
-    val effectiveLift = maxOf(lift.value, swipeLift)
+    val baseLensWidthPx = layout.slotWidthPx.coerceAtLeast(1f)
+    val baseLensHeightPx = (layout.heightPx - padPx * 2f).coerceAtLeast(1f)
+    val outerLensPath = remember { Path() }
+    val innerLensPath = remember { Path() }
 
-    val baseWidthPx = layout.slotWidthPx.coerceAtLeast(1f)
-    val bounds = layout.lensBounds(
-        centerX = lensCenterX.value.coerceIn(layout.minCenterX, layout.maxCenterX),
-        baseWidthPx = baseWidthPx,
-        baseVerticalPadPx = padPx,
-        lift = effectiveLift,
-        maxOutsetPx = maxOutsetPx
-    )
-    val halfW = (bounds.width * jellyScaleX.value) / 2f
-    val halfH = (bounds.height * jellyScaleY.value) / 2f
-    val visualLeft = bounds.centerX - halfW
-    val visualTop = bounds.centerY - halfH
-    val visualRight = bounds.centerX + halfW
-    val visualBottom = bounds.centerY + halfH
-    val visualWidthPx = (visualRight - visualLeft).coerceAtLeast(1f)
-    val visualHeightPx = (visualBottom - visualTop).coerceAtLeast(1f)
-    val lensCornerPx = visualHeightPx / 2f
-
-    val lensPath = remember(visualLeft, visualTop, visualRight, visualBottom, lensCornerPx) {
-        Path().apply {
-            addRoundRect(
-                RoundRect(
-                    left = visualLeft,
-                    top = visualTop,
-                    right = visualRight,
-                    bottom = visualBottom,
-                    cornerRadius = CornerRadius(lensCornerPx, lensCornerPx)
-                )
-            )
+    // 外部切站横滑（Pager selectionFraction 处于槽位之间）同样触发外扩透明透镜；仅在绘制/图层阶段读取
+    fun computeEffectiveLift(): Float {
+        val swipeLift = if (!currentIsDragging && !currentIsPressing) {
+            switcherSwipeLift(readClampedFraction())
+        } else {
+            0f
         }
+        return maxOf(lift.value, swipeLift)
     }
 
-    val pillStretch = computePillStretch(
-        rawOvershootPx = pillOvershootPx.value,
-        pillWidthPx = effectiveWidthPx,
-        maxOvershootPx = rubberLimitPx,
-        maxStretchX = 0.05f
+    fun computeLensGeometry(): SwitcherLensGeometry = computeSwitcherLensGeometry(
+        layout = currentLayout,
+        centerX = lensCenterX.value,
+        baseWidthPx = baseLensWidthPx,
+        baseVerticalPadPx = padPx,
+        lift = computeEffectiveLift(),
+        maxOutsetPx = maxOutsetPx,
+        jellyScaleX = jellyScaleX.value,
+        jellyScaleY = jellyScaleY.value
     )
 
-    val pillShape = RoundedCornerShape(50)
+    val pillShape = remember { RoundedCornerShape(50) }
     val slotWidthDp = with(density) { (layout.slotWidthPx.coerceAtLeast(with(density) { 43.dp.toPx() })).toDp() }
     val fixedPillWidth = (slotWidthDp * count) + 6.dp
     // 按压抬起时外扩 4dp，外层 Box 不做 clip
@@ -418,6 +464,12 @@ fun SiteSwitcherPill(
             .width(fixedPillWidth)
             .onSizeChanged { measuredSize = it }
             .graphicsLayer {
+                val pillStretch = computePillStretch(
+                    rawOvershootPx = pillOvershootPx.value,
+                    pillWidthPx = effectiveWidthPx,
+                    maxOvershootPx = rubberLimitPx,
+                    maxStretchX = 0.05f
+                )
                 scaleX = pillScale.value * pillStretch.scaleX
                 scaleY = pillScale.value * pillStretch.scaleY
                 translationX = pillStretch.translationX
@@ -456,22 +508,25 @@ fun SiteSwitcherPill(
             ) {}
         }
 
-        // 2. 选中滑块 / 抬起透明液态透镜
-        val lensWidthDp = with(density) { visualWidthPx.toDp() }
-        val lensHeightDp = with(density) { visualHeightPx.toDp() }
-        val liftFraction = effectiveLift
+        // 2. 选中滑块 / 抬起透明液态透镜：固定基准尺寸，位移/缩放/阴影全部在 graphicsLayer 完成，避免每帧重新 measure/layout
+        val baseLensWidthDp = with(density) { baseLensWidthPx.toDp() }
+        val baseLensHeightDp = with(density) { baseLensHeightPx.toDp() }
         val lensModifier = Modifier
             .align(Alignment.TopStart)
-            .offset { IntOffset(visualLeft.roundToInt(), visualTop.roundToInt()) }
-            .width(lensWidthDp)
-            .height(lensHeightDp)
-            .shadow(
-                elevation = lerp(1f, if (isDark) 10f else 8f, liftFraction).dp,
-                shape = pillShape,
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.38f else 0.16f),
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.20f)
-            )
-            .clip(pillShape)
+            .width(baseLensWidthDp)
+            .height(baseLensHeightDp)
+            .graphicsLayer {
+                val g = computeLensGeometry()
+                translationX = g.centerX - baseLensWidthPx / 2f
+                translationY = g.centerY - baseLensHeightPx / 2f
+                scaleX = (g.width / baseLensWidthPx).coerceAtLeast(0.01f)
+                scaleY = (g.height / baseLensHeightPx).coerceAtLeast(0.01f)
+                shadowElevation = lerp(1f, if (isDark) 10f else 8f, g.lift).dp.toPx()
+                shape = pillShape
+                clip = true
+                ambientShadowColor = Color.Black.copy(alpha = if (isDark) 0.38f else 0.16f)
+                spotShadowColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.20f)
+            }
 
         if (glassMode != LiquidGlassMode.NONE && hazeState != null) {
             Box(
@@ -481,54 +536,79 @@ fun SiteSwitcherPill(
                         style = liftedLensStyle
                     )
                     // 静止态为玻璃感主题胶囊（primaryContainer，与底栏静态指示器同源配色）；
-                    // 按压/拖动时淡出底色，过渡为透明液态透镜
-                    .background(
-                        scheme.primaryContainer.copy(
-                            alpha = lerp(
-                                if (isDark) 0.62f else 0.78f,
-                                if (isDark) 0.08f else 0.20f,
-                                liftFraction
+                    // 按压/拖动时在绘制阶段淡出底色，过渡为透明液态透镜
+                    .drawBehind {
+                        drawRect(
+                            color = scheme.primaryContainer.copy(
+                                alpha = lerp(
+                                    if (isDark) 0.62f else 0.78f,
+                                    if (isDark) 0.08f else 0.20f,
+                                    computeEffectiveLift()
+                                )
                             )
                         )
-                    )
+                    }
             )
         } else {
             Box(
-                modifier = lensModifier
-                    .background(
-                        scheme.primary.copy(alpha = lerp(1f, if (isDark) 0.24f else 0.16f, liftFraction))
+                modifier = lensModifier.drawBehind {
+                    val l = computeEffectiveLift()
+                    drawRect(
+                        color = scheme.primary.copy(
+                            alpha = lerp(1f, if (isDark) 0.24f else 0.16f, l)
+                        )
                     )
-                    .then(
-                        if (liftFraction > 0.05f) {
-                            Modifier.border(
-                                width = 0.75.dp,
-                                color = scheme.primary.copy(alpha = 0.42f * liftFraction),
-                                shape = pillShape
-                            )
-                        } else {
-                            Modifier
-                        }
-                    )
+                    if (l > 0.05f) {
+                        val corner = size.height / 2f
+                        drawRoundRect(
+                            color = scheme.primary.copy(alpha = 0.42f * l),
+                            cornerRadius = CornerRadius(corner, corner),
+                            style = Stroke(width = 0.75.dp.toPx())
+                        )
+                    }
+                }
             )
         }
 
         // 3. 双层裁剪文字：
         //    - 外层（透镜外）：onSurface Medium + 极轻文字投影（不改玻璃参数）
         val labelShadowBlurPx = with(density) { (if (isDark) 3.5.dp else 3.dp).toPx() }
-        val outerShadow = Shadow(
-            color = Color.Black.copy(alpha = if (isDark) 0.45f else 0.24f),
-            offset = Offset(0f, with(density) { 0.5.dp.toPx() }),
-            blurRadius = labelShadowBlurPx
-        )
+        val shadowOffsetYPx = with(density) { 0.5.dp.toPx() }
+        val outerShadow = remember(isDark, labelShadowBlurPx, shadowOffsetYPx) {
+            Shadow(
+                color = Color.Black.copy(alpha = if (isDark) 0.45f else 0.24f),
+                offset = Offset(0f, shadowOffsetYPx),
+                blurRadius = labelShadowBlurPx
+            )
+        }
+        val liftedInnerShadow = remember(isDark, labelShadowBlurPx, shadowOffsetYPx) {
+            Shadow(
+                color = Color.Black.copy(alpha = if (isDark) 0.50f else 0.30f),
+                offset = Offset(0f, shadowOffsetYPx),
+                blurRadius = labelShadowBlurPx
+            )
+        }
+        // drawWithContent 置于 horizontal padding 之前，使裁剪路径与外层胶囊/透镜坐标系精确对齐
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 3.dp)
                 .drawWithContent {
-                    clipPath(path = lensPath, clipOp = ClipOp.Difference) {
+                    val g = computeLensGeometry()
+                    outerLensPath.reset()
+                    outerLensPath.addRoundRect(
+                        RoundRect(
+                            left = g.left,
+                            top = g.top,
+                            right = g.right,
+                            bottom = g.bottom,
+                            cornerRadius = CornerRadius(g.cornerRadius, g.cornerRadius)
+                        )
+                    )
+                    clipPath(path = outerLensPath, clipOp = ClipOp.Difference) {
                         this@drawWithContent.drawContent()
                     }
                 }
+                .padding(horizontal = 3.dp)
         ) {
             SiteLabelsRow(
                 sites = stableSites,
@@ -545,50 +625,71 @@ fun SiteSwitcherPill(
         }
 
         //    - 内层（透镜内）：静止时 primary Bold，抬起透明透镜时过渡为高对比 onSurface Bold
-        //      + 随 lift 渐显的轻投影（深色不再 lerp 成浅粉，保证亮封面上的可读性）
-        val activeTextColor = lerp(scheme.primary, scheme.onSurface, liftFraction)
-        val innerShadow = if (liftFraction > 0.01f) {
-            Shadow(
-                color = Color.Black.copy(
-                    alpha = (if (isDark) 0.50f else 0.30f) * liftFraction
-                ),
-                offset = Offset(0f, with(density) { 0.5.dp.toPx() }),
-                blurRadius = labelShadowBlurPx
-            )
-        } else {
-            null
-        }
-        val contentScale = lerp(1f, 1.08f, liftFraction)
-        val pivotX = if (effectiveWidthPx > 0f) (bounds.centerX / effectiveWidthPx).coerceIn(0f, 1f) else 0.5f
-        val pivotY = if (effectiveHeightPx > 0f) (bounds.centerY / effectiveHeightPx).coerceIn(0f, 1f) else 0.5f
+        //      + 随 lift 渐显的轻投影（双层 graphicsLayer alpha 交叉渐变，避免每帧重组文字行）
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 3.dp)
                 .drawWithContent {
-                    clipPath(path = lensPath, clipOp = ClipOp.Intersect) {
+                    val g = computeLensGeometry()
+                    innerLensPath.reset()
+                    innerLensPath.addRoundRect(
+                        RoundRect(
+                            left = g.left,
+                            top = g.top,
+                            right = g.right,
+                            bottom = g.bottom,
+                            cornerRadius = CornerRadius(g.cornerRadius, g.cornerRadius)
+                        )
+                    )
+                    clipPath(path = innerLensPath, clipOp = ClipOp.Intersect) {
                         this@drawWithContent.drawContent()
                     }
                 }
+                .padding(horizontal = 3.dp)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
+                        val g = computeLensGeometry()
+                        val contentScale = lerp(1f, 1.08f, g.lift)
+                        val pivotX = if (effectiveWidthPx > 0f) (g.centerX / effectiveWidthPx).coerceIn(0f, 1f) else 0.5f
+                        val pivotY = if (effectiveHeightPx > 0f) (g.centerY / effectiveHeightPx).coerceIn(0f, 1f) else 0.5f
                         transformOrigin = TransformOrigin(pivotX, pivotY)
                         scaleX = contentScale
                         scaleY = contentScale
                     }
             ) {
-                SiteLabelsRow(
-                    sites = stableSites,
-                    activeSiteId = activeSiteId,
-                    tint = activeTextColor,
-                    fontWeight = FontWeight.Bold,
-                    textShadow = innerShadow,
-                    exposeSemantics = false,
-                    onAccessibleSelect = null
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = 1f - computeEffectiveLift() }
+                ) {
+                    SiteLabelsRow(
+                        sites = stableSites,
+                        activeSiteId = activeSiteId,
+                        tint = scheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        textShadow = null,
+                        exposeSemantics = false,
+                        onAccessibleSelect = null
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = computeEffectiveLift() }
+                ) {
+                    SiteLabelsRow(
+                        sites = stableSites,
+                        activeSiteId = activeSiteId,
+                        tint = scheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        textShadow = liftedInnerShadow,
+                        exposeSemantics = false,
+                        onAccessibleSelect = null
+                    )
+                }
             }
         }
     }

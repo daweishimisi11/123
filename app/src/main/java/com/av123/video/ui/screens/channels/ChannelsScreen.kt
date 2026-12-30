@@ -313,8 +313,8 @@ fun ChannelsScreen(
                     sites = sites,
                     activeSiteId = activeSiteId,
                     onSelectSite = container::switchActiveSite,
-                    selectionFraction = sitePagerSelectionFraction(pagerState, sites.size),
-                    hazeState = pageHazeState
+                    hazeState = pageHazeState,
+                    selectionFractionProvider = { sitePagerSelectionFraction(pagerState, sites.size) }
                 )
             }
         )

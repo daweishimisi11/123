@@ -3,6 +3,7 @@ package com.av123.video.ui.components
 import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.data.source.LTXJAV_SITE_ID
+import com.av123.video.ui.navigation.DockLayout
 import androidx.compose.ui.input.pointer.PointerId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -205,5 +206,49 @@ class SiteNavigationComponentsTest {
         )
         assertFalse(locked.abort)
         assertNotNull(locked.fraction)
+    }
+
+    @Test
+    fun computeSwitcherLensGeometry_clampsAndScalesWithLiftAndJelly() {
+        val layout = DockLayout(
+            slotCount = 2,
+            widthPx = 92f,
+            heightPx = 38f,
+            horizontalPaddingPx = 3f
+        )
+        val baseWidth = layout.slotWidthPx // 43f
+
+        // 静止态：无抬升、无果冻拉伸，基准缩放比应为 1
+        val rest = computeSwitcherLensGeometry(
+            layout = layout,
+            centerX = layout.slotCenterX(0),
+            baseWidthPx = baseWidth,
+            baseVerticalPadPx = 3f,
+            lift = 0f,
+            maxOutsetPx = 4f,
+            jellyScaleX = 1f,
+            jellyScaleY = 1f
+        )
+        assertEquals(baseWidth, rest.width, 1e-4f)
+        assertEquals(32f, rest.height, 1e-4f)
+        assertEquals(3f, rest.left, 1e-4f)
+        assertEquals(3f, rest.top, 1e-4f)
+        assertEquals(0f, rest.lift, 1e-4f)
+
+        // 越界中心点会被夹取到首末槽位，抬升与果冻拉伸会同步作用于宽高
+        val lifted = computeSwitcherLensGeometry(
+            layout = layout,
+            centerX = 999f,
+            baseWidthPx = baseWidth,
+            baseVerticalPadPx = 3f,
+            lift = 1.5f,
+            maxOutsetPx = 4f,
+            jellyScaleX = 1.1f,
+            jellyScaleY = 0.9f
+        )
+        assertEquals(layout.maxCenterX, lifted.centerX, 1e-4f)
+        assertEquals(1f, lifted.lift, 1e-4f)
+        assertEquals((baseWidth + 8f) * 1.1f, lifted.width, 1e-4f)
+        assertEquals((32f + 8f) * 0.9f, lifted.height, 1e-4f)
     }
 }
