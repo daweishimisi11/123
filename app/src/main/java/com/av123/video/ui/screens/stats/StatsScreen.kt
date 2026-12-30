@@ -8,14 +8,13 @@ import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.appOverlayTextShadow
 import com.av123.video.ui.components.elasticPress
 import com.av123.video.ui.components.floatingHeaderTopInset
-import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.data.source.GURU_WORKSPACE_ID
+import com.av123.video.ui.theme.AppGlassPill
 import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
-import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.SurfaceProfile
-import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import com.av123.video.ui.icons.AppIcons
@@ -40,7 +39,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -54,7 +52,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -66,13 +63,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -270,10 +265,8 @@ private fun StatsScopeChip(
     var expanded by remember { mutableStateOf(false) }
     val haptics = rememberAppHaptics()
     val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.5f
     val glassMode = LocalLiquidGlassMode.current
     val isAlternateSpace = selectedScopeKey == GURU_WORKSPACE_ID
-    val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
     val glassStyle = if (isAlternateSpace) {
         GlassStyles.tintedGlassStyle(
             containerColor = scheme.primaryContainer,
@@ -289,7 +282,6 @@ private fun StatsScopeChip(
         GlassStyles.buttonStyle(mode = glassMode)
     }
     val contentColor = if (isAlternateSpace) scheme.onPrimaryContainer else scheme.onSurfaceVariant
-    val shadowAlpha = if (isDark) 0.26f else 0.10f
     val chipLabel = when (selectedScopeKey) {
         STATS_SCOPE_ALL_KEY -> stringResource(R.string.stats_scope_all)
         GURU_WORKSPACE_ID -> stringResource(R.string.workspace_guru_short)
@@ -329,33 +321,14 @@ private fun StatsScopeChip(
 
     // 触发按钮与 AppDropdownMenu 必须包在同一 Box 内以正确测量锚点边界
     Box(modifier = modifier) {
-        val containerModifier = Modifier
-            .elasticPress()
-            .shadow(
-                elevation = if (isDark) 5.dp else 4.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = shadowAlpha),
-                spotColor = Color.Black.copy(alpha = shadowAlpha)
-            )
-            .clip(CircleShape)
-        if (useGlass) {
-            Box(
-                modifier = containerModifier.hazeGlass(
-                    input = HazeInput.Sources(hazeState),
-                    style = glassStyle
-                ),
-                contentAlignment = Alignment.Center
-            ) {
-                chipBody()
-            }
-        } else {
-            Surface(
-                shape = CircleShape,
-                color = if (isAlternateSpace) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                modifier = containerModifier
-            ) {
-                chipBody()
-            }
+        AppGlassPill(
+            hazeState = hazeState,
+            style = glassStyle,
+            modifier = Modifier.elasticPress(),
+            elevation = GlassSurfacePresets.Pill,
+            fallbackColor = if (isAlternateSpace) scheme.primaryContainer else scheme.surfaceContainerHigh,
+        ) {
+            chipBody()
         }
         AppDropdownMenu(
             expanded = expanded,

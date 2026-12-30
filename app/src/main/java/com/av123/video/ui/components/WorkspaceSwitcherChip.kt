@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,26 +20,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.av123.video.LocalAppContainer
 import com.av123.video.R
-import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.data.source.GURU_WORKSPACE_ID
 import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.theme.AppGlassPill
 import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.workspaceDisplayName
-import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.SurfaceProfile
-import dev.chrisbanes.haze.glass.hazeGlass
 
 /**
  * 顶栏紧凑空间切换胶囊（供「关注」总览页与「我的」页复用）。
@@ -68,10 +62,8 @@ fun WorkspaceSwitcherChip(
     var expanded by remember { mutableStateOf(false) }
     val haptics = rememberAppHaptics()
     val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.5f
     val glassMode = LocalLiquidGlassMode.current
     val isAlternateSpace = activeWorkspaceId == GURU_WORKSPACE_ID
-    val useGlass = glassMode != LiquidGlassMode.NONE && hazeState != null
     val glassStyle = if (isAlternateSpace) {
         GlassStyles.tintedGlassStyle(
             containerColor = scheme.primaryContainer,
@@ -87,7 +79,6 @@ fun WorkspaceSwitcherChip(
         GlassStyles.buttonStyle(mode = glassMode)
     }
     val contentColor = if (isAlternateSpace) scheme.onPrimaryContainer else scheme.onSurfaceVariant
-    val shadowAlpha = if (isDark) 0.26f else 0.10f
 
     val chipLabel = if (isAlternateSpace) {
         stringResource(R.string.workspace_guru_short)
@@ -126,33 +117,14 @@ fun WorkspaceSwitcherChip(
     }
 
     Box(modifier = modifier) {
-        val containerModifier = Modifier
-            .elasticPress()
-            .shadow(
-                elevation = if (isDark) 5.dp else 4.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = shadowAlpha),
-                spotColor = Color.Black.copy(alpha = shadowAlpha)
-            )
-            .clip(CircleShape)
-        if (useGlass) {
-            Box(
-                modifier = containerModifier.hazeGlass(
-                    input = HazeInput.Sources(hazeState),
-                    style = glassStyle
-                ),
-                contentAlignment = Alignment.Center
-            ) {
-                chipBody()
-            }
-        } else {
-            Surface(
-                shape = CircleShape,
-                color = if (isAlternateSpace) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                modifier = containerModifier
-            ) {
-                chipBody()
-            }
+        AppGlassPill(
+            hazeState = hazeState,
+            style = glassStyle,
+            modifier = Modifier.elasticPress(),
+            elevation = GlassSurfacePresets.Pill,
+            fallbackColor = if (isAlternateSpace) scheme.primaryContainer else scheme.surfaceContainerHigh,
+        ) {
+            chipBody()
         }
         AppDropdownMenu(
             expanded = expanded,
