@@ -7,9 +7,9 @@ import com.av123.video.ui.theme.AppTypeScale
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import android.os.SystemClock
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -56,10 +56,14 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.lerp
 import com.av123.video.LocalTabActive
 import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.floatingHeaderTopInset
@@ -71,7 +75,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,7 +96,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -712,30 +717,65 @@ private fun FeaturedPager(
 
         if (featured.size > 1) {
             Spacer(Modifier.height(12.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                repeat(featured.size) { i ->
-                    val selected = i == pagerState.currentPage % featured.size
-                    val dotWidth by animateDpAsState(
-                        targetValue = if (selected) 18.dp else 6.dp,
-                        animationSpec = Motion.morphSpring<Dp>(),
-                        label = "dotWidth"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .height(6.dp)
-                            .width(dotWidth)
-                            .clip(CircleShape)
-                            .background(
-                                if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)
-                            )
-                    )
-                }
+            key(featured.size) {
+                FeaturedPagerIndicators(
+                    pageCount = featured.size,
+                    currentPageProvider = { pagerState.currentPage }
+                )
             }
+        }
+    }
+}
+
+/** 独立轮播指示点：仅订阅页码并全部在 Canvas 绘制阶段更新宽高与颜色，避免翻页/弹性动画带动整行与轮播重组 */
+@Composable
+private fun FeaturedPagerIndicators(
+    pageCount: Int,
+    currentPageProvider: () -> Int,
+    modifier: Modifier = Modifier
+) {
+    val activeIndex by remember(pageCount, currentPageProvider) {
+        derivedStateOf {
+            val raw = currentPageProvider() % pageCount
+            if (raw < 0) raw + pageCount else raw
+        }
+    }
+    val dotProgressStates = List(pageCount) { index ->
+        animateFloatAsState(
+            targetValue = if (index == activeIndex) 1f else 0f,
+            animationSpec = Motion.morphSpring<Float>(),
+            label = "featuredDotProgress_$index"
+        )
+    }
+    val activeColor = MaterialTheme.colorScheme.primary
+    val inactiveColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(6.dp)
+    ) {
+        val dotHeight = size.height
+        val minWidth = 6.dp.toPx()
+        val maxWidth = 18.dp.toPx()
+        val spacing = 6.dp.toPx()
+        val corner = CornerRadius(dotHeight / 2f, dotHeight / 2f)
+        var totalWidth = spacing * (pageCount - 1)
+        for (i in 0 until pageCount) {
+            val t = dotProgressStates[i].value.coerceIn(0f, 1f)
+            totalWidth += minWidth + (maxWidth - minWidth) * t
+        }
+        var x = (size.width - totalWidth) / 2f
+        for (i in 0 until pageCount) {
+            val t = dotProgressStates[i].value.coerceIn(0f, 1f)
+            val width = minWidth + (maxWidth - minWidth) * t
+            drawRoundRect(
+                color = lerp(inactiveColor, activeColor, t),
+                topLeft = Offset(x, 0f),
+                size = Size(width, dotHeight),
+                cornerRadius = corner
+            )
+            x += width + spacing
         }
     }
 }
