@@ -29,11 +29,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.av123.video.ui.icons.AppIcons
-import com.av123.video.ui.theme.AppGlassPill
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.AppTypeScale
 import com.av123.video.ui.theme.GlassStyles
-import com.av123.video.ui.theme.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import dev.chrisbanes.haze.HazeState
 

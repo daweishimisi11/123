@@ -102,11 +102,11 @@ import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.components.VideoGridCard
 import com.av123.video.ui.components.VideoListRow
 import com.av123.video.ui.components.VideoPreviewDialog
-import com.av123.video.ui.theme.AppGlassPill
+import com.av123.video.ui.components.AppGlassPill
 import com.av123.video.ui.theme.GlassStyles
-import com.av123.video.ui.theme.GlassSurfacePresets
+import com.av123.video.ui.components.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
-import com.av123.video.ui.theme.appGlassSurface
+import com.av123.video.ui.components.appGlassSurface
 import com.av123.video.ui.util.ScrollToTopOnChangeEffect
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.data.prefs.LiquidGlassMode

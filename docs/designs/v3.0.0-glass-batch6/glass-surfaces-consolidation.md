@@ -34,7 +34,7 @@
 
 ---
 
-## 2. 收口设计：`ui/theme/GlassSurfaces.kt`
+## 2. 收口设计：`ui/components/GlassSurfaces.kt`
 
 ### 2.1 设计目标与约束
 
@@ -47,7 +47,7 @@
 ### 2.2 拟定公开 API 草案
 
 ```kotlin
-package com.av123.video.ui.theme
+package com.av123.video.ui.components
 
 /**
  * 统一的液态玻璃表面配置（集中表达阴影真源、圆角、描边与 NONE 兜底底色）。
@@ -134,7 +134,7 @@ fun Modifier.appGlassBackdropBlur(
 已按 `AGENTS.md` 原子提交规范落地（纯结构收口，零光学参数回退，未接入 `GlassStyle.pressed` 或改动 `elasticPress()`）：
 
 1. **Step 1 — 下拉胶囊与基础收口组件（`6ccf765`）**
-   - 新增 `ui/theme/GlassSurfaces.kt`（269 行，提供 `GlassSurfaceElevation`、`GlassSurfacePresets`、`Modifier.appGlassSurface`、`AppGlassPill`、`AppGlassSheet`、`AppGlassBar`、`Modifier.appGlassBackdropBlur`）；
+   - 新增 `ui/components/GlassSurfaces.kt`（269 行，提供 `GlassSurfaceElevation`、`GlassSurfacePresets`、`Modifier.appGlassSurface`、`AppGlassPill`、`AppGlassSheet`、`AppGlassBar`、`Modifier.appGlassBackdropBlur`）；
    - 迁移 3 处下拉胶囊至 `AppGlassPill`：`WorkspaceSwitcherChip.kt`、`StatsScreen.kt`（`StatsScopeChip`）、`FollowedScreen.kt`（`FollowedSitePreferenceToggle`）。
 2. **漏判修复 — 封面计数角标 `NONE` 档回退（`88303a9`）**
    - 将 `ProfileComponents.kt` 封面计数角标接入 `appGlassBackdropBlur`（`fallbackColor = Color.Black.copy(alpha = 0.68f)`），补齐 `NONE` 档模糊跳过。

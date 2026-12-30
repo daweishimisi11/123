@@ -27,9 +27,7 @@ import com.av123.video.LocalAppContainer
 import com.av123.video.R
 import com.av123.video.data.source.GURU_WORKSPACE_ID
 import com.av123.video.ui.icons.AppIcons
-import com.av123.video.ui.theme.AppGlassPill
 import com.av123.video.ui.theme.GlassStyles
-import com.av123.video.ui.theme.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.workspaceDisplayName

@@ -9,9 +9,9 @@ import com.av123.video.ui.components.appOverlayTextShadow
 import com.av123.video.ui.components.elasticPress
 import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.data.source.GURU_WORKSPACE_ID
-import com.av123.video.ui.theme.AppGlassPill
+import com.av123.video.ui.components.AppGlassPill
 import com.av123.video.ui.theme.GlassStyles
-import com.av123.video.ui.theme.GlassSurfacePresets
+import com.av123.video.ui.components.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.SurfaceProfile

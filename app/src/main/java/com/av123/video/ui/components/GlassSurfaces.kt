@@ -1,4 +1,4 @@
-package com.av123.video.ui.theme
+package com.av123.video.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -20,7 +20,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.av123.video.data.prefs.LiquidGlassMode
-import com.av123.video.ui.components.overlayHazeInput
+import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.LocalLiquidGlassMode
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle

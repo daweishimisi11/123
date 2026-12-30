@@ -56,9 +56,9 @@ import com.av123.video.ui.components.GLASS_ICON_BUTTON_SIZE
 import com.av123.video.ui.components.appOverlayTextShadow
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.GlassStyles
-import com.av123.video.ui.theme.GlassSurfacePresets
+import com.av123.video.ui.components.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
-import com.av123.video.ui.theme.appGlassSurface
+import com.av123.video.ui.components.appGlassSurface
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.SurfaceProfile
 

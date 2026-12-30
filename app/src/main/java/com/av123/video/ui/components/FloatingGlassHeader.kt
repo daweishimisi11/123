@@ -42,11 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.ui.theme.GlassStyles
-import com.av123.video.ui.theme.GlassSurfaceElevation
-import com.av123.video.ui.theme.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
-import com.av123.video.ui.theme.appGlassBackdropBlur
-import com.av123.video.ui.theme.appGlassSurface
 import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle

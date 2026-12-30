@@ -64,7 +64,7 @@ import com.av123.video.ui.theme.AppTypeScale
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.theme.appCardContainerColor
-import com.av123.video.ui.theme.appGlassBackdropBlur
+import com.av123.video.ui.components.appGlassBackdropBlur
 import com.av123.video.ui.util.formatWatchDurationMs
 import com.av123.video.ui.util.relativeTime
 import com.av123.video.ui.util.rememberAppHaptics

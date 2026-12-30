@@ -78,9 +78,9 @@ import com.av123.video.ui.components.appOverlayTextShadow
 import com.av123.video.ui.components.elasticPress
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
-import com.av123.video.ui.theme.AppGlassPill
+import com.av123.video.ui.components.AppGlassPill
 import com.av123.video.ui.theme.GlassStyles
-import com.av123.video.ui.theme.GlassSurfacePresets
+import com.av123.video.ui.components.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics

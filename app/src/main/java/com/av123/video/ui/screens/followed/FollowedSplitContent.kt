@@ -79,10 +79,10 @@ import com.av123.video.ui.components.shimmerPlaceholder
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.GlassStyles
-import com.av123.video.ui.theme.GlassSurfacePresets
+import com.av123.video.ui.components.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.appCardContainerColor
-import com.av123.video.ui.theme.appGlassSurface
+import com.av123.video.ui.components.appGlassSurface
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
 import com.av123.video.ui.util.rememberAppHaptics
 import dev.chrisbanes.haze.HazeState

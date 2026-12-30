@@ -70,9 +70,7 @@ import com.av123.video.R
 import com.av123.video.data.model.Video
 import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.ui.lock.LocalAppLockState
-import com.av123.video.ui.theme.AppGlassSheet
 import com.av123.video.ui.theme.GlassStyles
-import com.av123.video.ui.theme.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.Motion
 
