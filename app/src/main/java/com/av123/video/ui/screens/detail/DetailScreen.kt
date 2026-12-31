@@ -641,6 +641,12 @@ fun DetailScreen(
         var pendingCellularDownload by remember(storageKey) {
             mutableStateOf<Triple<OfflineDownloadMode, Long?, Long?>?>(null)
         }
+        var pendingCellularEpisodes by remember(storageKey) {
+            mutableStateOf<List<Int>?>(null)
+        }
+        var multiEpisodeCoverages by remember(storageKey) {
+            mutableStateOf<Map<Int, EpisodeCoverageInfo>>(emptyMap())
+        }
 
         val siteBaseUrl = remember(resolvedSiteId) {
             container.siteRegistry.siteConfig(resolvedSiteId).baseUrl
@@ -1378,8 +1384,114 @@ fun DetailScreen(
             )
         }
 
+        val startEpisodesDownloadConfirmed: (List<Int>) -> Unit = { indices ->
+            val currentVideo = video
+            if (currentVideo != null && indices.isNotEmpty()) {
+                requestNotificationPermissionOnce()
+                scope.launch {
+                    var unresolvedCount = 0
+                    var startedCount = 0
+                    indices.forEach { idx ->
+                        val source = when {
+                            idx == selectedEpisodeIndex && playback != null -> playback
+                            else -> withContext(Dispatchers.IO) {
+                                container.videoRepository.getCachedPlayback(
+                                    currentVideo.id,
+                                    idx,
+                                    currentVideo.siteId
+                                ) ?: MediaCache.getOfflinePlaybackSource(
+                                    appContext,
+                                    storageKey,
+                                    idx
+                                ) ?: container.videoRepository.resolveDirectPlayback(
+                                    currentVideo,
+                                    idx
+                                )
+                            }
+                        }
+                        if (source != null) {
+                            container.offlineDownloadManager.startDownload(
+                                video = currentVideo,
+                                episodeIndex = idx,
+                                source = source,
+                                mode = OfflineDownloadMode.FULL_EPISODE
+                            )
+                            startedCount++
+                            if (idx == selectedEpisodeIndex) isCachePinned = true
+                        } else {
+                            unresolvedCount++
+                        }
+                    }
+                    if (startedCount > 0) {
+                        detailViewModel.markDiskCacheCommitted()
+                    }
+                    if (unresolvedCount > 0) {
+                        snackbarHostState.showAppSnackbar(
+                            message = resources.getString(
+                                R.string.detail_offline_episodes_need_switch,
+                                unresolvedCount
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        val requestStartEpisodesDownload: (List<Int>) -> Unit = { indices ->
+            if (appSettings.wifiOnlyOfflineDownload &&
+                readBufferNetworkCategory(appContext) != BufferNetworkCategory.WIFI
+            ) {
+                pendingCellularEpisodes = indices
+            } else {
+                startEpisodesDownloadConfirmed(indices)
+            }
+        }
+
         val offlineSheetVideo = video
         if (showOfflineSheet && offlineSheetVideo != null) {
+            val isMultiEpisodeHls = !isProgressiveMp4 && offlineSheetVideo.episodes.size > 1
+            val anyEpDownloading = isMultiEpisodeHls && offlineSheetVideo.episodes.indices.any { idx ->
+                offlineTasks[OfflineDownloadManager.taskKey(storageKey, idx)]?.status ==
+                    OfflineDownloadStatus.DOWNLOADING
+            }
+            val multiRefreshKey = if (anyEpDownloading) progressRevision else 0L
+            LaunchedEffect(
+                isMultiEpisodeHls,
+                storageKey,
+                cacheRevision,
+                multiRefreshKey,
+                offlineSheetVideo.episodes.size
+            ) {
+                if (isMultiEpisodeHls) {
+                    val map = withContext(Dispatchers.IO) {
+                        offlineSheetVideo.episodes.indices.associateWith { idx ->
+                            MediaCache.getEpisodeCoverage(appContext, storageKey, idx)
+                        }
+                    }
+                    multiEpisodeCoverages = map
+                } else {
+                    multiEpisodeCoverages = emptyMap()
+                }
+            }
+            val episodeRows = if (isMultiEpisodeHls) {
+                offlineSheetVideo.episodes.mapIndexed { idx, ep ->
+                    val cov = multiEpisodeCoverages[idx]
+                        ?: if (idx == selectedEpisodeIndex) episodeCoverage else EpisodeCoverageInfo()
+                    val epTask = offlineTasks[OfflineDownloadManager.taskKey(storageKey, idx)]
+                    OfflineEpisodeRowState(
+                        index = idx,
+                        label = ep.name.ifBlank {
+                            stringResource(R.string.history_episode_badge, idx + 1)
+                        },
+                        coverage = cov,
+                        task = epTask,
+                        isPinned = cov.isPinned
+                    )
+                }
+            } else {
+                emptyList()
+            }
+
             OfflineCacheSheet(
                 video = offlineSheetVideo,
                 selectedEpisodeIndex = selectedEpisodeIndex,
@@ -1416,7 +1528,49 @@ fun DetailScreen(
                 mp4MultiThreadEnabled = appSettings.mp4MultiThreadEnabled,
                 mp4MultiThreadCount = appSettings.mp4MultiThreadCount,
                 onMp4MultiThreadEnabledChange = { container.setMp4MultiThreadEnabled(it) },
-                onMp4MultiThreadCountChange = { container.setMp4MultiThreadCount(it) }
+                onMp4MultiThreadCountChange = { container.setMp4MultiThreadCount(it) },
+                episodeRows = episodeRows,
+                onStartEpisodesDownload = requestStartEpisodesDownload,
+                onPauseEpisodeTask = { idx ->
+                    container.offlineDownloadManager.pauseDownload(storageKey, idx)
+                },
+                onResumeEpisodeTask = { idx ->
+                    requestNotificationPermissionOnce()
+                    val resumed = container.offlineDownloadManager.resumeDownload(storageKey, idx)
+                    if (!resumed) {
+                        requestStartEpisodesDownload(listOf(idx))
+                    }
+                },
+                onCancelEpisodeTask = { idx ->
+                    container.offlineDownloadManager.cancelDownload(storageKey, idx)
+                },
+                onDeleteSpecificEpisodeCache = { idx ->
+                    scope.launch {
+                        val deleted = container.cacheManager.clearMediaVideo(
+                            videoId = storageKey,
+                            episodeIndex = idx
+                        )
+                        if (deleted) {
+                            container.offlineDownloadManager.removeTask(storageKey, idx)
+                            if (idx == selectedEpisodeIndex) {
+                                isCachePinned = false
+                                episodeCoverage = withContext(Dispatchers.IO) {
+                                    MediaCache.getEpisodeCoverage(appContext, storageKey, idx)
+                                }
+                            }
+                            container.offlineDownloadManager.notifyCacheChanged()
+                            snackbarHostState.showAppSnackbar(
+                                message = resources.getString(R.string.detail_offline_deleted_toast),
+                                tone = SnackbarTone.Success
+                            )
+                        } else {
+                            snackbarHostState.showAppSnackbar(
+                                message = resources.getString(R.string.storage_media_video_busy),
+                                tone = SnackbarTone.Error
+                            )
+                        }
+                    }
+                }
             )
         }
 
@@ -1432,6 +1586,30 @@ fun DetailScreen(
                     onCopyValue(textToCopy)
                 },
                 onDismiss = { showCopyTitleDialog = false }
+            )
+        }
+
+        val pendingEpisodes = pendingCellularEpisodes
+        if (!pendingEpisodes.isNullOrEmpty()) {
+            AppAlertDialog(
+                onDismissRequest = { pendingCellularEpisodes = null },
+                title = { Text(stringResource(R.string.detail_offline_wifi_warn_title)) },
+                text = { Text(stringResource(R.string.detail_offline_wifi_warn_body)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            pendingCellularEpisodes = null
+                            startEpisodesDownloadConfirmed(pendingEpisodes)
+                        }
+                    ) {
+                        Text(stringResource(R.string.detail_offline_wifi_warn_confirm))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingCellularEpisodes = null }) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
+                }
             )
         }
 

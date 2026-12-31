@@ -1,17 +1,7 @@
 package com.av123.video.ui.screens.detail
 
-import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,32 +17,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RangeSlider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.rememberRangeSliderState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,7 +43,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -79,10 +58,8 @@ import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.EpisodeCoverageInfo
 import com.av123.video.data.playback.OfflineDownloadMode
-import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
 import com.av123.video.data.prefs.DEFAULT_MP4_MULTI_THREAD_COUNT
-import com.av123.video.data.prefs.MP4_DOWNLOAD_THREAD_OPTIONS
 import com.av123.video.data.repository.formatCacheSize
 import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.AppDropdownMenu
@@ -96,12 +73,6 @@ import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.util.formatDuration
 import com.av123.video.ui.util.rememberAppHaptics
 
-private enum class DetailOfflineOption {
-    FULL_EPISODE,
-    PIN_WATCHED,
-    TIME_RANGE
-}
-
 @androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -112,7 +83,7 @@ internal fun OfflineCacheSheet(
     isPinned: Boolean,
     hasPlaybackSource: Boolean,
     offlineTask: OfflineDownloadTask?,
-    abLoopState: AbLoopState,
+    abLoopState: AbLoopState = AbLoopState(),
     onDismiss: () -> Unit,
     onSelectEpisode: (Int) -> Unit = {},
     onTogglePinWatched: () -> Unit,
@@ -126,47 +97,51 @@ internal fun OfflineCacheSheet(
     mp4MultiThreadEnabled: Boolean = false,
     mp4MultiThreadCount: Int = DEFAULT_MP4_MULTI_THREAD_COUNT,
     onMp4MultiThreadEnabledChange: (Boolean) -> Unit = {},
-    onMp4MultiThreadCountChange: (Int) -> Unit = {}
+    onMp4MultiThreadCountChange: (Int) -> Unit = {},
+    episodeRows: List<OfflineEpisodeRowState> = emptyList(),
+    onStartEpisodesDownload: (List<Int>) -> Unit = {},
+    onPauseEpisodeTask: (Int) -> Unit = {},
+    onResumeEpisodeTask: (Int) -> Unit = {},
+    onCancelEpisodeTask: (Int) -> Unit = {},
+    onDeleteSpecificEpisodeCache: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haptics = rememberAppHaptics()
     val networkBadge = remember(context) { readSheetNetworkBadge(context) }
+
+    val episodeOptions = video.episodes
+    val showQualitySelector = isProgressiveMp4 && episodeOptions.size > 1
+    val showMultiEpisodePicker = !isProgressiveMp4 && episodeOptions.size > 1 && episodeRows.isNotEmpty()
+
     val uiState = remember(coverage, isPinned, offlineTask) {
         resolveDetailOfflineUiState(coverage, isPinned, offlineTask)
     }
-    var selectedOption by remember { mutableStateOf(DetailOfflineOption.FULL_EPISODE) }
-    var showModePickerInActiveTask by remember(uiState) { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var pendingDeleteEpisodeIndex by remember { mutableStateOf<Int?>(null) }
     var showOptionMenu by remember { mutableStateOf(false) }
 
-    val durationMs = coverage.totalDurationMs.coerceAtLeast(0L)
-    var rangeStartFraction by remember(durationMs) { mutableFloatStateOf(0f) }
-    var rangeEndFraction by remember(durationMs) { mutableFloatStateOf(1f) }
-    LaunchedEffect(abLoopState, durationMs) {
-        if (durationMs > 0L && abLoopState.pointAMs != null && abLoopState.pointBMs != null) {
-            val a = abLoopState.pointAMs.coerceIn(0L, durationMs)
-            val b = abLoopState.pointBMs.coerceIn(0L, durationMs)
-            val low = minOf(a, b)
-            val high = maxOf(a, b)
-            if (high > low) {
-                rangeStartFraction = (low.toFloat() / durationMs).coerceIn(0f, 1f)
-                rangeEndFraction = (high.toFloat() / durationMs).coerceIn(0f, 1f)
-            }
+    // 多选集默认预选当前正在播放且可下载的选集
+    var selectedEpisodesForDownload by remember(video.id, showMultiEpisodePicker) {
+        val initial = if (showMultiEpisodePicker) {
+            episodeRows
+                .firstOrNull { it.index == selectedEpisodeIndex && it.isSelectableForDownload }
+                ?.index
+                ?.let { setOf(it) }
+                ?: emptySet()
+        } else {
+            emptySet()
         }
+        mutableStateOf(initial)
     }
+    val validSelectableIndices = remember(episodeRows) {
+        episodeRows.filter { it.isSelectableForDownload }.map { it.index }.toSet()
+    }
+    val effectiveSelectedEpisodes = selectedEpisodesForDownload intersect validSelectableIndices
 
-    val episodeOptions = video.episodes
-    val hasMultipleOptions = episodeOptions.size > 1
+    val durationMs = coverage.totalDurationMs.coerceAtLeast(0L)
     val currentOptionLabel = episodeOptions.getOrNull(selectedEpisodeIndex)?.name
         ?.takeIf { it.isNotBlank() }
-        ?: if (isProgressiveMp4) {
-            video.qualityBadge.ifBlank { stringResource(R.string.detail_offline_mp4_mode_full) }
-        } else if (hasMultipleOptions) {
-            stringResource(R.string.history_episode_badge, selectedEpisodeIndex + 1)
-        } else {
-            stringResource(R.string.detail_offline_chip_full)
-        }
+        ?: video.qualityBadge.ifBlank { stringResource(R.string.detail_offline_mp4_mode_full) }
 
     val durationBadgeText = remember(video.durationText, durationMs) {
         video.durationText.ifBlank {
@@ -218,78 +193,41 @@ internal fun OfflineCacheSheet(
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. 顶部标题行 + 保留「管理全部」入口
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.detail_offline_sheet_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(
-                    onClick = {
-                        haptics.tick()
-                        onDismiss()
-                        onOpenDownloads()
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.height(34.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.detail_offline_manage_all),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    Spacer(Modifier.width(2.dp))
-                    Icon(
-                        imageVector = AppIcons.ChevronRight,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-
-            // 2. 上下文行（参考图1）：左侧画质/选集切换，右侧极简网络徽标（仅 Wi-Fi / 数据 / 离线）
+            // 1. 精简单行顶栏：左侧清晰度选择（仅 MP4 多清晰度），右侧仅图标网络符号 +「管理全部 >」
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box {
-                    val prefix = stringResource(
-                        if (isProgressiveMp4) R.string.detail_offline_quality_prefix
-                        else R.string.detail_offline_episode_prefix
-                    )
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(enabled = hasMultipleOptions) {
-                                haptics.tick()
-                                showOptionMenu = true
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                if (showQualitySelector) {
+                    Box {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptics.tick()
+                                    showOptionMenu = true
+                                }
                         ) {
-                            Text(
-                                text = prefix,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = currentOptionLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1
-                            )
-                            if (hasMultipleOptions) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.detail_offline_quality_prefix),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = currentOptionLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
                                 Icon(
                                     imageVector = AppIcons.KeyboardArrowDown,
                                     contentDescription = null,
@@ -298,12 +236,11 @@ internal fun OfflineCacheSheet(
                                 )
                             }
                         }
-                    }
 
-                    if (hasMultipleOptions) {
                         AppDropdownMenu(
                             expanded = showOptionMenu,
-                            onDismissRequest = { showOptionMenu = false }
+                            onDismissRequest = { showOptionMenu = false },
+                            shape = AppShapes.Large
                         ) {
                             episodeOptions.forEachIndexed { idx, ep ->
                                 val label = ep.name.ifBlank {
@@ -345,10 +282,33 @@ internal fun OfflineCacheSheet(
                     }
                 }
 
+                Spacer(Modifier.weight(1f))
+
                 NetworkStatusChip(badge = networkBadge)
+
+                TextButton(
+                    onClick = {
+                        haptics.tick()
+                        onDismiss()
+                        onOpenDownloads()
+                    },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.detail_offline_manage_all),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        imageVector = AppIcons.ChevronRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
 
-            // 3. 视频预览行（参考图1）：圆角大封面（右下角时长）+ 标题 + 精简状态/日期
+            // 2. 视频预览行：圆角封面（右下角时长）+ 标题 + 状态/元信息（唯一状态展示处）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
@@ -437,18 +397,29 @@ internal fun OfflineCacheSheet(
 
                     Spacer(Modifier.height(6.dp))
 
-                    val metaSummary = buildPreviewMetaText(
-                        video = video,
-                        uiState = uiState,
-                        coverage = coverage,
-                        offlineTask = offlineTask,
-                        hasPlaybackSource = hasPlaybackSource,
-                        isProgressiveMp4 = isProgressiveMp4
-                    )
+                    val metaSummary = if (showMultiEpisodePicker) {
+                        val fallbackText = when {
+                            video.publishedAgo.isNotBlank() -> video.publishedAgo
+                            video.year > 0 -> video.year.toString()
+                            else -> "共 ${episodeOptions.size} 集"
+                        }
+                        PreviewMetaSummary(fallbackText, MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        buildPreviewMetaText(
+                            video = video,
+                            uiState = uiState,
+                            coverage = coverage,
+                            offlineTask = offlineTask,
+                            hasPlaybackSource = hasPlaybackSource,
+                            isProgressiveMp4 = isProgressiveMp4
+                        )
+                    }
                     if (metaSummary.text.isNotBlank()) {
                         Text(
                             text = metaSummary.text,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFeatureSettings = "tnum"
+                            ),
                             color = metaSummary.color,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -457,8 +428,8 @@ internal fun OfflineCacheSheet(
                 }
             }
 
-            // HLS 本地分片覆盖条（仅存在分片清单时展示，紧凑不占视觉重心）
-            if (!isProgressiveMp4 && coverage.totalSegments > 0) {
+            // 单集 HLS 本地分片覆盖条
+            if (!isProgressiveMp4 && !showMultiEpisodePicker && coverage.totalSegments > 0) {
                 SegmentCoverageBar(slots = coverage.slots)
             }
 
@@ -467,8 +438,83 @@ internal fun OfflineCacheSheet(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
             )
 
-            // 4. 状态与操作区（紧凑、均衡，告别全屏拉伸大按钮）
+            // 3. 操作区：多选集复选列表 / 单集状态与整集下载（日本视频已移除时间段与锁定已看行）
             when {
+                showMultiEpisodePicker -> {
+                    MultiEpisodeOfflineSection(
+                        episodes = episodeRows,
+                        selectedIndices = effectiveSelectedEpisodes,
+                        onToggleEpisode = { idx ->
+                            selectedEpisodesForDownload = if (idx in selectedEpisodesForDownload) {
+                                selectedEpisodesForDownload - idx
+                            } else {
+                                selectedEpisodesForDownload + idx
+                            }
+                        },
+                        onToggleSelectAll = {
+                            selectedEpisodesForDownload = if (
+                                validSelectableIndices.isNotEmpty() &&
+                                effectiveSelectedEpisodes.size == validSelectableIndices.size
+                            ) {
+                                emptySet()
+                            } else {
+                                validSelectableIndices
+                            }
+                        },
+                        onPauseEpisode = onPauseEpisodeTask,
+                        onResumeEpisode = onResumeEpisodeTask,
+                        onCancelEpisode = onCancelEpisodeTask,
+                        onDeleteEpisode = { idx -> pendingDeleteEpisodeIndex = idx }
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.detail_offline_meta_hls_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                haptics.confirm()
+                                val sorted = effectiveSelectedEpisodes.sorted()
+                                if (sorted.isNotEmpty()) {
+                                    onStartEpisodesDownload(sorted)
+                                    selectedEpisodesForDownload = emptySet()
+                                }
+                            },
+                            enabled = effectiveSelectedEpisodes.isNotEmpty(),
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+                            modifier = Modifier.height(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.FileDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (effectiveSelectedEpisodes.isNotEmpty()) {
+                                    stringResource(
+                                        R.string.detail_offline_action_download_count,
+                                        effectiveSelectedEpisodes.size
+                                    )
+                                } else {
+                                    stringResource(R.string.detail_offline_action_cache)
+                                },
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+
                 isActiveTaskState -> {
                     val task = offlineTask
                     if (task != null) {
@@ -496,56 +542,6 @@ internal fun OfflineCacheSheet(
                             onEnabledChange = onMp4MultiThreadEnabledChange,
                             onThreadCountChange = onMp4MultiThreadCountChange
                         )
-                    }
-                    if (!isProgressiveMp4) {
-                        AnimatedVisibility(
-                            visible = showModePickerInActiveTask,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
-                        ) {
-                            OfflineModeAndActionSection(
-                                selectedOption = selectedOption,
-                                onSelectOption = { selectedOption = it },
-                                durationMs = durationMs,
-                                rangeStartFraction = rangeStartFraction,
-                                rangeEndFraction = rangeEndFraction,
-                                onRangeChange = { start, end ->
-                                    rangeStartFraction = start
-                                    rangeEndFraction = end
-                                },
-                                abLoopState = abLoopState,
-                                isPinned = isPinned,
-                                isPartialOffline = false,
-                                hasPlaybackSource = hasPlaybackSource,
-                                isProgressiveMp4 = false,
-                                onTogglePinWatched = {
-                                    onTogglePinWatched()
-                                    onDismiss()
-                                },
-                                onStartDownload = onStartDownload
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            TextButton(
-                                onClick = {
-                                    haptics.tick()
-                                    showModePickerInActiveTask = !showModePickerInActiveTask
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.height(32.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        if (showModePickerInActiveTask) R.string.detail_offline_hide_mode
-                                        else R.string.detail_offline_change_mode
-                                    ),
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
-                        }
                     }
                 }
 
@@ -622,7 +618,7 @@ internal fun OfflineCacheSheet(
                         FilledTonalButton(
                             onClick = {
                                 haptics.confirm()
-                                showDeleteConfirm = true
+                                pendingDeleteEpisodeIndex = selectedEpisodeIndex
                             },
                             shape = CircleShape,
                             colors = ButtonDefaults.filledTonalButtonColors(
@@ -648,36 +644,38 @@ internal fun OfflineCacheSheet(
 
                 else -> {
                     val isPartial = uiState == DetailOfflineUiState.PARTIAL_OFFLINE
-                    OfflineModeAndActionSection(
-                        selectedOption = selectedOption,
-                        onSelectOption = { selectedOption = it },
-                        durationMs = durationMs,
-                        rangeStartFraction = rangeStartFraction,
-                        rangeEndFraction = rangeEndFraction,
-                        onRangeChange = { start, end ->
-                            rangeStartFraction = start
-                            rangeEndFraction = end
-                        },
-                        abLoopState = abLoopState,
-                        isPinned = isPinned,
-                        isPartialOffline = isPartial,
-                        hasPlaybackSource = hasPlaybackSource,
-                        isProgressiveMp4 = isProgressiveMp4,
-                        mp4MultiThreadEnabled = mp4MultiThreadEnabled,
-                        mp4MultiThreadCount = mp4MultiThreadCount,
-                        onMp4MultiThreadEnabledChange = onMp4MultiThreadEnabledChange,
-                        onMp4MultiThreadCountChange = onMp4MultiThreadCountChange,
-                        onTogglePinWatched = {
-                            onTogglePinWatched()
-                            onDismiss()
-                        },
-                        onStartDownload = onStartDownload,
-                        trailingSecondaryAction = if (!isProgressiveMp4 && isPartial && coverage.cachedSegments > 0) {
-                            {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (isProgressiveMp4) {
+                            Mp4MultiThreadOptionPanel(
+                                enabled = mp4MultiThreadEnabled,
+                                threadCount = mp4MultiThreadCount,
+                                onEnabledChange = onMp4MultiThreadEnabledChange,
+                                onThreadCountChange = onMp4MultiThreadCountChange
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = when {
+                                    isProgressiveMp4 -> stringResource(R.string.detail_offline_meta_mp4_hint)
+                                    isPartial -> stringResource(R.string.detail_offline_partial_notice)
+                                    else -> stringResource(R.string.detail_offline_meta_hls_hint)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            if (!isProgressiveMp4 && isPartial && coverage.cachedSegments > 0) {
                                 IconButton(
                                     onClick = {
                                         haptics.confirm()
-                                        showDeleteConfirm = true
+                                        pendingDeleteEpisodeIndex = selectedEpisodeIndex
                                     },
                                     modifier = Modifier.size(36.dp)
                                 ) {
@@ -689,26 +687,55 @@ internal fun OfflineCacheSheet(
                                     )
                                 }
                             }
-                        } else null
-                    )
+
+                            Button(
+                                onClick = {
+                                    haptics.confirm()
+                                    onStartDownload(OfflineDownloadMode.FULL_EPISODE, null, null)
+                                },
+                                enabled = hasPlaybackSource,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+                                modifier = Modifier.height(38.dp)
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.FileDownload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (isPartial) R.string.detail_offline_action_complete
+                                        else R.string.detail_offline_action_cache
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    if (showDeleteConfirm) {
+    val deleteTargetIdx = pendingDeleteEpisodeIndex
+    if (deleteTargetIdx != null) {
+        val targetRow = episodeRows.firstOrNull { it.index == deleteTargetIdx }
+        val targetCoverage = targetRow?.coverage ?: coverage
+        val targetTask = targetRow?.task ?: offlineTask
         val sizeText = if (isProgressiveMp4) {
             formatCacheSize(
-                offlineTask?.let { it.totalBytes.coerceAtLeast(it.bytesDownloaded) }
-                    ?: coverage.cachedBytes
+                targetTask?.let { it.totalBytes.coerceAtLeast(it.bytesDownloaded) }
+                    ?: targetCoverage.cachedBytes
             )
-        } else if (coverage.cachedBytes > 0L) {
-            formatCacheSize(coverage.cachedBytes)
+        } else if (targetCoverage.cachedBytes > 0L) {
+            formatCacheSize(targetCoverage.cachedBytes)
         } else {
-            "${coverage.cachedSegments} 分片"
+            "${targetCoverage.cachedSegments} 分片"
         }
         AppAlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
+            onDismissRequest = { pendingDeleteEpisodeIndex = null },
             title = { Text(stringResource(R.string.detail_offline_delete_confirm_title)) },
             text = {
                 Text(
@@ -722,9 +749,13 @@ internal fun OfflineCacheSheet(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        showDeleteConfirm = false
-                        onDismiss()
-                        onDeleteEpisodeCache()
+                        pendingDeleteEpisodeIndex = null
+                        if (showMultiEpisodePicker) {
+                            onDeleteSpecificEpisodeCache(deleteTargetIdx)
+                        } else {
+                            onDismiss()
+                            onDeleteEpisodeCache()
+                        }
                     },
                     colors = ButtonDefaults.textButtonColors(
                         contentColor = MaterialTheme.colorScheme.error
@@ -734,7 +765,7 @@ internal fun OfflineCacheSheet(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
+                TextButton(onClick = { pendingDeleteEpisodeIndex = null }) {
                     Text(stringResource(R.string.common_cancel))
                 }
             }
@@ -823,257 +854,3 @@ private fun buildPreviewMetaText(
         }
     }
 }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun OfflineModeAndActionSection(
-    selectedOption: DetailOfflineOption,
-    onSelectOption: (DetailOfflineOption) -> Unit,
-    durationMs: Long,
-    rangeStartFraction: Float,
-    rangeEndFraction: Float,
-    onRangeChange: (Float, Float) -> Unit,
-    abLoopState: AbLoopState,
-    isPinned: Boolean,
-    isPartialOffline: Boolean,
-    hasPlaybackSource: Boolean,
-    isProgressiveMp4: Boolean = false,
-    mp4MultiThreadEnabled: Boolean = false,
-    mp4MultiThreadCount: Int = DEFAULT_MP4_MULTI_THREAD_COUNT,
-    onMp4MultiThreadEnabledChange: (Boolean) -> Unit = {},
-    onMp4MultiThreadCountChange: (Int) -> Unit = {},
-    onTogglePinWatched: () -> Unit,
-    onStartDownload: (mode: OfflineDownloadMode, rangeStartMs: Long?, rangeEndMs: Long?) -> Unit,
-    trailingSecondaryAction: (@Composable () -> Unit)? = null
-) {
-    val haptics = rememberAppHaptics()
-    val effectiveOption = if (isProgressiveMp4) DetailOfflineOption.FULL_EPISODE else selectedOption
-
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (isProgressiveMp4) {
-            Mp4MultiThreadOptionPanel(
-                enabled = mp4MultiThreadEnabled,
-                threadCount = mp4MultiThreadCount,
-                onEnabledChange = onMp4MultiThreadEnabledChange,
-                onThreadCountChange = onMp4MultiThreadCountChange
-            )
-        }
-        if (!isProgressiveMp4) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ModePillChip(
-                    label = stringResource(R.string.detail_offline_chip_full),
-                    selected = effectiveOption == DetailOfflineOption.FULL_EPISODE,
-                    onClick = {
-                        haptics.tick()
-                        onSelectOption(DetailOfflineOption.FULL_EPISODE)
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                ModePillChip(
-                    label = stringResource(R.string.detail_offline_chip_pin),
-                    selected = effectiveOption == DetailOfflineOption.PIN_WATCHED,
-                    onClick = {
-                        haptics.tick()
-                        onSelectOption(DetailOfflineOption.PIN_WATCHED)
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                ModePillChip(
-                    label = stringResource(R.string.detail_offline_chip_range),
-                    selected = effectiveOption == DetailOfflineOption.TIME_RANGE,
-                    enabled = durationMs > 0L,
-                    onClick = {
-                        if (durationMs > 0L) {
-                            haptics.tick()
-                            onSelectOption(DetailOfflineOption.TIME_RANGE)
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        AnimatedVisibility(
-            visible = !isProgressiveMp4 && effectiveOption == DetailOfflineOption.TIME_RANGE && durationMs > 0L,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            val startMs = (rangeStartFraction * durationMs).toLong().coerceIn(0L, durationMs)
-            val endMs = (rangeEndFraction * durationMs).toLong().coerceIn(startMs, durationMs)
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(
-                            R.string.detail_offline_range_label,
-                            formatDuration(startMs),
-                            formatDuration(endMs)
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    if (abLoopState.pointAMs != null && abLoopState.pointBMs != null) {
-                        val a = abLoopState.pointAMs.coerceIn(0L, durationMs)
-                        val b = abLoopState.pointBMs.coerceIn(0L, durationMs)
-                        val low = minOf(a, b)
-                        val high = maxOf(a, b)
-                        if (high > low) {
-                            TextButton(
-                                onClick = {
-                                    haptics.tick()
-                                    onRangeChange(
-                                        (low.toFloat() / durationMs).coerceIn(0f, 1f),
-                                        (high.toFloat() / durationMs).coerceIn(0f, 1f)
-                                    )
-                                },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                modifier = Modifier.height(26.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        R.string.detail_offline_range_use_ab,
-                                        formatDuration(low),
-                                        formatDuration(high)
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
-                        }
-                    }
-                }
-                val rangeSliderState = rememberRangeSliderState(
-                    rangeStartFraction,
-                    rangeEndFraction,
-                    0,
-                    0f..1f
-                )
-                rangeSliderState.startValue = rangeStartFraction
-                rangeSliderState.endValue = rangeEndFraction
-                RangeSlider(
-                    state = rangeSliderState,
-                    onValueChange = { range ->
-                        val nextStart = range.start.coerceIn(0f, 1f)
-                        val nextEnd = range.endInclusive.coerceIn(nextStart, 1f)
-                        onRangeChange(nextStart, nextEnd)
-                    },
-                    track = { state ->
-                        SliderDefaults.Track(
-                            rangeSliderState = state,
-                            drawStopIndicator = {},
-                            thumbTrackGapSize = 0.dp
-                        )
-                    }
-                )
-            }
-        }
-
-        // 精简均衡底部操作行：左侧轻量说明 / 次要操作，右侧紧凑胶囊主按钮（不再横跨整屏）
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = when {
-                    isProgressiveMp4 -> stringResource(R.string.detail_offline_meta_mp4_hint)
-                    isPartialOffline -> stringResource(R.string.detail_offline_partial_notice)
-                    else -> stringResource(R.string.detail_offline_meta_hls_hint)
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            trailingSecondaryAction?.invoke()
-
-            when (effectiveOption) {
-                DetailOfflineOption.FULL_EPISODE -> {
-                    Button(
-                        onClick = {
-                            haptics.confirm()
-                            onStartDownload(OfflineDownloadMode.FULL_EPISODE, null, null)
-                        },
-                        enabled = hasPlaybackSource,
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
-                        modifier = Modifier.height(38.dp)
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.FileDownload,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(
-                                if (isPartialOffline) R.string.detail_offline_action_complete
-                                else R.string.detail_offline_action_cache
-                            ),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-                DetailOfflineOption.PIN_WATCHED -> {
-                    Button(
-                        onClick = {
-                            haptics.confirm()
-                            onTogglePinWatched()
-                        },
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
-                        modifier = Modifier.height(38.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isPinned) AppIcons.LockOpen else AppIcons.Lock,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(
-                                if (isPinned) R.string.detail_offline_action_unpin
-                                else R.string.detail_offline_action_pin
-                            ),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-                DetailOfflineOption.TIME_RANGE -> {
-                    val startMs = (rangeStartFraction * durationMs).toLong().coerceIn(0L, durationMs)
-                    val endMs = (rangeEndFraction * durationMs).toLong().coerceIn(startMs, durationMs)
-                    Button(
-                        onClick = {
-                            haptics.confirm()
-                            onStartDownload(OfflineDownloadMode.TIME_RANGE, startMs, endMs)
-                        },
-                        enabled = hasPlaybackSource && durationMs > 0L && endMs > startMs,
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
-                        modifier = Modifier.height(38.dp)
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.FileDownload,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.detail_offline_action_cache),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
