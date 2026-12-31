@@ -1,8 +1,7 @@
 package com.av123.video.ui.screens.channels
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
+import com.av123.video.ui.components.copyTextToClipboard
 import android.content.Intent
 import android.net.Uri
 import androidx.core.net.toUri
@@ -170,9 +169,6 @@ fun ChannelScreen(
     var followPickerState by remember { mutableStateOf<FollowPickerState?>(null) }
     val context = LocalContext.current
     val resources = LocalResources.current
-    val clipboard = remember(context) {
-        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    }
     val actressHomepageUrl = remember(resolvedSiteId, path) {
         val baseUrl = container.siteRegistry.siteConfig(resolvedSiteId).baseUrl
         SiteUrls.resolve(baseUrl, path)
@@ -194,7 +190,7 @@ fun ChannelScreen(
     val onCopyActressName: (String) -> Unit = { copied ->
         val clean = copied.trim()
         if (clean.isNotBlank()) {
-            clipboard?.setPrimaryClip(ClipData.newPlainText(null, clean))
+            copyTextToClipboard(context, clean)
             viewModel.showMessage(
                 resources.getString(R.string.actress_copy_name_copied, clean),
                 SnackbarTone.Success

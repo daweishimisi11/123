@@ -1,8 +1,9 @@
 package com.av123.video.ui.screens.storage
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
+import com.av123.video.ui.components.CopyActionButton
+import com.av123.video.ui.components.CopyButtonVariant
+import com.av123.video.ui.components.copyTextToClipboard
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -745,11 +746,13 @@ fun StorageDetailScreen(
             },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = {
-                            haptics.tick()
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            clipboard?.setPrimaryClip(ClipData.newPlainText(null, fullTitle))
+                    CopyActionButton(
+                        label = stringResource(R.string.storage_media_copy_title),
+                        copiedLabel = stringResource(R.string.player_url_copied),
+                        variant = CopyButtonVariant.Text,
+                        resetKey = fullTitle,
+                        onCopy = {
+                            copyTextToClipboard(context, fullTitle)
                             previewTitleVideo = null
                             scope.launch {
                                 snackbarHostState.showAppSnackbar(
@@ -758,9 +761,7 @@ fun StorageDetailScreen(
                                 )
                             }
                         }
-                    ) {
-                        Text(stringResource(R.string.storage_media_copy_title))
-                    }
+                    )
                     if (titleTarget.isKnownVideo) {
                         TextButton(
                             onClick = {

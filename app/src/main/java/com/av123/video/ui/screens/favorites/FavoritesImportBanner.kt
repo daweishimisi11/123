@@ -1,7 +1,5 @@
 package com.av123.video.ui.screens.favorites
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,7 +45,10 @@ import com.av123.video.data.importing.FavoriteImportTask
 import com.av123.video.data.importing.ImportItemStatus
 import com.av123.video.data.importing.ImportTaskStatus
 import com.av123.video.ui.components.AppModalBottomSheet
+import com.av123.video.ui.components.CopyActionButton
+import com.av123.video.ui.components.CopyButtonVariant
 import com.av123.video.ui.components.appOverlayTextShadow
+import com.av123.video.ui.components.copyTextToClipboard
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.appCardContainerColor
@@ -265,16 +266,17 @@ internal fun FavoritesImportBanner(
                         }
                     }
                     if (task.notFoundCount > 0) {
-                        TextButton(
-                            onClick = {
-                                haptics.tick()
-                                onCopyNotFound(task.notFoundCodes)
-                            },
+                        CopyActionButton(
+                            label = stringResource(R.string.favorite_import_copy_not_found),
+                            copiedLabel = stringResource(R.string.player_url_copied),
+                            onCopy = { onCopyNotFound(task.notFoundCodes) },
+                            variant = CopyButtonVariant.Text,
+                            resetKey = task.notFoundCodes,
+                            iconSize = 15.dp,
+                            iconSpacing = 4.dp,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             modifier = Modifier.heightIn(min = 32.dp)
-                        ) {
-                            Text(stringResource(R.string.favorite_import_copy_not_found))
-                        }
+                        )
                     }
                     TextButton(
                         onClick = {
@@ -367,15 +369,16 @@ internal fun FavoriteImportDetailSheet(
                 )
                 Spacer(Modifier.weight(1f))
                 if (task.notFoundCount > 0) {
-                    TextButton(
-                        onClick = {
-                            haptics.tick()
-                            onCopyNotFound(task.notFoundCodes)
-                        },
+                    CopyActionButton(
+                        label = stringResource(R.string.favorite_import_copy_not_found),
+                        copiedLabel = stringResource(R.string.player_url_copied),
+                        onCopy = { onCopyNotFound(task.notFoundCodes) },
+                        variant = CopyButtonVariant.Text,
+                        resetKey = task.notFoundCodes,
+                        iconSize = 15.dp,
+                        iconSpacing = 4.dp,
                         contentPadding = PaddingValues(horizontal = 8.dp)
-                    ) {
-                        Text(stringResource(R.string.favorite_import_copy_not_found))
-                    }
+                    )
                 }
                 if (task.canRetryFailed) {
                     TextButton(
@@ -461,7 +464,5 @@ private fun ImportDetailRow(item: FavoriteImportItem) {
 }
 
 internal fun copyCodesToClipboard(context: Context, codes: List<String>) {
-    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    val clip = ClipData.newPlainText("codes", codes.joinToString("\n"))
-    cm.setPrimaryClip(clip)
+    copyTextToClipboard(context, codes.joinToString("\n"), "codes")
 }

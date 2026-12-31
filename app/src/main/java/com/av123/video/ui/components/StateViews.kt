@@ -18,11 +18,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,7 +41,6 @@ import com.av123.video.data.diagnostics.DiagnosticLogStore
 import com.av123.video.data.net.AppError
 import com.av123.video.data.net.AppErrorKind
 import com.av123.video.data.playback.CoverUrlPolicy
-import kotlinx.coroutines.delay
 
 /** 骨架屏样式：列表页与详情页各一套，加载完成后不发生整页重排 */
 enum class LoadingSkeleton { List, Detail }
@@ -209,13 +206,6 @@ fun ErrorState(
     val logEntries by DiagnosticLogStore.entries.collectAsStateWithLifecycle()
     val hasDiagnosticInfo = error != null || logEntries.isNotEmpty()
     var showDetailDialog by remember { mutableStateOf(false) }
-    var copied by remember(error, message) { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(2_000L)
-            copied = false
-        }
-    }
     val technicalLine = remember(error) {
         error?.let { err ->
             val summary = appErrorTechnicalSummary(err)
@@ -277,27 +267,13 @@ fun ErrorState(
                 }
             ) { Text(stringResource(R.string.common_retry)) }
             if (hasDiagnosticInfo) {
-                OutlinedButton(
-                    onClick = {
-                        haptics.tick()
-                        copyDiagnosticText(context, logText)
-                        copied = true
-                    }
-                ) {
-                    if (copied) {
-                        Icon(
-                            imageVector = AppIcons.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                    }
-                    Text(
-                        stringResource(
-                            if (copied) R.string.common_log_copied else R.string.common_copy_log
-                        )
-                    )
-                }
+                CopyActionButton(
+                    label = stringResource(R.string.common_copy_log),
+                    copiedLabel = stringResource(R.string.common_log_copied),
+                    onCopy = { copyDiagnosticText(context, logText) },
+                    variant = CopyButtonVariant.Outlined,
+                    resetKey = logText
+                )
             }
         }
         if (hasDiagnosticInfo) {

@@ -1,8 +1,7 @@
 package com.av123.video.ui.screens.detail
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
+import com.av123.video.ui.components.copyTextToClipboard
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -822,13 +821,11 @@ fun DetailScreen(
             }
 
         // 详情表「代码」行：长按复制编号
-        val clipboard = LocalContext.current
-            .getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val copiedText = stringResource(R.string.player_url_copied)
         val onCopyValue: (String) -> Unit = { value ->
             if (value.isNotBlank()) {
                 haptics.tick()
-                clipboard?.setPrimaryClip(ClipData.newPlainText(null, value))
+                copyTextToClipboard(appContext, value)
                 scope.launch { snackbarHostState.showAppSnackbar(copiedText) }
             }
         }
@@ -904,7 +901,7 @@ fun DetailScreen(
                                         onClick = {},
                                         onLongClick = {
                                             haptics.tick()
-                                            clipboard?.setPrimaryClip(ClipData.newPlainText(null, standardCodeToCopy))
+                                            copyTextToClipboard(appContext, standardCodeToCopy)
                                             scope.launch {
                                                 snackbarHostState.showAppSnackbar(
                                                     resources.getString(R.string.detail_copy_code_copied, standardCodeToCopy)

@@ -1,6 +1,8 @@
 package com.av123.video.ui.screens.channels
 
+import com.av123.video.ui.components.CopyMorphIcon
 import com.av123.video.ui.components.appOverlayTextShadow
+import com.av123.video.ui.components.rememberCopyFeedbackState
 import com.av123.video.ui.icons.AppIcons
 
 import com.av123.video.ui.theme.AppShapes
@@ -723,6 +725,8 @@ internal fun ActressHeroCard(
                 }
             }
             if (showAliasesDialog && profile.aliases.isNotEmpty()) {
+                val aliasCopyState = rememberCopyFeedbackState(resetKey = profile.aliases)
+                var copiedAlias by remember(profile.aliases) { mutableStateOf<String?>(null) }
                 AppAlertDialog(
                     onDismissRequest = { showAliasesDialog = false },
                     title = {
@@ -740,6 +744,7 @@ internal fun ActressHeroCard(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             profile.aliases.forEach { alias ->
+                                val isAliasCopied = aliasCopyState.copied && copiedAlias == alias
                                 Surface(
                                     shape = AppShapes.Small,
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -749,6 +754,8 @@ internal fun ActressHeroCard(
                                         .clickable {
                                             haptics.tick()
                                             onCopyName?.invoke(alias)
+                                            copiedAlias = alias
+                                            aliasCopyState.markCopied()
                                         }
                                 ) {
                                     Row(
@@ -764,11 +771,16 @@ internal fun ActressHeroCard(
                                             color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.weight(1f)
                                         )
-                                        Icon(
-                                            imageVector = AppIcons.ContentCopy,
+                                        CopyMorphIcon(
+                                            copied = isAliasCopied,
+                                            size = 16.dp,
+                                            tint = if (isAliasCopied) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
                                             contentDescription = "复制",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp)
+                                            copiedContentDescription = "已复制"
                                         )
                                     }
                                 }
