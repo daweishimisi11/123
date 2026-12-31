@@ -25,7 +25,6 @@ import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,6 +52,8 @@ import com.av123.video.data.net.ProbeTimings
 import com.av123.video.data.net.SiteProbe
 import com.av123.video.data.repository.formatCacheSize
 import com.av123.video.data.source.SiteConfigSource
+import com.av123.video.ui.components.CopyActionButton
+import com.av123.video.ui.components.CopyButtonVariant
 import com.av123.video.ui.icons.AppIconSize
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
@@ -713,15 +714,16 @@ internal fun RecentLogsDiagnosticsCard(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(
-                        onClick = {
-                            haptics.tick()
-                            onCopyAll()
-                        },
+                    CopyActionButton(
+                        label = stringResource(R.string.diagnostics_logs_copy_all),
+                        copiedLabel = stringResource(R.string.player_url_copied),
+                        onCopy = onCopyAll,
+                        variant = CopyButtonVariant.Text,
+                        resetKey = entries.size,
+                        iconSize = 15.dp,
+                        iconSpacing = 4.dp,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(stringResource(R.string.diagnostics_logs_copy_all))
-                    }
+                    )
                     TextButton(
                         onClick = {
                             haptics.tick()
@@ -807,19 +809,18 @@ internal fun RecentLogsDiagnosticsCard(
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            haptics.tick()
-                            onCopyEntry(entry)
-                        },
+                    CopyActionButton(
+                        label = stringResource(R.string.common_copy_log),
+                        copiedLabel = stringResource(R.string.common_log_copied),
+                        onCopy = { onCopyEntry(entry) },
+                        variant = CopyButtonVariant.Outlined,
+                        resetKey = entry,
+                        iconSize = 14.dp,
+                        iconSpacing = 4.dp,
+                        textStyle = MaterialTheme.typography.labelMedium,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         modifier = Modifier.height(30.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.common_copy_log),
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
+                    )
                     TextButton(
                         onClick = {
                             haptics.tick()

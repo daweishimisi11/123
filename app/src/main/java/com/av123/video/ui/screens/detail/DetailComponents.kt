@@ -71,8 +71,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.diagnostics.DiagnosticLogStore
+import androidx.compose.material3.Surface
+import com.av123.video.ui.components.CopyActionContent
 import com.av123.video.ui.components.DiagnosticLogDialog
 import com.av123.video.ui.components.copyDiagnosticText
+import com.av123.video.ui.components.rememberCopyFeedbackState
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -1128,35 +1131,35 @@ internal fun PlayerArea(
                     }
                 }
                 var showLogDialog by remember { mutableStateOf(false) }
-                var copiedLog by remember(logText) { mutableStateOf(false) }
-                LaunchedEffect(copiedLog) {
-                    if (copiedLog) {
-                        kotlinx.coroutines.delay(2_000L)
-                        copiedLog = false
-                    }
-                }
+                val copiedLogState = rememberCopyFeedbackState(resetKey = logText)
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = stringResource(
-                            if (copiedLog) R.string.common_log_copied else R.string.common_copy_log
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.Black.copy(alpha = 0.58f),
+                        contentColor = Color.White,
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(Color.Black.copy(alpha = 0.58f))
                             .clickable {
                                 haptics.tick()
                                 copyDiagnosticText(context, logText)
-                                copiedLog = true
+                                copiedLogState.markCopied()
                             }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
+                    ) {
+                        CopyActionContent(
+                            copied = copiedLogState.copied,
+                            label = stringResource(R.string.common_copy_log),
+                            copiedLabel = stringResource(R.string.common_log_copied),
+                            iconSize = 14.dp,
+                            iconSpacing = 4.dp,
+                            textStyle = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                     Text(
                         text = stringResource(R.string.common_view_details),
                         style = MaterialTheme.typography.labelSmall,

@@ -40,7 +40,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -71,13 +70,14 @@ import androidx.media3.common.PlaybackException
 import com.av123.video.R
 import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.prefs.formatPlaybackSpeed
+import com.av123.video.ui.components.CopyActionButton
+import com.av123.video.ui.components.CopyButtonVariant
 import com.av123.video.ui.components.DiagnosticLogDialog
 import com.av123.video.ui.components.copyDiagnosticText
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.AppTypeScale
 import com.av123.video.ui.theme.Motion
-import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -370,13 +370,6 @@ internal fun ErrorOverlay(
         )
     }
     var showDetailDialog by remember { mutableStateOf(false) }
-    var copied by remember(error) { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(2_000L)
-            copied = false
-        }
-    }
     val copyableText = remember(diagnosticEntry, details, error) {
         diagnosticEntry?.formatForCopy() ?: buildString {
             appendLine("===== 播放失败排查日志 =====")
@@ -502,33 +495,22 @@ internal fun ErrorOverlay(
                             fontWeight = FontWeight.Medium
                         )
                     }
-                    OutlinedButton(
-                        onClick = {
-                            copyDiagnosticText(context, copyableText)
-                            copied = true
-                        },
+                    CopyActionButton(
+                        label = stringResource(R.string.common_copy_log),
+                        copiedLabel = stringResource(R.string.common_log_copied),
+                        onCopy = { copyDiagnosticText(context, copyableText) },
+                        variant = CopyButtonVariant.Outlined,
+                        resetKey = copyableText,
+                        iconSize = 15.dp,
+                        iconSpacing = 4.dp,
+                        textStyle = MaterialTheme.typography.labelLarge.copy(fontSize = AppTypeScale.Body),
                         shape = RoundedCornerShape(50),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = Color.White.copy(alpha = 0.92f)
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        if (copied) {
-                            Icon(
-                                imageVector = AppIcons.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                        }
-                        Text(
-                            text = stringResource(
-                                if (copied) R.string.common_log_copied else R.string.common_copy_log
-                            ),
-                            fontSize = AppTypeScale.Body
-                        )
-                    }
+                    )
                 }
                 TextButton(
                     onClick = { showDetailDialog = true },
