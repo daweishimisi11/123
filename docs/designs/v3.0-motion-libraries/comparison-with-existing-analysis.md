@@ -5,6 +5,8 @@
 > - 独立方案：`docs/designs/v3.0-motion-libraries/independent-proposal.md`（下称「独立」）
 >
 > 流程说明：独立方案由三个并行子任务（前 4 库调研 / 后 4 库调研 / 本仓库动效审计）产出后、在**未读**既有文档的前提下写成；随后才读取既有文档做逐条比对，并对存疑的技术点用本机 Gradle 缓存与上游 README 做了复核。
+>
+> 修订说明：2027-01-01 完成新一轮**先独立调研、后交叉比对**复核，修正了当前代码基线中已变更的事实（如 `FloatingGlassHeader` 已切至 smootherstep、`CubicBezierEasing` 仅剩 2 处等）并补充了若干漏检落点，详见文末 [§7 独立复核补充（2027-01-01）](#7-独立复核补充2027-01-01)。
 
 ---
 
@@ -230,3 +232,50 @@
 ## 6. 结论
 
 两份方案没有方向性冲突，分歧集中在「优先级」与「范围」：既有方案胜在**具体可施工**（曲线值、弹簧参数、接入点、验收表、补充生态），独立方案胜在**收敛与量化**（9 项借鉴清单、明确不做清单、性能基线与热路径约束）。合并执行时按本文第 3 节清单推进：**先做 P0 的 7 项（数字滚动、进度环、复制按钮、排序让位、token 收口与弹簧预设）**，每批用 gfxinfo 基线复测；P1 中优先补「弹层退场、布局切换、异步按钮试点」；P2 与外部库评估一律独立立项。
+
+---
+
+## 7. 独立复核补充（2027-01-01）
+
+> 本节在**完全未预先阅读**本目录三份既有文档的前提下，独立完成 8 库特性调研与当前代码仓核查后补写，重点记录：① 与既有三份文档相比**已过时或需修正的事实**；② **新发现的低成本落点**；③ 对既有分歧判定的复核表态与**收敛后的施工顺序微调**。
+
+### 7.1 代码基线事实刷新（已逐行核验）
+
+| 项 | 前三份文档口径 | 当前代码仓实测结果 | 影响 |
+| --- | --- | --- | --- |
+| 散落 `CubicBezierEasing` | 写「3 处」，含 `FloatingGlassHeader.kt:79/80` 的 `(0.32, 0, 0.16, 1)` | 全仓仅剩 **2 处**，且完全相同：`TopLevelTabHost.kt:140`（`TabSlideEasing`）与 `SettingsGlassPicker.kt:63`（`PreviewSlideEasing`），均为 `CubicBezierEasing(0f, 0f, 0.2f, 1f)`；`FloatingGlassHeader.kt:80-83` 已改为五次平滑函数 `headerFadeSmootherstep` | P0 缓动收口工作量更小，仅合并 2 处重复常量到 `Motion.kt` |
+| `setPrimaryClip` 复制入口 | 列举 5 处，部分漏列 | 全仓实测 **6 处**：`DiagnosticLogDialog.kt:50`（弹窗 `copied` 图标于 `:111` 硬切）、`ChannelScreen.kt:197`、`DetailScreen.kt:820,896`、`FavoritesImportBanner.kt:466`、`StorageDetailScreen.kt:752` | 抽统一 `CopyActionButton` / 复制反馈辅助时需覆盖新增的 `FavoritesImportBanner` 与 `StorageDetailScreen` |
+| `StatsScreen.kt` 实际行号 | 写 `CompletionCard` 为 `:766-790` | `HeroCard` 起始 `:453`、`CompletionCard` 起始 `:727`（`drawArc` `:751-769`，静态 `%` 文本 `:771`）、`CategoryCard` 的 `LinearProgressIndicator` 在 `:855` | 方便后续精准定位施工 |
+| `tnum` 等宽数字覆盖面 | 笼统写「时间文本已用 `tnum`」 | **已用**：播放器时间/倍速、`DownloadsCards.kt:1151,1172`、`DetailOfflineComponents.kt:155,380`、`DetailOfflineSheet.kt:421`、`ProfileComponents.kt:469,627,1086`；**仍缺**：`StatsScreen.kt`（`HeroCard`、`CompletionCard`、`CategoryCard`）与 `StorageScreen.kt` 清理按钮字节数 | `StatsScreen` 应先补 `tnum` 再接数字滚动，否则位数切换仍会抖动 |
+| `Modifier.basicMarquee` | 未核查 | 全仓 **0 处**使用；Compose 原生已内置 | 如仅对播放器长标题做按需跑马灯，无需自研；列表卡片继续保持单行省略 |
+
+### 7.2 新发现的低成本落点（前三份文档未点名）
+
+1. **`Switch` 未统一走 `HapticSwitch`（Animate UI 相关，极低成本）**：
+   - 全仓除 `SettingsComponents.kt:155`（`HapticSwitch` 内部）外，仍有 **3 处裸调 `Switch(...)`**：`PlayerSettingsSheet.kt:136`、`SettingsPlaybackSheets.kt:386`、`StorageScreen.kt:681`。
+   - 相比自绘 thumb 拉伸的高回归成本，**先把这 3 处收口到 `HapticSwitch`**（统一触感开关语义），收益更实在、风险接近零；若后续确实想增强按压弹性，可在 `HapticSwitch` 内部统一叠加轻微按压回弹或等待 M3 自身演进。
+2. **`BottomBarPreviewBox` 预览宽度用了 tween 而非弹簧（Motion 相关，极低成本）**：
+   - `SettingsBottomBarSheet.kt:283-292` 的 `previewWidth` 使用 `animateDpAsState(animationSpec = Motion.pageEnter<Dp>())`（`FastOutSlowInEasing` 线性时长）。切换 `3 ↔ 4` 槽位时改为 `Motion.MorphSpring`（或新建 `LayoutSpring`）即可获得自然的邻项让位手感，且无需引入 `animateBounds`。
+3. **`SiteSwitcherPill` 内联自建了 `liftedLensStyle`（Liquid Glass React 相关，风格收口）**：
+   - `SiteSwitcherPill.kt:202-238` 内联调用 `GlassStyle.clear.material3(...)` 自建抬起透镜样式，而未复用 `GlassStyles.lensStyle()`。这本身是小字可读性调优的结果（`blurRadius = 1.5.dp` 略低于底栏透镜的 `3.dp`），后续核查 `refractionHeightFraction` 边缘带时建议**同步抽回 `GlassStyles.kt` 作为命名工厂（如 `switcherLensStyle`）**，维持 `GlassStyles` 单一真源规范，同时**不削弱 `ULTRA` 档光学观感**。
+4. **离线下载进度条缺乏平滑跟随（Magic UI 相关，高感知低成本）**：
+   - `DownloadsCards.kt:1157-1166` 与 `DetailOfflineComponents.kt:385-395` 的 `LinearProgressIndicator` 直接绑定离散 `task.progress`，分片完成时会生硬跳格；先补 `animateFloatAsState(task.progress, Motion.MorphSpring)` 平滑过渡，再配合节流后的整型百分比 `RollingNumber`，即可覆盖大部分用户对「流畅下载进度」的体感期待，而**不必急于上常驻流光动画**。
+5. **`GroupSortSheet` 的拖拽浮起态硬切（dnd-kit 相关）**：
+   - `GroupSortSheet.kt:274` 拖起时直接 `if (isDragging) Modifier.shadow(8.dp) else Modifier`，且松手立即 `draggingId = null; dragOffset = 0f`。在「邻项让位 + 松手落位弹簧」之外，顺手给拖起态加 `scale`（约 `1.02f~1.03f`）与阴影平滑进出（默认不加倾斜角，保持竖向轴对齐），体感会提升一个台阶。
+
+### 7.3 对既有分歧判定（D1~D10）的独立复核意见
+
+- **完全赞同的判定**：
+  - **D2 不引 `sh.calvin.reorderable`**：`GroupSortSheet` 已沉淀了 `key(item.id)`、把手独占手势、`ListAreaVerticalScrollBlocker`、边缘自动滚动、位次夹紧与 TalkBack `customActions`，自研增量补视觉层是 ROI 最高的选择。
+  - **D5 不双轨接入 `MaterialTheme.motionScheme`**：`Motion.kt` 保持全仓单一真源，仅把 M3 Expressive 的 `EmphasizedDecelerate/Accelerate` 曲线值吸纳为命名 token。
+  - **D6 否决个人页光晕持续漂移**：与 `ProfileScreen` 用 `derivedStateOf` 避免无意义 Canvas 重绘 / Haze 重录的设计初衷一致，守住 `chrome_interact` 最热路径。
+  - **D8 主线不自研 AGSL 滤镜**：Haze `2.3.0` 已具备完整 GPU 折射、色散、菲涅尔与 `ambientResponse`，后续仅做参数核查与 `GlassStyles` 工厂收口。
+  - **D9 外部生态库留作附录、不进本期主线**：避免依赖膨胀。
+- **补充微调的意见**：
+  - **D1 / D3 批内拆细**：虽然 P0 合计 7 项都很合理，但建议按**独立可回滚的原子提交**拆分推进：
+    1. `Motion.kt` 缓动/弹簧 token 收口 + 2 处重复 `CubicBezierEasing` 替换 + `SettingsBottomBarSheet` 预览宽度换弹簧 + 曲线单测（零风险基建）；
+    2. 3 处裸 `Switch` 收口为 `HapticSwitch`（顺手修复触感不一致）；
+    3. `RollingNumber` 纯 Compose 组件 + 槽位拆分/方向/环绕单测 + `StatsScreen` 进度环扫弧 & `tnum` 补齐 + `DownloadsCards` / `DetailOfflineComponents` 进度条平滑；
+    4. `CopyActionButton` 统一图标 morph，覆盖实测的 6 处复制入口；
+    5. `GroupSortSheet` 自研拖拽让位/浮起/落位弹簧（纯函数偏移映射单测先行）。
+  - **进度条流光与 BorderBeam 进一步降温**：这两项都涉及 `rememberInfiniteTransition`，在本项目「非活跃即停 + 不塞进 `hazeSource` + OLED 克制观感」约束下，**优先做确定性平滑进度 + 完成对勾 morph**；流光与边框光束仅在完成上述 P0 并确认真机收益后再单点评估。
