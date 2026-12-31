@@ -92,6 +92,8 @@ class LtxJavParsersTest {
         assertTrue(page.filters.none { it.key == "category" })
         assertTrue(page.filters.none { it.key == "cat" })
         val tagFilter = page.filters.first { it.key == "tag" }
+        assertEquals("类别", tagFilter.label)
+        assertEquals("全部类别", tagFilter.options.first().label)
         assertEquals("big-tits", tagFilter.selectedValue)
         assertEquals(1, tagFilter.maxSelections)
         assertEquals(listOf("studio", "tag", "sort"), page.filters.map { it.key })
@@ -269,7 +271,10 @@ class LtxJavParsersTest {
                     it.avatarUrl == "https://ltxjav.com/avatars/kanna-seto.webp"
             }
         })
-        assertTrue(video.infoRows.any { row -> row.chips.any { it.path == "/videos?tag=big-tits" } })
+        assertTrue(video.infoRows.any { row ->
+            row.label == "类别" && row.chips.any { it.path == "/videos?tag=big-tits" }
+        })
+        assertTrue(video.infoRows.none { it.label == "标签" })
 
         val related = LtxJavParsers.parseRelatedVideosFromDetailHtml(detailHtml, baseUrl)
         assertEquals("sone-638", related.single().id)
@@ -770,5 +775,62 @@ class LtxJavParsersTest {
         assertEquals("""{"n":"$nonce","b":1}""", postBody)
         assertEquals("https://ltxjav.com/p/testToken123456", source!!.url)
         assertEquals("lxp=enc_cookie_value", source.headers["Cookie"])
+    }
+
+    @Test
+    fun normalizeDetailInfoRows_mapsLtxTagToCategoryAndMerges_keepsOtherSitesUnchanged() {
+        val legacyLtx = com.av123.video.data.model.Video(
+            id = "abc-123",
+            title = "ABC-123",
+            category = "LTX Restored",
+            siteId = LTXJAV_SITE_ID,
+            infoRows = listOf(
+                com.av123.video.data.model.VideoInfoRow(
+                    label = "类别",
+                    value = "Big Tits",
+                    chips = listOf(com.av123.video.data.model.InfoChip("Big Tits", "/videos?tag=big-tits"))
+                ),
+                com.av123.video.data.model.VideoInfoRow(
+                    label = "标签",
+                    value = "Big Tits, Doggystyle",
+                    chips = listOf(
+                        com.av123.video.data.model.InfoChip("Big Tits", "/videos?tag=big-tits"),
+                        com.av123.video.data.model.InfoChip("Doggystyle", "/videos?tag=doggystyle")
+                    )
+                )
+            )
+        )
+        val normalizedLtx = VideoCodeNormalizer.normalizeVideoPresentation(legacyLtx)
+        val ltxCatRows = normalizedLtx.infoRows.filter { it.label == "类别" }
+        assertEquals(1, ltxCatRows.size)
+        assertTrue(normalizedLtx.infoRows.none { it.label == "标签" })
+        assertEquals(listOf("Big Tits", "Doggystyle"), ltxCatRows.single().chips.map { it.text })
+        assertEquals("Big Tits, Doggystyle", ltxCatRows.single().value)
+
+        val video123 = com.av123.video.data.model.Video(
+            id = "def-456",
+            title = "DEF-456",
+            category = "有码",
+            siteId = com.av123.video.data.model.DEFAULT_SITE_ID,
+            infoRows = listOf(
+                com.av123.video.data.model.VideoInfoRow(label = "标签", value = "TagA"),
+                com.av123.video.data.model.VideoInfoRow(label = "类别", value = "Drama")
+            )
+        )
+        val normalized123 = VideoCodeNormalizer.normalizeVideoPresentation(video123)
+        assertEquals(listOf("标签", "类别"), normalized123.infoRows.map { it.label })
+
+        val videoGuru = com.av123.video.data.model.Video(
+            id = "guru-1",
+            title = "Guru Video",
+            category = "Teen",
+            siteId = GURU_SITE_ID,
+            infoRows = listOf(
+                com.av123.video.data.model.VideoInfoRow(label = "标签", value = "TagB"),
+                com.av123.video.data.model.VideoInfoRow(label = "类别", value = "Teen")
+            )
+        )
+        val normalizedGuru = VideoCodeNormalizer.normalizeVideoPresentation(videoGuru)
+        assertEquals(listOf("标签", "类别"), normalizedGuru.infoRows.map { it.label })
     }
 }

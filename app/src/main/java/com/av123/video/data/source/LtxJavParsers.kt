@@ -253,7 +253,7 @@ internal object LtxJavParsers {
     private fun extractVideoFiltersFromHtml(doc: Document, requestPathAndQuery: String): List<FilterGroup> {
         val scriptText = doc.select("script").joinToString("\n") { it.data() }
         val studioOptions = parseJsFilterArray(jsStudiosRegex, scriptText, "全部片商")
-        val tagOptions = parseJsFilterArray(jsTagsRegex, scriptText, "全部标签")
+        val tagOptions = parseJsFilterArray(jsTagsRegex, scriptText, "全部类别")
         val base = defaultVideoFilters(
             extraStudios = studioOptions,
             extraTags = tagOptions
@@ -616,7 +616,7 @@ internal object LtxJavParsers {
             }
             if (textVal.isNotBlank() || chips.isNotEmpty()) {
                 infoRows += VideoInfoRow(
-                    label = normalizeDetailInfoRowLabel(rawLabel),
+                    label = normalizeDetailInfoRowLabel(rawLabel, LTXJAV_SITE_ID),
                     value = textVal,
                     chips = chips
                 )
@@ -629,11 +629,23 @@ internal object LtxJavParsers {
             if (text.isBlank() || path.isBlank()) null else InfoChip(text = text, path = path)
         }
         if (tagChips.isNotEmpty()) {
-            infoRows += VideoInfoRow(
-                label = "标签",
-                value = tagChips.joinToString(", ") { it.text },
-                chips = tagChips
-            )
+            val existingIndex = infoRows.indexOfFirst { it.label == DETAIL_LABEL_CATEGORY }
+            if (existingIndex >= 0) {
+                val existing = infoRows[existingIndex]
+                val mergedChips = (existing.chips + tagChips).distinctBy {
+                    it.path.lowercase(Locale.ROOT).ifBlank { it.text.lowercase(Locale.ROOT) }
+                }
+                infoRows[existingIndex] = existing.copy(
+                    value = mergedChips.joinToString(", ") { it.text },
+                    chips = mergedChips
+                )
+            } else {
+                infoRows += VideoInfoRow(
+                    label = DETAIL_LABEL_CATEGORY,
+                    value = tagChips.joinToString(", ") { it.text },
+                    chips = tagChips
+                )
+            }
         }
 
         val cleanPath = normalizeRelativePath(requestPath).ifBlank { "/video/$videoId" }
@@ -907,7 +919,7 @@ internal object LtxJavParsers {
         }
         val tags = extraTags.ifEmpty {
             listOf(
-                FilterOption("", "全部标签"),
+                FilterOption("", "全部类别"),
                 FilterOption("big-tits", "Big Tits"),
                 FilterOption("creampie", "Creampie"),
                 FilterOption("beautiful-girl", "Beautiful Girl"),
@@ -922,7 +934,7 @@ internal object LtxJavParsers {
             )
         }
         // 版本类型由分栏-快捷入口决定、分类默认不筛选，均不再作为视频流页筛选维度；
-        // 仅保留片商 / 标签 / 排序（排序在顶栏标题旁展示）。
+        // 仅保留片商 / 类别 / 排序（排序在顶栏标题旁展示）。
         return listOf(
             FilterGroup(
                 key = "studio",
@@ -932,7 +944,7 @@ internal object LtxJavParsers {
             ),
             FilterGroup(
                 key = "tag",
-                label = "标签",
+                label = DETAIL_LABEL_CATEGORY,
                 options = tags,
                 columns = 2,
                 maxSelections = 1 // 最小化单选支持，预留多选扩展点
