@@ -97,7 +97,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 ## 3. 打标签发版（无需轮询等待）
 
-1. **拉取远端标签并确定版本号**：默认按语义化版本递增修订号（如 `v1.8.0` → `v1.8.1`），若用户已指定则以其为准。`versionName` 与 `versionCode` 由 `.github/workflows/release.yml` 自动注入，**不要手动修改 `app/build.gradle.kts` 中的版本号**。
+1. **拉取远端标签并确定版本号**：若用户已指定版本号则以其为准；未指定时按语义化版本规则结合改动幅度判断——仅含修复/微调时递增修订号（如 `v1.8.0` → `v1.8.1`），包含较多新功能、交互改版或数据库/架构升级时可递增次版本号（如 `v3.0.1-glass` → `v3.1.0-glass`），涉及重大架构变更或里程碑时可递增主版本号（如 `v2.x` → `v3.0.0-glass`）；存在歧义时优先向用户确认。`versionName` 与 `versionCode` 由 `.github/workflows/release.yml` 自动注入，**不要手动修改 `app/build.gradle.kts` 中的版本号**。
 
    ```powershell
    $env:GIT_TERMINAL_PROMPT = '0'
