@@ -35,6 +35,10 @@ import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.OfflineCoverStore
+import com.av123.video.data.importing.FavoriteImportForegroundService
+import com.av123.video.data.importing.FavoriteImportManager
+import com.av123.video.data.importing.FavoriteImportResolver
+import com.av123.video.data.importing.FavoriteImportStore
 import com.av123.video.data.playback.DownloadForegroundService
 import com.av123.video.data.playback.OfflineDownloadManager
 import com.av123.video.data.playback.summarizeActiveDownloads
@@ -601,6 +605,55 @@ class AppContainer(context: Context) {
         val targetSite = remembered ?: sitesInSpace.first()
         switchActiveSite(targetSite)
     }
+    private val foregroundImportObserverStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun startObservingForegroundImport() {
+        if (!foregroundImportObserverStarted.compareAndSet(false, true)) return
+        appScope.launch(Dispatchers.Default) {
+            favoriteImportManager.task
+                .map { it?.isRunning == true }
+                .distinctUntilChanged()
+                .collect { running ->
+                    if (running) {
+                        FavoriteImportForegroundService.startOrSync(appContext)
+                    }
+                }
+        }
+    }
+
+    /** 收藏列表批量导入管理器（绑定默认空间 123 / LTX，不随工作区切换串写） */
+    val favoriteImportManager: FavoriteImportManager by lazy {
+        val resolver = FavoriteImportResolver(
+            siteProvider = { siteId -> siteRegistry.siteFor(siteId) },
+            siteRegistry = siteRegistry,
+            rateLimiter = crossSiteRateLimiter,
+            lookupHintByCode = { code, peerSiteId ->
+                database.peerVideoHintDao().get(code, peerSiteId)?.toModel()
+            },
+            cachedDetailLookup = { siteId, videoId ->
+                pageCacheStore.getDetail(videoId, siteId)?.first?.video
+            },
+            onDetailFetched = { detail ->
+                detail.video?.let { video ->
+                    pageCacheStore.putDetail(
+                        videoId = video.id,
+                        video = video,
+                        related = detail.relatedStatic,
+                        siteId = video.siteId
+                    )
+                }
+            }
+        )
+        FavoriteImportManager(
+            favoriteRepository = favoriteRepository,
+            resolver = resolver,
+            store = FavoriteImportStore(java.io.File(appContext.filesDir, "favorite_import_task.json")),
+            scope = appScope
+        ).also {
+            startObservingForegroundImport()
+        }
+    }
+
     private val foregroundDownloadObserverStarted = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun startObservingForegroundDownloads() {

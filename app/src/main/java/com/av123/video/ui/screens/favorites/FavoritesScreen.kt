@@ -36,6 +36,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.av123.video.LocalAppContainer
+import com.av123.video.data.source.DEFAULT_WORKSPACE_ID
 import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
@@ -152,10 +154,14 @@ fun FavoritesScreen(
     val floatingNavBar = appSettings.settings.floatingNavBar
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val haptics = rememberAppHaptics()
+    val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val pageHazeState = rememberHazeState()
+    val isDefaultWorkspace = activeWorkspaceId == DEFAULT_WORKSPACE_ID
+    val importManager = remember(container) { container.favoriteImportManager }
+    val importTask by importManager.task.collectAsStateWithLifecycle()
 
     val directContentEntry = initialDestination is FavoritesDestination.Content
     var destination by rememberSaveable(stateSaver = FavoritesDestinationSaver) {
@@ -178,6 +184,11 @@ fun FavoritesScreen(
     var folderActionsFor by remember { mutableStateOf<FavoriteGroup?>(null) }
     // 收藏夹顺序编辑面板
     var groupSortEditor by remember { mutableStateOf(false) }
+    // 导入视频列表抽屉（Boolean 控显隐 + 可选预选收藏夹 id）
+    var showImportSheet by remember { mutableStateOf(false) }
+    var importSheetInitialGroupId by remember { mutableStateOf<Long?>(null) }
+    var showImportDetail by remember { mutableStateOf(false) }
+    var confirmCancelImport by remember { mutableStateOf(false) }
 
     val contentFilter = (destination as? FavoritesDestination.Content)?.filter
     val selectedGroup = contentFilter as? FavoritesFilter.Group
@@ -253,11 +264,35 @@ fun FavoritesScreen(
                         onOpenFilter = { filter ->
                             switchDestination(FavoritesDestination.Content(filter))
                         },
-                        onNewGroup = {
-                            groupEditor = GroupEditorState(renaming = null, initialName = "")
-                        },
                         onFolderActions = { group -> folderActionsFor = group },
                         onEditGroups = { groupSortEditor = true },
+                        showImportHintInEmpty = isDefaultWorkspace,
+                        importBanner = importTask?.takeIf { isDefaultWorkspace }?.let { activeTask ->
+                            {
+                                FavoritesImportBanner(
+                                    task = activeTask,
+                                    onPause = { importManager.pause() },
+                                    onResume = { importManager.resume() },
+                                    onRetryFailed = { importManager.retryFailed() },
+                                    onCopyNotFound = { codes ->
+                                        copyCodesToClipboard(context, codes)
+                                        scope.launch {
+                                            snackbarHostState.showAppSnackbar(
+                                                message = resources.getString(
+                                                    R.string.favorite_import_copied_not_found,
+                                                    codes.size
+                                                ),
+                                                tone = SnackbarTone.Success,
+                                                duration = SnackbarDuration.Short
+                                            )
+                                        }
+                                    },
+                                    onOpenDetails = { showImportDetail = true },
+                                    onDismiss = { importManager.dismissFinished() },
+                                    onRequestCancel = { confirmCancelImport = true }
+                                )
+                            }
+                        },
                         topInset = floatingHeaderTopInset()
                     )
 
@@ -424,6 +459,21 @@ fun FavoritesScreen(
                         folderActionsFor = group
                     },
                     resolveGroup = { id -> state.groups.firstOrNull { it.id == id } },
+                    onNewGroup = if (dest is FavoritesDestination.Overview) {
+                        {
+                            groupEditor = GroupEditorState(renaming = null, initialName = "")
+                        }
+                    } else {
+                        null
+                    },
+                    onImportList = if (dest is FavoritesDestination.Overview && isDefaultWorkspace) {
+                        {
+                            importSheetInitialGroupId = null
+                            showImportSheet = true
+                        }
+                    } else {
+                        null
+                    },
                     onSearchClick = if (dest is FavoritesDestination.Content) {
                         {
                             searchActive = !searchActive
@@ -608,6 +658,84 @@ fun FavoritesScreen(
             onDelete = {
                 folderActionsFor = null
                 pendingDeleteGroup = group
+            },
+            onImportIntoGroup = if (isDefaultWorkspace) {
+                {
+                    folderActionsFor = null
+                    importSheetInitialGroupId = group.id
+                    showImportSheet = true
+                }
+            } else {
+                null
+            }
+        )
+    }
+
+    if (showImportSheet && isDefaultWorkspace) {
+        FavoritesImportSheet(
+            groups = state.groups,
+            initialGroupId = importSheetInitialGroupId,
+            createGroup = { viewModel.createGroupAndWait(it) },
+            onStartImport = { groupId, groupName, codes, sources ->
+                importManager.startNewTask(
+                    groupId = groupId,
+                    groupName = groupName,
+                    codes = codes,
+                    sources = sources
+                )
+            },
+            onDismiss = {
+                showImportSheet = false
+                importSheetInitialGroupId = null
+            }
+        )
+    }
+
+    if (showImportDetail && isDefaultWorkspace) {
+        importTask?.let { task ->
+            FavoriteImportDetailSheet(
+                task = task,
+                onRetryFailed = { importManager.retryFailed() },
+                onCopyNotFound = { codes ->
+                    copyCodesToClipboard(context, codes)
+                    scope.launch {
+                        snackbarHostState.showAppSnackbar(
+                            message = resources.getString(
+                                R.string.favorite_import_copied_not_found,
+                                codes.size
+                            ),
+                            tone = SnackbarTone.Success,
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+                },
+                onDismiss = { showImportDetail = false }
+            )
+        }
+    }
+
+    if (confirmCancelImport) {
+        AppAlertDialog(
+            onDismissRequest = { confirmCancelImport = false },
+            title = { Text(stringResource(R.string.favorite_import_cancel)) },
+            text = { Text(stringResource(R.string.favorite_import_cancel_confirm)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    haptics.confirm()
+                    importManager.cancelAndClear()
+                    confirmCancelImport = false
+                    showImportDetail = false
+                }) {
+                    Text(
+                        stringResource(R.string.favorite_import_cancel),
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmCancelImport = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
             }
         )
     }

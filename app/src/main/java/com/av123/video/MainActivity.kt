@@ -59,6 +59,9 @@ class MainActivity : FragmentActivity() {
     /** 点击后台下载通知后待消费的跳转下载页标记 */
     private var pendingOpenDownloads by mutableStateOf(false)
 
+    /** 点击后台导入通知后待消费的跳转收藏页标记 */
+    private var pendingOpenFavorites by mutableStateOf(false)
+
     /** 启动时同步读取的最小设置快照：决定启动屏/窗口底色与首帧防截屏 */
     private lateinit var startupSettings: StartupSettings
 
@@ -464,7 +467,9 @@ class MainActivity : FragmentActivity() {
                                 InWindowOverlayHost {
                                     VideoHubApp(
                                         openDownloadsRequest = pendingOpenDownloads,
-                                        onConsumeOpenDownloads = { pendingOpenDownloads = false }
+                                        onConsumeOpenDownloads = { pendingOpenDownloads = false },
+                                        openFavoritesRequest = pendingOpenFavorites,
+                                        onConsumeOpenFavorites = { pendingOpenFavorites = false }
                                     )
                                 }
                             }
@@ -493,6 +498,10 @@ class MainActivity : FragmentActivity() {
             intent.removeExtra(EXTRA_OPEN_DOWNLOADS)
             pendingOpenDownloads = true
         }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_FAVORITES, false) == true) {
+            intent.removeExtra(EXTRA_OPEN_FAVORITES)
+            pendingOpenFavorites = true
+        }
     }
 
     override fun onDestroy() {
@@ -502,6 +511,7 @@ class MainActivity : FragmentActivity() {
     }
     companion object {
         const val EXTRA_OPEN_DOWNLOADS = "com.av123.video.extra.OPEN_DOWNLOADS"
+        const val EXTRA_OPEN_FAVORITES = "com.av123.video.extra.OPEN_FAVORITES"
     }
 }
 

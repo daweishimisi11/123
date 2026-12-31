@@ -139,6 +139,68 @@ class FavoriteRepository(
         favoriteDao.clear()
     }
 
+    /** 读取当前空间全部收藏记录快照（用于批量导入建立本地索引） */
+    suspend fun getRecordsSnapshot(): List<FavoriteRecord> =
+        favoriteDao.getAll().map { it.toRecord() }
+
+    /** 读取指定收藏夹当前全部成员关系快照 */
+    suspend fun getGroupItemsSnapshot(groupId: Long): List<FavoriteGroupItem> =
+        groupDao.getAllItems()
+            .asSequence()
+            .filter { it.groupId == groupId }
+            .map {
+                FavoriteGroupItem(
+                    groupId = it.groupId,
+                    videoId = it.videoId,
+                    addedAt = it.addedAt,
+                    siteId = it.siteId.ifBlank { DEFAULT_SITE_ID }
+                )
+            }
+            .toList()
+
+    /**
+     * 批量导入专用原子入库：
+     * - 确保 [newVideo] 存在于全局收藏表中（已存在则保留原收藏记录与时间）；
+     * - 仅在目标 [groupId] 内移除 [removeKeys]（不删除全局收藏及其他收藏夹中的旧版本）；
+     * - 写入新成员关系并指定 [addedAt] 以保持导入列表顺序。
+     */
+    suspend fun replaceInGroupForImport(
+        groupId: Long,
+        newVideo: Video,
+        removeKeys: Collection<Pair<String, String>>,
+        addedAt: Long
+    ) {
+        val siteId = newVideo.siteId.trim().ifBlank { DEFAULT_SITE_ID }
+        val normalized = if (newVideo.siteId == siteId) newVideo else newVideo.copy(siteId = siteId)
+        val filteredRemove = removeKeys
+            .map { it.first.trim().ifBlank { DEFAULT_SITE_ID } to it.second }
+            .filter { it != (siteId to normalized.id) }
+            .distinct()
+        transactionRunner.run {
+            favoriteDao.insertIfAbsent(
+                FavoriteEntity(
+                    siteId = siteId,
+                    videoId = normalized.id,
+                    videoJson = normalized.toJson(),
+                    favoritedAt = addedAt
+                )
+            )
+            if (filteredRemove.isNotEmpty()) {
+                groupDao.removeItems(groupId, filteredRemove)
+            }
+            groupDao.upsertItems(
+                listOf(
+                    FavoriteGroupItemEntity(
+                        groupId = groupId,
+                        siteId = siteId,
+                        videoId = normalized.id,
+                        addedAt = addedAt
+                    )
+                )
+            )
+        }
+    }
+
     val groups: Flow<List<FavoriteGroup>> =
         groupDao.observeGroups().map { entities ->
             entities.map { FavoriteGroup(it.groupId, it.name, it.createdAt, it.sortOrder) }

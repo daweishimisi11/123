@@ -46,7 +46,6 @@ import com.av123.video.data.model.FavoriteRecord
 import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.repository.FavoriteGroup
-import com.av123.video.data.repository.MAX_FAVORITE_GROUPS
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
@@ -56,26 +55,42 @@ import com.av123.video.ui.util.rememberAppHaptics
 
 /**
  * 收藏总览：收藏夹优先。
- * 顶部「全部收藏」大卡 + 未分组快捷行 + 两列收藏夹卡（2×2 封面拼贴）+ 虚线新建卡。
+ * 顶部可选导入进度卡 + 「全部收藏」大卡 + 未分组快捷行 + 两列收藏夹卡（2×2 封面拼贴）。
+ * 新建收藏夹与导入入口统一收敛至顶栏右上角 `+` 按钮。
  */
 @Composable
 internal fun FavoritesOverview(
     state: FavoritesUiState,
     onOpenFilter: (FavoritesFilter) -> Unit,
-    onNewGroup: () -> Unit,
     onFolderActions: (FavoriteGroup) -> Unit,
     onEditGroups: () -> Unit,
+    showImportHintInEmpty: Boolean = false,
+    importBanner: (@Composable () -> Unit)? = null,
     topInset: Dp = 0.dp
 ) {
     if (state.records.isEmpty() && state.groups.isEmpty()) {
-        EmptyState(
-            icon = AppIcons.VideoLibrary,
-            title = stringResource(R.string.favorites_empty_title),
-            subtitle = stringResource(R.string.favorites_empty_subtitle),
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = topInset)
-        )
+        ) {
+            if (importBanner != null) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    importBanner()
+                }
+            }
+            EmptyState(
+                icon = AppIcons.VideoLibrary,
+                title = stringResource(R.string.favorites_empty_title),
+                subtitle = stringResource(
+                    if (showImportHintInEmpty) R.string.favorites_empty_subtitle_import
+                    else R.string.favorites_empty_subtitle
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+        }
         return
     }
 
@@ -90,6 +105,11 @@ internal fun FavoritesOverview(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (importBanner != null) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                importBanner()
+            }
+        }
         item(span = { GridItemSpan(maxLineSpan) }) {
             FavoritesHero(
                 count = state.records.size,
@@ -150,12 +170,6 @@ internal fun FavoritesOverview(
                 count = state.groupCount(group.id),
                 onClick = { onOpenFilter(FavoritesFilter.Group(group.id)) },
                 onLongClick = { onFolderActions(group) }
-            )
-        }
-        item {
-            NewFolderCard(
-                enabled = state.groups.size < MAX_FAVORITE_GROUPS,
-                onClick = onNewGroup
             )
         }
     }
@@ -354,65 +368,6 @@ private fun FolderCard(
                 modifier = Modifier.padding(top = 2.dp)
             )
         }
-    }
-}
-
-/** 新建收藏夹：与文件夹同尺寸的虚线卡；到上限时变灰并显示「已达上限」 */
-@Composable
-private fun NewFolderCard(enabled: Boolean, onClick: () -> Unit) {
-    val haptics = rememberAppHaptics()
-    val tint = if (enabled) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 150.dp)
-            .clip(AppShapes.Large)
-            .border(
-                width = 1.5.dp,
-                color = tint.copy(alpha = 0.35f),
-                shape = AppShapes.Large
-            )
-            .then(
-                if (enabled) {
-                    Modifier.clickable {
-                        haptics.tick()
-                        onClick()
-                    }
-                } else {
-                    Modifier
-                }
-            ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(tint.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = AppIcons.Add,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        Text(
-            text = if (enabled) {
-                stringResource(R.string.favorites_new_group)
-            } else {
-                stringResource(R.string.favorites_group_limit_card, MAX_FAVORITE_GROUPS)
-            },
-            style = MaterialTheme.typography.labelMedium,
-            color = tint,
-            modifier = Modifier.padding(top = 6.dp)
-        )
     }
 }
 

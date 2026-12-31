@@ -389,14 +389,15 @@ private fun TriStateCheckboxBox(state: GroupMembershipTriState) {
     }
 }
 
-/** 文件夹操作表：重命名 / 删除收藏夹 */
+/** 文件夹操作表：导入到此收藏夹（可选）/ 重命名 / 删除收藏夹 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FolderActionsSheet(
     group: FavoriteGroup,
     onDismiss: () -> Unit,
     onRename: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onImportIntoGroup: (() -> Unit)? = null
 ) {
     AppModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -412,6 +413,13 @@ internal fun FolderActionsSheet(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp)
             )
+            if (onImportIntoGroup != null) {
+                SheetActionRow(
+                    icon = AppIcons.FileUpload,
+                    label = stringResource(R.string.favorites_import_into_group),
+                    onClick = onImportIntoGroup
+                )
+            }
             SheetActionRow(
                 icon = AppIcons.DriveFileRenameOutline,
                 label = stringResource(R.string.favorites_rename_group),

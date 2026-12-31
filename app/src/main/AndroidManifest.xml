@@ -41,6 +41,11 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <service
+            android:name=".data.importing.FavoriteImportForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- 默认桌面图标入口：4A 莓果酒红渐变 -->
         <activity-alias
             android:name=".LauncherIconBerry"

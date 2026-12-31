@@ -77,17 +77,23 @@ import dev.chrisbanes.haze.rememberHazeState
 @Composable
 fun VideoHubApp(
     openDownloadsRequest: Boolean = false,
-    onConsumeOpenDownloads: () -> Unit = {}
+    onConsumeOpenDownloads: () -> Unit = {},
+    openFavoritesRequest: Boolean = false,
+    onConsumeOpenFavorites: () -> Unit = {}
 ) {
     if (rememberIsExpandedScreen()) {
         ExpandedShell(
             openDownloadsRequest = openDownloadsRequest,
-            onConsumeOpenDownloads = onConsumeOpenDownloads
+            onConsumeOpenDownloads = onConsumeOpenDownloads,
+            openFavoritesRequest = openFavoritesRequest,
+            onConsumeOpenFavorites = onConsumeOpenFavorites
         )
     } else {
         CompactShell(
             openDownloadsRequest = openDownloadsRequest,
-            onConsumeOpenDownloads = onConsumeOpenDownloads
+            onConsumeOpenDownloads = onConsumeOpenDownloads,
+            openFavoritesRequest = openFavoritesRequest,
+            onConsumeOpenFavorites = onConsumeOpenFavorites
         )
     }
 }
@@ -113,7 +119,9 @@ private fun rememberGlobalSnackbarHostState(): SnackbarHostState {
 @Composable
 private fun CompactShell(
     openDownloadsRequest: Boolean = false,
-    onConsumeOpenDownloads: () -> Unit = {}
+    onConsumeOpenDownloads: () -> Unit = {},
+    openFavoritesRequest: Boolean = false,
+    onConsumeOpenFavorites: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     LaunchedEffect(openDownloadsRequest) {
@@ -122,6 +130,14 @@ private fun CompactShell(
                 launchSingleTop = true
             }
             onConsumeOpenDownloads()
+        }
+    }
+    LaunchedEffect(openFavoritesRequest) {
+        if (openFavoritesRequest) {
+            navController.navigate(Routes.favorites()) {
+                launchSingleTop = true
+            }
+            onConsumeOpenFavorites()
         }
     }
     val container = LocalAppContainer.current
@@ -290,7 +306,9 @@ private fun CompactShell(
 @Composable
 private fun ExpandedShell(
     openDownloadsRequest: Boolean = false,
-    onConsumeOpenDownloads: () -> Unit = {}
+    onConsumeOpenDownloads: () -> Unit = {},
+    openFavoritesRequest: Boolean = false,
+    onConsumeOpenFavorites: () -> Unit = {}
 ) {
     val listNav = rememberNavController()
     val detailNav = rememberNavController()
@@ -300,6 +318,14 @@ private fun ExpandedShell(
                 launchSingleTop = true
             }
             onConsumeOpenDownloads()
+        }
+    }
+    LaunchedEffect(openFavoritesRequest) {
+        if (openFavoritesRequest) {
+            listNav.navigate(Routes.favorites()) {
+                launchSingleTop = true
+            }
+            onConsumeOpenFavorites()
         }
     }
     val container = LocalAppContainer.current
