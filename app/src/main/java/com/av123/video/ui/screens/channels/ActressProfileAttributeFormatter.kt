@@ -12,12 +12,14 @@ import java.util.Locale
  * 演员详情页属性标签结构化条目：
  * - [displayText] 展示文案（含国旗 / 星座 Emoji / 标签前缀）
  * - [copyValue] 长按复制时的纯净值（去掉前缀与 Emoji，便于直接粘贴使用）
+ * - [label] 独立表头前缀（仅发色/瞳色用于将色标放在表头与颜色词之间）
  * - [swatchColors] 颜色圆点色标（仅发色/瞳色；单色实心圆、双色渐变圆；未识别颜色为空列表）
  * - [unlimitedLines] 纹身/穿孔允许不限行数完整展示，其余标签保持紧凑
  */
 internal data class ActressAttributeChip(
     val displayText: String,
     val copyValue: String,
+    val label: String = "",
     val swatchColors: List<Color> = emptyList(),
     val unlimitedLines: Boolean = false
 )
@@ -205,6 +207,7 @@ internal fun buildActressAttributeChips(profile: ActressProfile): List<ActressAt
                 ActressAttributeChip(
                     displayText = "发色 $hairColour",
                     copyValue = hairColour,
+                    label = "发色",
                     swatchColors = resolveHairColorSwatches(hairColour)
                 )
             )
@@ -214,6 +217,7 @@ internal fun buildActressAttributeChips(profile: ActressProfile): List<ActressAt
                 ActressAttributeChip(
                     displayText = "瞳色 $eyeColour",
                     copyValue = eyeColour,
+                    label = "瞳色",
                     swatchColors = resolveEyeColorSwatches(eyeColour)
                 )
             )

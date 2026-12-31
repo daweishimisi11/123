@@ -44,8 +44,11 @@ class ActressProfileAttributeFormatterTest {
         assertEquals("Evansville, IN, USA", chips[5].copyValue)
         assertEquals("American", chips[6].copyValue)
         assertEquals("Blonde", chips[8].copyValue)
+        assertEquals("发色", chips[8].label)
+        assertEquals("瞳色", chips[9].label)
         assertTrue(chips[8].swatchColors.isNotEmpty())
         assertTrue(chips[9].swatchColors.isNotEmpty())
+        assertEquals("", chips[0].label)
         assertTrue(chips[10].unlimitedLines)
     }
 
@@ -88,6 +91,8 @@ class ActressProfileAttributeFormatterTest {
         val chips = buildActressAttributeChips(profile)
         assertTrue(chips.none { it.displayText.startsWith("穿孔") })
         val eyeChip = chips.first { it.displayText == "瞳色 Blue/Green" }
+        assertEquals("瞳色", eyeChip.label)
+        assertEquals("Blue/Green", eyeChip.copyValue)
         assertEquals(2, eyeChip.swatchColors.size)
         val tattooChip = chips.first { it.displayText == "纹身 Inner left ankle, Crucifix" }
         assertTrue(tattooChip.unlimitedLines)

@@ -617,11 +617,21 @@ internal fun ActressHeroCard(
                                     }
                                 )
                         ) {
+                            val hasLabeledSwatch = chip.swatchColors.isNotEmpty() && chip.label.isNotBlank()
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(if (hasLabeledSwatch) 4.dp else 5.dp),
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
+                                if (hasLabeledSwatch) {
+                                    Text(
+                                        text = chip.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                                 if (chip.swatchColors.isNotEmpty()) {
                                     val dotModifier = Modifier
                                         .size(8.dp)
@@ -637,7 +647,7 @@ internal fun ActressHeroCard(
                                     }
                                 }
                                 Text(
-                                    text = chip.displayText,
+                                    text = if (hasLabeledSwatch) chip.copyValue else chip.displayText,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = if (chip.unlimitedLines) Int.MAX_VALUE else 2,
