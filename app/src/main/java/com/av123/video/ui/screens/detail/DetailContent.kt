@@ -395,7 +395,10 @@ internal fun DetailBody(
             val releaseDateRaw = remember(video.infoRows) {
                 com.av123.video.data.tpdb.PerformanceAgeCalculator.extractVideoDateRaw(video)
             }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.padding(start = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 video.infoRows.forEach { row ->
                     DetailInfoRow(
                         row = row,
