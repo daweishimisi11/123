@@ -26,17 +26,26 @@
 
 ## 2. 9 步总表与执行顺序
 
-| 阶段 | 步骤 | 主题 | 视觉/手感核心变化 | 主要落点 | 依赖 | 详细规格 |
-| :---: | :---: | :--- | :--- | :--- | :---: | :--- |
-| **P0** | 01 | 动效节奏与预览条弹簧化 | 全局滑动节奏统一；底栏 3↔4 格预览条从匀速变弹性收尾 | `Motion.kt`、`TopLevelTabHost.kt`、`SettingsGlassPicker.kt`、`SettingsBottomBarSheet.kt` | 无 | [01-motion-tokens.md](steps/01-motion-tokens.md) |
-| **P0** | 02 | 遗漏开关触感收口 | 播放器/播放设置/存储页开关补齐轻震反馈并遵循总开关 | `PlayerSettingsSheet.kt`、`SettingsPlaybackSheets.kt`、`StorageScreen.kt` | 无 | [02-haptic-switch-unify.md](steps/02-haptic-switch-unify.md) |
-| **P0** | 03 | 数字逐位滚动与进度平滑 | 统计页环扫弧+数字同步滚动（防抖）；下载进度条顺滑推进；清理容量滚数 | `RollingNumber.kt`（新增）、`StatsScreen.kt`、`DownloadsCards.kt`、`DetailOfflineComponents.kt`、`StorageScreen.kt` | 01 | [03-rolling-number-and-progress.md](steps/03-rolling-number-and-progress.md) |
-| **P0** | 04 | 复制按钮微交互统一 | 6 处复制按钮改为图标居中变形 + 宽度锁定不晃 + 定时回落 | `CopyActionButton.kt`（新增）、`DiagnosticLogDialog.kt`、`StateViews.kt`、`StorageDetailScreen.kt`、`DetailScreen.kt`、`ChannelScreen.kt`、`FavoritesImportBanner.kt` | 01 | [04-copy-action-button.md](steps/04-copy-action-button.md) |
-| **P0** | 05 | 拖拽排序让位与落位 | 拖起浮起缩放、底槽占位、邻项平滑让位、松手弹簧落位 | `GroupSortSheet.kt` | 01 | [05-group-sort-drag-motion.md](steps/05-group-sort-drag-motion.md) |
-| **P1** | 06 | 列表增删补位与单双列切换 | 增删条目平滑淡出与补位；首页单双列切换告别硬切闪烁 | `HomeScreen.kt`、`SearchScreen.kt`、`FavoritesContent.kt`、`FollowedSplitContent.kt` | 01 | [06-list-animate-and-layout-switch.md](steps/06-list-animate-and-layout-switch.md) |
-| **P1** | 07 | 浮层收起与异步按钮等待态 | 站内浮层关闭轻柔退场；检查更新等按钮居中转圈→完成对勾 | `InWindowOverlayHost.kt`、`AsyncActionButton.kt`（新增）、`AboutScreen.kt` | 01, 04 | [07-overlay-exit-and-async-button.md](steps/07-overlay-exit-and-async-button.md) |
-| **P1** | 08 | 玻璃按压细节与透镜样式收口 | 玻璃按钮增加轻柔方向性弹性/微高光；选站透镜样式抽回统一样式工厂 | `ElasticPress.kt`、`GlassStyles.kt`、`SiteSwitcherPill.kt` | 01 | [08-glass-press-and-lens-style.md](steps/08-glass-press-and-lens-style.md) |
-| **P2** | 09 | 低频点缀（按需单独立项） | 关于页/空态标题一次性轻入场；预览弹窗展开连续性；长标题跑马灯评估 | `AboutScreen.kt`、`StateViews.kt`、`VideoPreviewDialog.kt`（视范围） | 01~08 | [09-p2-optional-polish.md](steps/09-p2-optional-polish.md) |
+| 阶段 | 步骤 | 主题 | 状态 | 视觉/手感核心变化 | 主要落点 | 依赖 | 详细规格 |
+| :---: | :---: | :--- | :---: | :--- | :--- | :---: | :--- |
+| **P0** | 01 | 动效节奏与预览条弹簧化 | ✅ `175a825` | 全局滑动节奏统一；底栏 3↔4 格预览条从匀速变弹性收尾 | `Motion.kt`、`TopLevelTabHost.kt`、`SettingsGlassPicker.kt`、`SettingsBottomBarSheet.kt` | 无 | [01-motion-tokens.md](steps/01-motion-tokens.md) |
+| **P0** | 02 | 遗漏开关触感收口 | ✅ `6b07381` | 播放器/播放设置/存储页开关补齐轻震反馈并遵循总开关 | `PlayerSettingsSheet.kt`、`SettingsComponents.kt`、`SettingsPlaybackSheets.kt`、`StorageScreen.kt` | 无 | [02-haptic-switch-unify.md](steps/02-haptic-switch-unify.md) |
+| **P0** | 03 | 数字逐位滚动与进度平滑 | ✅ `f323bf0` | 统计页环扫弧+数字同步滚动（防抖）；下载进度条顺滑推进；清理容量滚数 | `RollingNumber.kt`、`StatsScreen.kt`、`DownloadsCards.kt`、`DetailOfflineComponents.kt`、`StorageScreen.kt` | 01 | [03-rolling-number-and-progress.md](steps/03-rolling-number-and-progress.md) |
+| **P0** | 04 | 复制按钮微交互统一 | ✅ `9e1dfb7` / `0c32bc6` | 全量复制按钮改为图标居中变形 + 宽度锁定不晃 + 定时回落（含三处日志复制） | `CopyActionButton.kt`、`DiagnosticLogDialog.kt`、`StateViews.kt`、`StorageDetailScreen.kt`、`DetailScreen.kt`、`DetailComponents.kt`、`ChannelScreen.kt`、`ChannelVideoComponents.kt`、`FavoritesImportBanner.kt`、`PlayerOverlays.kt`、`DiagnosticsCards.kt` | 01 | [04-copy-action-button.md](steps/04-copy-action-button.md) |
+| **P0** | 05 | 拖拽排序让位与落位 | ✅ `b4bca36` | 拖起浮起缩放、底槽占位、邻项 FLIP 平滑让位、松手弹簧落位（含中断续接） | `GroupSortSheet.kt`、`FollowGroupSortSheetTest.kt` | 01 | [05-group-sort-drag-motion.md](steps/05-group-sort-drag-motion.md) |
+| **P1** | 06 | 列表增删补位与单双列切换 | ⏳ 待实施 | 增删条目平滑淡出与补位；首页单双列切换告别硬切闪烁 | `HomeScreen.kt`、`SearchScreen.kt`、`FavoritesContent.kt`、`FollowedSplitContent.kt` | 01 | [06-list-animate-and-layout-switch.md](steps/06-list-animate-and-layout-switch.md) |
+| **P1** | 07 | 浮层收起与异步按钮等待态 | ⏳ 待实施 | 站内浮层关闭轻柔退场；检查更新等按钮居中转圈→完成对勾 | `InWindowOverlayHost.kt`、`AsyncActionButton.kt`（新增）、`AboutScreen.kt` | 01, 04 | [07-overlay-exit-and-async-button.md](steps/07-overlay-exit-and-async-button.md) |
+| **P1** | 08 | 玻璃按压细节与透镜样式收口 | ⏳ 待实施 | 玻璃按钮增加轻柔方向性弹性/微高光；选站透镜样式抽回统一样式工厂 | `ElasticPress.kt`、`GlassStyles.kt`、`SiteSwitcherPill.kt` | 01 | [08-glass-press-and-lens-style.md](steps/08-glass-press-and-lens-style.md) |
+| **P2** | 09 | 低频点缀（按需单独立项） | ⏳ 待评估 | 关于页/空态标题一次性轻入场；预览弹窗展开连续性；长标题跑马灯评估 | `AboutScreen.kt`、`StateViews.kt`、`VideoPreviewDialog.kt`（视范围） | 01~08 | [09-p2-optional-polish.md](steps/09-p2-optional-polish.md) |
+
+### 阶段 1（P0：01~05）完成记录
+
+- **01（`175a825`）**：在 `Motion.kt` 收口缓动曲线与弹簧预设并补充 `MotionTokensTest.kt`，同步更新 `TopLevelTabHost.kt`、`SettingsGlassPicker.kt`、`SettingsBottomBarSheet.kt`。
+- **02（`6b07381`）**：为 `HapticSwitch` 补充可选 `modifier` 与 `colors`，将 `PlayerSettingsSheet.kt`、`SettingsPlaybackSheets.kt`、`StorageScreen.kt` 原生 `Switch` 统一收口为 `HapticSwitch`。
+- **03（`f323bf0`）**：新增 `RollingNumber.kt` 与 `RollingNumberLogicTest.kt`，接入统计页环扫弧与数字滚动、下载卡片进度条平滑、详情离线组件与存储页清理容量滚数。
+- **04（`9e1dfb7`、`0c32bc6`）**：新增 `CopyActionButton.kt` 与 `CopyActionButtonLogicTest.kt`，统一全部复制入口（含播放器浮层、详情组件与网络诊断卡片三处日志复制）为图标居中变形与宽度锁定反馈。
+- **05（`b4bca36`）**：重构 `GroupSortSheet.kt` 抽出 `clampDragOffset`、`advanceDragReorder`、`computeReorderFlipOffsets` 纯函数并补充 `FollowGroupSortSheetTest.kt` 单测；实现拖拽浮起缩放（`1.025f`）、平滑阴影、原槽位底槽提示、邻项 FLIP 让位（`Motion.LayoutSpring`）、松手弹簧落位（`Motion.SettleSpring`）及连续抓取打断续接；`testDebugUnitTest compileDebugKotlin lintDebug` 通过。
+- 阶段 1 代码已全部合入并随 `v3.2.0-glass` 发布；性能复测闸门（`scripts/glass-gfx-bench.ps1` 三档对比 `docs/baselines/v3.0.0-glass/benchmark-gfxinfo-baseline.md`）可按需在 `benchmark` 包上执行补录。
 
 ---
 
