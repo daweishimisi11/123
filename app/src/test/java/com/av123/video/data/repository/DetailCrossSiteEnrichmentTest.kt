@@ -1024,6 +1024,63 @@ class DetailCrossSiteEnrichmentTest {
         }
     }
 
+    @Test
+    fun `mergeVideo preserves cached actress japaneseName when refreshed detail omits it`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val registry = testRegistry(
+                localePath123 = "/cn",
+                avSite = FakeVideoSite(DEFAULT_SITE_ID),
+                ltxSite = FakeVideoSite(LTXJAV_SITE_ID)
+            )
+            val repo = DetailRepository(
+                siteProvider = { registry.siteFor(it) },
+                pageCacheStore = PageCacheStore(InMemoryPageCacheDao()),
+                errorReporter = ErrorReporter(),
+                cachedVideoProvider = { _, _ -> null },
+                siteRegistry = registry
+            )
+            val base = Video(
+                id = "ipx-100",
+                title = "IPX-100",
+                category = "",
+                siteId = DEFAULT_SITE_ID,
+                infoRows = listOf(
+                    VideoInfoRow(
+                        label = "女优",
+                        value = "Kana Momonogi",
+                        chips = listOf(
+                            InfoChip(
+                                text = "Kana Momonogi",
+                                path = "/cn/actresses/kana-momonogi",
+                                japaneseName = "桃乃木かな"
+                            )
+                        )
+                    )
+                )
+            )
+            val refreshed = base.copy(
+                infoRows = listOf(
+                    VideoInfoRow(
+                        label = "女优",
+                        value = "Kana Momonogi",
+                        chips = listOf(
+                            InfoChip(
+                                text = "Kana Momonogi",
+                                path = "/cn/actresses/kana-momonogi",
+                                japaneseName = ""
+                            )
+                        )
+                    )
+                )
+            )
+            val merged = repo.mergeVideo(base, refreshed, DEFAULT_SITE_ID)
+            assertEquals("桃乃木かな", merged.infoRows.single().chips.single().japaneseName)
+        } finally {
+            scope.cancel()
+        }
+    }
+
     private fun fullHint(
         normalizedCode: String = "SNOS-461",
         hasDetailFields: Boolean = true,

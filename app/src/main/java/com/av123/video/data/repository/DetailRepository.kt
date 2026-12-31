@@ -1090,7 +1090,10 @@ class DetailRepository(
             val fromOverride = actressOverrideRepository?.let { repo ->
                 runCatchingCancellable {
                     repo.findOverride(normalizedSite, chip.path, chip.text, chip.japaneseName)
-                }.getOrNull()?.tpdbJapaneseName?.takeIf { hasJapaneseScript(it) }
+                }.getOrNull()?.let { override ->
+                    override.customJapaneseName.takeIf { hasJapaneseScript(it) }
+                        ?: override.tpdbJapaneseName.takeIf { hasJapaneseScript(it) }
+                }
             }
             val fromFollowed = fromOverride ?: followedList.firstOrNull { followed ->
                 matchesFollowedActress(followed, chip, slug) &&
@@ -1200,6 +1203,25 @@ class DetailRepository(
         val resolvedSite = detail.siteId.ifBlank { base.siteId.ifBlank { siteId } }
         val normalizedDetail = if (detail.siteId == resolvedSite) detail else detail.copy(siteId = resolvedSite)
         val coverMerged = CoverUrlPolicy.mergePreferBetterCover(normalizedDetail, base)
+        val mergedInfoRows = if (detail.infoRows.isNotEmpty()) {
+            val cachedJaLookup = buildMap {
+                base.infoRows.asSequence()
+                    .flatMap { it.chips.asSequence() }
+                    .forEach { chip ->
+                        val ja = chip.japaneseName.trim()
+                        if (ja.isNotBlank() && hasJapaneseScript(ja)) {
+                            put(chip.path, ja)
+                            extractActressSlugFromPath(chip.path)?.lowercase(Locale.ROOT)?.let { slug ->
+                                put("slug:$slug", ja)
+                            }
+                        }
+                    }
+            }
+            if (cachedJaLookup.isEmpty()) detail.infoRows
+            else applyActressJapaneseNames(detail, cachedJaLookup).infoRows
+        } else {
+            base.infoRows
+        }
         return base.copy(
             title = detail.title.ifBlank { base.title },
             englishTitle = detail.englishTitle.ifBlank { base.englishTitle },
@@ -1212,7 +1234,7 @@ class DetailRepository(
             isManualCover = coverMerged.isManualCover,
             embedUrl = detail.embedUrl.ifBlank { base.embedUrl },
             synopsis = detail.synopsis.ifBlank { base.synopsis },
-            infoRows = detail.infoRows.ifEmpty { base.infoRows },
+            infoRows = mergedInfoRows,
             year = if (detail.year > 0) detail.year else base.year,
             episodeCount = maxOf(detail.episodeCount, base.episodeCount),
             episodes = detail.episodes.ifEmpty { base.episodes },
