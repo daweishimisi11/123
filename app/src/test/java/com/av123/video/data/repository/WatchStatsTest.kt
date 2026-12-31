@@ -1,8 +1,13 @@
 package com.av123.video.data.repository
 
 import com.av123.video.data.db.WatchDailyEntity
+import com.av123.video.data.model.DEFAULT_SITE_ID
+import com.av123.video.data.model.InfoChip
 import com.av123.video.data.model.Video
+import com.av123.video.data.model.VideoInfoRow
 import com.av123.video.data.model.WatchRecord
+import com.av123.video.data.source.GURU_SITE_ID
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,9 +23,27 @@ class WatchStatsTest {
         id: String,
         category: String,
         positionMs: Long,
-        durationMs: Long
+        durationMs: Long,
+        siteId: String = DEFAULT_SITE_ID,
+        infoRows: List<VideoInfoRow> = if (category.isBlank()) {
+            emptyList()
+        } else {
+            listOf(
+                VideoInfoRow(
+                    label = "类别",
+                    value = category.trim(),
+                    chips = listOf(InfoChip(text = category.trim(), path = "/cat/${category.trim()}"))
+                )
+            )
+        }
     ) = WatchRecord(
-        video = Video(id = id, title = id, category = category),
+        video = Video(
+            id = id,
+            title = id,
+            category = category,
+            siteId = siteId,
+            infoRows = infoRows
+        ),
         positionMs = positionMs,
         durationMs = durationMs,
         watchedAt = 0L
@@ -214,6 +237,103 @@ class WatchStatsTest {
 
         assertEquals(
             listOf("剧情" to 2, "动作" to 1, "喜剧" to 1),
+            stats.categories.map { it.category to it.count }
+        )
+    }
+
+    @Test
+    fun categories_usesInfoRowCategoriesAcrossSitesAndIgnoresVideoCategoryFallback() {
+        val records = listOf(
+            // 123av: video.category 是「类型」(有码)，真正类别在 infoRows「类别」
+            record(
+                id = "av-1",
+                category = "有码",
+                positionMs = 1,
+                durationMs = 1,
+                siteId = DEFAULT_SITE_ID,
+                infoRows = listOf(
+                    VideoInfoRow("类型", "有码", listOf(InfoChip("有码", "/cn/censored"))),
+                    VideoInfoRow(
+                        "类别",
+                        "剧情, Big Tits",
+                        listOf(
+                            InfoChip("剧情", "/cn/genres/1"),
+                            InfoChip("Big Tits", "/cn/genres/2"),
+                            InfoChip("big tits", "/cn/genres/2-dup") // 单部去重
+                        )
+                    )
+                )
+            ),
+            // LTX: 旧缓存仍为「标签」表头，video.category 为 LTX Restored，应归一化统计为类别
+            record(
+                id = "ltx-1",
+                category = "LTX Restored",
+                positionMs = 1,
+                durationMs = 1,
+                siteId = LTXJAV_SITE_ID,
+                infoRows = listOf(
+                    VideoInfoRow("类型", "Jasna LTX Restored", listOf(InfoChip("Jasna LTX Restored", "/videos?category=ltx-restored"))),
+                    VideoInfoRow(
+                        "标签",
+                        "Big Tits, Doggystyle",
+                        listOf(
+                            InfoChip("Big Tits", "/videos?tag=big-tits"),
+                            InfoChip("Doggystyle", "/videos?tag=doggystyle")
+                        )
+                    )
+                )
+            ),
+            // Guru: 多类别全部计入，且大小写合并到高频展示形态
+            record(
+                id = "guru-1",
+                category = "big tits",
+                positionMs = 1,
+                durationMs = 1,
+                siteId = GURU_SITE_ID,
+                infoRows = listOf(
+                    VideoInfoRow(
+                        "类别",
+                        "big tits, POV",
+                        listOf(
+                            InfoChip("big tits", "/categories/big-tits/"),
+                            InfoChip("POV", "/categories/pov/")
+                        )
+                    )
+                )
+            ),
+            // 无「类别」行时，不把 video.category 兜底值（如 有码/LTX Restored/Latest）混入统计
+            record(
+                id = "fallback-123",
+                category = "有码",
+                positionMs = 1,
+                durationMs = 1,
+                siteId = DEFAULT_SITE_ID,
+                infoRows = emptyList()
+            ),
+            record(
+                id = "fallback-ltx",
+                category = "LTX Restored",
+                positionMs = 1,
+                durationMs = 1,
+                siteId = LTXJAV_SITE_ID,
+                infoRows = emptyList()
+            ),
+            // 纯文本「类别」行（无 chips）支持按逗号/顿号拆分
+            record(
+                id = "plain-1",
+                category = "Latest",
+                positionMs = 1,
+                durationMs = 1,
+                siteId = DEFAULT_SITE_ID,
+                infoRows = listOf(
+                    VideoInfoRow("类别", "剧情，喜剧、POV")
+                )
+            )
+        )
+
+        val stats = buildWatchStats(emptyList(), records, today)
+        assertEquals(
+            listOf("Big Tits" to 3, "POV" to 2, "剧情" to 2, "Doggystyle" to 1, "喜剧" to 1),
             stats.categories.map { it.category to it.count }
         )
     }

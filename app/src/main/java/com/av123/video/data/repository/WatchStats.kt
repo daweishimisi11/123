@@ -2,9 +2,11 @@ package com.av123.video.data.repository
 
 import com.av123.video.data.db.WatchDailyEntity
 import com.av123.video.data.model.WatchRecord
+import com.av123.video.data.source.extractVideoCategories
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import java.util.Locale
 
 /** 某一天的观看时长（统计页近 7 天柱图单元） */
 data class DayWatch(
@@ -27,7 +29,7 @@ data class CategoryStat(
  * - [finishedVideos] 已看完影片数（进度 ≥ [FINISHED_THRESHOLD]）
  * - [streakDays] 截至今天/昨天的连续观看天数
  * - [activeDays] 有观看时长记录的总天数
- * - [categories] 分类影片数，按数量降序、名称升序，UI 取前 3
+ * - [categories] 类别（infoRows「类别」行）出现影片数，按数量降序、名称升序，UI 取前 3
  * - [totalMs] 全部日期累计播放时长
  * - [longestStreak] 历史上最长的连续观看天数
  * - [continueWatching] 已起播但未看完的影片数（0 < 进度 < [FINISHED_THRESHOLD]）
@@ -147,12 +149,24 @@ fun buildWatchStats(
             record.positionMs.toFloat() / record.durationMs >= FINISHED_THRESHOLD
     }
 
-    val categories = records
-        .map { it.video.category.trim() }
-        .filter { it.isNotEmpty() }
-        .groupingBy { it }
-        .eachCount()
-        .map { (category, count) -> CategoryStat(category, count) }
+    val categoryCounts = HashMap<String, Int>()
+    val categoryDisplayCounts = HashMap<String, MutableMap<String, Int>>()
+    for (record in records) {
+        for (category in extractVideoCategories(record.video)) {
+            val key = category.lowercase(Locale.ROOT)
+            categoryCounts[key] = (categoryCounts[key] ?: 0) + 1
+            val variants = categoryDisplayCounts.getOrPut(key) { LinkedHashMap() }
+            variants[category] = (variants[category] ?: 0) + 1
+        }
+    }
+    val categories = categoryCounts
+        .map { (key, count) ->
+            val display = categoryDisplayCounts[key]
+                ?.maxByOrNull { it.value }
+                ?.key
+                ?: key
+            CategoryStat(display, count)
+        }
         .sortedWith(compareByDescending<CategoryStat> { it.count }.thenBy { it.category })
 
     // 历史最长连续：按有观看时长的日期升序，逐段数连续天数
