@@ -244,4 +244,50 @@ class JavTpdbAutoEnricherTest {
         assertNull(overrideDao.findBySitePath("/cn/actresses/nobody"))
         assertNotNull(negDao.get("jav:123av:/cn/actresses/nobody"))
     }
+
+    @Test
+    fun recognizesNormalizedSimplifiedCreatorLabelForAutoEnrichAndLocalBirthdays() = runBlocking {
+        val overrideDao = FakeOverrideDao()
+        val negDao = FakeNegativeDao()
+        val video = Video(
+            id = "v5",
+            title = "Normalized Label",
+            category = "c",
+            code = "TEST-005",
+            siteId = DEFAULT_SITE_ID,
+            infoRows = listOf(
+                VideoInfoRow(
+                    label = "女优",
+                    value = "Kana Momonogi",
+                    chips = listOf(InfoChip("Kana Momonogi", "/cn/actresses/kana-momonogi"))
+                )
+            )
+        )
+        val enricher = JavTpdbAutoEnricher(
+            overrideDaoProvider = { overrideDao },
+            negativeDaoProvider = { negDao },
+            multiVariantSearcher = { _, _, _ ->
+                listOf(
+                    TpdbPerformerCandidate(
+                        id = "p-kana",
+                        name = "Kana Momonogi",
+                        japaneseName = "桃乃木かな",
+                        birthday = "1996-12-24"
+                    )
+                )
+            },
+            codeLookup = { _, _ -> emptyList() },
+            performerDetailFetcher = { _, _ -> null },
+            clockMs = { 1_000L }
+        )
+
+        var emitted: Map<String, String> = emptyMap()
+        enricher.enrichMissingCreators(video, "token") { emitted = it }
+
+        assertEquals("1996-12-24", emitted["/cn/actresses/kana-momonogi"])
+        assertEquals(
+            mapOf("/cn/actresses/kana-momonogi" to "1996-12-24"),
+            enricher.loadLocalBirthdays(video)
+        )
+    }
 }

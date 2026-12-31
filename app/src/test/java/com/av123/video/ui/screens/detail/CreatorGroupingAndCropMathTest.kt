@@ -2,13 +2,26 @@ package com.av123.video.ui.screens.detail
 
 import androidx.compose.ui.geometry.Offset
 import com.av123.video.data.model.InfoChip
+import com.av123.video.data.model.VideoInfoRow
 import com.av123.video.data.tpdb.TpdbGender
+import com.av123.video.data.tpdb.WesternTpdbAutoEnricher
 import com.av123.video.ui.screens.channels.clampCropOffsets
 import com.av123.video.ui.screens.channels.computeFocalZoomOffset
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CreatorGroupingAndCropMathTest {
+
+    @Test
+    fun `isCreatorRow recognizes normalized simplified label`() {
+        val row = VideoInfoRow(
+            label = "女优",
+            value = "Kana Momonogi",
+            chips = listOf(InfoChip(text = "Kana Momonogi", path = "/cn/actresses/kana-momonogi"))
+        )
+        assertTrue(WesternTpdbAutoEnricher.isCreatorRow(row))
+    }
 
     @Test
     fun `groupCreatorsByGenderLines groups non-male, unknown, and male preserving intra-group order`() {

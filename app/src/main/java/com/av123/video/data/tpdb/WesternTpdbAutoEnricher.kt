@@ -505,7 +505,7 @@ class WesternTpdbAutoEnricher(
 
         private val CREATOR_ROW_LABELS = setOf(
             "models", "model", "performers", "performer", "pornstars", "pornstar", "cast",
-            "演员", "创作者", "女優", "actresses", "actress"
+            "演员", "创作者", "女优", "女優", "actresses", "actress"
         )
     }
 }

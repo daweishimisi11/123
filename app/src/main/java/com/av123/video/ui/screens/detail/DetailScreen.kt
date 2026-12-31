@@ -128,6 +128,7 @@ import com.av123.video.ui.util.rememberDownloadNotificationPermissionRequester
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.rememberIsExpandedScreen
 import com.av123.video.ui.util.rememberRealLandscape
+import com.av123.video.ui.util.rememberResumeTick
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -285,6 +286,12 @@ fun DetailScreen(
     }
     val creatorGenders by detailViewModel.creatorGenders.collectAsStateWithLifecycle()
     val creatorBirthdays by detailViewModel.creatorBirthdays.collectAsStateWithLifecycle()
+    val resumeTick = rememberResumeTick()
+    LaunchedEffect(resumeTick) {
+        if (resumeTick > 0) {
+            detailViewModel.refreshLocalCreatorBirthdays()
+        }
+    }
     val video by detailViewModel.video.collectAsStateWithLifecycle()
     val isLoading by detailViewModel.isLoading.collectAsStateWithLifecycle()
     val directResolvePending by detailViewModel.directResolvePending.collectAsStateWithLifecycle()

@@ -1012,6 +1012,32 @@ internal class DetailViewModel(
         }
     }
 
+    /** 返回详情页时零网络刷新创作者本地生日映射（例如从演员页手动拉取 TPDB 后返回） */
+    fun refreshLocalCreatorBirthdays() {
+        val current = _video.value ?: return
+        viewModelScope.launch {
+            when (siteCapabilities.tpdbProfile) {
+                TpdbProfile.JAV -> {
+                    val enricher = javTpdbEnricher ?: return@launch
+                    val localBirthdays = enricher.loadLocalBirthdays(current)
+                    if (localBirthdays != _creatorBirthdays.value) {
+                        _creatorBirthdays.value = localBirthdays
+                    }
+                }
+                TpdbProfile.WESTERN -> {
+                    val enricher = westernTpdbEnricher ?: return@launch
+                    val localRoom = enricher.applyLocalCacheFromRoom(current)
+                    if (localRoom.birthdaysByPath != _creatorBirthdays.value) {
+                        _creatorBirthdays.value = localRoom.birthdaysByPath
+                    }
+                    if (localRoom.gendersByPath.isNotEmpty()) {
+                        _creatorGenders.value = _creatorGenders.value + localRoom.gendersByPath
+                    }
+                }
+            }
+        }
+    }
+
     private fun scheduleJavTpdbEnrichment(video: Video) {
         if (siteCapabilities.tpdbProfile != TpdbProfile.JAV) return
         val enricher = javTpdbEnricher ?: return
