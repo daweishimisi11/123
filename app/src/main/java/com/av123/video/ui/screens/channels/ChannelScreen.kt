@@ -162,6 +162,8 @@ fun ChannelScreen(
     var showCoverPickerSheet by remember { mutableStateOf(false) }
     var cropTargetVideo by remember { mutableStateOf<Video?>(null) }
     var showTpdbMatchSheet by remember { mutableStateOf(false) }
+    var showTpdbImagePickerSheet by remember { mutableStateOf(false) }
+    var cropTpdbImageUrl by remember { mutableStateOf<String?>(null) }
     var showManualBindSheet by remember { mutableStateOf(false) }
     val followPickerScope = rememberCoroutineScope()
     val followPickerLoadJob = remember { arrayOfNulls<Job>(1) }
@@ -200,6 +202,7 @@ fun ChannelScreen(
         }
     }
     val tpdbSheetState by viewModel.tpdbSheetState.collectAsStateWithLifecycle()
+    val tpdbImagePickerState by viewModel.tpdbImagePickerState.collectAsStateWithLifecycle()
     val manualBindSheetState by viewModel.manualBindSheetState.collectAsStateWithLifecycle()
     val pageCodeVideos = remember(state.videos) {
         extractDeduplicatedPageCodeVideos(state.videos)
@@ -457,6 +460,16 @@ fun ChannelScreen(
                             viewModel.openTpdbMatchSheet()
                             showTpdbMatchSheet = true
                         },
+                        onOpenTpdbImageCrop = {
+                            showTpdbImagePickerSheet = true
+                            viewModel.tryOpenTpdbImagePickerFromSaved(
+                                onFallbackOpenMatch = {
+                                    showTpdbImagePickerSheet = false
+                                    viewModel.openTpdbMatchSheet()
+                                    showTpdbMatchSheet = true
+                                }
+                            )
+                        },
                         onClearTpdb = { viewModel.clearTpdbEnrichment() }
                     )
                 }
@@ -558,6 +571,16 @@ fun ChannelScreen(
                     onOpenTpdbMatch = {
                         viewModel.openTpdbMatchSheet()
                         showTpdbMatchSheet = true
+                    },
+                    onOpenTpdbImageCrop = {
+                        showTpdbImagePickerSheet = true
+                        viewModel.tryOpenTpdbImagePickerFromSaved(
+                            onFallbackOpenMatch = {
+                                showTpdbImagePickerSheet = false
+                                viewModel.openTpdbMatchSheet()
+                                showTpdbMatchSheet = true
+                            }
+                        )
                     },
                     onClearTpdb = { viewModel.clearTpdbEnrichment() }
                 )
@@ -853,7 +876,44 @@ fun ChannelScreen(
                 showTpdbMatchSheet = false
                 viewModel.applyTpdbCandidate(candidate, force)
             },
+            onCropFromImages = { candidate ->
+                showTpdbMatchSheet = false
+                viewModel.openTpdbImagePickerForCandidate(candidate)
+                showTpdbImagePickerSheet = true
+            },
             onDismiss = { showTpdbMatchSheet = false }
+        )
+    }
+
+    if (showTpdbImagePickerSheet) {
+        TpdbImagePickerSheet(
+            imageUrls = tpdbImagePickerState.imageUrls,
+            isLoading = tpdbImagePickerState.isLoading,
+            errorMessage = tpdbImagePickerState.errorMessage,
+            onSelectImageUrl = { url ->
+                showTpdbImagePickerSheet = false
+                cropTpdbImageUrl = url
+            },
+            onDismiss = {
+                viewModel.dismissTpdbImagePicker()
+                showTpdbImagePickerSheet = false
+            }
+        )
+    }
+
+    cropTpdbImageUrl?.let { targetUrl ->
+        ActressAvatarCropDialog(
+            imageUrl = targetUrl,
+            reselectLabel = stringResource(R.string.actress_tpdb_image_picker_reselect),
+            onReselect = {
+                cropTpdbImageUrl = null
+                showTpdbImagePickerSheet = true
+            },
+            onDismiss = { cropTpdbImageUrl = null },
+            onConfirmBitmap = { cropped ->
+                cropTpdbImageUrl = null
+                viewModel.saveCroppedAvatar(context.applicationContext, cropped)
+            }
         )
     }
 

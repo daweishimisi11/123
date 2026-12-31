@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -239,6 +240,7 @@ internal fun TpdbMatchSheet(
     onSelectCandidate: (TpdbPerformerCandidate) -> Unit,
     onForceAvatarChange: (Boolean) -> Unit,
     onConfirmApply: (TpdbPerformerCandidate, Boolean) -> Unit,
+    onCropFromImages: ((TpdbPerformerCandidate) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -424,14 +426,32 @@ internal fun TpdbMatchSheet(
                         }
                     }
 
-                    Button(
-                        onClick = {
-                            selectedCandidate?.let { onConfirmApply(it, state.forceUseTpdbAvatar) }
-                        },
-                        enabled = selectedCandidate != null && !state.isLoading,
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(stringResource(R.string.actress_tpdb_apply_confirm))
+                        if (onCropFromImages != null && selectedCandidate != null) {
+                            OutlinedButton(
+                                onClick = { onCropFromImages(selectedCandidate) },
+                                enabled = !state.isLoading && (
+                                    selectedCandidate.imageUrls.isNotEmpty() ||
+                                        selectedCandidate.avatarUrl.isNotBlank() ||
+                                        selectedCandidate.id.isNotBlank()
+                                    ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(stringResource(R.string.actress_tpdb_crop_from_images))
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                selectedCandidate?.let { onConfirmApply(it, state.forceUseTpdbAvatar) }
+                            },
+                            enabled = selectedCandidate != null && !state.isLoading,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(stringResource(R.string.actress_tpdb_apply_confirm))
+                        }
                     }
                 }
             }

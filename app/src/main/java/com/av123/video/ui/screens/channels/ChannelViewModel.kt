@@ -145,6 +145,15 @@ class ChannelViewModel(
     private val _tpdbSheetState = MutableStateFlow(TpdbMatchSheetState())
     internal val tpdbSheetState: StateFlow<TpdbMatchSheetState> = _tpdbSheetState.asStateFlow()
 
+    internal data class TpdbImagePickerState(
+        val isLoading: Boolean = false,
+        val imageUrls: List<String> = emptyList(),
+        val errorMessage: String? = null
+    )
+
+    private val _tpdbImagePickerState = MutableStateFlow(TpdbImagePickerState())
+    internal val tpdbImagePickerState: StateFlow<TpdbImagePickerState> = _tpdbImagePickerState.asStateFlow()
+
     private val _manualBindSheetState = MutableStateFlow(ManualBindSheetState())
     internal val manualBindSheetState: StateFlow<ManualBindSheetState> = _manualBindSheetState.asStateFlow()
 
@@ -157,6 +166,7 @@ class ChannelViewModel(
     private var manualBindJob: Job? = null
     private var manualBindAvatarEnrichJob: Job? = null
     private var tpdbSearchJob: Job? = null
+    private var tpdbImagePickerJob: Job? = null
     private var tpdbSearchGeneration = 0L
 
     init {
@@ -579,6 +589,119 @@ class ChannelViewModel(
 
     fun selectTpdbCandidate(candidate: TpdbPerformerCandidate) {
         _tpdbSheetState.update { it.copy(selectedCandidateId = candidate.id) }
+    }
+
+    /**
+     * 打开 TPDB 返图选择器：先展示候选自带的去重图片，
+     * 再按 performerId 后台补拉完整详情以汇入 `posters` / `images` 等更多高清图。
+     */
+    fun openTpdbImagePickerForCandidate(candidate: TpdbPerformerCandidate) {
+        tpdbImagePickerJob?.cancel()
+        val initialUrls = buildList {
+            addAll(candidate.imageUrls)
+            if (candidate.avatarUrl.isNotBlank()) add(candidate.avatarUrl)
+        }.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val token = tokenProvider().trim()
+        val canFetchMore = tpdbClient != null && token.isNotBlank() && candidate.id.isNotBlank()
+        _tpdbImagePickerState.value = TpdbImagePickerState(
+            isLoading = canFetchMore,
+            imageUrls = initialUrls,
+            errorMessage = null
+        )
+        if (!canFetchMore) return
+        tpdbImagePickerJob = viewModelScope.launch {
+            runCatchingCancellable {
+                tpdbClient.fetchPerformerDetail(candidate.id, token)
+            }.onSuccess { detail ->
+                val merged = buildList {
+                    addAll(initialUrls)
+                    if (detail != null) {
+                        addAll(detail.imageUrls)
+                        if (detail.avatarUrl.isNotBlank()) add(detail.avatarUrl)
+                    }
+                }.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                _tpdbImagePickerState.value = TpdbImagePickerState(
+                    isLoading = false,
+                    imageUrls = merged,
+                    errorMessage = null
+                )
+            }.onFailure { e ->
+                _tpdbImagePickerState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = if (it.imageUrls.isEmpty()) mapTpdbErrorMessage(e) else null
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * 从创作者菜单直接打开 TPDB 返图选择器：
+     * 若已有已绑定的 `tpdbPerformerId` 且有 Token 则拉取完整返图；否则返回 false 交由 UI 打开匹配弹窗。
+     */
+    fun tryOpenTpdbImagePickerFromSaved(onFallbackOpenMatch: () -> Unit) {
+        val overrideRepo = actressOverrideRepository ?: run {
+            onFallbackOpenMatch()
+            return
+        }
+        val baseProfile = repository.rawChannelActressProfile(siteId, path)
+            ?: state.value.actressProfile
+            ?: run {
+                onFallbackOpenMatch()
+                return
+            }
+        val token = tokenProvider().trim()
+        if (tpdbClient == null || token.isBlank()) {
+            onFallbackOpenMatch()
+            return
+        }
+        tpdbImagePickerJob?.cancel()
+        _tpdbImagePickerState.value = TpdbImagePickerState(isLoading = true)
+        viewModelScope.launch {
+            val override = runCatchingCancellable {
+                overrideRepo.findOverride(siteId, path, baseProfile.name, baseProfile.japaneseName)
+            }.getOrNull()
+            val performerId = override?.tpdbPerformerId?.trim().orEmpty()
+            val savedAvatar = override?.tpdbAvatarUrl?.trim().orEmpty()
+            if (performerId.isBlank()) {
+                onFallbackOpenMatch()
+                return@launch
+            }
+            val initialUrls = listOfNotNull(savedAvatar.takeIf { it.isNotBlank() })
+            _tpdbImagePickerState.value = TpdbImagePickerState(
+                isLoading = true,
+                imageUrls = initialUrls,
+                errorMessage = null
+            )
+            runCatchingCancellable {
+                tpdbClient.fetchPerformerDetail(performerId, token)
+            }.onSuccess { detail ->
+                val merged = buildList {
+                    if (detail != null) {
+                        addAll(detail.imageUrls)
+                        if (detail.avatarUrl.isNotBlank()) add(detail.avatarUrl)
+                    }
+                    addAll(initialUrls)
+                }.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                _tpdbImagePickerState.value = TpdbImagePickerState(
+                    isLoading = false,
+                    imageUrls = merged,
+                    errorMessage = null
+                )
+            }.onFailure { e ->
+                _tpdbImagePickerState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = if (it.imageUrls.isEmpty()) mapTpdbErrorMessage(e) else null
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissTpdbImagePicker() {
+        tpdbImagePickerJob?.cancel()
     }
 
     fun saveTpdbTokenAndSearch(token: String) {

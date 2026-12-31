@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,9 +25,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -42,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,6 +62,7 @@ import com.av123.video.ui.screens.followed.buildFollowedAliasEntries
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -73,6 +80,7 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.repository.FollowedActress
 import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
+import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.theme.Motion
 import com.av123.video.data.model.ActressProfile
@@ -124,6 +132,7 @@ internal fun ActressHero(
     onOpenBindPeer: (() -> Unit)? = null,
     onUnbindPeer: (() -> Unit)? = null,
     onOpenTpdbMatch: (() -> Unit)? = null,
+    onOpenTpdbImageCrop: (() -> Unit)? = null,
     onClearTpdb: (() -> Unit)? = null,
     pageSiteId: String? = null,
     onOpenActressPath: ((siteId: String, path: String) -> Unit)? = null,
@@ -209,6 +218,7 @@ internal fun ActressHero(
         onOpenBindPeer = onOpenBindPeer,
         onUnbindPeer = onUnbindPeer,
         onOpenTpdbMatch = onOpenTpdbMatch,
+        onOpenTpdbImageCrop = onOpenTpdbImageCrop,
         onClearTpdb = onClearTpdb,
         aliasPathsCount = aliasEntries.size,
         onOpenAliasManage = onOpenAliasManage,
@@ -311,6 +321,7 @@ internal fun ActressHeroCard(
     onOpenBindPeer: (() -> Unit)? = null,
     onUnbindPeer: (() -> Unit)? = null,
     onOpenTpdbMatch: (() -> Unit)? = null,
+    onOpenTpdbImageCrop: (() -> Unit)? = null,
     onClearTpdb: (() -> Unit)? = null,
     aliasPathsCount: Int = 0,
     onOpenAliasManage: (() -> Unit)? = null,
@@ -318,6 +329,7 @@ internal fun ActressHeroCard(
 ) {
     val haptics = rememberAppHaptics()
     var menuExpanded by remember { mutableStateOf(false) }
+    var showAliasesDialog by remember { mutableStateOf(false) }
     val showMoreMenu = onOpenCoverCrop != null ||
         onOpenCustomAvatar != null ||
         (canEditManualJapaneseName && onOpenManualJapaneseName != null) ||
@@ -328,11 +340,8 @@ internal fun ActressHeroCard(
     val (primaryDisplayName, secondaryJapaneseName) = remember(profile.name, profile.japaneseName) {
         splitActressBilingualLines(profile.name, profile.japaneseName)
     }
-    // 属性原文按中点拆成独立标签（如「38岁 · 163cm · 88-59-85 · E罩杯」）
-    val metaTokens = remember(profile.meta) {
-        profile.meta.split('·', '・', '•')
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
+    val attributeChips = remember(profile) {
+        buildActressAttributeChips(profile)
     }
     val colorScheme = MaterialTheme.colorScheme
 
@@ -406,13 +415,37 @@ internal fun ActressHeroCard(
                         )
                     }
                     if (profile.aliases.isNotEmpty()) {
+                        var aliasesOverflow by remember(profile.aliases) { mutableStateOf(false) }
                         Text(
                             text = "aka  ${profile.aliases.joinToString(" · ")}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { result ->
+                                aliasesOverflow = result.hasVisualOverflow
+                            },
+                            modifier = Modifier
+                                .clip(AppShapes.Small)
+                                .clickable {
+                                    haptics.tick()
+                                    showAliasesDialog = true
+                                }
+                                .padding(vertical = 1.dp)
                         )
+                        if (aliasesOverflow) {
+                            Text(
+                                text = "查看全部 ${profile.aliases.size} 个别名",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clip(AppShapes.Small)
+                                    .clickable {
+                                        haptics.tick()
+                                        showAliasesDialog = true
+                                    }
+                            )
+                        }
                     }
                 }
                 if (showMoreMenu) {
@@ -536,6 +569,15 @@ internal fun ActressHeroCard(
                                         onOpenTpdbMatch()
                                     }
                                 )
+                                onOpenTpdbImageCrop?.let { openTpdbCrop ->
+                                    DropdownMenuItem(
+                                        text = { MenuText(stringResource(R.string.actress_menu_crop_tpdb_avatar)) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            openTpdbCrop()
+                                        }
+                                    )
+                                }
                                 if (profile.hasTpdbEnrichment && onClearTpdb != null) {
                                     DropdownMenuItem(
                                         text = { MenuText(stringResource(R.string.actress_menu_clear_tpdb)) },
@@ -550,49 +592,8 @@ internal fun ActressHeroCard(
                     }
                 }
             }
-            // 属性与 TPDB 扩展标签整卡宽度排布，自动换行（空值与 no/null 不占位）
-            val extraProfileChips = remember(
-                profile.birthplace,
-                profile.birthplaceCode,
-                profile.nationality,
-                profile.astrology,
-                profile.weight,
-                profile.hairColour,
-                profile.eyeColour,
-                profile.tattoos,
-                profile.piercings
-            ) {
-                buildList {
-                    val flag = countryCodeToFlagEmoji(profile.birthplaceCode)
-                    if (profile.birthplace.isNotBlank()) {
-                        add(if (flag.isNotBlank()) "$flag ${profile.birthplace}" else profile.birthplace)
-                    }
-                    if (profile.nationality.isNotBlank()) {
-                        add("国籍 ${profile.nationality}")
-                    }
-                    if (profile.astrology.isNotBlank()) {
-                        val signEmoji = astrologyToEmoji(profile.astrology)
-                        add(if (signEmoji.isNotBlank()) "$signEmoji ${profile.astrology}" else profile.astrology)
-                    }
-                    if (profile.weight.isNotBlank()) {
-                        add(profile.weight)
-                    }
-                    if (profile.hairColour.isNotBlank()) {
-                        add("发色 ${profile.hairColour}")
-                    }
-                    if (profile.eyeColour.isNotBlank()) {
-                        add("瞳色 ${profile.eyeColour}")
-                    }
-                    if (profile.tattoos.isNotBlank()) {
-                        add("纹身 ${profile.tattoos}")
-                    }
-                    if (profile.piercings.isNotBlank()) {
-                        add("穿孔 ${profile.piercings}")
-                    }
-                }
-            }
-            val allChips = metaTokens + extraProfileChips
-            if (allChips.isNotEmpty()) {
+            // 三站统一结构化属性标签（去重、固定顺序、舍去血型、发色/瞳色带圆点色标、纹身/穿孔全文展示、长按可复制）
+            if (attributeChips.isNotEmpty()) {
                 FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -600,19 +601,49 @@ internal fun ActressHeroCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    allChips.forEach { token ->
+                    attributeChips.forEach { chip ->
                         Surface(
                             shape = AppShapes.Small,
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier
+                                .clip(AppShapes.Small)
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = {
+                                        if (onCopyName != null && chip.copyValue.isNotBlank()) {
+                                            haptics.tick()
+                                            onCopyName(chip.copyValue)
+                                        }
+                                    }
+                                )
                         ) {
-                            Text(
-                                text = token,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                if (chip.swatchColors.isNotEmpty()) {
+                                    val dotModifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                    if (chip.swatchColors.size == 1) {
+                                        Box(modifier = dotModifier.background(chip.swatchColors.first()))
+                                    } else {
+                                        Box(
+                                            modifier = dotModifier.background(
+                                                Brush.horizontalGradient(chip.swatchColors)
+                                            )
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = chip.displayText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = if (chip.unlimitedLines) Int.MAX_VALUE else 2,
+                                    overflow = if (chip.unlimitedLines) TextOverflow.Clip else TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -655,11 +686,10 @@ internal fun ActressHeroCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 stats.forEach { (value, label) ->
                     Column(
-                        modifier = Modifier.weight(1f),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
@@ -667,17 +697,79 @@ internal fun ActressHeroCard(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(top = 2.dp)
                         )
                     }
                 }
+            }
+            if (showAliasesDialog && profile.aliases.isNotEmpty()) {
+                AppAlertDialog(
+                    onDismissRequest = { showAliasesDialog = false },
+                    title = {
+                        Text(
+                            text = "别名（${profile.aliases.size}）",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    },
+                    text = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            profile.aliases.forEach { alias ->
+                                Surface(
+                                    shape = AppShapes.Small,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(AppShapes.Small)
+                                        .clickable {
+                                            haptics.tick()
+                                            onCopyName?.invoke(alias)
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = alias,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = AppIcons.ContentCopy,
+                                            contentDescription = "复制",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showAliasesDialog = false }) {
+                            Text("关闭")
+                        }
+                    }
+                )
             }
             if (aliasPathsCount >= 2 && onOpenAliasManage != null) {
                 Spacer(Modifier.height(12.dp))
@@ -905,6 +997,7 @@ internal fun VideosGrid(
     onOpenBindPeer: (() -> Unit)? = null,
     onUnbindPeer: (() -> Unit)? = null,
     onOpenTpdbMatch: (() -> Unit)? = null,
+    onOpenTpdbImageCrop: (() -> Unit)? = null,
     onClearTpdb: (() -> Unit)? = null,
     siteId: String? = null,
     onOpenActressPath: ((siteId: String, path: String) -> Unit)? = null,
@@ -953,6 +1046,7 @@ internal fun VideosGrid(
                     onOpenBindPeer = onOpenBindPeer,
                     onUnbindPeer = onUnbindPeer,
                     onOpenTpdbMatch = onOpenTpdbMatch,
+                    onOpenTpdbImageCrop = onOpenTpdbImageCrop,
                     onClearTpdb = onClearTpdb,
                     pageSiteId = siteId,
                     onOpenActressPath = onOpenActressPath,
