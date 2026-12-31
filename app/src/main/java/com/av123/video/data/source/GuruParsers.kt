@@ -1154,15 +1154,7 @@ internal object GuruParsers {
     }
 
     internal fun localizeDetailRowLabel(rawLabel: String): String =
-        when (rawLabel.trim().lowercase(Locale.ROOT)) {
-            "upload date", "posted date", "date" -> "日期"
-            "channel", "studio", "site" -> "片商"
-            "network" -> "厂牌"
-            "pornstars", "pornstar", "models", "model", "performers", "performer", "cast" -> "演员"
-            "categories", "category" -> "类别"
-            "tags", "tag" -> "标签"
-            else -> rawLabel.trim()
-        }
+        normalizeDetailInfoRowLabel(rawLabel)
 
     internal fun localizeGuruOptionLabel(rawLabel: String): String =
         when (rawLabel.trim().lowercase(Locale.ROOT)) {

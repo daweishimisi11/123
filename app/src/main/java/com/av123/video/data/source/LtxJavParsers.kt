@@ -591,6 +591,10 @@ internal object LtxJavParsers {
             val rawLabel = group.selectFirst("span.text-on-surface-faint")?.text()?.trim().orEmpty()
                 .removeSuffix(":").trim()
             if (rawLabel.isBlank()) return@forEach
+            // Restored with 固定为 Jasna LTX，无区分价值，直接丢弃不进入 infoRows / 页面缓存
+            if (rawLabel.equals("Restored with", ignoreCase = true) ||
+                rawLabel.equals("修复引擎", ignoreCase = true)
+            ) return@forEach
             val chips = group.select("a[href]").mapNotNull { link ->
                 val text = link.text().trim()
                 val path = normalizeRelativePath(link.attr("href"))
@@ -612,7 +616,7 @@ internal object LtxJavParsers {
             }
             if (textVal.isNotBlank() || chips.isNotEmpty()) {
                 infoRows += VideoInfoRow(
-                    label = localizePropLabel(rawLabel),
+                    label = normalizeDetailInfoRowLabel(rawLabel),
                     value = textVal,
                     chips = chips
                 )
@@ -1107,17 +1111,6 @@ internal object LtxJavParsers {
             return "$year-$month"
         }
         return trimmed
-    }
-
-    private fun localizePropLabel(rawLabel: String): String = when (rawLabel.lowercase(Locale.ROOT)) {
-        "code" -> "番号"
-        "released" -> "发布日期"
-        "label" -> "厂牌"
-        "director" -> "导演"
-        "restored with" -> "修复引擎"
-        "type" -> "类型"
-        "studio" -> "制作商"
-        else -> rawLabel
     }
 
     private val JsonPrimitive?.contentOrNull: String?

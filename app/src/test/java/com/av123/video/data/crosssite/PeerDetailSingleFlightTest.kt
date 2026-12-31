@@ -242,7 +242,7 @@ class PeerDetailSingleFlightTest {
             assertEquals(10_000L + PEER_HINT_POSITIVE_TTL_MS, hint.expiresAt)
 
             assertEquals("共享结果补全简介", enriched.synopsis)
-            assertTrue(enriched.infoRows.any { it.label == "发布日期" && it.value == "2024-05-01" })
+            assertTrue(enriched.infoRows.any { it.label == "日期" && it.value == "2024-05-01" })
             assertTrue(
                 enriched.alternateVersions.any {
                     it.siteId == DEFAULT_SITE_ID && it.videoId == "snos-461"

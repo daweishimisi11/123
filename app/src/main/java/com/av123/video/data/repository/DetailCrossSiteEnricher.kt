@@ -18,11 +18,13 @@ import com.av123.video.data.model.VideoInfoRow
 import com.av123.video.data.model.VideoVersionLink
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.runCatchingCancellable
+import com.av123.video.data.source.DETAIL_LABEL_DATE
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.SiteRegistry
 import com.av123.video.data.source.VideoCodeNormalizer
 import com.av123.video.data.source.defaultClusterPeerSiteId
 import com.av123.video.data.source.isDefaultClusterSite
+import com.av123.video.data.source.normalizeDetailInfoRows
 import com.av123.video.data.source.VideoDetail
 import com.av123.video.data.source.VideoSite
 import kotlinx.coroutines.async
@@ -67,7 +69,8 @@ internal class DetailCrossSiteEnricher(
         video: Video,
         related: List<Video> = emptyList()
     ): Video = coroutineScope {
-        val normalized = if (video.siteId.isBlank()) video.copy(siteId = DEFAULT_SITE_ID) else video
+        val base = if (video.siteId.isBlank()) video.copy(siteId = DEFAULT_SITE_ID) else video
+        val normalized = base.copy(infoRows = normalizeDetailInfoRows(base.infoRows))
         if (!isDefaultClusterSite(normalized.siteId) ||
             siteRegistry?.capabilitiesFor(normalized.siteId)?.supportsCrossSite == false
         ) {
@@ -720,7 +723,7 @@ internal class DetailCrossSiteEnricher(
             null
         } else {
             VideoInfoRow(
-                label = hint.releaseDateLabel.ifBlank { "发布日期" },
+                label = DETAIL_LABEL_DATE,
                 value = hint.releaseDateValue
             )
         }
@@ -738,6 +741,7 @@ internal class DetailCrossSiteEnricher(
         PeerDetailEnrichment(
             synopsis = peer.synopsis.trim(),
             releaseDateRow = peer.infoRows.firstOrNull(::isReleaseDateInfoRow)
+                ?.let { if (it.label == DETAIL_LABEL_DATE) it else it.copy(label = DETAIL_LABEL_DATE) }
         )
 
     /** LTX 详情页从同番号 123av 页面补全的字段 */

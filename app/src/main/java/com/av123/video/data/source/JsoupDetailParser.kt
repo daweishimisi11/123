@@ -64,8 +64,8 @@ internal fun JsoupVideoDataSource.parseDetailDocument(
     val enTitle = if (isEnMain) title else ""
 
     // 详情键值对：dt 字段名 -> dd 字段值，按网页文档顺序保留；
-    // chips 取 dd 内所有带 href 的同站链接（类型/演员/制作商/系列/类别/标签 等胶囊按钮），
-    // 保留跳转路径供点击进入对应视频流；代码/发布日期等纯文本行 chips 为空
+    // chips 取 dd 内所有带 href 的同站链接（类型/演员/片商/系列/类别/标签 等胶囊按钮），
+    // 保留跳转路径供点击进入对应视频流；代码/日期等纯文本行 chips 为空
     val rows = doc.select(config.detailInfoRow).mapNotNull { row ->
         val label = row.selectFirst(config.detailInfoLabel)?.text()?.trim().orEmpty()
         val dd = row.selectFirst(config.detailInfoValue) ?: return@mapNotNull null
@@ -81,7 +81,7 @@ internal fun JsoupVideoDataSource.parseDetailDocument(
             }
         }
         VideoInfoRow(
-            label = label,
+            label = normalizeDetailInfoRowLabel(label),
             value = dd.text().trim(),
             chips = chips
         )

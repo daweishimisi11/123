@@ -217,8 +217,10 @@ object VideoCodeNormalizer {
         val normalizedRows = if (video.infoRows.isEmpty()) {
             video.infoRows
         } else {
-            var rowsChanged = false
-            val updated = video.infoRows.map { row ->
+            // 统一两字表头并剔除修复引擎行（兼容旧缓存/收藏/历史记录中的旧数据）
+            val normalizedLabels = normalizeDetailInfoRows(video.infoRows)
+            var rowsChanged = normalizedLabels !== video.infoRows
+            val updated = normalizedLabels.map { row ->
                 val isCodeRow = row.label.contains("代码", ignoreCase = true) ||
                     row.label.contains("代碼", ignoreCase = true) ||
                     row.label.contains("code", ignoreCase = true) ||

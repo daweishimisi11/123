@@ -336,7 +336,7 @@ class JsoupVideoDataSource(
      *   注意 url 是嵌入播放页而非 mp4/m3u8，ExoPlayer 不能直接播，真实流地址
      *   需由无头 WebView 加载该页拦截
      * - 统计：.watch__metaitem（发布时间 / 观看数）
-     * - 详情：.watch__info-row 内 dt=字段名、dd=字段值（代码/类型/发布日期/演员/制作商/类别/标签）
+     * - 详情：.watch__info-row 内 dt=字段名、dd=字段值（代码/类型/日期/演员/片商/类别/标签）
      */
     override suspend fun fetchVideoDetail(reference: Video): VideoDetail = withContext(Dispatchers.IO) {
         val url = reference.sourcePageUrl.ifBlank {

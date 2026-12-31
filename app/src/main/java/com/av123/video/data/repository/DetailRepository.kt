@@ -21,6 +21,7 @@ import com.av123.video.data.net.AppErrorKind
 import com.av123.video.data.net.ErrorReporter
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.runCatchingCancellable
+import com.av123.video.data.source.DETAIL_LABEL_DATE
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.data.source.isDefaultClusterSite
 import com.av123.video.data.source.SiteRegistry
@@ -30,6 +31,7 @@ import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.extractEnglishActressKeys
 import com.av123.video.data.source.extractJapaneseActressKeys
 import com.av123.video.data.source.hasJapaneseScript
+import com.av123.video.data.source.isDateInfoRow
 import com.av123.video.data.source.isLtxActressAvatarUrl
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.data.source.matchesActressCrossSite
@@ -1250,14 +1252,14 @@ fun dedupRelated(videos: List<Video>, currentVideoId: String, limit: Int = 6): L
     return result
 }
 
-/** 详情信息行中的「发布日期」行 */
-internal fun isReleaseDateInfoRow(row: VideoInfoRow): Boolean =
-    row.value.isNotBlank() && row.label.trim() == "发布日期"
+/** 详情信息行中的日期行（兼容旧缓存「发布日期」表头） */
+internal fun isReleaseDateInfoRow(row: VideoInfoRow): Boolean = isDateInfoRow(row)
 
 /**
- * 把 123 的「发布日期」行补进 LTX 信息区：
+ * 把 123 的日期行补进 LTX 信息区：
  * - 本站已有日期行时不动，避免出现两行日期；
- * - 插到「番号/代码」行之后，与网页信息区顺序一致。
+ * - 插到「番号/代码」行之后，与网页信息区顺序一致；
+ * - 表头统一为两字「日期」。
  */
 internal fun mergePeerReleaseDateRow(
     current: List<VideoInfoRow>,
@@ -1267,5 +1269,7 @@ internal fun mergePeerReleaseDateRow(
     val peerRow = peerRows.firstOrNull(::isReleaseDateInfoRow) ?: return current
     val codeIndex = current.indexOfFirst { it.label.trim() == "番号" || it.label.trim() == "代码" }
     val insertAt = if (codeIndex >= 0) codeIndex + 1 else current.size
-    return current.toMutableList().apply { add(insertAt, peerRow) }
+    return current.toMutableList().apply {
+        add(insertAt, if (peerRow.label == DETAIL_LABEL_DATE) peerRow else peerRow.copy(label = DETAIL_LABEL_DATE))
+    }
 }

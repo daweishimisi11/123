@@ -352,6 +352,31 @@ class JsoupParserTest {
     }
 
     @Test
+    fun parseDetailDocument_normalizesInfoRowLabelsToTwoChars() {
+        val html = """
+            <html><body>
+            <h1 class="watch__title">SNOS-461 详情页</h1>
+            <div class="watch__info-row"><dt>代码</dt><dd>SNOS-461</dd></div>
+            <div class="watch__info-row"><dt>发布日期</dt><dd>2026-11-06</dd></div>
+            <div class="watch__info-row"><dt>制作商</dt><dd><a href="/cn/makers/s1">S1 NO.1 STYLE</a></dd></div>
+            <div class="watch__info-row"><dt>系列</dt><dd><a href="/cn/series/abc">ABC</a></dd></div>
+            </body></html>
+        """.trimIndent()
+
+        val detail = source.parseDetailDocument(
+            Jsoup.parse(html, "https://123av.com/"),
+            Video(id = "snos-461", title = "", category = ""),
+            resolvedUrl = "https://123av.com/cn/v/snos-461"
+        )
+
+        requireNotNull(detail)
+        assertEquals(listOf("代码", "日期", "片商", "系列"), detail.infoRows.map { it.label })
+        assertEquals("2026-11-06", detail.infoRows[1].value)
+        assertEquals(2026, detail.year)
+        assertTrue(detail.infoRows.all { it.label.length == 2 })
+    }
+
+    @Test
     fun parseDetailDocument_resolvesProtocolRelativeAndRelativeEpisodeUrls() {
         val playerPayload = """[{\u0022url\u0022:\u0022https:\/\/123av.com\/e\/1\u0022,\u0022name\u0022:\u0022第1集\u0022},{\u0022url\u0022:\u0022\/\/123av.com\/e\/2\u0022,\u0022name\u0022:\u0022第2集\u0022},{\u0022url\u0022:\u0022\/e\/3\u0022,\u0022name\u0022:\u0022第3集\u0022}]"""
         val html = """

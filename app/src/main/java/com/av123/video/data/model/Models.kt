@@ -47,7 +47,7 @@ data class Video(
     val views: Long = 0L,
     val viewsText: String = "",
     val publishedAgo: String = "",
-    /** 详情页信息行（代码/类型/发布日期/演员/制作商/系列/类别/标签…），按网页顺序排列 */
+    /** 详情页信息行（代码/类型/日期/演员/片商/系列/类别/标签…），表头统一两字，按网页顺序排列 */
     val infoRows: List<VideoInfoRow> = emptyList(),
     /** 同片其他版本快捷跳转（仅网页存在对应链接时填充，如 有码 <-> 无码流出） */
     val alternateVersions: List<VideoVersionLink> = emptyList(),
@@ -134,7 +134,7 @@ private fun trimOneDecimal(value: Double): String =
     else String.format(Locale.US, "%.1f", value)
 
 /**
- * 详情信息行里的可点击胶囊（类型/演员/制作商/系列/类别/标签 等 a 链接）：
+ * 详情信息行里的可点击胶囊（类型/演员/片商/系列/类别/标签 等 a 链接）：
  * [text] 为胶囊显示文案，[path] 为站点相对路径（如 /cn/genres/11），点击后进入对应视频流，
  * [japaneseName] 为演员对应的日文原名（非演员胶囊为空串），
  * [avatarUrl] 为演员头像地址（非演员胶囊或无可用头像时为空串）。

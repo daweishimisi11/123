@@ -458,7 +458,7 @@ class DetailCrossSiteEnrichmentTest {
             // 时长不参与跨站补全：保持 LTX 自己的角标时长
             assertEquals("32:15", result.durationText)
             // 发布日期插在番号行之后，番号行原样保留
-            assertEquals(listOf("番号", "发布日期"), result.infoRows.map { it.label })
+            assertEquals(listOf("番号", "日期"), result.infoRows.map { it.label })
             assertEquals("2024-05-01", result.infoRows.last().value)
             assertEquals(listOf("/cn/v/snos-461"), fetchedDetailPaths)
 
@@ -509,7 +509,7 @@ class DetailCrossSiteEnrichmentTest {
                 )
             )
             // 本站字段齐全：一行都不改，也不再打对端请求
-            assertEquals(listOf("番号", "发布日期"), result.infoRows.map { it.label })
+            assertEquals(listOf("番号", "日期"), result.infoRows.map { it.label })
             assertTrue(fetchedDetailPaths.isEmpty())
         } finally {
             scope.cancel()
@@ -1117,7 +1117,7 @@ class DetailCrossSiteEnrichmentTest {
             val result = repo.enrichCrossSite(ltxBlankSynopsisVideo())
 
             assertEquals("提示简介", result.synopsis)
-            assertEquals(listOf("番号", "发布日期"), result.infoRows.map { it.label })
+            assertEquals(listOf("番号", "日期"), result.infoRows.map { it.label })
             assertEquals("2024-05-01", result.infoRows.last().value)
             assertEquals(2, result.alternateVersions.size)
             assertEquals("snos-461", result.alternateVersions.first().videoId)
@@ -1165,7 +1165,7 @@ class DetailCrossSiteEnrichmentTest {
             val result = repo.enrichCrossSite(ltxBlankSynopsisVideo())
 
             assertEquals("", result.synopsis)
-            assertTrue(result.infoRows.none { it.label == "发布日期" })
+            assertTrue(result.infoRows.none { it.label == "日期" || it.label == "发布日期" })
             assertEquals(0, avSite.fetchVideoDetailCalls)
             assertEquals(0, avSite.fetchVideoDetailMainOnlyCalls)
             assertEquals(0, avSite.searchCalls)
@@ -1424,7 +1424,7 @@ class DetailCrossSiteEnrichmentTest {
             )
 
             assertEquals("", result.synopsis)
-            assertTrue(result.infoRows.none { it.label == "发布日期" })
+            assertTrue(result.infoRows.none { it.label == "日期" || it.label == "发布日期" })
             assertEquals(0, avSite.fetchVideoDetailCalls)
             assertEquals(0, avSite.fetchVideoDetailMainOnlyCalls)
             assertEquals(0, avSite.searchCalls)

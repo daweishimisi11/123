@@ -129,6 +129,26 @@ class VideoCodeNormalizerTest {
     }
 
     @Test
+    fun normalizeVideoPresentation_dropsRestoredEngineAndNormalizesTwoCharLabels() {
+        val legacy = Video(
+            id = "snos-461",
+            title = "SNOS-461-L",
+            category = "",
+            code = "SNOS-461",
+            infoRows = listOf(
+                VideoInfoRow(label = "番号", value = "SNOS-461-L"),
+                VideoInfoRow(label = "修复引擎", value = "Jasna LTX"),
+                VideoInfoRow(label = "发布日期", value = "2026-11-06"),
+                VideoInfoRow(label = "制作商", value = "S1 NO.1 STYLE")
+            )
+        )
+        val normalized = VideoCodeNormalizer.normalizeVideoPresentation(legacy)
+        assertEquals(listOf("番号", "日期", "片商"), normalized.infoRows.map { it.label })
+        assertEquals("2026-11-06", normalized.infoRows[1].value)
+        assertTrue(normalized.infoRows.all { it.label.length == 2 })
+    }
+
+    @Test
     fun candidatePeerSlugs_containsNormalizedAndFallbackForms() {
         val candidates = VideoCodeNormalizer.candidatePeerSlugs("fc2-ppv-4025269", "FC2-PPV-4025269")
         assertTrue("fc2-ppv-4025269" in candidates)
