@@ -1,0 +1,67 @@
+[
+  {
+    "id": "M02-01",
+    "severity": "P1",
+    "module": "02-offline-download",
+    "files": [
+      "app/src/main/java/com/av123/video/data/playback/Mp4DownloadStore.kt",
+      "app/src/main/java/com/av123/video/data/playback/Mp4DownloadManager.kt"
+    ],
+    "title": "MP4 离线下载索引先删后改名且丢弃 .tmp，崩溃窗口后重启丢失全部下载记录并产生孤儿文件",
+    "root_cause": "Mp4DownloadStore.saveAllLocked 在 tmp.writeText 成功后先执行 indexFile.delete() 删除旧索引，再 tmp.renameTo(indexFile)；rename 失败或不存在时回退直接 indexFile.writeText(encoded) 原地截断写。进程在删除与改名之间被杀或回退写入中途断电/写满，会导致正式索引缺失或半写 JSON 而完整数据留在 .tmp。loadReconciled 只读 indexFile 且不读 .tmp，遇缺失/空白/解析失败一律返回 emptyList()；随后任意一次 persistEntries 用新内存列表覆盖索引，已下载 .mp4 虽在磁盘却永久从列表消失。",
+    "minimal_fix_plan": "1) saveAllLocked 去掉预先 indexFile.delete()，同分区直接 tmp.renameTo(indexFile)（覆盖目标），回退分支也写独立临时文件后再改名，禁止对 indexFile 原地 writeText；2) loadReconciled 在 indexFile 缺失、读取失败或 JSON 解析失败时尝试解析同目录 .tmp 快照，成功则恢复索引并补写正式文件；3) 解析彻底失败且磁盘存在非空坏索引时，不要立即用空 entries 自动覆写原索引。",
+    "suggested_test_file": "app/src/test/java/com/av123/video/data/playback/Mp4DownloadTest.kt"
+  },
+  {
+    "id": "M11-01",
+    "severity": "P1",
+    "module": "11-other-screens",
+    "files": [
+      "app/src/main/java/com/av123/video/ui/screens/followed/FollowedViewModel.kt",
+      "app/src/main/java/com/av123/video/ui/screens/followed/FollowedSplitContent.kt"
+    ],
+    "title": "FollowedViewModel 分页被刷新取消后无 finally 复位 loadingMore，刷新失败分支永久卡死分页",
+    "root_cause": "loadMore 在 448 行把 loadingMore 置 true 后仅在成功(506)/失败结果(478)分支复位，协程取消无 finally；loadActress 在 785 行 loadMoreJobs.remove(feedKey)?.cancel() 取消分页 Job，并在 788 行仅 copy(loading=true) 保留旧 loadingMore=true；若随后的刷新请求失败(!result.succeeded)，852-855 行分支只 copy(loading=false, error=...) 漏掉 loadingMore=false。此后 loadMore 第 444 行与 FollowedSplitContent 第 922 行因 loadingMore==true 永远拦截加载更多。",
+    "minimal_fix_plan": "1) loadMore 的 vmScope.launch 主体用 try/finally 包裹，在 finally 中仅当 loadMoreJobs[feedKey] 仍为当前协程 Job（或额外比对启动时捕获的 job 引用）时 updateFeedState 置 loadingMore=false；2) 同步在 loadActress 第 788 行 copy 与第 852 行失败分支显式写入 loadingMore = false，消除取消与失败两条路径的残留。",
+    "suggested_test_file": "app/src/test/java/com/av123/video/ui/screens/followed/FollowedViewModelTest.kt"
+  },
+  {
+    "id": "M01-01",
+    "severity": "P1",
+    "module": "01-media-cache",
+    "files": [
+      "app/src/main/java/com/av123/video/data/playback/Mp4RangeCacheStore.kt"
+    ],
+    "title": "MP4 Range 缓存索引损坏或空白时启动对账把非 null 空集当白名单，误删全部 .blk 分片目录",
+    "root_cause": "Mp4RangeCacheStore.loadAndReconcile 在索引文件不存在、空白或 JSON 解析失败时通过 getOrDefault(Mp4RangeCacheIndexSnapshot()) 得到空 entries，随后第 73 行把 reconciled.map { it.entryId }.toSet()（非 null 的 emptySet）传给 cleanupTempFilesAndOrphansLocked；第 92 行判断 keepEntryIds != null && child.name !in keepEntryIds 对所有条目目录成立并 deleteRecursively()。且第 88 行在恢复前先把 .tmp 索引删除，第 129-137 行持久化又存在先删后改名与原地 writeText 的非原子窗口，容易制造损坏索引并切断恢复线索。",
+    "minimal_fix_plan": "1) 区分“索引成功解析（含合法空 entries）”与“索引读取/解析失败”：解析失败时调用 cleanupTempFilesAndOrphansLocked(keepEntryIds = null)（只清理 .tmp 临时文件，绝不删除任何 entry 目录），并置加载失败标记跳过启动覆盖写盘；2) 索引持久化去掉 indexFile.delete() 与原地 writeText 回退，同分区直接 rename 覆盖；3) 清理逻辑不要在校验恢复前删除 .tmp 索引副本。",
+    "suggested_test_file": "app/src/test/java/com/av123/video/data/playback/Mp4RangeCacheTest.kt"
+  },
+  {
+    "id": "M07-01",
+    "severity": "P1",
+    "module": "07-db-backup-prefs",
+    "files": [
+      "app/src/main/java/com/av123/video/ui/screens/settings/SettingsCategoryScreen.kt",
+      "app/src/main/java/com/av123/video/data/repository/BackupBundle.kt"
+    ],
+    "title": "备份导入在 20MB 上限校验之前无上限 readText() 全量读入内存，选中超大文件触发 OOM",
+    "root_cause": "SettingsCategoryScreen importLauncher 回调中先通过 bufferedReader().readText() 把 SAF uri 指向的全部内容读成单个 String（UTF-16 占用约为字节数 2 倍），20MB 上限检查在之后才进入 decodeBackupEnvelope(raw.length > MAX_BACKUP_CHARS) 时执行。选择数百 MB 以上的文本/伪 JSON 文件时先撑大堆内存引发 OutOfMemoryError（runCatching 无法挽回已发生的内存压力与后续 LMK/崩溃风险）。",
+    "minimal_fix_plan": "将限长读取逻辑下沉为纯 JVM 工具函数（如 readBackupTextLimited(inputStream, maxChars)），用 CharArray(64KB) 循环 read 并累计字符数，超过 MAX_BACKUP_CHARS + 1 立即停止读取并抛专门超限异常（或返回明确超限结果），UI 层在 IO 线程调用该函数后再执行预览；可同时参考 OpenableColumns.SIZE 提前提示但不作为唯一防线。",
+    "suggested_test_file": "app/src/test/java/com/av123/video/data/repository/BackupBundleStreamLimitTest.kt"
+  },
+  {
+    "id": "M07-02",
+    "severity": "P1",
+    "module": "07-db-backup-prefs",
+    "files": [
+      "app/src/main/java/com/av123/video/ui/screens/settings/SettingsCategoryScreen.kt",
+      "app/src/main/java/com/av123/video/data/repository/BackupBundleRepository.kt",
+      "app/src/main/java/com/av123/video/data/repository/BackupBundle.kt"
+    ],
+    "title": "备份预览在主线程同步执行 toByteArray 大数组拷贝与两次全量 JSON 解析，导致严重卡顿/ANR",
+    "root_cause": "SettingsCategoryScreen 第 165 行 scope.launch 默认在 Main 线程，withContext(Dispatchers.IO) 只包住文件 readText，第 172 行回到 Main 执行非 suspend 的 previewBackupJson。其内部 decodeBackupEnvelope 先 raw.toByteArray(Charsets.UTF_8).size 仅为取字节数复制出 20~60MB byte[]，随后第 193 行 BackupJson.parseToJsonElement(raw) 建整棵 JsonElement 树，第 198 行又调 decodeBackupBundle(raw)（旧格式分支同理 decodeBackupData(raw)）对原始字符串再做一次完整解析，产生长时间主线程阻塞与 GC 抖动。",
+    "minimal_fix_plan": "1) 把预览调用放入 withContext(Dispatchers.Default)（或将 previewBackupJson 改为 suspend 内部切换 Default）；2) 读取文件时记录真实字节数传入 previewBackupJson(raw, sizeBytes)，删除仅为取长度而做的 raw.toByteArray() 全量拷贝；3) 已 parseToJsonElement 得到 root 后直接用 BackupJson.decodeFromJsonElement<BackupBundle>(root)（非 bundle 分支 decodeFromJsonElement<BackupData>(root)）复用已解析树，消除对 raw 的第二次完整字符串解码。",
+    "suggested_test_file": "app/src/test/java/com/av123/video/data/repository/BackupBundlePreviewTest.kt"
+  }
+]
