@@ -5,6 +5,9 @@ import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,7 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -43,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,11 +54,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.av123.video.R
 import com.av123.video.data.importing.FavoriteImportCodeParser
@@ -70,6 +78,7 @@ import com.av123.video.ui.components.AppModalBottomSheet
 import com.av123.video.ui.components.appOverlayTextShadow
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -252,25 +261,58 @@ internal fun FavoritesImportSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         } else {
+                            val scheme = MaterialTheme.colorScheme
+                            val density = LocalDensity.current
                             val selectedGroup = groups.firstOrNull { it.id == selectedGroupId }
+                            var anchorWidthPx by remember { mutableIntStateOf(0) }
+                            var anchorHeightPx by remember { mutableIntStateOf(0) }
+                            val triggerBorderColor by animateColorAsState(
+                                targetValue = if (groupMenuExpanded) {
+                                    scheme.primary
+                                } else {
+                                    scheme.outline.copy(alpha = 0.6f)
+                                },
+                                animationSpec = Motion.MorphColorSpring,
+                                label = "groupTriggerBorder"
+                            )
+                            val arrowRotation = animateFloatAsState(
+                                targetValue = if (groupMenuExpanded) 180f else 0f,
+                                animationSpec = Motion.Overlay,
+                                label = "groupTriggerArrow"
+                            )
+                            val triggerWidthDp = with(density) { anchorWidthPx.toDp() }
+                            val triggerHeightDp = with(density) { anchorHeightPx.toDp() }
+                            val menuOffset = if (anchorHeightPx > 0) {
+                                DpOffset(0.dp, triggerHeightDp + 4.dp)
+                            } else {
+                                DpOffset(0.dp, 0.dp)
+                            }
+
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .onSizeChanged { size ->
+                                            anchorWidthPx = size.width
+                                            anchorHeightPx = size.height
+                                        }
                                         .clip(AppShapes.Medium)
                                         .border(
-                                            width = 1.dp,
-                                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                            width = if (groupMenuExpanded) 1.5.dp else 1.dp,
+                                            color = triggerBorderColor,
                                             shape = AppShapes.Medium
                                         )
-                                        .clickable { groupMenuExpanded = true }
+                                        .clickable {
+                                            haptics.tick()
+                                            groupMenuExpanded = !groupMenuExpanded
+                                        }
                                         .padding(horizontal = 14.dp, vertical = 12.dp)
                                 ) {
                                     Icon(
                                         AppIcons.Folder,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = scheme.primary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(10.dp))
@@ -285,28 +327,100 @@ internal fun FavoritesImportSheet(
                                     Icon(
                                         AppIcons.KeyboardArrowDown,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        tint = if (groupMenuExpanded) {
+                                            scheme.primary
+                                        } else {
+                                            scheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.graphicsLayer {
+                                            rotationZ = arrowRotation.value
+                                        }
                                     )
                                 }
                                 AppDropdownMenu(
                                     expanded = groupMenuExpanded,
-                                    onDismissRequest = { groupMenuExpanded = false }
+                                    onDismissRequest = { groupMenuExpanded = false },
+                                    offset = menuOffset,
+                                    shape = AppShapes.Large,
+                                    border = BorderStroke(
+                                        width = 0.5.dp,
+                                        color = scheme.outlineVariant.copy(alpha = 0.32f)
+                                    ),
+                                    modifier = if (anchorWidthPx > 0) {
+                                        Modifier.width(triggerWidthDp)
+                                    } else {
+                                        Modifier
+                                    }
                                 ) {
                                     groups.forEach { group ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = group.name,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                        val isSelected = group.id == selectedGroupId
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .then(
+                                                    if (anchorWidthPx > 0) {
+                                                        Modifier.width(triggerWidthDp)
+                                                    } else {
+                                                        Modifier.fillMaxWidth()
+                                                    }
                                                 )
-                                            },
-                                            onClick = {
-                                                selectedGroupId = group.id
-                                                groupError = null
-                                                groupMenuExpanded = false
+                                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                                .clip(AppShapes.Small)
+                                                .background(
+                                                    if (isSelected) {
+                                                        scheme.primary.copy(alpha = 0.10f)
+                                                    } else {
+                                                        Color.Transparent
+                                                    }
+                                                )
+                                                .clickable {
+                                                    haptics.tick()
+                                                    selectedGroupId = group.id
+                                                    groupError = null
+                                                    groupMenuExpanded = false
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 11.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = AppIcons.Folder,
+                                                contentDescription = null,
+                                                tint = if (isSelected) {
+                                                    scheme.primary
+                                                } else {
+                                                    scheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Text(
+                                                text = group.name,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontWeight = if (isSelected) {
+                                                        FontWeight.SemiBold
+                                                    } else {
+                                                        FontWeight.Normal
+                                                    },
+                                                    shadow = appOverlayTextShadow()
+                                                ),
+                                                color = if (isSelected) {
+                                                    scheme.primary
+                                                } else {
+                                                    scheme.onSurface
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (isSelected) {
+                                                Spacer(Modifier.width(8.dp))
+                                                Icon(
+                                                    imageVector = AppIcons.Check,
+                                                    contentDescription = null,
+                                                    tint = scheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
                                             }
-                                        )
+                                        }
                                     }
                                 }
                             }
