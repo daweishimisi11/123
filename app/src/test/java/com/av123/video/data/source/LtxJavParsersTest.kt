@@ -264,7 +264,7 @@ class LtxJavParsersTest {
         assertTrue(video.infoRows.none { it.label == "修复引擎" || it.value.equals("Jasna LTX", ignoreCase = true) })
         assertTrue("表头均为两字: ${video.infoRows.map { it.label }}", video.infoRows.all { it.label.length == 2 })
         assertTrue(video.infoRows.any { row ->
-            row.label == "女优" && row.chips.any {
+            row.label == "演员" && row.chips.any {
                 it.path == "/idol/kanna-seto" &&
                     it.avatarUrl == "https://ltxjav.com/avatars/kanna-seto.webp"
             }
@@ -504,7 +504,7 @@ class LtxJavParsersTest {
                 siteId = LTXJAV_SITE_ID
             )
         )
-        val actressChip = videoDetail.video!!.infoRows.first { it.label == "女优" }.chips.single()
+        val actressChip = videoDetail.video!!.infoRows.first { it.label == "演员" }.chips.single()
         assertEquals("Kanna Seto", actressChip.text)
         assertEquals("瀬戸環奈", actressChip.japaneseName)
         assertEquals("Kanna Seto (瀬戸環奈)", actressChip.displayText())
@@ -579,7 +579,7 @@ class LtxJavParsersTest {
         assertEquals("ABC-123-L Co-starring Special", video.title)
         assertEquals("LTX Restored", video.category)
 
-        val actressRow = video.infoRows.single { it.label == "女优" }
+        val actressRow = video.infoRows.single { it.label == "演员" }
         assertEquals(3, actressRow.chips.size)
 
         assertEquals("Kanna Seto", actressRow.chips[0].text)

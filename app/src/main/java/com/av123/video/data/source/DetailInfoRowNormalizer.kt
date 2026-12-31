@@ -25,8 +25,7 @@ internal fun normalizeDetailInfoRowLabel(rawLabel: String): String {
 
         "厂牌", "廠牌", "レーベル", "label", "network" -> "厂牌"
         "导演", "導演", "監督", "director" -> "导演"
-        "女優", "女优" -> "女优"
-        "演员", "演員", "俳優", "actress", "actresses", "performer", "performers",
+        "演员", "演員", "俳優", "女優", "女优", "actress", "actresses", "performer", "performers",
         "pornstar", "pornstars", "model", "models", "cast" -> "演员"
 
         "类型", "類型", "ジャンル", "type", "genre", "genres" -> "类型"

@@ -579,7 +579,7 @@ internal object LtxJavParsers {
         }
         if (actressChips.isNotEmpty()) {
             infoRows += VideoInfoRow(
-                label = "女优",
+                label = "演员",
                 value = actressChips.joinToString(", ") { it.text },
                 chips = actressChips
             )
