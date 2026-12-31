@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
+import com.av123.video.data.crosssite.HornyjavCoverFetcher
+import com.av123.video.data.db.ManualCoverEntity
 import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.diagnostics.DiagnosticLogStore
 import com.av123.video.data.diagnostics.DiagnosticStage
@@ -259,6 +261,10 @@ internal class DetailViewModel(
     private val _coverActionInFlight = MutableStateFlow(false)
     val coverActionInFlight: StateFlow<Boolean> = _coverActionInFlight.asStateFlow()
 
+    /** 菜单是否显示「恢复默认封面」：仅存在非 ltx_fallback 的真实外部替换记录时为 true */
+    private val _canRestoreManualCover = MutableStateFlow(false)
+    val canRestoreManualCover: StateFlow<Boolean> = _canRestoreManualCover.asStateFlow()
+
     /** 手动封面操作反馈事件，由页面统一转成 Snackbar 提示 */
     private val _coverActionFeedback = MutableSharedFlow<CoverActionFeedback>(extraBufferCapacity = 4)
     val coverActionFeedback: SharedFlow<CoverActionFeedback> = _coverActionFeedback.asSharedFlow()
@@ -455,7 +461,9 @@ internal class DetailViewModel(
         } else {
             CoverUrlPolicy.mergePreferBetterCover(listCached, offlineSnapshot)
         }
-        _video.value = initialVideo?.let(::applyWesternLocalCacheIfApplicable)
+        val resolvedInitial = initialVideo?.let(::applyWesternLocalCacheIfApplicable)
+        _video.value = resolvedInitial
+        refreshCanRestoreManualCover(resolvedInitial)
         initialVideo?.let { initial ->
             if (CoverCacheManager.isStandard123Cover(initial)) {
                 preloadHighResCover(initial)
@@ -847,6 +855,7 @@ internal class DetailViewModel(
                         mergePreserveEnrichedFields(it, _video.value)
                     )
                     _video.value = mergedFallback
+                    refreshCanRestoreManualCover(mergedFallback)
                     if (CoverCacheManager.isStandard123Cover(mergedFallback)) {
                         preloadHighResCover(mergedFallback)
                     }
@@ -891,6 +900,7 @@ internal class DetailViewModel(
         val mergedInitial = mergePreserveEnrichedFields(result.video, _video.value)
         val initialWithWesternCache = applyWesternLocalCacheIfApplicable(mergedInitial)
         _video.value = initialWithWesternCache
+        refreshCanRestoreManualCover(initialWithWesternCache)
         if (pendingHistoryCommit) commitHistoryNow()
         if (pendingDiskMetaUpdate) {
             pendingDiskMetaUpdate = false
@@ -1158,7 +1168,7 @@ internal class DetailViewModel(
         val repository = manualCoverRepository
         if (repository == null) {
             emitCoverFeedback(
-                if (current.isManualCover) CoverActionFeedback.RESTORE_FAILED
+                if (_canRestoreManualCover.value) CoverActionFeedback.RESTORE_FAILED
                 else CoverActionFeedback.REPLACE_FAILED
             )
             return
@@ -1167,9 +1177,8 @@ internal class DetailViewModel(
         viewModelScope.launch {
             try {
                 val normalizedCode = VideoCodeNormalizer.normalizeCode(current.code.ifBlank { current.id })
-                val hasManualRecord = current.isManualCover ||
-                    (normalizedCode.isNotBlank() && repository.lookup(normalizedCode) != null)
-                if (hasManualRecord) {
+                val manualRecord = if (normalizedCode.isNotBlank()) repository.lookup(normalizedCode) else null
+                if (isRestorableManualRecord(manualRecord)) {
                     restoreDefaultCover(current, repository)
                 } else {
                     replaceManualCover(current, repository)
@@ -1180,12 +1189,36 @@ internal class DetailViewModel(
         }
     }
 
+    private fun isRestorableManualRecord(record: ManualCoverEntity?): Boolean =
+        record != null && record.source != HornyjavCoverFetcher.SOURCE_LTX_FALLBACK
+
+    private fun refreshCanRestoreManualCover(video: Video?) {
+        if (_coverActionInFlight.value) return
+        val repository = manualCoverRepository
+        if (repository == null || video == null || !video.isManualCover) {
+            _canRestoreManualCover.value = false
+            return
+        }
+        val normalizedCode = VideoCodeNormalizer.normalizeCode(video.code.ifBlank { video.id })
+        if (normalizedCode.isBlank()) {
+            _canRestoreManualCover.value = false
+            return
+        }
+        viewModelScope.launch {
+            val record = runCatchingCancellable { repository.lookup(normalizedCode) }.getOrNull()
+            if (!_coverActionInFlight.value) {
+                _canRestoreManualCover.value = isRestorableManualRecord(record)
+            }
+        }
+    }
+
     private suspend fun replaceManualCover(current: Video, repository: ManualCoverRepository) {
         val oldCover = current.coverUrl
         val oldFallback = current.fallbackCoverUrl
         emitCoverFeedback(CoverActionFeedback.REPLACING)
         when (val result = repository.replaceCover(current)) {
             is ManualCoverResult.Failed -> {
+                _canRestoreManualCover.value = false
                 emitCoverFeedback(CoverActionFeedback.REPLACE_FAILED)
             }
             is ManualCoverResult.Replaced -> {
@@ -1199,6 +1232,7 @@ internal class DetailViewModel(
                     isManualCover = true
                 )
                 applyCoverOnlyUpdate(updated, oldCover, oldFallback)
+                _canRestoreManualCover.value = true
                 emitCoverFeedback(CoverActionFeedback.REPLACED)
             }
             is ManualCoverResult.FallbackLtx -> {
@@ -1212,6 +1246,8 @@ internal class DetailViewModel(
                     isManualCover = true
                 )
                 applyCoverOnlyUpdate(updated, oldCover, oldFallback)
+                // 回退固定 LTX 原封面仅用于防止被占位覆盖，不代表外部替换成功，按钮保持「替换封面」便于重试
+                _canRestoreManualCover.value = false
                 emitCoverFeedback(CoverActionFeedback.FALLBACK_LTX)
             }
         }
@@ -1221,6 +1257,7 @@ internal class DetailViewModel(
         val oldManualUrl = current.coverUrl
         val oldFallbackUrl = current.fallbackCoverUrl
         repository.restoreDefault(current)
+        _canRestoreManualCover.value = false
         val result = runCatchingCancellable {
             videoRepository.refreshDetail(
                 videoId = videoId,

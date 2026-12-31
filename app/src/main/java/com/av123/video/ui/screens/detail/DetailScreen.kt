@@ -295,6 +295,7 @@ fun DetailScreen(
         }
     }
     val video by detailViewModel.video.collectAsStateWithLifecycle()
+    val canRestoreManualCover by detailViewModel.canRestoreManualCover.collectAsStateWithLifecycle()
     val isLoading by detailViewModel.isLoading.collectAsStateWithLifecycle()
     val directResolvePending by detailViewModel.directResolvePending.collectAsStateWithLifecycle()
     // 无缓存时的详情加载错误：整屏错误态 + 重试（有缓存时走全局 Snackbar）
@@ -957,7 +958,7 @@ fun DetailScreen(
                                 text = {
                                     Text(
                                         stringResource(
-                                            if (video?.isManualCover == true) R.string.detail_menu_restore_cover
+                                            if (canRestoreManualCover) R.string.detail_menu_restore_cover
                                             else R.string.detail_menu_replace_cover
                                         ),
                                         style = MaterialTheme.typography.labelLarge.copy(

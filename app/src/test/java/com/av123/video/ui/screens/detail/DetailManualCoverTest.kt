@@ -236,6 +236,7 @@ class DetailManualCoverTest {
         assertEquals("https://ltx.example/sdab-047.webp", updated.fallbackCoverUrl)
         assertFalse(updated.isCoverResolvedFromPeer)
         assertTrue(updated.isManualCover)
+        assertTrue(harness.viewModel.canRestoreManualCover.value)
         assertEquals("hornyjav", harness.manualDao.store["SDAB-047"]?.source)
         assertTrue("SDAB-047" in harness.coverDao.deletedCodes)
         assertEquals("替换封面不得重置播放源", playbackBefore, harness.viewModel.playback.value)
@@ -259,6 +260,7 @@ class DetailManualCoverTest {
 
         val updated = harness.viewModel.video.value!!
         assertFalse(updated.isManualCover)
+        assertFalse(harness.viewModel.canRestoreManualCover.value)
         assertEquals(video.coverUrl, updated.coverUrl)
         assertTrue(harness.manualDao.store.isEmpty())
     }
@@ -276,7 +278,34 @@ class DetailManualCoverTest {
         assertEquals("https://ltx.example/sdab-047.webp", updated.coverUrl)
         assertEquals("", updated.fallbackCoverUrl)
         assertTrue(updated.isManualCover)
+        assertFalse(harness.viewModel.canRestoreManualCover.value)
         assertEquals("ltx_fallback", harness.manualDao.store["SDAB-047"]?.source)
+
+        // 再次点击应重试替换，而非误触发恢复默认删除 ltx_fallback 记录
+        harness.viewModel.toggleManualCover()
+        awaitUntil("重试收到失败反馈") { CoverActionFeedback.REPLACE_FAILED in harness.feedbacks }
+        assertFalse(harness.viewModel.canRestoreManualCover.value)
+        assertEquals("ltx_fallback", harness.manualDao.store["SDAB-047"]?.source)
+    }
+
+    @Test
+    fun `loading existing ltx_fallback record keeps replace cover action`() {
+        val video = ltxVideo(isManualCover = true)
+        val harness = createHarness(
+            initialVideo = video,
+            validFetcherUrls = emptySet(),
+            manualRecords = listOf(
+                ManualCoverEntity(
+                    normalizedCode = "SDAB-047",
+                    coverUrl = "https://ltx.example/sdab-047.webp",
+                    source = "ltx_fallback",
+                    updatedAt = 1L
+                )
+            )
+        )
+        awaitUntil("详情加载") { harness.viewModel.video.value?.id == video.id }
+        assertTrue(harness.viewModel.video.value?.isManualCover == true)
+        assertFalse(harness.viewModel.canRestoreManualCover.value)
     }
 
     @Test
@@ -304,6 +333,7 @@ class DetailManualCoverTest {
         )
         awaitUntil("详情加载") { harness.viewModel.video.value?.id == manualVideo.id }
         assertTrue(harness.viewModel.video.value?.isManualCover == true)
+        awaitUntil("可恢复默认封面状态同步") { harness.viewModel.canRestoreManualCover.value }
 
         harness.source.detailVideo = refreshedVideo
         harness.viewModel.toggleManualCover()
@@ -311,6 +341,7 @@ class DetailManualCoverTest {
 
         val updated = harness.viewModel.video.value!!
         assertFalse(updated.isManualCover)
+        assertFalse(harness.viewModel.canRestoreManualCover.value)
         assertEquals(refreshedVideo.coverUrl, updated.coverUrl)
         assertEquals(refreshedVideo.fallbackCoverUrl, updated.fallbackCoverUrl)
         assertFalse(updated.isCoverResolvedFromPeer)
