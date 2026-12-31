@@ -8,10 +8,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -53,8 +58,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -63,6 +76,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.av123.video.R
@@ -83,6 +97,13 @@ import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private val IMPORT_INPUT_MIN_HEIGHT = 120.dp
+private val IMPORT_INPUT_MAX_HEIGHT = 192.dp
+private val IMPORT_INPUT_VERTICAL_PADDING = 12.dp
+private val IMPORT_INPUT_START_PADDING = 14.dp
+private val IMPORT_INPUT_END_PADDING = 18.dp
+private val IMPORT_INPUT_EDGE_FADE_HEIGHT = 20.dp
 
 private enum class ImportTargetMode { NEW_GROUP, EXISTING_GROUP }
 
@@ -487,19 +508,81 @@ internal fun FavoritesImportSheet(
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = rawInput,
-                    onValueChange = {
-                        rawInput = it
-                        inputFeedback = null
+                val inputScheme = MaterialTheme.colorScheme
+                val inputScrollState = rememberScrollState()
+                val inputInteractionSource = remember { MutableInteractionSource() }
+                val isInputFocused by inputInteractionSource.collectIsFocusedAsState()
+                val inputBorderColor by animateColorAsState(
+                    targetValue = if (isInputFocused) {
+                        inputScheme.primary
+                    } else {
+                        inputScheme.outline.copy(alpha = 0.6f)
                     },
-                    placeholder = {
-                        Text(stringResource(R.string.favorite_import_input_hint))
-                    },
-                    minLines = 4,
-                    maxLines = 7,
-                    modifier = Modifier.fillMaxWidth()
+                    animationSpec = Motion.MorphColorSpring,
+                    label = "importInputBorder"
                 )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = IMPORT_INPUT_MIN_HEIGHT, max = IMPORT_INPUT_MAX_HEIGHT)
+                        .clip(AppShapes.Medium)
+                        .border(
+                            width = if (isInputFocused) 1.5.dp else 1.dp,
+                            color = inputBorderColor,
+                            shape = AppShapes.Medium
+                        )
+                        .verticalScrollbar(
+                            scrollState = inputScrollState,
+                            trackColor = inputScheme.onSurfaceVariant.copy(alpha = 0.12f),
+                            thumbColor = inputScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fadingVerticalEdges(
+                                scrollState = inputScrollState,
+                                fadeHeight = IMPORT_INPUT_EDGE_FADE_HEIGHT
+                            )
+                            .verticalScroll(inputScrollState)
+                    ) {
+                        BasicTextField(
+                            value = rawInput,
+                            onValueChange = {
+                                rawInput = it
+                                inputFeedback = null
+                            },
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = inputScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(inputScheme.primary),
+                            interactionSource = inputInteractionSource,
+                            modifier = Modifier.fillMaxWidth(),
+                            decorationBox = { innerTextField ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = IMPORT_INPUT_MIN_HEIGHT)
+                                        .padding(
+                                            start = IMPORT_INPUT_START_PADDING,
+                                            end = IMPORT_INPUT_END_PADDING,
+                                            top = IMPORT_INPUT_VERTICAL_PADDING,
+                                            bottom = IMPORT_INPUT_VERTICAL_PADDING
+                                        )
+                                ) {
+                                    if (rawInput.isEmpty()) {
+                                        Text(
+                                            text = stringResource(R.string.favorite_import_input_hint),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = inputScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            }
+                        )
+                    }
+                }
                 inputFeedback?.let { feedback ->
                     Text(
                         text = feedback,
@@ -770,6 +853,97 @@ internal fun FavoritesImportSheet(
             }
         }
     }
+}
+
+/**
+ * 滚动容器上下边缘动态渐隐（仅绘制阶段读取 [scrollState]，零滚动重组）：
+ * - 内容未滚动到对应方向时保持清晰不透明，配合滚动区内部留白避免首末行贴框；
+ * - 有隐藏内容时用 `BlendMode.DstIn` 柔和淡出，替代硬截断，并天然透出玻璃/深浅色底。
+ */
+private fun Modifier.fadingVerticalEdges(
+    scrollState: ScrollState,
+    fadeHeight: Dp
+): Modifier = this
+    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    .drawWithContent {
+        val height = size.height
+        if (height <= 0f) {
+            drawContent()
+            return@drawWithContent
+        }
+        val fadePx = fadeHeight.toPx().coerceAtMost(height / 2f)
+        val topStrength = if (fadePx > 0f) {
+            (scrollState.value.toFloat() / fadePx).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val remaining = (scrollState.maxValue - scrollState.value).coerceAtLeast(0)
+        val bottomStrength = if (fadePx > 0f) {
+            (remaining.toFloat() / fadePx).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        drawContent()
+        if (topStrength > 0.01f || bottomStrength > 0.01f) {
+            val topStop = (fadePx / height).coerceIn(0f, 0.5f)
+            val bottomStop = (1f - fadePx / height).coerceIn(0.5f, 1f)
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 1f - topStrength),
+                    topStop to Color.Black,
+                    bottomStop to Color.Black,
+                    1f to Color.Black.copy(alpha = 1f - bottomStrength),
+                    startY = 0f,
+                    endY = height
+                ),
+                blendMode = BlendMode.DstIn
+            )
+        }
+    }
+
+/**
+ * 右侧极简垂直滚动指示条（仅绘制阶段读取 [scrollState]，仅内容可滚动时绘制）。
+ */
+private fun Modifier.verticalScrollbar(
+    scrollState: ScrollState,
+    trackColor: Color,
+    thumbColor: Color,
+    width: Dp = 3.dp,
+    endPadding: Dp = 6.dp,
+    verticalPadding: Dp = 8.dp,
+    minThumbHeight: Dp = 24.dp
+): Modifier = drawWithContent {
+    drawContent()
+    val maxScroll = scrollState.maxValue
+    if (maxScroll <= 0 || size.height <= 0f) return@drawWithContent
+
+    val barWidthPx = width.toPx()
+    val endPaddingPx = endPadding.toPx()
+    val vertPaddingPx = verticalPadding.toPx()
+    val trackHeight = (size.height - vertPaddingPx * 2f).coerceAtLeast(0f)
+    if (trackHeight <= 0f) return@drawWithContent
+
+    val totalContentHeight = size.height + maxScroll.toFloat()
+    val viewportFraction = (size.height / totalContentHeight).coerceIn(0f, 1f)
+    val minThumbPx = minThumbHeight.toPx().coerceAtMost(trackHeight)
+    val thumbHeight = (trackHeight * viewportFraction).coerceIn(minThumbPx, trackHeight)
+    val scrollFraction = (scrollState.value.toFloat() / maxScroll.toFloat()).coerceIn(0f, 1f)
+    val thumbTop = vertPaddingPx + (trackHeight - thumbHeight) * scrollFraction
+    val barLeft = size.width - endPaddingPx - barWidthPx
+    val cornerRadius = CornerRadius(barWidthPx / 2f, barWidthPx / 2f)
+
+    drawRoundRect(
+        color = trackColor,
+        topLeft = Offset(barLeft, vertPaddingPx),
+        size = Size(barWidthPx, trackHeight),
+        cornerRadius = cornerRadius
+    )
+    drawRoundRect(
+        color = thumbColor,
+        topLeft = Offset(barLeft, thumbTop),
+        size = Size(barWidthPx, thumbHeight),
+        cornerRadius = cornerRadius
+    )
 }
 
 private fun readClipboardPlainText(context: Context): String? {
