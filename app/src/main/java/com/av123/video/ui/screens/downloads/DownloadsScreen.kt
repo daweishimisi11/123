@@ -115,6 +115,7 @@ import com.av123.video.ui.screens.storage.withLocal123Covers
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.formatDuration
+import com.av123.video.ui.util.rememberDownloadNotificationPermissionRequester
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.rememberResumeTick
 import kotlinx.coroutines.Dispatchers
@@ -138,6 +139,7 @@ fun DownloadsScreen(
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val haptics = rememberAppHaptics()
+    val requestNotificationPermissionOnce = rememberDownloadNotificationPermissionRequester()
     val snackbarHostState = remember { SnackbarHostState() }
     val resumeTick = rememberResumeTick()
 
@@ -388,6 +390,7 @@ fun DownloadsScreen(
             },
             onResumeTask = { task ->
                 haptics.tick()
+                requestNotificationPermissionOnce()
                 val ok = if (task.isByteProgress) {
                     container.mp4DownloadManager.resumeDownload(task.videoId, task.episodeIndex)
                 } else {
@@ -426,6 +429,7 @@ fun DownloadsScreen(
             },
             onResumeAll = {
                 haptics.tick()
+                requestNotificationPermissionOnce()
                 var anyUnavailable = false
                 activeTasks
                     .filter {

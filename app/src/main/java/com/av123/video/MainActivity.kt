@@ -56,6 +56,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FragmentActivity() {
 
+    /** 点击后台下载通知后待消费的跳转下载页标记 */
+    private var pendingOpenDownloads by mutableStateOf(false)
+
     /** 启动时同步读取的最小设置快照：决定启动屏/窗口底色与首帧防截屏 */
     private lateinit var startupSettings: StartupSettings
 
@@ -392,6 +395,7 @@ class MainActivity : FragmentActivity() {
         }
 
         super.onCreate(savedInstanceState)
+        consumeOpenDownloadsIntent(intent)
         ContextCompat.registerReceiver(
             this,
             pipActionReceiver,
@@ -458,7 +462,10 @@ class MainActivity : FragmentActivity() {
                                 }
                             ) {
                                 InWindowOverlayHost {
-                                    VideoHubApp()
+                                    VideoHubApp(
+                                        openDownloadsRequest = pendingOpenDownloads,
+                                        onConsumeOpenDownloads = { pendingOpenDownloads = false }
+                                    )
                                 }
                             }
                         }
@@ -475,10 +482,26 @@ class MainActivity : FragmentActivity() {
         }, WEBVIEW_WARM_UP_DELAY_MS)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeOpenDownloadsIntent(intent)
+    }
+
+    private fun consumeOpenDownloadsIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_DOWNLOADS, false) == true) {
+            intent.removeExtra(EXTRA_OPEN_DOWNLOADS)
+            pendingOpenDownloads = true
+        }
+    }
+
     override fun onDestroy() {
         pipEnterHandler.removeCallbacks(pipEnterWatchdog)
         runCatching { unregisterReceiver(pipActionReceiver) }
         super.onDestroy()
+    }
+    companion object {
+        const val EXTRA_OPEN_DOWNLOADS = "com.av123.video.extra.OPEN_DOWNLOADS"
     }
 }
 

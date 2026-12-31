@@ -415,6 +415,12 @@ class OfflineDownloadManager(
         downloadCoordinator.pause(key)
     }
 
+    fun pauseAllActive() {
+        downloadCoordinator.tasks.value.values
+            .filter { it.status == OfflineDownloadStatus.DOWNLOADING }
+            .forEach { task -> downloadCoordinator.pause(task.taskKey) }
+    }
+
     fun resumeDownload(videoId: String, episodeIndex: Int): Boolean {
         val key = taskKey(videoId, episodeIndex)
         val params = jobParams[key]

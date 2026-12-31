@@ -124,6 +124,7 @@ import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.findActivity
+import com.av123.video.ui.util.rememberDownloadNotificationPermissionRequester
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.rememberIsExpandedScreen
 import com.av123.video.ui.util.rememberRealLandscape
@@ -745,11 +746,13 @@ fun DetailScreen(
             }
         }
 
+        val requestNotificationPermissionOnce = rememberDownloadNotificationPermissionRequester()
         val startOfflineDownloadConfirmed: (OfflineDownloadMode, Long?, Long?) -> Unit =
             { mode, rangeStartMs, rangeEndMs ->
                 val currentVideo = video
                 val source = playback
                 if (currentVideo != null) {
+                    requestNotificationPermissionOnce()
                     if (isProgressiveMp4) {
                         val effectiveThreads = if (appSettings.mp4MultiThreadEnabled) {
                             appSettings.mp4MultiThreadCount

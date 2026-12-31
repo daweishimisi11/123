@@ -75,11 +75,20 @@ import dev.chrisbanes.haze.rememberHazeState
  *   下面配置的 popEnter/popExit 转场会随手势进度实时推进（详情页右滑返回、Tab 页滑回桌面）。
  */
 @Composable
-fun VideoHubApp() {
+fun VideoHubApp(
+    openDownloadsRequest: Boolean = false,
+    onConsumeOpenDownloads: () -> Unit = {}
+) {
     if (rememberIsExpandedScreen()) {
-        ExpandedShell()
+        ExpandedShell(
+            openDownloadsRequest = openDownloadsRequest,
+            onConsumeOpenDownloads = onConsumeOpenDownloads
+        )
     } else {
-        CompactShell()
+        CompactShell(
+            openDownloadsRequest = openDownloadsRequest,
+            onConsumeOpenDownloads = onConsumeOpenDownloads
+        )
     }
 }
 
@@ -102,8 +111,19 @@ private fun rememberGlobalSnackbarHostState(): SnackbarHostState {
 
 /** 紧凑态外壳：单 NavHost 整屏导航（与双栏改造前行为一致） */
 @Composable
-private fun CompactShell() {
+private fun CompactShell(
+    openDownloadsRequest: Boolean = false,
+    onConsumeOpenDownloads: () -> Unit = {}
+) {
     val navController = rememberNavController()
+    LaunchedEffect(openDownloadsRequest) {
+        if (openDownloadsRequest) {
+            navController.navigate(Routes.DOWNLOADS) {
+                launchSingleTop = true
+            }
+            onConsumeOpenDownloads()
+        }
+    }
     val container = LocalAppContainer.current
     val settingsState by container.appSettingsState.collectAsStateWithLifecycle()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -268,9 +288,20 @@ private fun CompactShell() {
  * Row 子树（含详情 PlayerView）全程不增删，只改宽度约束，避免播放器黑帧。
  */
 @Composable
-private fun ExpandedShell() {
+private fun ExpandedShell(
+    openDownloadsRequest: Boolean = false,
+    onConsumeOpenDownloads: () -> Unit = {}
+) {
     val listNav = rememberNavController()
     val detailNav = rememberNavController()
+    LaunchedEffect(openDownloadsRequest) {
+        if (openDownloadsRequest) {
+            listNav.navigate(Routes.DOWNLOADS) {
+                launchSingleTop = true
+            }
+            onConsumeOpenDownloads()
+        }
+    }
     val container = LocalAppContainer.current
     val settingsState by container.appSettingsState.collectAsStateWithLifecycle()
     val bottomBarDestinations = remember(settingsState.settings.bottomBarConfig) {

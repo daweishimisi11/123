@@ -260,6 +260,12 @@ class Mp4DownloadManager(
         }
     }
 
+    fun pauseAllActive() {
+        entriesMap.values
+            .filter { it.status == OfflineDownloadStatus.DOWNLOADING }
+            .forEach { entry -> pauseDownload(entry.videoId, entry.episodeIndex) }
+    }
+
     fun resumeDownload(
         storageKey: String,
         episodeIndex: Int,

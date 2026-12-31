@@ -35,7 +35,10 @@ import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.MediaCache
 import com.av123.video.data.playback.OfflineCoverStore
+import com.av123.video.data.playback.DownloadForegroundService
 import com.av123.video.data.playback.OfflineDownloadManager
+import com.av123.video.data.playback.summarizeActiveDownloads
+import kotlinx.coroutines.flow.combine
 import com.av123.video.data.prefs.AppSettings
 import com.av123.video.data.prefs.BYTES_PER_MB
 import com.av123.video.data.prefs.MIN_IMAGE_CACHE_MB
@@ -569,9 +572,36 @@ class AppContainer(context: Context) {
         val targetSite = remembered ?: sitesInSpace.first()
         switchActiveSite(targetSite)
     }
+    private val foregroundDownloadObserverStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun startObservingForegroundDownloads() {
+        if (!foregroundDownloadObserverStarted.compareAndSet(false, true)) return
+        appScope.launch(Dispatchers.Default) {
+            combine(
+                offlineDownloadManager.tasks,
+                mp4DownloadManager.tasks
+            ) { hls, mp4 ->
+                summarizeActiveDownloads(hls, mp4) != null
+            }
+                .distinctUntilChanged()
+                .collect { hasActive ->
+                    if (hasActive) {
+                        DownloadForegroundService.startOrSync(appContext)
+                    }
+                }
+        }
+    }
+
+    fun pauseAllActiveDownloads() {
+        offlineDownloadManager.pauseAllActive()
+        mp4DownloadManager.pauseAllActive()
+    }
+
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     val offlineDownloadManager: OfflineDownloadManager by lazy {
-        OfflineDownloadManager(appContext, appScope)
+        OfflineDownloadManager(appContext, appScope).also {
+            startObservingForegroundDownloads()
+        }
     }
     val mp4DownloadManager: com.av123.video.data.playback.Mp4DownloadManager by lazy {
         com.av123.video.data.playback.Mp4DownloadManager.create(
@@ -581,7 +611,9 @@ class AppContainer(context: Context) {
                 siteRegistry.siteFor(video.siteId).resolveDirectPlayback(video, episodeIndex)
             },
             onRevisionChanged = { offlineDownloadManager.notifyCacheChanged() }
-        )
+        ).also {
+            startObservingForegroundDownloads()
+        }
     }
 
     /**

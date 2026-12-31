@@ -996,6 +996,12 @@
     <string name="downloads_mode_range">区间 %1$s - %2$s</string>
     <string name="downloads_resume_unavailable">需打开视频详情页重新解析播放地址后继续</string>
     <string name="downloads_completed_summary">共 %1$d 个离线选集 · 共占 %2$s（独立离线池）</string>
+    <string name="download_notification_channel_name">后台下载</string>
+    <string name="download_notification_channel_desc">在后台下载视频时显示静默进度通知，保持任务不被系统暂停</string>
+    <string name="download_notification_title">正在下载 %1$d 个任务</string>
+    <string name="download_notification_progress_percent">总进度 %1$d%%</string>
+    <string name="download_notification_progress_preparing">正在准备下载…</string>
+    <string name="download_notification_pause_all">暂停全部</string>
     <string name="profile_downloads_title">离线与下载</string>
     <string name="profile_downloads_subtitle_empty">管理正在下载与已离线缓存的视频</string>
     <string name="profile_downloads_subtitle_active">%1$d 个任务进行中</string>

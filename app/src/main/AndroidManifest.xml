@@ -8,6 +8,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 应用锁：生物识别（指纹/面容）验证；设备凭据（屏幕锁）由系统弹窗兜底，无需额外权限 -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- 后台下载保活前台服务（dataSync）及静默进度通知 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".VideoHubApp"
@@ -31,6 +35,11 @@
             android:supportsPictureInPicture="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize" />
+
+        <service
+            android:name=".data.playback.DownloadForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- 默认桌面图标入口：4A 莓果酒红渐变 -->
         <activity-alias
