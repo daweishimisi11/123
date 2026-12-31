@@ -9,6 +9,18 @@ internal data class ChangelogEntry(
 
 internal val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v3.1.0-glass",
+        date = "2027-01-01 01:01",
+        highlights = listOf(
+            "收藏列表批量导入：支持粘贴多条编号自动解析与按版本优先级匹配入库，任务状态本地持久化并接入前台服务静默进度通知；收藏页顶栏收敛「新建 / 导入」菜单，新增导入弹窗、进度横幅与结果明细列表",
+            "后台下载前台服务与静默通知：新增 dataSync 类型前台服务统一汇总 HLS 与 MP4 下载进度（IMPORTANCE_LOW 静默通知、锁屏隐藏细节），支持通知栏「暂停全部」与点击直达下载页，并在首次开始/继续下载时按需申请通知权限",
+            "离线下载页与缓存弹窗改版：离线下载页支持长按多选批量编辑并优化顶栏与进度卡片；详情页离线下载弹窗精简重排并支持多选集复选；下载任务新增入列时间戳以稳定队列排序；拆分 DownloadsCards 与 DetailOfflineComponents 独立子组件",
+            "TPDB 统一缓存与创作者资料升级：Room 升至 v19（actress_overrides 新增 tpdbGender 列，新增 tpdb_negative_cache 负缓存表），新增日区 JavTpdbAutoEnricher 与演出年龄计算器；详情页支持创作者性别分组、年龄后缀与双字表头信息行规范化（过滤冗余行）",
+            "创作者返图选图与裁切交互升级：抽离 ActressProfileAttributeFormatter 并补齐完整别名弹窗（含一键复制），新增 TPDB 返图候选选择与裁切流程，升级头像裁切手势（双击放大、加载状态与精确手势）",
+            "隐私、测试与 CI 稳健性：默认关闭防截屏（应用锁锁定/待重锁期间仍临时启用 FLAG_SECURE）；锁定期间浮层宿主不再放置子内容；新增 API 33/35/36 与深色模式仪器测试矩阵及 Release 签名包冒烟脚本，并修复数据库迁移、浮层宿主与时序断言测试"
+        )
+    ),
+    ChangelogEntry(
         version = "v3.0.1-glass",
         date = "2026-12-30 21:56",
         highlights = listOf(
