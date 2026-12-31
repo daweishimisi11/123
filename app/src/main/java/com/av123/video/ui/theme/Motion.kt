@@ -1,5 +1,6 @@
 package com.av123.video.ui.theme
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
@@ -8,18 +9,23 @@ import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Color
 
 /**
- * 全局动效 token：只保留三档节奏与两套弹簧，避免各页面各写一套时长。
+ * 全局动效 token：统一收口节奏、缓动曲线与弹簧预设，避免各页面各写一套参数。
  *
  * - 页面 push/pop：横滑 300ms、收尾 250ms
  * - 原地换内容（Tab、筛选、同一容器）：淡入淡出 220ms
  * - 浮层/气泡：160ms
  * - 按压：低回弹弹簧；颜色/尺寸形变：不回弹弹簧
+ * - 布局让位 / 拖拽落位 / 数字滚动：独立弹簧预设
  */
 object Motion {
     const val PAGE_ENTER_MS = 300
     const val PAGE_EXIT_MS = 250
     const val FADE_THROUGH_MS = 220
     const val OVERLAY_MS = 160
+
+    /** 列表入场错峰步长（ms）与最大错峰项数（总错峰 <= 240ms） */
+    const val STAGGER_STEP_MS = 28
+    const val STAGGER_MAX_ITEMS = 6
 
     /** 下拉刷新落定：只轻微压暗，不再闪黑 */
     const val REFRESH_MS = 240
@@ -30,6 +36,21 @@ object Motion {
 
     /** 快放双箭头的循环周期 */
     const val PULSE_MS = 700
+
+    /** 减速曲线：Tab 横滑与微缩预览滑入 */
+    val DecelerateEasing: CubicBezierEasing = CubicBezierEasing(0f, 0f, 0.2f, 1f)
+
+    /** 强调减速：入场、展开、进度扫入 */
+    val EmphasizedDecelerateEasing: CubicBezierEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+
+    /** 强调加速：退场、收起 */
+    val EmphasizedAccelerateEasing: CubicBezierEasing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
+
+    /** 标准曲线：原地换内容 */
+    val StandardEasing: CubicBezierEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+    /** 过冲回弹：仅非弹簧场景（Canvas 重绘、颜色矩阵等）备用 */
+    val OvershootEasing: CubicBezierEasing = CubicBezierEasing(0.34f, 1.56f, 0.64f, 1f)
 
     val PageEnter: TweenSpec<Float> = tween(PAGE_ENTER_MS, easing = FastOutSlowInEasing)
     val PageExit: TweenSpec<Float> = tween(PAGE_EXIT_MS, easing = FastOutSlowInEasing)
@@ -43,6 +64,15 @@ object Motion {
     /** 颜色/尺寸形变：不回弹 */
     val MorphSpring: SpringSpec<Float> = spring(dampingRatio = 0.9f, stiffness = 500f)
     val MorphColorSpring: SpringSpec<Color> = spring(dampingRatio = 0.9f, stiffness = 500f)
+
+    /** 邻项让位与尺寸变化：近临界阻尼、干脆收尾 */
+    val LayoutSpring: SpringSpec<Float> = spring(dampingRatio = 0.85f, stiffness = 500f)
+
+    /** 拖拽松手落位：柔和回弹落定 */
+    val SettleSpring: SpringSpec<Float> = spring(dampingRatio = 0.7f, stiffness = 420f)
+
+    /** 数字滚轮与进度平滑：稳健收敛不抖动 */
+    val NumberSpring: SpringSpec<Float> = spring(dampingRatio = 0.88f, stiffness = 420f)
 
     /** 站点横向翻页吸附：近临界阻尼、轻快跟手落定 */
     val SitePageSnap: SpringSpec<Float> = spring(dampingRatio = 0.92f, stiffness = 500f)
@@ -58,4 +88,23 @@ object Motion {
     fun <T> fadeThrough(): TweenSpec<T> = tween(FADE_THROUGH_MS, easing = FastOutSlowInEasing)
     fun <T> overlay(): TweenSpec<T> = tween(OVERLAY_MS, easing = FastOutSlowInEasing)
     fun <T> morphSpring(): SpringSpec<T> = spring(dampingRatio = 0.9f, stiffness = 500f)
+    fun <T> layoutSpring(): SpringSpec<T> = spring(dampingRatio = 0.85f, stiffness = 500f)
+    fun <T> settleSpring(): SpringSpec<T> = spring(dampingRatio = 0.7f, stiffness = 420f)
+    fun <T> numberSpring(): SpringSpec<T> = spring(dampingRatio = 0.88f, stiffness = 420f)
+
+    /**
+     * 将感知回弹度 [bounce]（-1..1）换算为 Compose 弹簧阻尼比 ζ，并做安全钳位保证恒为正且有限。
+     * - `bounce == 0f` → `1f`（临界阻尼）
+     * - `bounce > 0f` → `max(1 - bounce, 0.05)`（欠阻尼，回弹越强 ζ 越小）
+     * - `bounce < 0f` → `1 / max(1 + bounce, 0.05)`（过阻尼，ζ > 1）
+     */
+    fun bounceToDampingRatio(bounce: Float): Float {
+        if (bounce.isNaN()) return 1f
+        val clamped = bounce.coerceIn(-1f, 1f)
+        return if (clamped < 0f) {
+            1f / (1f + clamped).coerceAtLeast(0.05f)
+        } else {
+            (1f - clamped).coerceAtLeast(0.05f)
+        }
+    }
 }

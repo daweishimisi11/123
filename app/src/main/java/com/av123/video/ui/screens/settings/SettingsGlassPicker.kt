@@ -2,7 +2,6 @@ package com.av123.video.ui.screens.settings
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -53,14 +52,13 @@ import com.av123.video.ui.components.elasticPress
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.GlassStyleTokens
 import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.rememberAppHaptics
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-
-private val PreviewSlideEasing = CubicBezierEasing(0f, 0f, 0.2f, 1f)
 
 /**
  * 液态玻璃强度与选项卡动画实时缩略预览卡片：
@@ -221,7 +219,7 @@ private fun MiniPhoneGlassPreview(
                 targetValue = 1f,
                 animationSpec = tween(
                     durationMillis = GlassStyleTokens.TAB_SLIDE_MS,
-                    easing = PreviewSlideEasing
+                    easing = Motion.DecelerateEasing
                 )
             )
         } else {

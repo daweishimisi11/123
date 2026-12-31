@@ -1,7 +1,6 @@
 package com.av123.video.ui.navigation
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -28,6 +27,7 @@ import com.av123.video.LocalTabActive
 import com.av123.video.data.prefs.TabAnimationMode
 import com.av123.video.ui.components.LocalInWindowOverlayController
 import com.av123.video.ui.theme.GlassStyleTokens
+import com.av123.video.ui.theme.Motion
 
 /** 一级 Tab 切换滑动方向 */
 enum class TabSlideDirection {
@@ -137,8 +137,6 @@ fun computeTabFadeAlpha(
     }
 }
 
-private val TabSlideEasing = CubicBezierEasing(0f, 0f, 0.2f, 1f)
-
 /**
  * 一级 Tab 常驻宿主：
  * - 禁止内容区左右滑手势切底栏（保留首页 `SiteHorizontalPager` 横滑切站）；
@@ -204,7 +202,7 @@ internal fun TopLevelTabHost(
                 targetValue = 1f,
                 animationSpec = tween(
                     durationMillis = GlassStyleTokens.TAB_SLIDE_MS,
-                    easing = TabSlideEasing
+                    easing = Motion.DecelerateEasing
                 )
             )
             TabAnimationMode.FADE -> progress.animateTo(

@@ -294,7 +294,7 @@ private fun BottomBarPreviewBox(
             config.tabCount == 4 -> 286.dp
             else -> 222.dp
         },
-        animationSpec = Motion.pageEnter<Dp>(),
+        animationSpec = Motion.layoutSpring<Dp>(),
         label = "previewBarWidth"
     )
     val cornerRadius = if (floatingNavBar) 28.dp else 10.dp
