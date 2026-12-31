@@ -1,5 +1,8 @@
 package com.av123.video.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,19 +25,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -47,18 +55,26 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
-import kotlin.math.roundToInt
+import kotlin.math.abs
 
 /** 拖拽排序列表的单行高度 */
 private val GROUP_SORT_ROW_HEIGHT = 58.dp
 
 /** 行间距：换位判定步长必须用「行高 + 间距」，否则每次换位视觉上会跳一截 */
 private val GROUP_SORT_ROW_GAP = 6.dp
+
+/** 与 [AppShapes.Medium] 一致的圆角，用于绘制原槽位底槽提示 */
+private val GROUP_SORT_ROW_CORNER = 12.dp
+
+/** 拖拽浮起时的额外缩放量（最终缩放 1.025f）与阴影高度 */
+private const val GROUP_SORT_DRAG_SCALE_DELTA = 0.025f
+private val GROUP_SORT_DRAG_ELEVATION = 10.dp
+private const val GROUP_SORT_SETTLE_EPSILON_PX = 0.5f
 
 /** 排序面板条目：仅需稳定 id 与展示名称，供关注分组与视频收藏夹共用 */
 @Immutable
@@ -67,10 +83,149 @@ internal data class GroupSortItem(
     val name: String
 )
 
+/** 单步拖拽重排结果：返回新顺序、更新后位次、剩余偏移及实际跨越换位次数 */
+internal data class DragReorderResult<T>(
+    val items: List<T>,
+    val index: Int,
+    val dragOffsetPx: Float,
+    val swapCount: Int
+)
+
 /** 把条目从 [from] 移到 [to]，越界或无变化时原样返回，便于独立验证换位逻辑 */
 internal fun <T> moveItemInList(list: List<T>, from: Int, to: Int): List<T> {
     if (from == to || from !in list.indices || to !in list.indices) return list
     return list.toMutableList().apply { add(to, removeAt(from)) }
+}
+
+/**
+ * 位次夹紧：按当前条目索引限制拖拽偏移在首尾槽位之间，避免越界继续累积导致反向拖“还债”。
+ */
+internal fun clampDragOffset(
+    offsetPx: Float,
+    index: Int,
+    itemCount: Int,
+    rowPitchPx: Float
+): Float {
+    if (itemCount <= 1 || rowPitchPx <= 0f || index !in 0 until itemCount) return 0f
+    val minOffset = -index * rowPitchPx
+    val maxOffset = (itemCount - 1 - index) * rowPitchPx
+    return offsetPx.coerceIn(minOffset, maxOffset)
+}
+
+/**
+ * 推进一次拖拽位移：先做位次夹紧，再按 [rowPitchPx] 逐格换位并扣减已跨越步长。
+ */
+internal fun <T> advanceDragReorder(
+    items: List<T>,
+    currentIndex: Int,
+    currentOffsetPx: Float,
+    deltaPx: Float,
+    rowPitchPx: Float
+): DragReorderResult<T> {
+    if (items.isEmpty() || rowPitchPx <= 0f || currentIndex !in items.indices) {
+        return DragReorderResult(
+            items = items,
+            index = currentIndex,
+            dragOffsetPx = 0f,
+            swapCount = 0
+        )
+    }
+    var list = items
+    var index = currentIndex
+    var offset = clampDragOffset(
+        offsetPx = currentOffsetPx + deltaPx,
+        index = index,
+        itemCount = list.size,
+        rowPitchPx = rowPitchPx
+    )
+    var swaps = 0
+    while (offset >= rowPitchPx && index < list.lastIndex) {
+        list = moveItemInList(list, index, index + 1)
+        offset -= rowPitchPx
+        index++
+        swaps++
+    }
+    while (offset <= -rowPitchPx && index > 0) {
+        list = moveItemInList(list, index, index - 1)
+        offset += rowPitchPx
+        index--
+        swaps++
+    }
+    return DragReorderResult(
+        items = list,
+        index = index,
+        dragOffsetPx = offset,
+        swapCount = swaps
+    )
+}
+
+/**
+ * 计算重排后各条目的 FLIP 初始位移补偿（px）。
+ *
+ * 条目从 [oldIndex] 移到 [newIndex] 后，新布局位置在 `newIndex * rowPitchPx`；
+ * 赋予 `(oldIndex - newIndex) * rowPitchPx` 的初始 `translationY`，可让视觉位置无缝停留在旧槽位，
+ * 再平滑弹簧收敛至 `0f`。[excludedId] 用于跳过正在被手指拖拽的条目（它由自身拖拽偏移接管）。
+ */
+internal fun computeReorderFlipOffsets(
+    previousOrderIds: List<Long>,
+    currentOrderIds: List<Long>,
+    rowPitchPx: Float,
+    excludedId: Long? = null
+): Map<Long, Float> {
+    if (rowPitchPx <= 0f || previousOrderIds.isEmpty() || previousOrderIds == currentOrderIds) {
+        return emptyMap()
+    }
+    val oldIndexById = HashMap<Long, Int>(previousOrderIds.size)
+    previousOrderIds.forEachIndexed { index, id ->
+        if (id !in oldIndexById) oldIndexById[id] = index
+    }
+    val offsets = mutableMapOf<Long, Float>()
+    currentOrderIds.forEachIndexed { newIndex, id ->
+        if (id == excludedId) return@forEachIndexed
+        val oldIndex = oldIndexById[id] ?: return@forEachIndexed
+        if (oldIndex != newIndex) {
+            offsets[id] = (oldIndex - newIndex) * rowPitchPx
+        }
+    }
+    return offsets
+}
+
+/**
+ * 单行位移与落位动画状态。
+ *
+ * `syncOffsetPx` / `useSyncOffset` 用于在重排或松手的同一帧同步给出视觉补偿偏移，
+ * 消除 `LaunchedEffect` 异步启动前的单帧闪跳；动画数值仅在 `graphicsLayer` 读取。
+ */
+private class GroupSortRowMotion {
+    val offsetAnim = Animatable(0f)
+    var syncOffsetPx by mutableFloatStateOf(0f)
+    var useSyncOffset by mutableStateOf(false)
+    var isSettling by mutableStateOf(false)
+    var pendingSnapPx: Float? = null
+    var pendingSnapSpec: SpringSpec<Float> = Motion.LayoutSpring
+    var settleTrigger by mutableIntStateOf(0)
+
+    fun currentOffsetPx(): Float = if (useSyncOffset) syncOffsetPx else offsetAnim.value
+
+    fun scheduleOffsetAnimation(
+        startPx: Float,
+        spec: SpringSpec<Float>,
+        markSettling: Boolean
+    ) {
+        syncOffsetPx = startPx
+        useSyncOffset = true
+        pendingSnapPx = startPx
+        pendingSnapSpec = spec
+        isSettling = markSettling
+        settleTrigger++
+    }
+
+    fun cancelForDrag() {
+        pendingSnapPx = null
+        useSyncOffset = false
+        isSettling = false
+        settleTrigger++
+    }
 }
 
 /**
@@ -115,17 +270,59 @@ internal fun GroupSortSheet(
 ) {
     var ordered by remember(items) { mutableStateOf(items) }
     var draggingId by remember { mutableStateOf<Long?>(null) }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
+    var activeSlotIndex by remember { mutableIntStateOf(-1) }
+    val dragOffsetState = remember { mutableFloatStateOf(0f) }
+    val rowMotions = remember { mutableMapOf<Long, GroupSortRowMotion>() }
+    val rowMotionFor: (Long) -> GroupSortRowMotion = remember {
+        { id -> rowMotions.getOrPut(id) { GroupSortRowMotion() } }
+    }
+    LaunchedEffect(items) {
+        val validIds = items.mapTo(HashSet()) { it.id }
+        rowMotions.keys.retainAll(validIds)
+    }
+
     val haptics = rememberAppHaptics()
     val density = LocalDensity.current
     val rowHeightPx = with(density) { GROUP_SORT_ROW_HEIGHT.toPx() }
     val rowPitchPx = with(density) { (GROUP_SORT_ROW_HEIGHT + GROUP_SORT_ROW_GAP).toPx() }
+    val rowCornerPx = with(density) { GROUP_SORT_ROW_CORNER.toPx() }
+    val slotBorderWidthPx = with(density) { 1.dp.toPx() }
     val scrollState = rememberScrollState()
     var viewportHeightPx by remember { mutableFloatStateOf(0f) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val saveAndDismiss = {
         onConfirm(ordered.map { it.id })
         onDismiss()
+    }
+
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    val slotFillColor = scheme.primary.copy(alpha = if (isDark) 0.14f else 0.08f)
+    val slotBorderColor = scheme.primary.copy(alpha = if (isDark) 0.28f else 0.2f)
+    val slotAlpha = animateFloatAsState(
+        targetValue = if (draggingId != null) 1f else 0f,
+        animationSpec = if (draggingId != null) Motion.Overlay else Motion.FadeThrough,
+        label = "groupSortSlotAlpha"
+    )
+
+    val applyOrderWithFlip: (List<GroupSortItem>, Long?) -> Unit = { newOrder, excludedId ->
+        if (newOrder !== ordered) {
+            val flipOffsets = computeReorderFlipOffsets(
+                previousOrderIds = ordered.map { it.id },
+                currentOrderIds = newOrder.map { it.id },
+                rowPitchPx = rowPitchPx,
+                excludedId = excludedId
+            )
+            flipOffsets.forEach { (id, deltaPx) ->
+                val motion = rowMotionFor(id)
+                motion.scheduleOffsetAnimation(
+                    startPx = motion.currentOffsetPx() + deltaPx,
+                    spec = Motion.LayoutSpring,
+                    markSettling = false
+                )
+            }
+            ordered = newOrder
+        }
     }
 
     AppModalBottomSheet(
@@ -161,56 +358,88 @@ internal fun GroupSortSheet(
                     .nestedScroll(ListAreaVerticalScrollBlocker)
                     .onSizeChanged { viewportHeightPx = it.height.toFloat() }
                     .verticalScroll(scrollState, enabled = draggingId == null)
+                    .drawBehind {
+                        val alpha = slotAlpha.value.coerceIn(0f, 1f)
+                        val slotIndex = activeSlotIndex
+                        if (alpha > 0.001f && slotIndex in ordered.indices) {
+                            val top = slotIndex * rowPitchPx
+                            val corner = CornerRadius(rowCornerPx, rowCornerPx)
+                            drawRoundRect(
+                                color = slotFillColor.copy(alpha = slotFillColor.alpha * alpha),
+                                topLeft = Offset(0f, top),
+                                size = Size(size.width, rowHeightPx),
+                                cornerRadius = corner
+                            )
+                            drawRoundRect(
+                                color = slotBorderColor.copy(alpha = slotBorderColor.alpha * alpha),
+                                topLeft = Offset(0f, top),
+                                size = Size(size.width, rowHeightPx),
+                                cornerRadius = corner,
+                                style = Stroke(width = slotBorderWidthPx)
+                            )
+                        }
+                    }
             ) {
-                ordered.forEach { item ->
+                ordered.forEachIndexed { currentIndex, item ->
                     key(item.id) {
+                        val motion = rowMotionFor(item.id)
                         GroupSortRow(
                             item = item,
+                            motion = motion,
                             isDragging = draggingId == item.id,
-                            dragOffset = if (draggingId == item.id) dragOffset else 0f,
-                            canMoveUp = ordered.indexOfFirst { it.id == item.id } > 0,
-                            canMoveDown = ordered.indexOfFirst { it.id == item.id } < ordered.lastIndex,
+                            dragOffsetState = dragOffsetState,
+                            canMoveUp = currentIndex > 0,
+                            canMoveDown = currentIndex < ordered.lastIndex,
                             onMoveUp = {
                                 val from = ordered.indexOfFirst { it.id == item.id }
                                 if (from > 0) {
-                                    ordered = moveItemInList(ordered, from, from - 1)
+                                    applyOrderWithFlip(moveItemInList(ordered, from, from - 1), null)
                                     haptics.tick()
                                 }
                             },
                             onMoveDown = {
                                 val from = ordered.indexOfFirst { it.id == item.id }
                                 if (from in 0 until ordered.lastIndex) {
-                                    ordered = moveItemInList(ordered, from, from + 1)
+                                    applyOrderWithFlip(moveItemInList(ordered, from, from + 1), null)
                                     haptics.tick()
                                 }
                             },
                             onDragStart = {
-                                draggingId = item.id
-                                dragOffset = 0f
-                                haptics.tick()
+                                val index = ordered.indexOfFirst { it.id == item.id }
+                                if (index >= 0) {
+                                    val resumeOffset = clampDragOffset(
+                                        offsetPx = motion.currentOffsetPx(),
+                                        index = index,
+                                        itemCount = ordered.size,
+                                        rowPitchPx = rowPitchPx
+                                    )
+                                    motion.cancelForDrag()
+                                    dragOffsetState.floatValue = resumeOffset
+                                    draggingId = item.id
+                                    activeSlotIndex = index
+                                    haptics.tick()
+                                }
                             },
                             onDrag = { delta ->
-                                var index = ordered.indexOfFirst { it.id == item.id }
+                                val index = ordered.indexOfFirst { it.id == item.id }
                                 if (draggingId == item.id && index >= 0) {
-                                    // 位次夹紧：拖到首尾后偏移不再累积，反向拖立即跟手
-                                    val minOffset = -index * rowPitchPx
-                                    val maxOffset = (ordered.lastIndex - index) * rowPitchPx
-                                    dragOffset = (dragOffset + delta).coerceIn(minOffset, maxOffset)
-                                    while (dragOffset >= rowPitchPx && index < ordered.lastIndex) {
-                                        ordered = moveItemInList(ordered, index, index + 1)
-                                        dragOffset -= rowPitchPx
-                                        index++
-                                        haptics.tick()
-                                    }
-                                    while (dragOffset <= -rowPitchPx && index > 0) {
-                                        ordered = moveItemInList(ordered, index, index - 1)
-                                        dragOffset += rowPitchPx
-                                        index--
-                                        haptics.tick()
+                                    val result = advanceDragReorder(
+                                        items = ordered,
+                                        currentIndex = index,
+                                        currentOffsetPx = dragOffsetState.floatValue,
+                                        deltaPx = delta,
+                                        rowPitchPx = rowPitchPx
+                                    )
+                                    dragOffsetState.floatValue = result.dragOffsetPx
+                                    activeSlotIndex = result.index
+                                    if (result.swapCount > 0) {
+                                        applyOrderWithFlip(result.items, item.id)
+                                        repeat(result.swapCount) { haptics.tick() }
                                     }
                                     // 边缘自动滚动：把拖出可视区的部分换成滚动量，每次最多四分之一行
                                     if (viewportHeightPx > 0f) {
-                                        val topInViewport = index * rowPitchPx - scrollState.value + dragOffset
+                                        val topInViewport =
+                                            result.index * rowPitchPx - scrollState.value + result.dragOffsetPx
                                         val bottomInViewport = topInViewport + rowHeightPx
                                         val overflow = when {
                                             topInViewport < 0f -> topInViewport
@@ -228,8 +457,18 @@ internal fun GroupSortSheet(
                             },
                             onDragEnd = {
                                 if (draggingId == item.id) {
+                                    val releaseOffset = dragOffsetState.floatValue
                                     draggingId = null
-                                    dragOffset = 0f
+                                    dragOffsetState.floatValue = 0f
+                                    if (abs(releaseOffset) > GROUP_SORT_SETTLE_EPSILON_PX) {
+                                        motion.scheduleOffsetAnimation(
+                                            startPx = releaseOffset,
+                                            spec = Motion.SettleSpring,
+                                            markSettling = true
+                                        )
+                                    } else {
+                                        motion.cancelForDrag()
+                                    }
                                 }
                             }
                         )
@@ -251,8 +490,9 @@ internal fun GroupSortSheet(
 @Composable
 private fun GroupSortRow(
     item: GroupSortItem,
+    motion: GroupSortRowMotion,
     isDragging: Boolean,
-    dragOffset: Float,
+    dragOffsetState: FloatState,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onMoveUp: () -> Unit,
@@ -265,15 +505,66 @@ private fun GroupSortRow(
     val isDark = scheme.surface.luminance() < 0.5f
     // 行容器半透明底色 + 细边：透出面板玻璃模糊层，避免深色下接近纯黑块
     val rowContainer = scheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.55f else 0.78f)
+    val liftProgress = animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = if (isDragging) Motion.LayoutSpring else Motion.SettleSpring,
+        label = "groupSortRowLift"
+    )
+    val token = motion.settleTrigger
+    LaunchedEffect(token, isDragging) {
+        if (isDragging) {
+            motion.pendingSnapPx = null
+            motion.useSyncOffset = false
+            motion.isSettling = false
+            motion.offsetAnim.stop()
+            return@LaunchedEffect
+        }
+        val startPx = motion.pendingSnapPx ?: return@LaunchedEffect
+        val spec = motion.pendingSnapSpec
+        motion.pendingSnapPx = null
+        try {
+            motion.offsetAnim.snapTo(startPx)
+            if (motion.settleTrigger == token) {
+                motion.useSyncOffset = false
+            }
+            motion.offsetAnim.animateTo(0f, spec)
+        } finally {
+            if (motion.settleTrigger == token) {
+                motion.useSyncOffset = false
+                motion.isSettling = false
+            }
+        }
+    }
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .height(GROUP_SORT_ROW_HEIGHT)
-            .zIndex(if (isDragging) 1f else 0f)
-            .offset { IntOffset(0, if (isDragging) dragOffset.roundToInt() else 0) }
-            .then(if (isDragging) Modifier.shadow(8.dp) else Modifier)
-            .clip(AppShapes.Medium)
+            .zIndex(
+                when {
+                    isDragging -> 2f
+                    motion.isSettling -> 1f
+                    else -> 0f
+                }
+            )
+            .graphicsLayer {
+                val lift = liftProgress.value
+                val clampedLift = lift.coerceIn(0f, 1f)
+                translationY = if (isDragging) {
+                    dragOffsetState.floatValue
+                } else {
+                    motion.currentOffsetPx()
+                }
+                val scale = 1f + GROUP_SORT_DRAG_SCALE_DELTA * lift
+                scaleX = scale
+                scaleY = scale
+                shadowElevation = GROUP_SORT_DRAG_ELEVATION.toPx() * clampedLift
+                shape = AppShapes.Medium
+                clip = true
+                ambientShadowColor = Color.Black.copy(alpha = 0.25f * clampedLift)
+                spotShadowColor = Color.Black.copy(alpha = 0.35f * clampedLift)
+            }
             .background(rowContainer)
             .border(
                 width = 0.5.dp,
