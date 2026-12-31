@@ -98,4 +98,15 @@ class ActressProfileAttributeFormatterTest {
         assertTrue(tattooChip.unlimitedLines)
         assertEquals("Inner left ankle, Crucifix", tattooChip.copyValue)
     }
+
+    @Test
+    fun formatsCareerRangeUsingStartYearAndKeepsFirstThreeStatsEqualWidth() {
+        assertEquals("2019-2023", formatActressCareerValue("2019-06", "2023"))
+        assertEquals("2019-06", formatActressCareerValue("2019-06", ""))
+        assertEquals("2023", formatActressCareerValue("", "2023"))
+
+        assertEquals(listOf(1f, 1f, 1f, 1f), resolveActressStatWeights(count = 4, hasCareerRange = false))
+        assertEquals(listOf(1f, 1f, 1f), resolveActressStatWeights(count = 3, hasCareerRange = true))
+        assertEquals(listOf(1f, 1f, 1f, 1.4f), resolveActressStatWeights(count = 4, hasCareerRange = true))
+    }
 }

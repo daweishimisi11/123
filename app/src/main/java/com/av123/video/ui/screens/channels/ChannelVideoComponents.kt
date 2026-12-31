@@ -659,17 +659,13 @@ internal fun ActressHeroCard(
                 }
             }
 
-            // 视频 / 观看 / 关注者 / 评分 / 出道（有结束年份则切为「生涯」并展示 xxxx-xxxx）
+            // 视频 / 观看 / 关注者 / 评分 / 出道（最多 4 项，有结束年份则切为「生涯」并展示 xxxx-xxxx）
             val showFollowersStat = profile.followers.isNotBlank() || profile.siteId == DEFAULT_SITE_ID
             val showCareerOrDebutStat = profile.debut.isNotBlank() ||
                 profile.careerEndYear.isNotBlank() ||
                 isDefaultClusterSite(profile.siteId)
-            val careerValue = when {
-                profile.debut.isNotBlank() && profile.careerEndYear.isNotBlank() ->
-                    "${profile.debut}-${profile.careerEndYear}"
-                profile.careerEndYear.isNotBlank() -> profile.careerEndYear
-                else -> profile.debut
-            }
+            val careerValue = formatActressCareerValue(profile.debut, profile.careerEndYear)
+            val hasCareerRange = profile.careerEndYear.isNotBlank() && careerValue.contains('-')
             val careerLabel = if (profile.careerEndYear.isNotBlank()) {
                 stringResource(R.string.actress_stat_career)
             } else {
@@ -685,21 +681,26 @@ internal fun ActressHeroCard(
                 if (showFollowersStat) {
                     add(profile.followers to stringResource(R.string.actress_stat_followers))
                 }
-                if (profile.rating.isNotBlank()) {
+                val reservedCareerSlot = if (showCareerOrDebutStat) 1 else 0
+                if (profile.rating.isNotBlank() && size + reservedCareerSlot < 4) {
                     add("★ ${profile.rating}" to stringResource(R.string.actress_stat_rating))
                 }
-                if (showCareerOrDebutStat) {
+                if (showCareerOrDebutStat && size < 4) {
                     add(careerValue to careerLabel)
                 }
             }
+            val statWeights = resolveActressStatWeights(
+                count = stats.size,
+                hasCareerRange = hasCareerRange && stats.lastOrNull()?.second == careerLabel
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 16.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                    .padding(top = 16.dp)
             ) {
-                stats.forEach { (value, label) ->
+                stats.forEachIndexed { index, (value, label) ->
                     Column(
+                        modifier = Modifier.weight(statWeights[index]),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
@@ -981,6 +982,35 @@ internal fun resolveActressHeaderTitle(
     val name = profileName.trim()
     if (name.isNotBlank() && hasJapaneseScript(name)) return normalizeJapaneseKana(name)
     return routeTitle.trim()
+}
+
+/**
+ * 格式化演员出道/生涯区间文案：
+ * 同时存在出道时间（兼容 `YYYY-MM` / `YYYY-MM-DD`）与结束年份（`YYYY`）时，
+ * 提取 4 位起始年份拼成 `xxxx-xxxx`，避免出现 `2019-06-2023`。
+ */
+internal fun formatActressCareerValue(debut: String, careerEndYear: String): String {
+    val cleanDebut = debut.trim()
+    val cleanEnd = careerEndYear.trim()
+    return when {
+        cleanDebut.isNotBlank() && cleanEnd.isNotBlank() -> {
+            val startYear = Regex("""^\d{4}""").find(cleanDebut)?.value ?: cleanDebut
+            "$startYear-$cleanEnd"
+        }
+        cleanEnd.isNotBlank() -> cleanEnd
+        else -> cleanDebut
+    }
+}
+
+/**
+ * 计算演员统计栏各列宽度权重：
+ * - 普通情况（无生涯区间或不足 4 项）：全部等宽 `1f`；
+ * - 末项为 `xxxx-xxxx` 生涯区间且为 4 项时：前三项严格等宽 `1f`，末项放宽为 `1.4f` 避免裁切。
+ */
+internal fun resolveActressStatWeights(count: Int, hasCareerRange: Boolean): List<Float> {
+    if (count <= 0) return emptyList()
+    if (!hasCareerRange || count < 4) return List(count) { 1f }
+    return List(count) { index -> if (index == count - 1) 1.4f else 1f }
 }
 
 /** 视频流页：双列卡片网格 + 顶部女演员资料头（仅演员页）+ 分页进度条 + 页脚换页 */
