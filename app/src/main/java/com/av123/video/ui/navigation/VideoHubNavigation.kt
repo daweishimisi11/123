@@ -180,7 +180,12 @@ private fun CompactShell(
     val snackbarHostState = rememberGlobalSnackbarHostState()
 
     val floatingNavBar = settingsState.settings.floatingNavBar
+    val glassMode = LocalLiquidGlassMode.current
     val hazeState = rememberHazeState()
+    val compactSnackbarGlass = glassMode != LiquidGlassMode.NONE &&
+        currentRoute != Routes.DETAIL &&
+        !detailFullscreen
+    val needsNavHostHazeSource = floatingNavBar || compactSnackbarGlass
 
     // 贴底 ↔ 悬浮的形变进度：0 = 贴底满宽，1 = 悬浮胶囊
     val morph by animateFloatAsState(
@@ -213,11 +218,7 @@ private fun CompactShell(
                     // 悬浮态或没有底栏（详情等页面）时槽位高度为 0，Scaffold 不会为提示让位：
                     // 手动补上胶囊高度与手势条，提示才不会贴到屏幕最底
                     modifier = Modifier.padding(bottom = effectiveBottomBarInset),
-                    hazeState = if (floatingNavBar && currentRoute != Routes.DETAIL && !detailFullscreen) {
-                        hazeState
-                    } else {
-                        null
-                    }
+                    hazeState = if (compactSnackbarGlass) hazeState else null
                 )
             },
             bottomBar = { Spacer(Modifier.height(reservedBarHeight)) }
@@ -228,9 +229,9 @@ private fun CompactShell(
                     startDestination = Routes.TOP_LEVEL_HOST,
                     modifier = Modifier
                         .padding(if (detailFullscreen) PaddingValues(0.dp) else innerPadding)
-                        // 悬浮底栏开启时，把内容层作为 Haze 的采样源（显式有限 zIndex）
+                        // 悬浮底栏或液态玻璃全局提示开启时，把内容层作为 Haze 的采样源（显式有限 zIndex）
                         .then(
-                            if (floatingNavBar) Modifier.hazeSource(state = hazeState, zIndex = 0f)
+                            if (needsNavHostHazeSource) Modifier.hazeSource(state = hazeState, zIndex = 0f)
                             else Modifier
                         ),
                     // Tab 之间由 TopLevelTabHost 承担；二级页各自带 horizontalEnter / horizontalPopExit

@@ -129,6 +129,8 @@ import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.rememberIsExpandedScreen
 import com.av123.video.ui.util.rememberRealLandscape
 import com.av123.video.ui.util.rememberResumeTick
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -605,6 +607,7 @@ fun DetailScreen(
         }
 
         val snackbarHostState = remember { SnackbarHostState() }
+        val pageHazeState = rememberHazeState()
         val scope = rememberCoroutineScope()
         val resources = LocalResources.current
         val browserContext = LocalContext.current
@@ -987,14 +990,21 @@ fun DetailScreen(
                 }
             },
             snackbarHost = {
-                // 详情页没有底栏，Scaffold 不会为提示让出手势条
+                // 详情页没有底栏，Scaffold 不会为提示让出手势条；
+                // 采样内容层兄弟节点 pageHazeState，呈现统一液态玻璃提示胶囊
                 AppSnackbarHost(
                     snackbarHostState,
-                    modifier = Modifier.navigationBarsPadding()
+                    modifier = Modifier.navigationBarsPadding(),
+                    hazeState = pageHazeState
                 )
             },
             contentWindowInsets = WindowInsets(0, 0, 0, 0)
         ) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hazeSource(state = pageHazeState, zIndex = 0f)
+            ) {
             val currentVideo = video
             when {
                 // 有数据（含首页缓存条目）就立即渲染内容：封面/标题先出来，
@@ -1342,6 +1352,7 @@ fun DetailScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
             }
         }
 
