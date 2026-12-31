@@ -1,70 +1,18 @@
 package com.av123.video.ui.screens.downloads
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import com.av123.video.LocalBottomBarInset
-import com.av123.video.data.prefs.LiquidGlassMode
-import com.av123.video.ui.components.AppGlassPill
-import com.av123.video.ui.components.floatingHeaderTopInset
-import com.av123.video.ui.components.FloatingGlassHeader
-import com.av123.video.ui.components.FloatingHeaderTitle
-import com.av123.video.ui.components.GlassIconButton
-import com.av123.video.ui.components.GlassSurfacePresets
-import com.av123.video.ui.theme.GlassStyles
-import com.av123.video.ui.theme.LocalLiquidGlassMode
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,50 +22,40 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.av123.video.LocalAppContainer
+import com.av123.video.LocalBottomBarInset
 import com.av123.video.R
-import com.av123.video.ui.components.AppAlertDialog
+import com.av123.video.data.model.Video
 import com.av123.video.data.playback.CachedVideoMedia
-import com.av123.video.data.playback.CoverCacheManager
-import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.playback.MediaStorageKeys
-import com.av123.video.data.playback.OfflineDownloadMode
 import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
 import com.av123.video.data.repository.formatCacheSize
+import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.AppSnackbarHost
-import com.av123.video.ui.components.EmptyState
+import com.av123.video.ui.components.FloatingGlassHeader
+import com.av123.video.ui.components.FloatingHeaderTitle
+import com.av123.video.ui.components.GlassButtonGroup
+import com.av123.video.ui.components.GlassGroupIconButton
+import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.SnackbarTone
+import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
-import com.av123.video.data.model.Video
 import com.av123.video.ui.screens.storage.MANUAL_DOWNLOAD_DELETE_BODY
 import com.av123.video.ui.screens.storage.MANUAL_DOWNLOAD_DELETE_TITLE
-import com.av123.video.ui.screens.storage.SegmentCoverageBar
-import com.av123.video.ui.screens.storage.extractCleanCacheTitle
-import com.av123.video.ui.screens.storage.formatCompactCacheCode
 import com.av123.video.ui.screens.storage.withLocal123Covers
-import com.av123.video.ui.theme.AppShapes
-import com.av123.video.ui.theme.appCardContainerColor
-import com.av123.video.ui.util.formatDuration
-import com.av123.video.ui.util.rememberDownloadNotificationPermissionRequester
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
+import com.av123.video.ui.util.rememberDownloadNotificationPermissionRequester
 import com.av123.video.ui.util.rememberResumeTick
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -125,7 +63,7 @@ import kotlin.math.roundToInt
 
 /**
  * 离线与下载管理页：统一查看进行中任务（暂停 / 继续 / 重试 / 取消）
- * 与已离线锁定缓存的视频/选集（播放 / 解除锁定 / 删除）。
+ * 与已离线锁定缓存的视频/选集（播放 / 解除锁定 / 删除），两个分栏均支持长按多选编辑。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -135,7 +73,6 @@ fun DownloadsScreen(
     onOpenStorage: () -> Unit
 ) {
     val container = LocalAppContainer.current
-    val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val haptics = rememberAppHaptics()
@@ -153,6 +90,7 @@ fun DownloadsScreen(
         { videoId -> container.cacheManager.isMediaVideoActive(videoId) }
     }
 
+    // 按首次入列时间 createdAtMs 稳定降序（新任务固定在最上，暂停/继续/进度刷新不再互换位置）
     val rawActiveTasks = remember(tasksMap) {
         tasksMap.values
             .filter {
@@ -161,7 +99,7 @@ fun DownloadsScreen(
                     it.status == OfflineDownloadStatus.FAILED
             }
             .sortedWith(
-                compareByDescending<OfflineDownloadTask> { it.updatedAtMs }
+                compareByDescending<OfflineDownloadTask> { it.createdAtMs }
                     .thenBy { it.taskKey }
             )
     }
@@ -239,7 +177,22 @@ fun DownloadsScreen(
     var deletingVideoKey by remember { mutableStateOf<String?>(null) }
     var pinningVideoKey by remember { mutableStateOf<String?>(null) }
     var pendingDeleteVideo by remember { mutableStateOf<CachedVideoMedia?>(null) }
-    var previewTitleVideo by remember { mutableStateOf<CachedVideoMedia?>(null) }
+    var pendingBatchDeleteVideos by remember { mutableStateOf<List<CachedVideoMedia>?>(null) }
+    var pendingBatchCancelTasks by remember { mutableStateOf<List<OfflineDownloadTask>?>(null) }
+
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedActiveKeys by remember { mutableStateOf(emptySet<String>()) }
+    var selectedCompletedKeys by remember { mutableStateOf(emptySet<String>()) }
+
+    fun exitSelection() {
+        selectionMode = false
+        selectedActiveKeys = emptySet()
+        selectedCompletedKeys = emptySet()
+    }
+
+    BackHandler(enabled = selectionMode) {
+        exitSelection()
+    }
 
     suspend fun refreshOfflineVideos() {
         // 已离线 Tab 同时展示手动下载与用户钉住的普通缓存，两者归属不同但都存活于离线池
@@ -258,9 +211,9 @@ fun DownloadsScreen(
                 } else {
                     val rec = recordById[item.videoId]
                     val fallbackDuration = when {
-                        item.watchedDurationMs > 0L -> formatDuration(item.watchedDurationMs)
+                        item.watchedDurationMs > 0L -> formatDurationOrEmpty(item.watchedDurationMs)
                         rec != null && rec.video.durationText.isNotBlank() -> rec.video.durationText
-                        rec != null && rec.durationMs > 0L -> formatDuration(rec.durationMs)
+                        rec != null && rec.durationMs > 0L -> formatDurationOrEmpty(rec.durationMs)
                         else -> ""
                     }
                     if (fallbackDuration.isNotBlank()) item.copy(durationText = fallbackDuration) else item
@@ -331,6 +284,57 @@ fun DownloadsScreen(
         }
     }
 
+    fun deleteOfflineVideosBatch(targets: List<CachedVideoMedia>) {
+        if (targets.isEmpty()) return
+        pendingBatchDeleteVideos = null
+        exitSelection()
+        scope.launch {
+            var deletedCount = 0
+            var skippedCount = 0
+            var freedBytes = 0L
+            targets.forEach { target ->
+                if (isMediaVideoActive(target.videoId)) {
+                    skippedCount++
+                } else {
+                    val cleared = runCatching {
+                        container.cacheManager.clearMediaVideo(
+                            videoId = target.videoId,
+                            episodeIndex = target.episodeIndex.takeIf { target.isKnownVideo }
+                        )
+                    }.getOrDefault(false)
+                    if (cleared) {
+                        deletedCount++
+                        freedBytes += target.bytes
+                        container.offlineDownloadManager.removeTask(
+                            target.videoId,
+                            target.episodeIndex.takeIf { target.isKnownVideo }
+                        )
+                    } else {
+                        skippedCount++
+                    }
+                }
+            }
+            container.offlineDownloadManager.notifyCacheChanged()
+            refreshOfflineVideos()
+            val message = when {
+                deletedCount == 0 && skippedCount > 0 ->
+                    resources.getString(R.string.storage_media_video_busy)
+                skippedCount > 0 ->
+                    resources.getString(R.string.downloads_batch_deleted_with_skip, deletedCount, skippedCount)
+                else ->
+                    resources.getString(
+                        R.string.downloads_batch_deleted_toast,
+                        deletedCount,
+                        formatCacheSize(freedBytes)
+                    )
+            }
+            snackbarHostState.showAppSnackbar(
+                message = message,
+                tone = if (deletedCount > 0) SnackbarTone.Success else SnackbarTone.Error
+            )
+        }
+    }
+
     fun unpinOfflineVideo(target: CachedVideoMedia) {
         if (!target.isKnownVideo || pinningVideoKey != null) return
         pinningVideoKey = target.cacheItemKey
@@ -354,12 +358,76 @@ fun DownloadsScreen(
         }
     }
 
+    fun cancelTasks(tasks: List<OfflineDownloadTask>) {
+        tasks.forEach { task ->
+            if (task.isByteProgress) {
+                container.mp4DownloadManager.cancelDownload(task.videoId, task.episodeIndex)
+            } else {
+                container.offlineDownloadManager.cancelDownload(task.videoId, task.episodeIndex)
+            }
+        }
+    }
+
+    fun pauseTasks(tasks: List<OfflineDownloadTask>) {
+        tasks.filter { it.status == OfflineDownloadStatus.DOWNLOADING }.forEach { task ->
+            if (task.isByteProgress) {
+                container.mp4DownloadManager.pauseDownload(task.videoId, task.episodeIndex)
+            } else {
+                container.offlineDownloadManager.pauseDownload(task.videoId, task.episodeIndex)
+            }
+        }
+    }
+
+    fun resumeTasks(tasks: List<OfflineDownloadTask>) {
+        val candidates = tasks.filter {
+            it.status == OfflineDownloadStatus.PAUSED ||
+                it.status == OfflineDownloadStatus.FAILED
+        }
+        if (candidates.isEmpty()) return
+        requestNotificationPermissionOnce()
+        var anyUnavailable = false
+        candidates.forEach { task ->
+            val ok = if (task.isByteProgress) {
+                container.mp4DownloadManager.resumeDownload(task.videoId, task.episodeIndex)
+            } else {
+                container.offlineDownloadManager.resumeDownload(task.videoId, task.episodeIndex)
+            }
+            if (!ok) anyUnavailable = true
+        }
+        if (anyUnavailable) {
+            scope.launch {
+                snackbarHostState.showAppSnackbar(
+                    message = resources.getString(R.string.downloads_resume_unavailable)
+                )
+            }
+        }
+    }
+
     val pageHazeState = rememberHazeState()
     val initialPage = if (activeTasks.isNotEmpty()) 0 else 1
     val pagerState = rememberPagerState(
         initialPage = initialPage.coerceIn(0, 1),
         pageCount = { 2 }
     )
+    // 切换分栏时退出多选编辑，避免跨 Tab 选择混淆
+    LaunchedEffect(pagerState.currentPage) {
+        if (selectionMode) exitSelection()
+    }
+    LaunchedEffect(activeTasks, offlineVideos, activePlaybackRevision) {
+        val validActive = activeTasks.map { it.taskKey }.toSet()
+        selectedActiveKeys = selectedActiveKeys intersect validActive
+        val validCompleted = offlineVideos
+            .filter { !isMediaVideoActive(it.videoId) }
+            .map { it.cacheItemKey }
+            .toSet()
+        selectedCompletedKeys = selectedCompletedKeys intersect validCompleted
+        if (selectionMode && pagerState.currentPage == 0 && validActive.isEmpty()) {
+            exitSelection()
+        } else if (selectionMode && pagerState.currentPage == 1 && validCompleted.isEmpty()) {
+            exitSelection()
+        }
+    }
+
     val totalHeaderInset = floatingHeaderTopInset() + DOWNLOADS_TAB_BAR_HEIGHT
     val bottomInset = LocalBottomBarInset.current
     Box(modifier = Modifier.fillMaxSize()) {
@@ -371,6 +439,9 @@ fun DownloadsScreen(
             isMediaVideoActive = isMediaVideoActive,
             deletingVideoKey = deletingVideoKey,
             pinningVideoKey = pinningVideoKey,
+            selectionMode = selectionMode,
+            selectedActiveKeys = selectedActiveKeys,
+            selectedCompletedKeys = selectedCompletedKeys,
             initialPage = initialPage,
             pagerState = pagerState,
             showTabBar = false,
@@ -382,82 +453,51 @@ fun DownloadsScreen(
             },
             onPauseTask = { task ->
                 haptics.tick()
-                if (task.isByteProgress) {
-                    container.mp4DownloadManager.pauseDownload(task.videoId, task.episodeIndex)
-                } else {
-                    container.offlineDownloadManager.pauseDownload(task.videoId, task.episodeIndex)
-                }
+                pauseTasks(listOf(task))
             },
             onResumeTask = { task ->
                 haptics.tick()
-                requestNotificationPermissionOnce()
-                val ok = if (task.isByteProgress) {
-                    container.mp4DownloadManager.resumeDownload(task.videoId, task.episodeIndex)
-                } else {
-                    container.offlineDownloadManager.resumeDownload(
-                        task.videoId,
-                        task.episodeIndex
-                    )
-                }
-                if (!ok) {
-                    scope.launch {
-                        snackbarHostState.showAppSnackbar(
-                            message = resources.getString(R.string.downloads_resume_unavailable)
-                        )
-                    }
-                }
+                resumeTasks(listOf(task))
             },
             onCancelTask = { task ->
                 haptics.confirm()
-                if (task.isByteProgress) {
-                    container.mp4DownloadManager.cancelDownload(task.videoId, task.episodeIndex)
-                } else {
-                    container.offlineDownloadManager.cancelDownload(task.videoId, task.episodeIndex)
-                }
+                cancelTasks(listOf(task))
             },
             onPauseAll = {
                 haptics.tick()
-                activeTasks
-                    .filter { it.status == OfflineDownloadStatus.DOWNLOADING }
-                    .forEach {
-                        if (it.isByteProgress) {
-                            container.mp4DownloadManager.pauseDownload(it.videoId, it.episodeIndex)
-                        } else {
-                            container.offlineDownloadManager.pauseDownload(it.videoId, it.episodeIndex)
-                        }
-                    }
+                pauseTasks(activeTasks)
             },
             onResumeAll = {
                 haptics.tick()
-                requestNotificationPermissionOnce()
-                var anyUnavailable = false
-                activeTasks
-                    .filter {
-                        it.status == OfflineDownloadStatus.PAUSED ||
-                            it.status == OfflineDownloadStatus.FAILED
-                    }
-                    .forEach {
-                        val ok = if (it.isByteProgress) {
-                            container.mp4DownloadManager.resumeDownload(it.videoId, it.episodeIndex)
-                        } else {
-                            container.offlineDownloadManager.resumeDownload(
-                                it.videoId,
-                                it.episodeIndex
-                            )
-                        }
-                        if (!ok) anyUnavailable = true
-                    }
-                if (anyUnavailable) {
-                    scope.launch {
-                        snackbarHostState.showAppSnackbar(
-                            message = resources.getString(R.string.downloads_resume_unavailable)
-                        )
-                    }
+                resumeTasks(activeTasks)
+            },
+            onEnterActiveSelection = { key ->
+                haptics.confirm()
+                selectionMode = true
+                selectedActiveKeys = setOf(key)
+                selectedCompletedKeys = emptySet()
+            },
+            onToggleActiveSelection = { key ->
+                haptics.tick()
+                selectedActiveKeys = if (key in selectedActiveKeys) {
+                    selectedActiveKeys - key
+                } else {
+                    selectedActiveKeys + key
                 }
             },
-            onPreviewTitle = { item ->
+            onEnterCompletedSelection = { key ->
+                haptics.confirm()
+                selectionMode = true
+                selectedCompletedKeys = setOf(key)
+                selectedActiveKeys = emptySet()
+            },
+            onToggleCompletedSelection = { key ->
                 haptics.tick()
-                previewTitleVideo = item
+                selectedCompletedKeys = if (key in selectedCompletedKeys) {
+                    selectedCompletedKeys - key
+                } else {
+                    selectedCompletedKeys + key
+                }
             },
             onUnpinOfflineVideo = { item ->
                 haptics.tick()
@@ -472,54 +512,135 @@ fun DownloadsScreen(
                 .hazeSource(state = pageHazeState, zIndex = 0f)
         )
 
-        FloatingGlassHeader(
-            hazeState = pageHazeState,
-            bottomHeight = DOWNLOADS_TAB_BAR_HEIGHT,
-            overflowHeight = 32.dp,
-            bottomContent = {
-                DownloadsGlassTabBar(
+        val isActivePage = pagerState.currentPage == 0
+        val selectableCompletedKeys = remember(offlineVideos, activePlaybackRevision) {
+            offlineVideos.filter { !isMediaVideoActive(it.videoId) }.map { it.cacheItemKey }.toSet()
+        }
+        val selectedTasks = remember(activeTasks, selectedActiveKeys) {
+            activeTasks.filter { it.taskKey in selectedActiveKeys }
+        }
+        val selectedCompletedItems = remember(offlineVideos, selectedCompletedKeys) {
+            offlineVideos.filter { it.cacheItemKey in selectedCompletedKeys }
+        }
+
+        Crossfade(
+            targetState = selectionMode,
+            animationSpec = Motion.FadeThrough,
+            modifier = Modifier.align(Alignment.TopCenter),
+            label = "downloadsTopBar"
+        ) { selecting ->
+            if (selecting) {
+                val count = if (isActivePage) selectedActiveKeys.size else selectedCompletedKeys.size
+                val allSelected = if (isActivePage) {
+                    activeTasks.isNotEmpty() && selectedActiveKeys.size == activeTasks.size
+                } else {
+                    selectableCompletedKeys.isNotEmpty() &&
+                        selectedCompletedKeys.size == selectableCompletedKeys.size
+                }
+                DownloadsSelectionTopBar(
+                    isActiveTab = isActivePage,
+                    count = count,
+                    allSelected = allSelected,
+                    canPauseSelected = selectedTasks.any {
+                        it.status == OfflineDownloadStatus.DOWNLOADING
+                    },
+                    canResumeSelected = selectedTasks.any {
+                        it.status == OfflineDownloadStatus.PAUSED ||
+                            it.status == OfflineDownloadStatus.FAILED
+                    },
                     pagerState = pagerState,
                     activeCount = activeTasks.size,
                     completedCount = offlineVideos.size,
                     hazeState = pageHazeState,
                     onSelectPage = { page ->
                         scope.launch { pagerState.animateScrollToPage(page) }
+                    },
+                    onClose = { exitSelection() },
+                    onToggleAll = {
+                        if (isActivePage) {
+                            selectedActiveKeys = if (allSelected) {
+                                emptySet()
+                            } else {
+                                activeTasks.map { it.taskKey }.toSet()
+                            }
+                        } else {
+                            selectedCompletedKeys = if (allSelected) {
+                                emptySet()
+                            } else {
+                                selectableCompletedKeys
+                            }
+                        }
+                    },
+                    onPauseSelected = {
+                        pauseTasks(selectedTasks)
+                        exitSelection()
+                    },
+                    onResumeSelected = {
+                        resumeTasks(selectedTasks)
+                        exitSelection()
+                    },
+                    onDeleteSelected = {
+                        if (isActivePage) {
+                            if (selectedTasks.isNotEmpty()) {
+                                pendingBatchCancelTasks = selectedTasks
+                            }
+                        } else {
+                            if (selectedCompletedItems.isNotEmpty()) {
+                                pendingBatchDeleteVideos = selectedCompletedItems
+                            }
+                        }
                     }
                 )
-            },
-            modifier = Modifier.align(Alignment.TopCenter),
-            navigationIcon = {
-                GlassIconButton(
-                    onClick = {
-                        haptics.tick()
-                        onBack()
+            } else {
+                FloatingGlassHeader(
+                    hazeState = pageHazeState,
+                    bottomHeight = DOWNLOADS_TAB_BAR_HEIGHT,
+                    overflowHeight = 28.dp,
+                    bottomContent = {
+                        DownloadsGlassTabBar(
+                            pagerState = pagerState,
+                            activeCount = activeTasks.size,
+                            completedCount = offlineVideos.size,
+                            hazeState = pageHazeState,
+                            onSelectPage = { page ->
+                                scope.launch { pagerState.animateScrollToPage(page) }
+                            }
+                        )
                     },
-                    hazeState = pageHazeState
-                ) {
-                    Icon(
-                        AppIcons.ArrowBack,
-                        contentDescription = stringResource(R.string.downloads_back)
-                    )
-                }
-            },
-            title = {
-                FloatingHeaderTitle(text = stringResource(R.string.downloads_title))
-            },
-            actions = {
-                GlassIconButton(
-                    onClick = {
-                        haptics.tick()
-                        onOpenStorage()
+                    navigationIcon = {
+                        GlassIconButton(
+                            onClick = {
+                                haptics.tick()
+                                onBack()
+                            },
+                            hazeState = pageHazeState
+                        ) {
+                            Icon(
+                                AppIcons.ArrowBack,
+                                contentDescription = stringResource(R.string.downloads_back)
+                            )
+                        }
                     },
-                    hazeState = pageHazeState
-                ) {
-                    Icon(
-                        imageVector = AppIcons.CleaningServices,
-                        contentDescription = "存储空间"
-                    )
-                }
+                    title = {
+                        FloatingHeaderTitle(text = stringResource(R.string.downloads_title))
+                    },
+                    actions = {
+                        GlassIconButton(
+                            onClick = {
+                                haptics.tick()
+                                onOpenStorage()
+                            },
+                            hazeState = pageHazeState
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.CleaningServices,
+                                contentDescription = "存储空间"
+                            )
+                        }
+                    }
+                )
             }
-        )
+        }
 
         AppSnackbarHost(
             snackbarHostState,
@@ -606,69 +727,198 @@ fun DownloadsScreen(
         )
     }
 
-    val titleTarget = previewTitleVideo
-    if (titleTarget != null) {
-        val compactCode = if (titleTarget.isMp4File && titleTarget.code.isBlank()) {
-            ""
-        } else {
-            formatCompactCacheCode(
-                titleTarget.code,
-                titleTarget.title,
-                titleTarget.videoId
-            )
-        }
-        val fullTitle = titleTarget.title.ifBlank { titleTarget.videoId }
+    val batchOffline = pendingBatchDeleteVideos
+    if (!batchOffline.isNullOrEmpty()) {
+        val totalBytes = remember(batchOffline) { batchOffline.sumOf { it.bytes } }
         AppAlertDialog(
-            onDismissRequest = { previewTitleVideo = null },
-            title = {
+            onDismissRequest = { pendingBatchDeleteVideos = null },
+            title = { Text(stringResource(R.string.downloads_batch_delete_title)) },
+            text = {
                 Text(
-                    text = compactCode.ifBlank { stringResource(R.string.storage_media_full_title) },
-                    color = if (compactCode.isNotBlank()) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    }
+                    stringResource(
+                        R.string.downloads_batch_delete_body,
+                        batchOffline.size,
+                        formatCacheSize(totalBytes)
+                    )
                 )
             },
-            text = { Text(text = fullTitle) },
             confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = {
-                            haptics.tick()
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
-                                as? ClipboardManager
-                            clipboard?.setPrimaryClip(ClipData.newPlainText(null, fullTitle))
-                            previewTitleVideo = null
-                            scope.launch {
-                                snackbarHostState.showAppSnackbar(
-                                    message = resources.getString(R.string.player_url_copied),
-                                    tone = SnackbarTone.Success
-                                )
-                            }
-                        }
-                    ) {
-                        Text(stringResource(R.string.storage_media_copy_title))
-                    }
-                    if (titleTarget.isKnownVideo) {
-                        TextButton(
-                            onClick = {
-                                haptics.tick()
-                                previewTitleVideo = null
-                                onVideoClick(titleTarget.siteId, titleTarget.rawVideoId)
-                            }
-                        ) {
-                            Text(stringResource(R.string.storage_media_play_video))
-                        }
-                    }
+                TextButton(
+                    onClick = {
+                        haptics.confirm()
+                        deleteOfflineVideosBatch(batchOffline)
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text(stringResource(R.string.storage_confirm_clear))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { previewTitleVideo = null }) {
-                    Text(stringResource(R.string.common_close))
+                TextButton(onClick = { pendingBatchDeleteVideos = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            }
+        )
+    }
+
+    val batchCancel = pendingBatchCancelTasks
+    if (!batchCancel.isNullOrEmpty()) {
+        AppAlertDialog(
+            onDismissRequest = { pendingBatchCancelTasks = null },
+            title = { Text(stringResource(R.string.downloads_batch_cancel_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.downloads_batch_cancel_body,
+                        batchCancel.size
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptics.confirm()
+                        pendingBatchCancelTasks = null
+                        cancelTasks(batchCancel)
+                        exitSelection()
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text(stringResource(R.string.downloads_cancel_selected))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBatchCancelTasks = null }) {
+                    Text(stringResource(R.string.common_cancel))
                 }
             }
         )
     }
 }
 
+private fun formatDurationOrEmpty(ms: Long): String =
+    com.av123.video.ui.util.formatDuration(ms)
+
+/**
+ * 下载管理页多选编辑悬浮顶栏：保持与普通模式相同的 [DOWNLOADS_TAB_BAR_HEIGHT] 底部高度，
+ * 避免进入/退出多选时列表发生纵向跳动。
+ */
+@Composable
+private fun DownloadsSelectionTopBar(
+    isActiveTab: Boolean,
+    count: Int,
+    allSelected: Boolean,
+    canPauseSelected: Boolean,
+    canResumeSelected: Boolean,
+    pagerState: androidx.compose.foundation.pager.PagerState,
+    activeCount: Int,
+    completedCount: Int,
+    hazeState: HazeState?,
+    onSelectPage: (Int) -> Unit,
+    onClose: () -> Unit,
+    onToggleAll: () -> Unit,
+    onPauseSelected: () -> Unit,
+    onResumeSelected: () -> Unit,
+    onDeleteSelected: () -> Unit
+) {
+    val haptics = rememberAppHaptics()
+    FloatingGlassHeader(
+        hazeState = hazeState,
+        bottomHeight = DOWNLOADS_TAB_BAR_HEIGHT,
+        overflowHeight = 28.dp,
+        bottomContent = {
+            DownloadsGlassTabBar(
+                pagerState = pagerState,
+                activeCount = activeCount,
+                completedCount = completedCount,
+                hazeState = hazeState,
+                onSelectPage = onSelectPage
+            )
+        },
+        navigationIcon = {
+            GlassIconButton(
+                onClick = {
+                    haptics.tick()
+                    onClose()
+                },
+                hazeState = hazeState
+            ) {
+                Icon(
+                    AppIcons.Close,
+                    contentDescription = stringResource(R.string.downloads_exit_selection)
+                )
+            }
+        },
+        title = {
+            FloatingHeaderTitle(
+                text = stringResource(R.string.downloads_selected_count, count)
+            )
+        },
+        actions = {
+            GlassButtonGroup(
+                hazeState = hazeState,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ) {
+                if (isActiveTab && canPauseSelected) {
+                    GlassGroupIconButton(
+                        onClick = {
+                            haptics.tick()
+                            onPauseSelected()
+                        }
+                    ) {
+                        Icon(
+                            AppIcons.Pause,
+                            contentDescription = stringResource(R.string.downloads_pause_selected)
+                        )
+                    }
+                }
+                if (isActiveTab && canResumeSelected) {
+                    GlassGroupIconButton(
+                        onClick = {
+                            haptics.tick()
+                            onResumeSelected()
+                        }
+                    ) {
+                        Icon(
+                            AppIcons.PlayArrow,
+                            contentDescription = stringResource(R.string.downloads_resume_selected)
+                        )
+                    }
+                }
+                GlassGroupIconButton(
+                    onClick = {
+                        haptics.tick()
+                        onToggleAll()
+                    }
+                ) {
+                    Icon(
+                        if (allSelected) AppIcons.Deselect else AppIcons.SelectAll,
+                        contentDescription = stringResource(
+                            if (allSelected) R.string.downloads_deselect_all
+                            else R.string.downloads_select_all
+                        )
+                    )
+                }
+                GlassGroupIconButton(
+                    onClick = {
+                        haptics.confirm()
+                        onDeleteSelected()
+                    },
+                    enabled = count > 0
+                ) {
+                    Icon(
+                        AppIcons.Delete,
+                        contentDescription = stringResource(
+                            if (isActiveTab) R.string.downloads_cancel_selected
+                            else R.string.downloads_delete_selected
+                        )
+                    )
+                }
+            }
+        }
+    )
+}

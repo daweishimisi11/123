@@ -1,11 +1,9 @@
 package com.av123.video.ui.screens.downloads
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,17 +12,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -32,105 +29,74 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import com.av123.video.LocalBottomBarInset
-import com.av123.video.data.prefs.LiquidGlassMode
-import com.av123.video.ui.components.AppGlassPill
-import com.av123.video.ui.components.floatingHeaderTopInset
-import com.av123.video.ui.components.FloatingGlassHeader
-import com.av123.video.ui.components.FloatingHeaderTitle
-import com.av123.video.ui.components.GlassIconButton
-import com.av123.video.ui.components.GlassSurfacePresets
-import com.av123.video.ui.theme.GlassStyles
-import com.av123.video.ui.theme.LocalLiquidGlassMode
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import com.av123.video.LocalAppContainer
 import com.av123.video.R
-import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.data.playback.CachedVideoMedia
 import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
-import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.playback.OfflineDownloadMode
 import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
+import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.data.repository.formatCacheSize
-import com.av123.video.ui.components.AppSnackbarHost
+import com.av123.video.ui.components.AppGlassPill
 import com.av123.video.ui.components.EmptyState
-import com.av123.video.ui.components.SnackbarTone
-import com.av123.video.ui.components.showAppSnackbar
+import com.av123.video.ui.components.GlassSurfacePresets
 import com.av123.video.ui.icons.AppIcons
-import com.av123.video.data.model.Video
-import com.av123.video.ui.screens.storage.MANUAL_DOWNLOAD_DELETE_BODY
-import com.av123.video.ui.screens.storage.MANUAL_DOWNLOAD_DELETE_TITLE
 import com.av123.video.ui.screens.storage.SegmentCoverageBar
 import com.av123.video.ui.screens.storage.extractCleanCacheTitle
 import com.av123.video.ui.screens.storage.formatCompactCacheCode
-import com.av123.video.ui.screens.storage.withLocal123Covers
 import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.formatDuration
-import com.av123.video.ui.util.rememberDownloadNotificationPermissionRequester
 import com.av123.video.ui.util.rememberAppHaptics
-import com.av123.video.ui.util.rememberResumeTick
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
-
-internal val DOWNLOADS_TAB_BAR_HEIGHT: Dp = 50.dp
-private val DOWNLOADS_TAB_PILL_HEIGHT: Dp = 40.dp
+internal val DOWNLOADS_TAB_BAR_HEIGHT: Dp = 44.dp
+private val DOWNLOADS_TAB_PILL_HEIGHT: Dp = 38.dp
 private val DOWNLOADS_TAB_PILL_INNER_PADDING: Dp = 3.dp
+private val DOWNLOADS_ACTION_ROW_HEIGHT: Dp = 36.dp
 
 /**
  * 离线与下载液态玻璃分段胶囊栏：
- * - 复用 [AppGlassPill] 与 [GlassStyles.switcherPillStyle]，在 `NONE` 档自动回退纯实色；
+ * - 居中紧凑宽度（避免通栏拉伸导致两侧留白过多），对齐站点切换胶囊比例；
+ * - 浅色模式补充克制的柔和细边，深色 OLED 模式保持无描边纯净观感；
  * - 滑动指示块在 `graphicsLayer` 阶段读取 `pagerState.currentPage + currentPageOffsetFraction`，
  *   保持与 [HorizontalPager] 的 120Hz 实时跟手同步且避免组合期逐帧重组；
  * - 显式暴露 `Role.Tab` 与 `selected` 语义，兼容无障碍与界面测试断言。
@@ -140,7 +106,7 @@ internal fun DownloadsGlassTabBar(
     pagerState: PagerState,
     activeCount: Int,
     completedCount: Int,
-    hazeState: HazeState?,
+    hazeState: dev.chrisbanes.haze.HazeState?,
     onSelectPage: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -165,69 +131,84 @@ internal fun DownloadsGlassTabBar(
     val indicatorColor = if (glassMode == LiquidGlassMode.NONE) {
         scheme.primaryContainer
     } else {
-        scheme.primaryContainer.copy(alpha = if (isDark) 0.68f else 0.84f)
+        scheme.primaryContainer.copy(alpha = if (isDark) 0.64f else 0.90f)
+    }
+    val lightBorderModifier = if (!isDark) {
+        Modifier.border(
+            width = 0.6.dp,
+            color = scheme.outlineVariant.copy(alpha = 0.34f),
+            shape = AppShapes.Pill
+        )
+    } else {
+        Modifier
     }
 
-    AppGlassPill(
-        hazeState = hazeState,
-        style = pillStyle,
-        shape = AppShapes.Pill,
-        elevation = GlassSurfacePresets.Pill,
-        fallbackColor = scheme.surfaceContainerHigh,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .height(DOWNLOADS_TAB_PILL_HEIGHT)
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
     ) {
-        BoxWithConstraints(
+        AppGlassPill(
+            hazeState = hazeState,
+            style = pillStyle,
+            shape = AppShapes.Pill,
+            elevation = GlassSurfacePresets.Pill,
+            fallbackColor = scheme.surfaceContainerHigh,
             modifier = Modifier
-                .fillMaxSize()
-                .padding(DOWNLOADS_TAB_PILL_INNER_PADDING)
+                .fillMaxWidth(0.68f)
+                .widthIn(min = 236.dp, max = 284.dp)
+                .height(DOWNLOADS_TAB_PILL_HEIGHT)
+                .then(lightBorderModifier)
         ) {
-            val segmentWidth = maxWidth / 2f
-            val segmentWidthPx = with(density) { segmentWidth.toPx() }
-            // 滑动选中底块（图层阶段读取连续翻页偏移，不触发重组）
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
-                    .width(segmentWidth)
-                    .fillMaxHeight()
-                    .graphicsLayer {
-                        val fraction = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                            .coerceIn(0f, 1f)
-                        translationX = fraction * segmentWidthPx
-                    }
-                    .clip(AppShapes.Pill)
-                    .background(indicatorColor)
-            )
-            Row(modifier = Modifier.fillMaxSize()) {
-                labels.forEachIndexed { index, label ->
-                    val selected = pagerState.currentPage == index
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(AppShapes.Pill)
-                            .selectable(
-                                selected = selected,
-                                role = Role.Tab,
-                                onClick = {
-                                    if (!selected) {
-                                        haptics.tick()
-                                        onSelectPage(index)
+                    .fillMaxSize()
+                    .padding(DOWNLOADS_TAB_PILL_INNER_PADDING)
+            ) {
+                val segmentWidth = maxWidth / 2f
+                val segmentWidthPx = with(density) { segmentWidth.toPx() }
+                Box(
+                    modifier = Modifier
+                        .width(segmentWidth)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            val fraction = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                .coerceIn(0f, 1f)
+                            translationX = fraction * segmentWidthPx
+                        }
+                        .clip(AppShapes.Pill)
+                        .background(indicatorColor)
+                )
+                Row(modifier = Modifier.fillMaxSize()) {
+                    labels.forEachIndexed { index, label ->
+                        val selected = pagerState.currentPage == index
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(AppShapes.Pill)
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.Tab,
+                                    onClick = {
+                                        if (!selected) {
+                                            haptics.tick()
+                                            onSelectPage(index)
+                                        }
                                     }
-                                }
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                            ),
-                            color = if (selected) scheme.primary else scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -249,6 +230,9 @@ internal fun DownloadsPagerContent(
     isMediaVideoActive: (String) -> Boolean = { false },
     deletingVideoKey: String? = null,
     pinningVideoKey: String? = null,
+    selectionMode: Boolean = false,
+    selectedActiveKeys: Set<String> = emptySet(),
+    selectedCompletedKeys: Set<String> = emptySet(),
     initialPage: Int = if (activeTasks.isNotEmpty()) 0 else 1,
     pagerState: PagerState = rememberPagerState(
         initialPage = initialPage.coerceIn(0, 1),
@@ -263,7 +247,10 @@ internal fun DownloadsPagerContent(
     onCancelTask: (OfflineDownloadTask) -> Unit = {},
     onPauseAll: () -> Unit = {},
     onResumeAll: () -> Unit = {},
-    onPreviewTitle: (CachedVideoMedia) -> Unit = {},
+    onEnterActiveSelection: (String) -> Unit = {},
+    onToggleActiveSelection: (String) -> Unit = {},
+    onEnterCompletedSelection: (String) -> Unit = {},
+    onToggleCompletedSelection: (String) -> Unit = {},
     onUnpinOfflineVideo: (CachedVideoMedia) -> Unit = {},
     onRequestDeleteOfflineVideo: (CachedVideoMedia) -> Unit = {},
     modifier: Modifier = Modifier
@@ -294,6 +281,8 @@ internal fun DownloadsPagerContent(
             when (page) {
                 0 -> ActiveDownloadsTabPage(
                     activeTasks = activeTasks,
+                    selectionMode = selectionMode,
+                    selectedKeys = selectedActiveKeys,
                     topInset = topInset,
                     bottomInset = bottomInset,
                     onOpenVideo = onOpenVideo,
@@ -301,7 +290,9 @@ internal fun DownloadsPagerContent(
                     onResumeTask = onResumeTask,
                     onCancelTask = onCancelTask,
                     onPauseAll = onPauseAll,
-                    onResumeAll = onResumeAll
+                    onResumeAll = onResumeAll,
+                    onEnterSelection = onEnterActiveSelection,
+                    onToggleSelection = onToggleActiveSelection
                 )
                 else -> CompletedOfflineTabPage(
                     offlineVideos = offlineVideos,
@@ -310,10 +301,13 @@ internal fun DownloadsPagerContent(
                     isMediaVideoActive = isMediaVideoActive,
                     deletingVideoKey = deletingVideoKey,
                     pinningVideoKey = pinningVideoKey,
+                    selectionMode = selectionMode,
+                    selectedKeys = selectedCompletedKeys,
                     topInset = topInset,
                     bottomInset = bottomInset,
                     onOpenVideo = onOpenVideo,
-                    onPreviewTitle = onPreviewTitle,
+                    onEnterSelection = onEnterCompletedSelection,
+                    onToggleSelection = onToggleCompletedSelection,
                     onUnpinOfflineVideo = onUnpinOfflineVideo,
                     onRequestDeleteOfflineVideo = onRequestDeleteOfflineVideo
                 )
@@ -325,6 +319,8 @@ internal fun DownloadsPagerContent(
 @Composable
 private fun ActiveDownloadsTabPage(
     activeTasks: List<OfflineDownloadTask>,
+    selectionMode: Boolean,
+    selectedKeys: Set<String>,
     topInset: Dp,
     bottomInset: Dp,
     onOpenVideo: (siteId: String, rawVideoId: String) -> Unit,
@@ -332,7 +328,9 @@ private fun ActiveDownloadsTabPage(
     onResumeTask: (OfflineDownloadTask) -> Unit,
     onCancelTask: (OfflineDownloadTask) -> Unit,
     onPauseAll: () -> Unit,
-    onResumeAll: () -> Unit
+    onResumeAll: () -> Unit,
+    onEnterSelection: (String) -> Unit,
+    onToggleSelection: (String) -> Unit
 ) {
     if (activeTasks.isEmpty()) {
         EmptyState(
@@ -354,26 +352,63 @@ private fun ActiveDownloadsTabPage(
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = topInset + 8.dp,
+            top = topInset + 4.dp,
             bottom = 28.dp + bottomInset
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (downloadingCount > 1 || pausedOrFailedCount > 1) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (downloadingCount > 1) {
-                        TextButton(onClick = onPauseAll) {
-                            Text(stringResource(R.string.downloads_pause_all))
+        // 固定高度汇总与批量控制行：任务状态切换时永不隐藏/增减高度，杜绝列表上下跳变
+        item(key = "active-toolbar") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(DOWNLOADS_ACTION_ROW_HEIGHT),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (downloadingCount > 0) {
+                        stringResource(
+                            R.string.downloads_active_summary_downloading,
+                            activeTasks.size,
+                            downloadingCount
+                        )
+                    } else {
+                        stringResource(R.string.downloads_active_summary, activeTasks.size)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 4.dp)
+                )
+                if (!selectionMode) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        TextButton(
+                            onClick = onPauseAll,
+                            enabled = downloadingCount > 0,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.downloads_pause_all),
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
-                    }
-                    if (pausedOrFailedCount > 1) {
-                        TextButton(onClick = onResumeAll) {
-                            Text(stringResource(R.string.downloads_resume_all))
+                        TextButton(
+                            onClick = onResumeAll,
+                            enabled = pausedOrFailedCount > 0,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.downloads_resume_all),
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
                     }
                 }
@@ -383,7 +418,11 @@ private fun ActiveDownloadsTabPage(
         items(activeTasks, key = { it.taskKey }) { task ->
             ActiveDownloadTaskCard(
                 task = task,
+                selectionMode = selectionMode,
+                selected = task.taskKey in selectedKeys,
                 onOpenVideo = { onOpenVideo(task.siteId, task.rawVideoId) },
+                onLongClick = { onEnterSelection(task.taskKey) },
+                onToggleSelect = { onToggleSelection(task.taskKey) },
                 onPause = { onPauseTask(task) },
                 onResume = { onResumeTask(task) },
                 onCancel = { onCancelTask(task) }
@@ -400,10 +439,13 @@ private fun CompletedOfflineTabPage(
     isMediaVideoActive: (String) -> Boolean,
     deletingVideoKey: String?,
     pinningVideoKey: String?,
+    selectionMode: Boolean,
+    selectedKeys: Set<String>,
     topInset: Dp,
     bottomInset: Dp,
     onOpenVideo: (siteId: String, rawVideoId: String) -> Unit,
-    onPreviewTitle: (CachedVideoMedia) -> Unit,
+    onEnterSelection: (String) -> Unit,
+    onToggleSelection: (String) -> Unit,
     onUnpinOfflineVideo: (CachedVideoMedia) -> Unit,
     onRequestDeleteOfflineVideo: (CachedVideoMedia) -> Unit
 ) {
@@ -426,24 +468,32 @@ private fun CompletedOfflineTabPage(
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = topInset + 8.dp,
+            top = topInset + 4.dp,
             bottom = 28.dp + bottomInset
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item {
-            Text(
-                text = stringResource(
-                    R.string.downloads_completed_summary,
-                    offlineVideos.size,
-                    formatCacheSize(totalOfflineBytes)
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-            )
+        item(key = "completed-summary") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(DOWNLOADS_ACTION_ROW_HEIGHT),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.downloads_completed_summary,
+                        offlineVideos.size,
+                        formatCacheSize(totalOfflineBytes)
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
         }
         items(offlineVideos, key = { it.cacheItemKey }) { item ->
+            val active = isMediaVideoActive(item.videoId)
             OfflineCompletedVideoCard(
                 item = item,
                 watchPercent = watchPercents[item.cacheItemKey] ?: 0,
@@ -451,15 +501,22 @@ private fun CompletedOfflineTabPage(
                     item.episodeCount,
                     episodeCounts[item.videoId] ?: 1
                 ),
-                active = isMediaVideoActive(item.videoId),
+                active = active,
                 deleting = deletingVideoKey == item.cacheItemKey,
                 pinning = pinningVideoKey == item.cacheItemKey,
+                selectionMode = selectionMode,
+                selected = item.cacheItemKey in selectedKeys,
                 onClick = {
                     if (item.isKnownVideo) {
                         onOpenVideo(item.siteId, item.rawVideoId)
                     }
                 },
-                onTitleLongClick = { onPreviewTitle(item) },
+                onLongClick = {
+                    if (!active) onEnterSelection(item.cacheItemKey)
+                },
+                onToggleSelect = {
+                    if (!active) onToggleSelection(item.cacheItemKey)
+                },
                 onPinToggle = { onUnpinOfflineVideo(item) },
                 onDeleteClick = { onRequestDeleteOfflineVideo(item) },
                 // 手动下载不能被解除锁定迁回自动池，只保留删除入口
@@ -546,8 +603,11 @@ private fun OfflineCompletedVideoCard(
     active: Boolean,
     deleting: Boolean,
     pinning: Boolean,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
     onClick: () -> Unit,
-    onTitleLongClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onToggleSelect: () -> Unit = {},
     onPinToggle: () -> Unit,
     onDeleteClick: () -> Unit,
     showPinToggle: Boolean
@@ -600,18 +660,34 @@ private fun OfflineCompletedVideoCard(
         else -> stringResource(R.string.detail_offline_meta_completed)
     }
     val sizeText = formatCacheSize(item.bytes)
+    val selectionBorder = if (selectionMode && selected) {
+        Modifier.border(
+            width = 1.2.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+            shape = DOWNLOAD_CARD_SHAPE
+        )
+    } else {
+        Modifier
+    }
 
     ElevatedCard(
         modifier = Modifier
             .fillMaxWidth()
+            .then(selectionBorder)
             .clip(DOWNLOAD_CARD_SHAPE)
             .combinedClickable(
-                enabled = item.isKnownVideo,
-                onClick = onClick,
-                onLongClick = onTitleLongClick
+                enabled = if (selectionMode) !active else (item.isKnownVideo || !active),
+                onClick = { if (selectionMode) onToggleSelect() else onClick() },
+                onLongClick = { if (selectionMode) onToggleSelect() else onLongClick() }
             ),
         shape = DOWNLOAD_CARD_SHAPE,
-        colors = CardDefaults.elevatedCardColors(containerColor = appCardContainerColor()),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = if (selectionMode && selected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+            } else {
+                appCardContainerColor()
+            }
+        ),
         elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
     ) {
         Row(
@@ -662,7 +738,7 @@ private fun OfflineCompletedVideoCard(
                         modifier = Modifier.size(22.dp)
                     )
                 }
-                if (item.isKnownVideo) {
+                if (item.isKnownVideo && !selectionMode) {
                     Box(
                         modifier = Modifier
                             .size(24.dp)
@@ -758,31 +834,7 @@ private fun OfflineCompletedVideoCard(
                         }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        if (item.isKnownVideo && showPinToggle) {
-                            IconButton(
-                                onClick = onPinToggle,
-                                enabled = !pinning && (!item.isPinned || !active),
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (item.isPinned) AppIcons.Lock else AppIcons.LockOpen,
-                                    contentDescription = stringResource(
-                                        if (item.isPinned) R.string.storage_media_unpin_cd
-                                        else R.string.storage_media_pin_cd
-                                    ),
-                                    tint = if (item.isPinned) {
-                                        MaterialTheme.colorScheme.tertiary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
+                    if (selectionMode) {
                         if (active) {
                             Surface(
                                 shape = CircleShape,
@@ -796,19 +848,65 @@ private fun OfflineCompletedVideoCard(
                                 )
                             }
                         } else {
-                            IconButton(
-                                onClick = onDeleteClick,
-                                enabled = !deleting,
+                            Checkbox(
+                                checked = selected,
+                                onCheckedChange = { onToggleSelect() },
                                 modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Delete,
-                                    contentDescription = stringResource(R.string.storage_media_video_clear_cd),
-                                    tint = MaterialTheme.colorScheme.error.copy(
-                                        alpha = if (deleting) 0.4f else 0.85f
-                                    ),
-                                    modifier = Modifier.size(16.dp)
-                                )
+                            )
+                        }
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            if (item.isKnownVideo && showPinToggle) {
+                                IconButton(
+                                    onClick = onPinToggle,
+                                    enabled = !pinning && (!item.isPinned || !active),
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (item.isPinned) AppIcons.Lock else AppIcons.LockOpen,
+                                        contentDescription = stringResource(
+                                            if (item.isPinned) R.string.storage_media_unpin_cd
+                                            else R.string.storage_media_pin_cd
+                                        ),
+                                        tint = if (item.isPinned) {
+                                            MaterialTheme.colorScheme.tertiary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            if (active) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.storage_media_busy),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = onDeleteClick,
+                                    enabled = !deleting,
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Delete,
+                                        contentDescription = stringResource(R.string.storage_media_video_clear_cd),
+                                        tint = MaterialTheme.colorScheme.error.copy(
+                                            alpha = if (deleting) 0.4f else 0.85f
+                                        ),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -818,10 +916,15 @@ private fun OfflineCompletedVideoCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ActiveDownloadTaskCard(
     task: OfflineDownloadTask,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
     onOpenVideo: () -> Unit,
+    onLongClick: () -> Unit,
+    onToggleSelect: () -> Unit = {},
     onPause: () -> Unit,
     onResume: () -> Unit,
     onCancel: () -> Unit
@@ -865,20 +968,20 @@ private fun ActiveDownloadTaskCard(
     } else {
         ""
     }
-    val statusBaseLabel = when (task.status) {
-        OfflineDownloadStatus.DOWNLOADING -> stringResource(R.string.detail_offline_status_downloading)
-        OfflineDownloadStatus.PAUSED -> stringResource(R.string.detail_offline_status_paused)
-        OfflineDownloadStatus.FAILED -> stringResource(R.string.detail_offline_status_failed)
-        OfflineDownloadStatus.COMPLETED -> stringResource(R.string.detail_offline_status_completed)
-        OfflineDownloadStatus.CANCELLED -> ""
-    }
-    val statusLabel = if (task.isByteProgress && task.threadCount > 1 && statusBaseLabel.isNotBlank()) {
-        "$statusBaseLabel · " + stringResource(R.string.detail_offline_mp4_thread_badge, task.threadCount)
+    val isFailed = task.status == OfflineDownloadStatus.FAILED
+    val threadText = if (task.isByteProgress && task.threadCount > 1) {
+        stringResource(R.string.detail_offline_mp4_thread_badge, task.threadCount)
     } else {
-        statusBaseLabel
+        ""
+    }
+    // 去掉冗余的「正在下载 / 已暂停」文字（由右侧播放/暂停按钮直观表达），仅在失败时醒目标示
+    val topLeftLabel = when {
+        isFailed && threadText.isNotBlank() ->
+            "${stringResource(R.string.detail_offline_status_failed)} · $threadText"
+        isFailed -> stringResource(R.string.detail_offline_status_failed)
+        else -> threadText
     }
     val pct = (task.progress * 100f).toInt().coerceIn(0, 100)
-    val isFailed = task.status == OfflineDownloadStatus.FAILED
     val accentColor = when (task.status) {
         OfflineDownloadStatus.FAILED -> MaterialTheme.colorScheme.error
         OfflineDownloadStatus.PAUSED -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -892,14 +995,33 @@ private fun ActiveDownloadTaskCard(
     }
     val coverAspect = remember(task.siteId) { CoverUrlPolicy.aspectRatioForSite(task.siteId) }
     val minCoverHeight = if (coverAspect > 1.6f) 69.dp else 81.dp
+    val selectionBorder = if (selectionMode && selected) {
+        Modifier.border(
+            width = 1.2.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+            shape = DOWNLOAD_CARD_SHAPE
+        )
+    } else {
+        Modifier
+    }
 
     ElevatedCard(
         modifier = Modifier
             .fillMaxWidth()
+            .then(selectionBorder)
             .clip(DOWNLOAD_CARD_SHAPE)
-            .clickable(onClick = onOpenVideo),
+            .combinedClickable(
+                onClick = { if (selectionMode) onToggleSelect() else onOpenVideo() },
+                onLongClick = { if (selectionMode) onToggleSelect() else onLongClick() }
+            ),
         shape = DOWNLOAD_CARD_SHAPE,
-        colors = CardDefaults.elevatedCardColors(containerColor = appCardContainerColor()),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = if (selectionMode && selected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+            } else {
+                appCardContainerColor()
+            }
+        ),
         elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp)
     ) {
         Row(
@@ -991,7 +1113,6 @@ private fun ActiveDownloadTaskCard(
 
                 Spacer(Modifier.height(6.dp))
 
-                // 右侧底部：状态 + 容量 + 细进度条 + 紧凑图标按钮（参考图2）
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1003,24 +1124,30 @@ private fun ActiveDownloadTaskCard(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = statusLabel,
+                                text = topLeftLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium
                                 ),
-                                color = accentColor,
+                                color = if (isFailed) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    accentColor
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f, fill = false)
                             )
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "$pct%",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.5.sp,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
                                     fontFeatureSettings = "tnum"
                                 ),
                                 color = accentColor,
@@ -1050,57 +1177,65 @@ private fun ActiveDownloadTaskCard(
                         )
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        when (task.status) {
-                            OfflineDownloadStatus.DOWNLOADING -> FilledTonalIconButton(
-                                onClick = onPause,
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Pause,
-                                    contentDescription = stringResource(R.string.detail_offline_pause),
-                                    modifier = Modifier.size(17.dp)
-                                )
+                    if (selectionMode) {
+                        Checkbox(
+                            checked = selected,
+                            onCheckedChange = { onToggleSelect() },
+                            modifier = Modifier.size(32.dp)
+                        )
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            when (task.status) {
+                                OfflineDownloadStatus.DOWNLOADING -> FilledTonalIconButton(
+                                    onClick = onPause,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Pause,
+                                        contentDescription = stringResource(R.string.detail_offline_pause),
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                OfflineDownloadStatus.PAUSED -> FilledTonalIconButton(
+                                    onClick = onResume,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.PlayArrow,
+                                        contentDescription = stringResource(R.string.detail_offline_resume),
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                OfflineDownloadStatus.FAILED -> FilledTonalIconButton(
+                                    onClick = onResume,
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                    ),
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Refresh,
+                                        contentDescription = stringResource(R.string.detail_offline_action_retry),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                else -> {}
                             }
-                            OfflineDownloadStatus.PAUSED -> FilledTonalIconButton(
-                                onClick = onResume,
-                                modifier = Modifier.size(32.dp)
+                            IconButton(
+                                onClick = onCancel,
+                                modifier = Modifier.size(28.dp)
                             ) {
                                 Icon(
-                                    imageVector = AppIcons.PlayArrow,
-                                    contentDescription = stringResource(R.string.detail_offline_resume),
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                            OfflineDownloadStatus.FAILED -> FilledTonalIconButton(
-                                onClick = onResume,
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
-                                ),
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Refresh,
-                                    contentDescription = stringResource(R.string.detail_offline_action_retry),
+                                    imageVector = AppIcons.Close,
+                                    contentDescription = stringResource(R.string.detail_offline_cancel),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
-                            else -> {}
-                        }
-                        IconButton(
-                            onClick = onCancel,
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Close,
-                                contentDescription = stringResource(R.string.detail_offline_cancel),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
                         }
                     }
                 }
