@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -76,6 +77,9 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import com.av123.video.data.tpdb.PerformanceAgeCalculator
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +101,7 @@ import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.data.playback.OfflineDownloadMode
 import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
+import com.av123.video.data.tpdb.TpdbGender
 import com.av123.video.data.tpdb.WesternTpdbAutoEnricher
 import com.av123.video.ui.components.VideoGridCard
 import com.av123.video.ui.components.ZoomableCoverDialog
@@ -311,6 +316,7 @@ internal fun EpisodeSelector(
 internal fun MetaChip(
     text: String,
     avatarUrl: String = "",
+    secondarySuffix: String = "",
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -336,6 +342,16 @@ internal fun MetaChip(
     )
     var avatarLoadFailed by remember(avatarUrl) { mutableStateOf(false) }
     val showAvatar = !avatarLoadFailed && isUsableAvatarUrl(avatarUrl)
+    val displayAnnotated = remember(text, secondarySuffix, contentColor) {
+        buildAnnotatedString {
+            append(text)
+            if (secondarySuffix.isNotBlank()) {
+                withStyle(SpanStyle(color = contentColor.copy(alpha = 0.68f))) {
+                    append(secondarySuffix)
+                }
+            }
+        }
+    }
     Box(
         modifier = modifier
             .graphicsLayer {
@@ -377,7 +393,7 @@ internal fun MetaChip(
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 )
                 Text(
-                    text = text,
+                    text = displayAnnotated,
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontSize = AppTypeScale.Body,
                         fontWeight = FontWeight.Medium
@@ -388,7 +404,7 @@ internal fun MetaChip(
             }
         } else {
             Text(
-                text = text,
+                text = displayAnnotated,
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontSize = AppTypeScale.Body,
                     fontWeight = FontWeight.Medium
@@ -400,11 +416,18 @@ internal fun MetaChip(
     }
 }
 
+private const val DETAIL_INFO_LABEL_TWO_CHAR_DP = 28.5f
+private const val DETAIL_INFO_LABEL_GAP_DP = 16f
+private const val DETAIL_INFO_LABEL_LINE_HEIGHT_SP = 20f
+private const val DETAIL_INFO_CHIP_LINE_HEIGHT_SP = 16f
+private const val DETAIL_INFO_TEXT_CHIP_VERTICAL_PADDING_DP = 10f
+private const val DETAIL_INFO_AVATAR_CHIP_HEIGHT_DP = 38f
+
 /**
- * 详情信息行：左侧固定宽度字段名，右侧为纯文本值或可点击胶囊按钮组。
- * chips 为空（代码/发布日期等纯文本行）显示文本；
- * 有 chips（类型/演员/制作商/系列/类别/标签）显示胶囊，点击携带 href 路径跳转对应视频流。
- * 字段名与右侧内容整体垂直居中对齐，胶囊换行时标签在区块上下居中。
+ * 详情信息行：左侧按双字表头留出固定宽度（含约 16dp 右间距），右侧为纯文本值或可点击胶囊按钮组。
+ * chips 为空（代码/日期等纯文本行）显示文本；
+ * 有 chips（类型/演员/片商/系列/类别/标签）显示胶囊，点击携带 href 路径跳转对应视频流。
+ * 单行纯文本垂直居中对齐；胶囊行表头与首行胶囊（文字/头像）垂直居中对齐。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -414,24 +437,51 @@ internal fun DetailInfoRow(
     /** 非 null 时该行的纯文本值支持长按（目前只有「代码」行传入） */
     onValueLongPress: ((String) -> Unit)? = null,
     /** 创作者行交互状态变化回调：滑动/拖拽期间延后重排防误触 */
-    onCreatorRowInteractingChange: ((Boolean) -> Unit)? = null
+    onCreatorRowInteractingChange: ((Boolean) -> Unit)? = null,
+    /** 欧美/WESTERN 模式创作者行按性别分组横向换行，而非每人独占一行 */
+    groupCreatorsByGender: Boolean = false,
+    /** 创作者性别表（path -> TpdbGender），供分组换行使用 */
+    creatorGenders: Map<String, TpdbGender> = emptyMap(),
+    /** 创作者出生日期表（path -> yyyy-MM-dd），结合 [releaseDateRaw] 实时计算演出时年龄 */
+    creatorBirthdays: Map<String, String> = emptyMap(),
+    /** 当前影片发行/上传日期原文，用于计算演员演出时年龄 */
+    releaseDateRaw: String = ""
 ) {
     val isCreatorRow = remember(row.label, row.chips) {
         WesternTpdbAutoEnricher.isCreatorRow(row)
     }
-    val isStackedCreators = isCreatorRow && row.chips.size in 1..8
-    val isWrappedChips = row.chips.isNotEmpty() && !isStackedCreators
-    val alignLabelTop = isStackedCreators || isWrappedChips
+    val isGenderGroupedCreators = isCreatorRow && groupCreatorsByGender && row.chips.isNotEmpty()
+    val isStackedCreators = isCreatorRow && !groupCreatorsByGender && row.chips.size in 1..8
+    val isWrappedChips = row.chips.isNotEmpty() && !isStackedCreators && !isGenderGroupedCreators
+    val alignLabelTop = isStackedCreators || isWrappedChips || isGenderGroupedCreators
+    val genderGroups = remember(isGenderGroupedCreators, row.chips, creatorGenders) {
+        if (isGenderGroupedCreators) groupCreatorsByGenderLines(row.chips, creatorGenders) else emptyList()
+    }
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val labelColumnWidth = (DETAIL_INFO_LABEL_TWO_CHAR_DP * fontScale + DETAIL_INFO_LABEL_GAP_DP).dp
+    val firstRowHasAvatar = when {
+        isGenderGroupedCreators -> genderGroups.firstOrNull()?.any { isUsableAvatarUrl(it.avatarUrl) } == true
+        isStackedCreators -> isUsableAvatarUrl(row.chips.firstOrNull()?.avatarUrl.orEmpty())
+        else -> isCreatorRow && row.chips.any { isUsableAvatarUrl(it.avatarUrl) }
+    }
+    val labelTopPadding = if (firstRowHasAvatar) {
+        ((DETAIL_INFO_AVATAR_CHIP_HEIGHT_DP - DETAIL_INFO_LABEL_LINE_HEIGHT_SP * fontScale) / 2f)
+            .coerceAtLeast(0f).dp
+    } else {
+        ((DETAIL_INFO_CHIP_LINE_HEIGHT_SP * fontScale + DETAIL_INFO_TEXT_CHIP_VERTICAL_PADDING_DP -
+            DETAIL_INFO_LABEL_LINE_HEIGHT_SP * fontScale) / 2f)
+            .coerceAtLeast(0f).dp
+    }
     Row(verticalAlignment = if (alignLabelTop) Alignment.Top else Alignment.CenterVertically) {
         Text(
             text = row.label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
-                .width(72.dp)
+                .width(labelColumnWidth)
                 .then(
                     if (alignLabelTop) {
-                        Modifier.padding(top = 6.dp)
+                        Modifier.padding(top = labelTopPadding)
                     } else {
                         Modifier.align(Alignment.CenterVertically)
                     }
@@ -455,6 +505,44 @@ internal fun DetailInfoRow(
                         }
                     )
             )
+        } else if (isGenderGroupedCreators) {
+            LaunchedEffect(onCreatorRowInteractingChange) {
+                onCreatorRowInteractingChange?.invoke(false)
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .animateContentSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                genderGroups.forEachIndexed { groupIdx, groupChips ->
+                    androidx.compose.runtime.key(groupIdx) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+                        ) {
+                            groupChips.forEach { chip ->
+                                androidx.compose.runtime.key(chip.path.ifBlank { chip.text }) {
+                                    val ageSuffix = remember(isCreatorRow, creatorBirthdays, chip.path, releaseDateRaw) {
+                                        if (!isCreatorRow) ""
+                                        else PerformanceAgeCalculator.computeAgeLabel(
+                                            creatorBirthdays[chip.path].orEmpty(),
+                                            releaseDateRaw
+                                        ).let { if (it.isNotBlank()) " · $it" else "" }
+                                    }
+                                    MetaChip(
+                                        text = chip.displayText(),
+                                        avatarUrl = chip.avatarUrl,
+                                        secondarySuffix = ageSuffix,
+                                        onClick = { onChipClick(chip) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         } else if (isStackedCreators) {
             LaunchedEffect(onCreatorRowInteractingChange) {
                 onCreatorRowInteractingChange?.invoke(false)
@@ -467,9 +555,17 @@ internal fun DetailInfoRow(
             ) {
                 row.chips.forEach { chip ->
                     androidx.compose.runtime.key(chip.path.ifBlank { chip.text }) {
+                        val ageSuffix = remember(isCreatorRow, creatorBirthdays, chip.path, releaseDateRaw) {
+                            if (!isCreatorRow) ""
+                            else PerformanceAgeCalculator.computeAgeLabel(
+                                creatorBirthdays[chip.path].orEmpty(),
+                                releaseDateRaw
+                            ).let { if (it.isNotBlank()) " · $it" else "" }
+                        }
                         MetaChip(
                             text = chip.displayText(),
                             avatarUrl = chip.avatarUrl,
+                            secondarySuffix = ageSuffix,
                             onClick = { onChipClick(chip) }
                         )
                     }
@@ -484,14 +580,48 @@ internal fun DetailInfoRow(
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
             ) {
                 row.chips.forEach { chip ->
+                    val ageSuffix = remember(isCreatorRow, creatorBirthdays, chip.path, releaseDateRaw) {
+                        if (!isCreatorRow) ""
+                        else PerformanceAgeCalculator.computeAgeLabel(
+                            creatorBirthdays[chip.path].orEmpty(),
+                            releaseDateRaw
+                        ).let { if (it.isNotBlank()) " · $it" else "" }
+                    }
                     MetaChip(
                         text = chip.displayText(),
                         avatarUrl = chip.avatarUrl,
+                        secondarySuffix = ageSuffix,
                         onClick = { onChipClick(chip) }
                     )
                 }
             }
         }
+    }
+}
+
+/**
+ * 将欧美创作者列表按性别拆分为独立换行分组（非男性 / 未知 / 男性），
+ * 组内保持原有顺序并交由 `FlowRow` 自然横向排布，避免每个演员单独占一行。
+ */
+internal fun groupCreatorsByGenderLines(
+    chips: List<InfoChip>,
+    gendersByPath: Map<String, TpdbGender>
+): List<List<InfoChip>> {
+    if (chips.isEmpty()) return emptyList()
+    val nonMale = mutableListOf<InfoChip>()
+    val unknown = mutableListOf<InfoChip>()
+    val male = mutableListOf<InfoChip>()
+    for (chip in chips) {
+        when (gendersByPath[chip.path] ?: TpdbGender.UNKNOWN) {
+            TpdbGender.NON_MALE -> nonMale += chip
+            TpdbGender.UNKNOWN -> unknown += chip
+            TpdbGender.MALE -> male += chip
+        }
+    }
+    return buildList {
+        if (nonMale.isNotEmpty()) add(nonMale)
+        if (unknown.isNotEmpty()) add(unknown)
+        if (male.isNotEmpty()) add(male)
     }
 }
 

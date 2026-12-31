@@ -40,9 +40,12 @@ object TpdbProfileMapper {
     private val WEIGHT_KG_REGEX = Regex("""(\d{2,3}(?:\.\d+)?)\s*(?:kg)?$""", RegexOption.IGNORE_CASE)
     private val WEIGHT_LB_REGEX = Regex("""(\d{2,3}(?:\.\d+)?)\s*(?:lbs?|pounds?)$""", RegexOption.IGNORE_CASE)
     private val EMPTY_BODY_MOD_VALUES = setOf(
-        "no", "none", "null", "n/a", "na", "-", "--", "unknown",
-        "no tattoo", "no tattoos", "no piercing", "no piercings", "none known"
+        "no", "none", "none.", "null", "nil", "n/a", "n/a.", "na",
+        "-", "--", "---", "—", "–", "―", "−", "unknown", "nothing",
+        "not applicable", "no tattoo", "no tattoos", "no piercing",
+        "no piercings", "none known", "无", "無", "暂无", "未知"
     )
+    private val PUNCT_ONLY_BODY_MOD_REGEX = Regex("""^[\s\-–—―−_./\\:;,'"`~·•]+$""")
     private val JA_WIKI_REGEX = Regex("""^https?://ja\.wikipedia\.org/wiki/([^?#]+)""", RegexOption.IGNORE_CASE)
     private val WIKI_DISAMBIG_SUFFIX = Regex("""\s*[（(][^()（）]+[）)]$""")
 
@@ -127,6 +130,7 @@ object TpdbProfileMapper {
         val fallbackExtras = fallback?.let(::extractExtras)
 
         val avatarUrl = pickAvatarUrl(primary, fallback)
+        val imageUrls = collectImageUrls(primary, fallback, avatarUrl)
 
         val rawAliases = collectAliases(primary, fallback, primaryExtras, fallbackExtras)
         val japaneseFromAliases = rawAliases.firstOrNull { hasJapaneseScript(it) }
@@ -237,6 +241,7 @@ object TpdbProfileMapper {
             name = name,
             japaneseName = japaneseName,
             avatarUrl = avatarUrl,
+            imageUrls = imageUrls,
             birthday = birthday,
             age = age,
             height = height,
@@ -371,12 +376,43 @@ object TpdbProfileMapper {
         return ""
     }
 
-    /** 清洗纹身/穿孔字段：过滤 `no`、`none`、`null`、`no tattoos`、`no piercings`、`-` 等无实质内容占位 */
+    /** 清洗纹身/穿孔字段：过滤 `no`、`none`、`null`、`no tattoos`、`no piercings`、`-`、`—` 等无实质内容占位 */
     internal fun sanitizeBodyModText(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isBlank()) return ""
+        if (PUNCT_ONLY_BODY_MOD_REGEX.matches(trimmed)) return ""
         val lower = trimmed.lowercase(Locale.ROOT)
         return if (lower in EMPTY_BODY_MOD_VALUES) "" else trimmed
+    }
+
+    /**
+     * 对多个精确匹配的 TPDB 候选打分，优先选资料更完整的一条（例如同名或姓名倒置的重复条目）。
+     * `birthday` 对演出时年龄最关键，赋予最高权重。
+     */
+    internal fun scoreCandidateRichness(candidate: TpdbPerformerCandidate): Int {
+        var score = 0
+        if (normalizeBirthdayDate(candidate.birthday).isNotBlank()) score += 10
+        if (candidate.japaneseName.isNotBlank()) score += 3
+        if (candidate.height.isNotBlank()) score += 2
+        if (candidate.measurements.isNotBlank()) score += 2
+        if (candidate.cup.isNotBlank()) score += 2
+        if (candidate.weight.isNotBlank()) score += 1
+        if (candidate.debut.isNotBlank()) score += 2
+        if (candidate.careerEndYear.isNotBlank()) score += 1
+        if (candidate.rating.isNotBlank()) score += 1
+        if (candidate.birthplace.isNotBlank()) score += 2
+        if (candidate.birthplaceCode.isNotBlank()) score += 1
+        if (candidate.nationality.isNotBlank()) score += 1
+        if (candidate.astrology.isNotBlank()) score += 1
+        if (candidate.hairColour.isNotBlank()) score += 1
+        if (candidate.eyeColour.isNotBlank()) score += 1
+        if (sanitizeBodyModText(candidate.tattoos).isNotBlank()) score += 1
+        if (sanitizeBodyModText(candidate.piercings).isNotBlank()) score += 1
+        if (candidate.aliases.isNotEmpty()) score += 1
+        if (candidate.bio.isNotBlank()) score += 2
+        if (candidate.avatarUrl.isNotBlank()) score += 1
+        if (candidate.gender.isNotBlank()) score += 1
+        return score
     }
 
     private fun unwrapAttributes(obj: JsonObject): JsonObject {
@@ -390,6 +426,53 @@ object TpdbProfileMapper {
     private fun extractExtras(obj: JsonObject): JsonObject? =
         (obj["extras"] as? JsonObject) ?: (obj["extra"] as? JsonObject)
 
+    private fun isHttpImageUrl(raw: String?): Boolean {
+        val url = raw?.trim().orEmpty()
+        return url.isNotBlank() &&
+            isUsableAvatarUrl(url) &&
+            (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
+    }
+
+    private fun collectImageUrls(
+        primary: JsonObject,
+        fallback: JsonObject?,
+        avatarUrl: String
+    ): List<String> {
+        val collected = LinkedHashSet<String>()
+        fun addIfValid(raw: String?) {
+            if (isHttpImageUrl(raw)) {
+                collected += raw!!.trim()
+            }
+        }
+        fun addFromElement(el: JsonElement?) {
+            when (el) {
+                is JsonPrimitive -> addIfValid(stringOrNull(el))
+                is JsonObject -> {
+                    listOf("url", "full", "large", "original", "image", "src").forEach { key ->
+                        addIfValid(stringOrNull(el[key]))
+                    }
+                }
+                is JsonArray -> el.forEach(::addFromElement)
+                else -> Unit
+            }
+        }
+        fun collectFrom(obj: JsonObject?) {
+            if (obj == null) return
+            addIfValid(stringOrNull(obj["face"]))
+            addIfValid(stringOrNull(obj["image"]))
+            addFromElement(obj["posters"])
+            addFromElement(obj["poster"])
+            addFromElement(obj["images"])
+            addIfValid(stringOrNull(obj["full"]))
+            addIfValid(stringOrNull(obj["avatar"]))
+            addIfValid(stringOrNull(obj["thumbnail"]))
+        }
+        addIfValid(avatarUrl)
+        collectFrom(primary)
+        collectFrom(fallback)
+        return collected.toList()
+    }
+
     private fun pickAvatarUrl(primary: JsonObject, fallback: JsonObject?): String {
         val candidates = listOf(
             stringOrNull(primary["face"]),
@@ -399,11 +482,7 @@ object TpdbProfileMapper {
             stringOrNull(fallback?.get("thumbnail")),
             stringOrNull(fallback?.get("image"))
         )
-        return candidates.firstOrNull { url ->
-            !url.isNullOrBlank() &&
-                isUsableAvatarUrl(url) &&
-                (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
-        }?.trim().orEmpty()
+        return candidates.firstOrNull(::isHttpImageUrl)?.trim().orEmpty()
     }
 
     private fun collectAliases(

@@ -30,9 +30,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActressOverrideEntity::class,
         ManualCoverEntity::class,
         PeerVideoHintEntity::class,
-        ActressAvatarNegativeEntity::class
+        ActressAvatarNegativeEntity::class,
+        TpdbNegativeCacheEntity::class
     ],
-    version = 18,
+    version = 19,
     exportSchema = true
 )
 abstract class VideoHubDatabase : RoomDatabase() {
@@ -52,6 +53,7 @@ abstract class VideoHubDatabase : RoomDatabase() {
     abstract fun manualCoverDao(): ManualCoverDao
     abstract fun peerVideoHintDao(): PeerVideoHintDao
     abstract fun actressAvatarNegativeDao(): ActressAvatarNegativeDao
+    abstract fun tpdbNegativeCacheDao(): TpdbNegativeCacheDao
 
     companion object {
         @Volatile
@@ -731,6 +733,29 @@ abstract class VideoHubDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v18 -> v19：统一 TPDB 正/负缓存至 Room：
+         * - `actress_overrides` 新增 `tpdbGender` 列（供 WESTERN 性别分组排序直接读表，停用独立 JSON 正缓存）；
+         * - 新增 `tpdb_negative_cache` 轻量负缓存表（21 天冷却，不污染业务覆盖行）。
+         */
+        private val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `actress_overrides` ADD COLUMN `tpdbGender` TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tpdb_negative_cache` (
+                        `lookupKey` TEXT NOT NULL,
+                        `expiresAtMs` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`lookupKey`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         private const val DATABASE_NAME = "videohub.db"
 
         /**
@@ -760,7 +785,8 @@ abstract class VideoHubDatabase : RoomDatabase() {
                     MIGRATION_14_15,
                     MIGRATION_15_16,
                     MIGRATION_16_17,
-                    MIGRATION_17_18
+                    MIGRATION_17_18,
+                    MIGRATION_18_19
                 )
                 .build()
 

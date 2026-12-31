@@ -274,6 +274,19 @@ data class PeerVideoHintEntity(
 )
 
 /**
+ * TPDB 自动补全负缓存（v19 新增）：
+ * - 主键 [lookupKey] 带前缀区分场景（如 `"western:<key>"`、`"jav:<site>:<path>"`、`"jav_bday:<id>"`）；
+ * - [expiresAtMs] 之前视为冷却期内不重复联网查询；
+ * - 纯可重建缓存，不污染 `actress_overrides` 业务覆盖行，不纳入备份。
+ */
+@Entity(tableName = "tpdb_negative_cache")
+data class TpdbNegativeCacheEntity(
+    @PrimaryKey val lookupKey: String,
+    val expiresAtMs: Long,
+    val updatedAt: Long
+)
+
+/**
  * 创作者头像负缓存（v16 新增）：
  * - 主键为 123 创作者页路径；[expiresAt] 之前视为已知无可用头像，重启后仍生效；
  * - 纯可重建缓存，不纳入备份，随页面缓存（`CacheKind.PAGE`）清理同步清空。
@@ -390,6 +403,8 @@ data class ActressOverrideEntity(
     val tpdbTattoos: String = "",
     @ColumnInfo(defaultValue = "''")
     val tpdbPiercings: String = "",
+    @ColumnInfo(defaultValue = "''")
+    val tpdbGender: String = "",
     val tpdbAliasesJson: String = "",
     val tpdbBio: String = "",
     val updatedAt: Long

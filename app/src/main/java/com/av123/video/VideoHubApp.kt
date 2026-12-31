@@ -460,6 +460,7 @@ class AppContainer(context: Context) {
     private val backupRepositories = java.util.concurrent.ConcurrentHashMap<String, BackupRepository>()
     private val westernTpdbCacheStores = java.util.concurrent.ConcurrentHashMap<String, com.av123.video.data.tpdb.WesternTpdbCacheStore>()
     private val westernTpdbEnrichers = java.util.concurrent.ConcurrentHashMap<String, com.av123.video.data.tpdb.WesternTpdbAutoEnricher>()
+    private val javTpdbEnrichers = java.util.concurrent.ConcurrentHashMap<String, com.av123.video.data.tpdb.JavTpdbAutoEnricher>()
 
     val workspaceManager: WorkspaceContainerManager by lazy {
         val defaultContainer = WorkspaceContainer(
@@ -532,8 +533,36 @@ class AppContainer(context: Context) {
                 overrideDaoProvider = {
                     workspaceManager.containerForWorkspace(wsSpec.workspaceId).database.actressOverrideDao()
                 },
+                negativeDaoProvider = {
+                    workspaceManager.containerForWorkspace(wsSpec.workspaceId).database.tpdbNegativeCacheDao()
+                },
                 searcher = { query, token ->
                     tpdbClient.searchPerformersWestern(query, token)
+                }
+            )
+        }
+    }
+
+    fun javTpdbEnricherForSite(siteId: String?): com.av123.video.data.tpdb.JavTpdbAutoEnricher? {
+        val caps = siteRegistry.capabilitiesFor(siteId)
+        if (caps.tpdbProfile != com.av123.video.data.source.TpdbProfile.JAV) return null
+        val wsSpec = workspaceRegistry.specForSite(siteId)
+        return javTpdbEnrichers.getOrPut(wsSpec.workspaceId) {
+            com.av123.video.data.tpdb.JavTpdbAutoEnricher(
+                overrideDaoProvider = {
+                    workspaceManager.containerForWorkspace(wsSpec.workspaceId).database.actressOverrideDao()
+                },
+                negativeDaoProvider = {
+                    workspaceManager.containerForWorkspace(wsSpec.workspaceId).database.tpdbNegativeCacheDao()
+                },
+                multiVariantSearcher = { name, japaneseName, token ->
+                    tpdbClient.searchPerformersMultiVariant(name, japaneseName, token)
+                },
+                codeLookup = { code, token ->
+                    tpdbClient.lookupPerformersByCode(code, token)
+                },
+                performerDetailFetcher = { id, token ->
+                    tpdbClient.fetchPerformerDetail(id, token)
                 }
             )
         }

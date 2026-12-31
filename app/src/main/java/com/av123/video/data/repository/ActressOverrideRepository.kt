@@ -86,6 +86,7 @@ internal fun ActressOverrideEntity.hasTpdbData(): Boolean =
         tpdbWeight.isNotBlank() ||
         tpdbTattoos.isNotBlank() ||
         tpdbPiercings.isNotBlank() ||
+        tpdbGender.isNotBlank() ||
         tpdbAliasesJson.isNotBlank() ||
         tpdbBio.isNotBlank()
 
@@ -627,6 +628,7 @@ class ActressOverrideRepository(
                 tpdbWeight = candidate.weight,
                 tpdbTattoos = candidate.tattoos,
                 tpdbPiercings = candidate.piercings,
+                tpdbGender = candidate.gender,
                 tpdbAliasesJson = encodeTpdbAliases(candidate.aliases),
                 tpdbBio = candidate.bio,
                 updatedAt = now
@@ -683,6 +685,7 @@ class ActressOverrideRepository(
                     tpdbWeight = "",
                     tpdbTattoos = "",
                     tpdbPiercings = "",
+                    tpdbGender = "",
                     tpdbAliasesJson = "",
                     tpdbBio = "",
                     updatedAt = now
@@ -814,6 +817,7 @@ class ActressOverrideRepository(
                         tpdbWeight = tpdbDonor.tpdbWeight,
                         tpdbTattoos = tpdbDonor.tpdbTattoos,
                         tpdbPiercings = tpdbDonor.tpdbPiercings,
+                        tpdbGender = tpdbDonor.tpdbGender,
                         tpdbAliasesJson = tpdbDonor.tpdbAliasesJson,
                         tpdbBio = tpdbDonor.tpdbBio
                     )

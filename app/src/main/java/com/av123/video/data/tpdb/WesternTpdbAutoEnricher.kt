@@ -2,6 +2,8 @@ package com.av123.video.data.tpdb
 
 import com.av123.video.data.db.ActressOverrideDao
 import com.av123.video.data.db.ActressOverrideEntity
+import com.av123.video.data.db.TpdbNegativeCacheDao
+import com.av123.video.data.db.TpdbNegativeCacheEntity
 import com.av123.video.data.model.InfoChip
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoInfoRow
@@ -19,11 +21,19 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** 单次 WESTERN 自动补全批量结果：头像（path -> url）与性别分类（path -> gender） */
+/** 单次 WESTERN 自动补全批量结果：头像（path -> url）、性别分类（path -> gender）与生日（path -> yyyy-MM-dd） */
 data class WesternCreatorEnrichmentBatch(
     val avatarsByPath: Map<String, String>,
     val gendersByPath: Map<String, TpdbGender>,
-    val isFinalBatch: Boolean
+    val isFinalBatch: Boolean,
+    val birthdaysByPath: Map<String, String> = emptyMap()
+)
+
+/** Room 首屏本地缓存命中结果 */
+data class WesternLocalCacheResult(
+    val video: Video,
+    val gendersByPath: Map<String, TpdbGender>,
+    val birthdaysByPath: Map<String, String>
 )
 
 /**
@@ -36,13 +46,15 @@ data class WesternCreatorEnrichmentBatch(
  * - 仅在 [VideoInfoRow] 中对创作者行做「非男性在前、未知居中、男性在后」排序。
  */
 class WesternTpdbAutoEnricher(
-    private val cacheStore: WesternTpdbCacheStore,
+    private val cacheStore: WesternTpdbCacheStore? = null,
     private val overrideDaoProvider: () -> ActressOverrideDao? = { null },
+    private val negativeDaoProvider: () -> TpdbNegativeCacheDao? = { null },
     private val searcher: suspend (query: String, token: String) -> TpdbSearchResult,
     private val delayFn: suspend (Long) -> Unit = { ms -> delay(ms) },
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val maxConcurrency: Int = DEFAULT_CONCURRENCY,
-    private val batchFlushWindowMs: Long = DEFAULT_BATCH_FLUSH_WINDOW_MS
+    private val batchFlushWindowMs: Long = DEFAULT_BATCH_FLUSH_WINDOW_MS,
+    private val negativeTtlMs: Long = DEFAULT_NEGATIVE_TTL_MS
 ) {
     private val parallelSemaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
     private val serialMutex = Mutex()
@@ -50,12 +62,13 @@ class WesternTpdbAutoEnricher(
 
     /** 零网络立即应用本地正缓存（头像与性别），供详情首屏直接渲染 */
     fun applyLocalCache(video: Video): Pair<Video, Map<String, TpdbGender>> {
+        val store = cacheStore ?: return video to emptyMap()
         val chips = collectCreatorChips(video)
         if (chips.isEmpty()) return video to emptyMap()
         val avatars = linkedMapOf<String, String>()
         val genders = linkedMapOf<String, TpdbGender>()
         for (chip in chips) {
-            val hit = cacheStore.lookup(chip.text) as? WesternTpdbCacheLookup.Hit ?: continue
+            val hit = store.lookup(chip.text) as? WesternTpdbCacheLookup.Hit ?: continue
             val avatar = hit.entry.avatarUrl.trim()
             if (isUsableAvatarUrl(avatar)) {
                 avatars[chip.path] = avatar
@@ -74,14 +87,46 @@ class WesternTpdbAutoEnricher(
         return updated to genders
     }
 
+    /** 从统一 Room `actress_overrides` 表零网络读取头像、性别与生日 */
+    suspend fun applyLocalCacheFromRoom(video: Video): WesternLocalCacheResult {
+        val dao = overrideDaoProvider() ?: return WesternLocalCacheResult(video, emptyMap(), emptyMap())
+        val chips = collectCreatorChips(video)
+        if (chips.isEmpty()) return WesternLocalCacheResult(video, emptyMap(), emptyMap())
+        val avatars = linkedMapOf<String, String>()
+        val genders = linkedMapOf<String, TpdbGender>()
+        val birthdays = linkedMapOf<String, String>()
+        for (chip in chips) {
+            val override = findRoomOverride(dao, video.siteId, chip) ?: continue
+            val avatar = override.tpdbAvatarUrl.trim()
+            if (isUsableAvatarUrl(avatar)) {
+                avatars[chip.path] = avatar
+            }
+            val gender = classifyTpdbGender(override.tpdbGender)
+            if (gender != TpdbGender.UNKNOWN) {
+                genders[chip.path] = gender
+            }
+            val bday = TpdbProfileMapper.normalizeBirthdayDate(override.tpdbBirthday)
+            if (bday.isNotBlank()) {
+                birthdays[chip.path] = bday
+            }
+        }
+        val updated = applyCreatorAvatarsAndOrder(
+            video = video,
+            avatarsByPath = avatars,
+            gendersByPath = genders,
+            applyReorder = genders.isNotEmpty()
+        )
+        return WesternLocalCacheResult(updated, genders, birthdays)
+    }
+
     /** 手动在创作者详情页重新匹配 TPDB 后同步更新 WESTERN 缓存，保证详情页头像与性别立即一致 */
     fun syncManualMatch(creatorName: String, candidate: TpdbPerformerCandidate) {
-        cacheStore.putPositive(creatorName, candidate)
+        cacheStore?.putPositive(creatorName, candidate)
     }
 
     /** 手动清除创作者 TPDB 资料后移除 WESTERN 正/负缓存 */
     fun clearManualMatch(creatorName: String) {
-        cacheStore.remove(creatorName)
+        cacheStore?.remove(creatorName)
     }
 
     /**
@@ -95,13 +140,35 @@ class WesternTpdbAutoEnricher(
     ) {
         val cleanToken = token.trim()
         if (cleanToken.isBlank()) return
+        val dao = overrideDaoProvider()
+        val negDao = negativeDaoProvider()
+        val now = clockMs()
         val uncachedChips = collectCreatorChips(video).filter { chip ->
-            cacheStore.lookup(chip.text) is WesternTpdbCacheLookup.Miss
+            if (dao != null) {
+                val existing = findRoomOverride(dao, video.siteId, chip)
+                if (existing != null && existing.tpdbPerformerId.isNotBlank() &&
+                    existing.tpdbGender.isNotBlank() &&
+                    TpdbProfileMapper.normalizeBirthdayDate(existing.tpdbBirthday).isNotBlank()
+                ) {
+                    return@filter false
+                }
+            }
+            if (negDao != null) {
+                val negKey = buildNegativeKey(chip.text)
+                val neg = runCatchingCancellable { negDao.get(negKey) }.getOrNull()
+                if (neg != null && now < neg.expiresAtMs) return@filter false
+            }
+            val store = cacheStore
+            if (dao == null && store != null) {
+                return@filter store.lookup(chip.text) is WesternTpdbCacheLookup.Miss
+            }
+            true
         }
         if (uncachedChips.isEmpty()) return
 
         val collectedAvatars = linkedMapOf<String, String>()
         val collectedGenders = linkedMapOf<String, TpdbGender>()
+        val collectedBirthdays = linkedMapOf<String, String>()
         val collectMutex = Mutex()
         var lastEmitAtMs = clockMs()
         var emittedPartial = false
@@ -114,17 +181,30 @@ class WesternTpdbAutoEnricher(
                     val candidate = resolved.candidate
                     if (candidate == null) {
                         if (resolved.cacheNegative) {
-                            cacheStore.putNegative(chip.text)
+                            cacheStore?.putNegative(chip.text)
+                            if (negDao != null) {
+                                runCatchingCancellable {
+                                    negDao.upsert(
+                                        TpdbNegativeCacheEntity(
+                                            lookupKey = buildNegativeKey(chip.text),
+                                            expiresAtMs = clockMs() + negativeTtlMs,
+                                            updatedAt = clockMs()
+                                        )
+                                    )
+                                }
+                            }
                         }
                         return@async
                     }
-                    cacheStore.putPositive(chip.text, candidate)
+                    cacheStore?.putPositive(chip.text, candidate)
                     persistToWorkspaceOverrideDao(video.siteId, chip, candidate)
                     val avatar = candidate.avatarUrl.trim().takeIf(::isUsableAvatarUrl).orEmpty()
                     val gender = classifyTpdbGender(candidate.gender)
+                    val birthday = TpdbProfileMapper.normalizeBirthdayDate(candidate.birthday)
                     val partialToEmit = collectMutex.withLock {
                         if (avatar.isNotBlank()) collectedAvatars[chip.path] = avatar
                         collectedGenders[chip.path] = gender
+                        if (birthday.isNotBlank()) collectedBirthdays[chip.path] = birthday
                         val elapsed = clockMs() - lastEmitAtMs
                         if (elapsed >= batchFlushWindowMs) {
                             lastEmitAtMs = clockMs()
@@ -132,7 +212,8 @@ class WesternTpdbAutoEnricher(
                             WesternCreatorEnrichmentBatch(
                                 avatarsByPath = collectedAvatars.toMap(),
                                 gendersByPath = collectedGenders.toMap(),
-                                isFinalBatch = false
+                                isFinalBatch = false,
+                                birthdaysByPath = collectedBirthdays.toMap()
                             )
                         } else {
                             null
@@ -147,13 +228,16 @@ class WesternTpdbAutoEnricher(
         }
 
         val finalBatch = collectMutex.withLock {
-            if (collectedAvatars.isEmpty() && collectedGenders.isEmpty() && !emittedPartial) {
+            if (collectedAvatars.isEmpty() && collectedGenders.isEmpty() &&
+                collectedBirthdays.isEmpty() && !emittedPartial
+            ) {
                 null
             } else {
                 WesternCreatorEnrichmentBatch(
                     avatarsByPath = collectedAvatars.toMap(),
                     gendersByPath = collectedGenders.toMap(),
-                    isFinalBatch = true
+                    isFinalBatch = true,
+                    birthdaysByPath = collectedBirthdays.toMap()
                 )
             }
         }
@@ -161,6 +245,26 @@ class WesternTpdbAutoEnricher(
             onBatchReady(finalBatch)
         }
     }
+
+    private suspend fun findRoomOverride(
+        dao: ActressOverrideDao,
+        siteId: String,
+        chip: InfoChip
+    ): ActressOverrideEntity? {
+        val key = WesternTpdbCacheStore.normalizeWesternCreatorKey(chip.text)
+        if (key.isNotBlank()) {
+            runCatchingCancellable { dao.getByKey("$siteId:$key") }.getOrNull()?.let { return it }
+            runCatchingCancellable { dao.findByEnglishKey(key) }.getOrNull()?.let { return it }
+        }
+        val cleanPath = chip.path.substringBefore('?').trim()
+        if (cleanPath.isNotBlank()) {
+            runCatchingCancellable { dao.getByKey("path:$cleanPath") }.getOrNull()?.let { return it }
+        }
+        return null
+    }
+
+    private fun buildNegativeKey(rawName: String): String =
+        "western:${WesternTpdbCacheStore.normalizeWesternCreatorKey(rawName)}"
 
     private data class ExactFetchOutcome(
         val candidate: TpdbPerformerCandidate?,
@@ -260,8 +364,9 @@ class WesternTpdbAutoEnricher(
                 tpdbHairColour = candidate.hairColour,
                 tpdbEyeColour = candidate.eyeColour,
                 tpdbWeight = candidate.weight,
-                tpdbTattoos = candidate.tattoos,
-                tpdbPiercings = candidate.piercings,
+                tpdbTattoos = TpdbProfileMapper.sanitizeBodyModText(candidate.tattoos),
+                tpdbPiercings = TpdbProfileMapper.sanitizeBodyModText(candidate.piercings),
+                tpdbGender = candidate.gender,
                 tpdbAliasesJson = encodeTpdbAliases(candidate.aliases),
                 tpdbBio = candidate.bio,
                 updatedAt = now
@@ -274,6 +379,7 @@ class WesternTpdbAutoEnricher(
         const val DEFAULT_CONCURRENCY = 3
         const val SERIAL_DOWNGRADE_THRESHOLD = 2
         const val DEFAULT_BATCH_FLUSH_WINDOW_MS = 1_200L
+        const val DEFAULT_NEGATIVE_TTL_MS = 21L * 24L * 60L * 60L * 1000L
         const val MAX_RATE_LIMIT_RETRIES = 4
         private const val MAX_BACKOFF_MS = 60_000L
         private val BACKOFF_STEPS_MS = longArrayOf(5_000L, 10_000L, 20_000L)
@@ -292,12 +398,14 @@ class WesternTpdbAutoEnricher(
         ): TpdbPerformerCandidate? {
             val targetKey = WesternTpdbCacheStore.normalizeWesternCreatorKey(creatorName)
             if (targetKey.isBlank()) return null
-            return candidates.firstOrNull { candidate ->
+            val exact = candidates.filter { candidate ->
                 WesternTpdbCacheStore.normalizeWesternCreatorKey(candidate.name) == targetKey ||
                     candidate.aliases.any { alias ->
                         WesternTpdbCacheStore.normalizeWesternCreatorKey(alias) == targetKey
                     }
             }
+            if (exact.isEmpty()) return null
+            return exact.maxByOrNull { TpdbProfileMapper.scoreCandidateRichness(it) }
         }
 
         internal fun isCreatorRow(row: VideoInfoRow): Boolean {

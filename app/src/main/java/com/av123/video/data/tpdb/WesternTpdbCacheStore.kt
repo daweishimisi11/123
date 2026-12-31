@@ -73,6 +73,8 @@ class WesternTpdbCacheStore(
 ) {
     private val positives = LinkedHashMap<String, WesternTpdbPositiveEntry>()
     private val negatives = LinkedHashMap<String, WesternTpdbNegativeEntry>()
+    /** 内存中维护的规范名/别名 -> 正缓存主键索引，避免同一创作者以别名出现时重复联网查询 */
+    private val aliasIndex = HashMap<String, String>()
     private var loaded = persistFile == null
 
     @Synchronized
@@ -81,6 +83,9 @@ class WesternTpdbCacheStore(
         val key = normalizeWesternCreatorKey(rawName)
         if (key.isBlank()) return WesternTpdbCacheLookup.Miss
         positives[key]?.let { return WesternTpdbCacheLookup.Hit(it) }
+        aliasIndex[key]?.let { primaryKey ->
+            positives[primaryKey]?.let { return WesternTpdbCacheLookup.Hit(it) }
+        }
         val neg = negatives[key]
         if (neg != null) {
             if (clockMs() < neg.expiresAtMs) {
@@ -97,7 +102,7 @@ class WesternTpdbCacheStore(
         ensureLoadedLocked()
         val key = normalizeWesternCreatorKey(rawName)
         if (key.isBlank()) return
-        positives[key] = WesternTpdbPositiveEntry(
+        val entry = WesternTpdbPositiveEntry(
             id = candidate.id,
             slug = candidate.slug,
             name = candidate.name,
@@ -113,7 +118,9 @@ class WesternTpdbCacheStore(
             bio = candidate.bio,
             cachedAtMs = clockMs()
         )
+        positives[key] = entry
         negatives.remove(key)
+        rebuildAliasIndexLocked()
         persistLocked()
     }
 
@@ -122,7 +129,7 @@ class WesternTpdbCacheStore(
         ensureLoadedLocked()
         val key = normalizeWesternCreatorKey(rawName)
         if (key.isBlank()) return
-        if (positives.containsKey(key)) return
+        if (positives.containsKey(key) || aliasIndex.containsKey(key)) return
         val safeTtl = ttlMs.coerceIn(MIN_NEGATIVE_TTL_MS, MAX_NEGATIVE_TTL_MS)
         negatives[key] = WesternTpdbNegativeEntry(expiresAtMs = clockMs() + safeTtl)
         persistLocked()
@@ -133,8 +140,13 @@ class WesternTpdbCacheStore(
         ensureLoadedLocked()
         val key = normalizeWesternCreatorKey(rawName)
         if (key.isBlank()) return
-        val removedPos = positives.remove(key) != null
+        val resolvedPrimary = aliasIndex[key]
+        val removedPos = positives.remove(key) != null ||
+            (resolvedPrimary != null && positives.remove(resolvedPrimary) != null)
         val removedNeg = negatives.remove(key) != null
+        if (removedPos) {
+            rebuildAliasIndexLocked()
+        }
         if (removedPos || removedNeg) {
             persistLocked()
         }
@@ -145,8 +157,25 @@ class WesternTpdbCacheStore(
         loaded = true
         positives.clear()
         negatives.clear()
+        aliasIndex.clear()
         persistFile?.let { file ->
             runCatching { if (file.exists()) file.delete() }
+        }
+    }
+
+    private fun rebuildAliasIndexLocked() {
+        aliasIndex.clear()
+        positives.forEach { (primaryKey, entry) ->
+            val canonical = normalizeWesternCreatorKey(entry.name)
+            if (canonical.isNotBlank() && canonical != primaryKey) {
+                aliasIndex.putIfAbsent(canonical, primaryKey)
+            }
+            entry.aliases.forEach { alias ->
+                val aliasKey = normalizeWesternCreatorKey(alias)
+                if (aliasKey.isNotBlank() && aliasKey != primaryKey) {
+                    aliasIndex.putIfAbsent(aliasKey, primaryKey)
+                }
+            }
         }
     }
 
@@ -160,6 +189,7 @@ class WesternTpdbCacheStore(
         }.getOrNull() ?: return
         positives.clear()
         positives.putAll(snapshot.positives)
+        rebuildAliasIndexLocked()
         negatives.clear()
         val now = clockMs()
         snapshot.negatives.forEach { (key, entry) ->

@@ -618,7 +618,7 @@ interface ActressOverrideDao {
             "tpdbCup = '', tpdbDebut = '', tpdbCareerEndYear = '', tpdbRating = '', " +
             "tpdbBirthplace = '', tpdbBirthplaceCode = '', tpdbNationality = '', " +
             "tpdbAstrology = '', tpdbHairColour = '', tpdbEyeColour = '', tpdbWeight = '', " +
-            "tpdbTattoos = '', tpdbPiercings = '', tpdbAliasesJson = '', tpdbBio = '', updatedAt = :updatedAt " +
+            "tpdbTattoos = '', tpdbPiercings = '', tpdbGender = '', tpdbAliasesJson = '', tpdbBio = '', updatedAt = :updatedAt " +
             "WHERE overrideKey = :overrideKey"
     )
     suspend fun clearTpdbFields(overrideKey: String, updatedAt: Long)
@@ -627,5 +627,24 @@ interface ActressOverrideDao {
     suspend fun deleteByKey(overrideKey: String)
 
     @Query("DELETE FROM actress_overrides")
+    suspend fun clear()
+}
+
+@Dao
+interface TpdbNegativeCacheDao {
+
+    @Query("SELECT * FROM tpdb_negative_cache WHERE lookupKey = :lookupKey LIMIT 1")
+    suspend fun get(lookupKey: String): TpdbNegativeCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: TpdbNegativeCacheEntity)
+
+    @Query("DELETE FROM tpdb_negative_cache WHERE lookupKey = :lookupKey")
+    suspend fun delete(lookupKey: String)
+
+    @Query("DELETE FROM tpdb_negative_cache WHERE expiresAtMs <= :nowMs")
+    suspend fun deleteExpired(nowMs: Long)
+
+    @Query("DELETE FROM tpdb_negative_cache")
     suspend fun clear()
 }

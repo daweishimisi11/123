@@ -163,7 +163,7 @@ class TpdbClient(
         return variants.toList()
     }
 
-    private fun buildExactTargetKeys(name: String, japaneseName: String): Set<String> {
+    internal fun buildExactTargetKeys(name: String, japaneseName: String): Set<String> {
         val keys = LinkedHashSet<String>()
         fun add(raw: String) {
             normalizeExactName(raw).takeIf { it.isNotBlank() }?.let { keys += it }
@@ -183,7 +183,7 @@ class TpdbClient(
         return keys
     }
 
-    private fun isExactCandidate(
+    internal fun isExactCandidate(
         candidate: TpdbPerformerCandidate,
         targetKeys: Set<String>
     ): Boolean {

@@ -234,6 +234,7 @@ fun DetailScreen(
             siteId = resolvedSiteId,
             manualCoverRepository = if (siteCapabilities.supportsCrossSite) container.manualCoverRepository else null,
             westernTpdbEnricher = container.westernTpdbEnricherForSite(resolvedSiteId),
+            javTpdbEnricher = container.javTpdbEnricherForSite(resolvedSiteId),
             tpdbTokenProvider = { container.appSettingsState.value.settings.tpdbApiToken },
             guruTpdbAutoEnrichEnabledProvider = {
                 container.appSettingsState.value.settings.guruTpdbAutoEnrichEnabled
@@ -283,6 +284,7 @@ fun DetailScreen(
         onDispose { appContext.unregisterComponentCallbacks(callbacks) }
     }
     val creatorGenders by detailViewModel.creatorGenders.collectAsStateWithLifecycle()
+    val creatorBirthdays by detailViewModel.creatorBirthdays.collectAsStateWithLifecycle()
     val video by detailViewModel.video.collectAsStateWithLifecycle()
     val isLoading by detailViewModel.isLoading.collectAsStateWithLifecycle()
     val directResolvePending by detailViewModel.directResolvePending.collectAsStateWithLifecycle()
@@ -1247,6 +1249,9 @@ fun DetailScreen(
                             }
                         },
                         onCreatorRowInteractingChange = detailViewModel::setCreatorRowInteracting,
+                        groupCreatorsByGender = siteCapabilities.tpdbProfile == TpdbProfile.WESTERN,
+                        creatorGenders = creatorGenders,
+                        creatorBirthdays = creatorBirthdays,
                         showEpisodeSelector = !isProgressiveMp4,
                         supportsPinCache = !isProgressiveMp4
                     )

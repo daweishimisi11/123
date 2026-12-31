@@ -219,4 +219,74 @@ class WesternTpdbAutoEnricherTest {
         assertEquals(10_000L, WesternTpdbAutoEnricher.computeBackoffMs(2, retryAfterSeconds = null))
         assertEquals(20_000L, WesternTpdbAutoEnricher.computeBackoffMs(3, retryAfterSeconds = null))
     }
+
+    @Test
+    fun `WesternTpdbCacheStore resolves canonical name and aliases without extra network miss`() {
+        val store = WesternTpdbCacheStore()
+        store.putPositive(
+            "Jane Stage",
+            TpdbPerformerCandidate(
+                id = "p-alias",
+                name = "Jane Canonical",
+                avatarUrl = "https://cdn.example.com/jane.jpg",
+                gender = "Female",
+                aliases = listOf("Janie D", "Jane Alt")
+            )
+        )
+
+        val byCanonical = store.lookup("jane canonical")
+        assertTrue(byCanonical is WesternTpdbCacheLookup.Hit)
+        assertEquals(TpdbGender.NON_MALE, (byCanonical as WesternTpdbCacheLookup.Hit).entry.genderClass)
+
+        val byAlias = store.lookup("  Janie   D ")
+        assertTrue(byAlias is WesternTpdbCacheLookup.Hit)
+        assertEquals("p-alias", (byAlias as WesternTpdbCacheLookup.Hit).entry.id)
+
+        // 删除任意别称可一并清理正缓存及别名索引
+        store.remove("Jane Alt")
+        assertTrue(store.lookup("Jane Stage") is WesternTpdbCacheLookup.Miss)
+        assertTrue(store.lookup("Jane Canonical") is WesternTpdbCacheLookup.Miss)
+        assertTrue(store.lookup("Janie D") is WesternTpdbCacheLookup.Miss)
+    }
+
+    @Test
+    fun `TpdbProfileMapper collects deduplicated imageUrls from face, image, posters, images and thumbnail`() {
+        val json = """
+            {
+              "data": [
+                {
+                  "id": "p2",
+                  "name": "Alice Sample",
+                  "face": "https://cdn.example.com/face.jpg",
+                  "image": "https://cdn.example.com/main.jpg",
+                  "thumbnail": "https://cdn.example.com/thumb.jpg",
+                  "posters": [
+                    { "url": "https://cdn.example.com/poster1.webp", "size": "large" },
+                    { "url": "https://cdn.example.com/main.jpg" },
+                    "https://cdn.example.com/poster2.jpg"
+                  ],
+                  "images": [
+                    { "large": "https://cdn.example.com/gallery1.jpg" },
+                    "data:image/svg+xml,<svg></svg>"
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = TpdbProfileMapper.parsePerformersListResponse(json)
+        assertEquals(1, parsed.size)
+        val candidate = parsed.single()
+        assertEquals("https://cdn.example.com/face.jpg", candidate.avatarUrl)
+        assertEquals(
+            listOf(
+                "https://cdn.example.com/face.jpg",
+                "https://cdn.example.com/main.jpg",
+                "https://cdn.example.com/poster1.webp",
+                "https://cdn.example.com/poster2.jpg",
+                "https://cdn.example.com/gallery1.jpg",
+                "https://cdn.example.com/thumb.jpg"
+            ),
+            candidate.imageUrls
+        )
+    }
 }

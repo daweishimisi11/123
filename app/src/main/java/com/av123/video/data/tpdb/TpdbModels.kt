@@ -14,6 +14,7 @@ data class TpdbPerformerCandidate(
     val name: String,
     val japaneseName: String = "",
     val avatarUrl: String = "",
+    val imageUrls: List<String> = emptyList(),
     val birthday: String = "",
     val age: String = "",
     val height: String = "",

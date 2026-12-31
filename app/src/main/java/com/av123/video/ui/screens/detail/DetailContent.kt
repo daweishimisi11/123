@@ -53,6 +53,7 @@ import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.model.InfoChip
 import com.av123.video.data.model.Video
 import com.av123.video.data.model.VideoVersionLink
+import com.av123.video.data.tpdb.TpdbGender
 import com.av123.video.data.playback.EpisodeCoverageInfo
 import com.av123.video.data.playback.OfflineDownloadTask
 import com.av123.video.ui.components.AppAlertDialog
@@ -110,6 +111,9 @@ internal fun DetailContent(
     supportsOfflineDownload: Boolean = true,
     onOfflineNotSupported: () -> Unit = {},
     onCreatorRowInteractingChange: ((Boolean) -> Unit)? = null,
+    groupCreatorsByGender: Boolean = false,
+    creatorGenders: Map<String, TpdbGender> = emptyMap(),
+    creatorBirthdays: Map<String, String> = emptyMap(),
     showEpisodeSelector: Boolean = true,
     supportsPinCache: Boolean = true
 ) {
@@ -189,6 +193,9 @@ internal fun DetailContent(
                         supportsOfflineDownload = supportsOfflineDownload,
                         onOfflineNotSupported = onOfflineNotSupported,
                         onCreatorRowInteractingChange = onCreatorRowInteractingChange,
+                        groupCreatorsByGender = groupCreatorsByGender,
+                        creatorGenders = creatorGenders,
+                        creatorBirthdays = creatorBirthdays,
                         showEpisodeSelector = showEpisodeSelector,
                         supportsPinCache = supportsPinCache
                     )
@@ -260,6 +267,9 @@ internal fun DetailBody(
     supportsOfflineDownload: Boolean = true,
     onOfflineNotSupported: () -> Unit = {},
     onCreatorRowInteractingChange: ((Boolean) -> Unit)? = null,
+    groupCreatorsByGender: Boolean = false,
+    creatorGenders: Map<String, TpdbGender> = emptyMap(),
+    creatorBirthdays: Map<String, String> = emptyMap(),
     showEpisodeSelector: Boolean = true,
     supportsPinCache: Boolean = true
 ) {
@@ -379,9 +389,12 @@ internal fun DetailBody(
                 style = MaterialTheme.typography.titleMedium
             )
             Spacer(Modifier.height(10.dp))
-            // 详情信息逐行排列：代码/发布日期等为纯文本，
-            // 类型/演员/制作商/系列/类别/标签为可点击胶囊，点击进入对应视频流；
+            // 详情信息逐行排列：代码/日期等为纯文本，
+            // 类型/演员/片商/系列/类别/标签为可点击胶囊，点击进入对应视频流；
             // 缺失的行网页中不存在，自然不渲染
+            val releaseDateRaw = remember(video.infoRows) {
+                com.av123.video.data.tpdb.PerformanceAgeCalculator.extractVideoDateRaw(video)
+            }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 video.infoRows.forEach { row ->
                     DetailInfoRow(
@@ -389,7 +402,11 @@ internal fun DetailBody(
                         onChipClick = onChipClick,
                         // 只有「代码」这一行支持长按复制
                         onValueLongPress = if (isCodeInfoRowLabel(row.label)) onCopyValue else null,
-                        onCreatorRowInteractingChange = onCreatorRowInteractingChange
+                        onCreatorRowInteractingChange = onCreatorRowInteractingChange,
+                        groupCreatorsByGender = groupCreatorsByGender,
+                        creatorGenders = creatorGenders,
+                        creatorBirthdays = creatorBirthdays,
+                        releaseDateRaw = releaseDateRaw
                     )
                 }
             }
