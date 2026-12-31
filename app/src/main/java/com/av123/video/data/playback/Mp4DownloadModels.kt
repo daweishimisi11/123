@@ -61,6 +61,7 @@ data class Mp4DownloadEntry(
     val status: OfflineDownloadStatus = OfflineDownloadStatus.DOWNLOADING,
     val errorMessage: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis(),
+    val createdAtMs: Long = updatedAtMs,
     val durationText: String = "",
     val threadCount: Int = 1,
     val segments: List<Mp4SegmentState> = emptyList()
@@ -90,6 +91,7 @@ data class Mp4DownloadEntry(
         episodeLabel = episodeLabel,
         episodeCount = episodeCount.coerceAtLeast(1),
         updatedAtMs = updatedAtMs,
+        createdAtMs = if (createdAtMs > 0L) createdAtMs else updatedAtMs,
         fallbackCoverUrl = fallbackCoverUrl,
         isCoverResolvedFromPeer = false,
         isManualCover = isManualCover,

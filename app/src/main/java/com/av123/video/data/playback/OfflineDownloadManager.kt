@@ -66,6 +66,7 @@ data class OfflineDownloadTask(
     val episodeLabel: String = "",
     val episodeCount: Int = 1,
     val updatedAtMs: Long = System.currentTimeMillis(),
+    val createdAtMs: Long = updatedAtMs,
     val fallbackCoverUrl: String = "",
     val isCoverResolvedFromPeer: Boolean = false,
     val isManualCover: Boolean = false,
@@ -168,6 +169,8 @@ class OfflineDownloadManager(
         val normalizedSite = video.siteId.ifBlank { DEFAULT_SITE_ID }
         val episodeLabel = video.episodes.getOrNull(episodeIndex)?.name.orEmpty()
 
+        val nowMs = System.currentTimeMillis()
+        val preservedCreatedAtMs = downloadCoordinator.tasks.value[key]?.createdAtMs ?: nowMs
         val initial = OfflineDownloadTask(
             taskKey = key,
             videoId = storageId,
@@ -183,6 +186,8 @@ class OfflineDownloadManager(
             coverUrl = video.coverUrl,
             episodeLabel = episodeLabel,
             episodeCount = video.episodeCount.coerceAtLeast(1),
+            updatedAtMs = nowMs,
+            createdAtMs = preservedCreatedAtMs,
             fallbackCoverUrl = video.fallbackCoverUrl,
             isCoverResolvedFromPeer = video.isCoverResolvedFromPeer,
             isManualCover = video.isManualCover,

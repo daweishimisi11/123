@@ -212,6 +212,9 @@ class Mp4DownloadManager(
             status = OfflineDownloadStatus.DOWNLOADING,
             errorMessage = null,
             updatedAtMs = System.currentTimeMillis(),
+            createdAtMs = existing?.let {
+                if (it.createdAtMs > 0L) it.createdAtMs else it.updatedAtMs
+            } ?: System.currentTimeMillis(),
             durationText = video.durationText.ifBlank { existing?.durationText.orEmpty() },
             threadCount = safeThreads,
             segments = existingSegments
