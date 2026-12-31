@@ -10,6 +10,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -91,8 +92,14 @@ import com.av123.video.data.playback.CoverCacheManager
 import com.av123.video.data.playback.CoverUrlPolicy
 import com.av123.video.data.repository.ActressAvatarStore
 import com.av123.video.ui.components.AppDialog
+import com.av123.video.ui.components.AppGlassSheet
 import com.av123.video.ui.components.AppModalBottomSheet
+import com.av123.video.ui.components.GlassSurfacePresets
+import com.av123.video.ui.components.LocalCurrentOverlayZIndex
+import com.av123.video.ui.components.LocalOverlayHazeState
 import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.LocalLiquidGlassMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -448,10 +455,22 @@ internal fun ActressAvatarCropDialog(
     }
 
     AppDialog(onDismissRequest = onDismiss) {
-        Surface(
+        val glassMode = LocalLiquidGlassMode.current
+        val overlayHazeState = LocalOverlayHazeState.current
+        val overlayZIndex = LocalCurrentOverlayZIndex.current
+        val glassStyle = GlassStyles.alertStyle(mode = glassMode)
+        AppGlassSheet(
+            overlayHazeState = overlayHazeState,
+            overlayZIndex = if (overlayZIndex > 0f) overlayZIndex else 1f,
+            style = glassStyle,
             shape = AppShapes.ExtraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
+            elevation = GlassSurfacePresets.SheetOrDialog,
+            fallbackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            fallbackTonalElevation = 6.dp,
+            glassBorder = BorderStroke(
+                width = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f)
+            ),
             modifier = Modifier
                 .fillMaxWidth(0.92f)
                 .widthIn(max = 420.dp)

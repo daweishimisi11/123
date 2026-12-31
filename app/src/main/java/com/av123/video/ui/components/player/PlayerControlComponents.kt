@@ -91,11 +91,18 @@ import com.av123.video.data.prefs.DEFAULT_PLAYBACK_SPEEDS
 import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_ACTRESS_AVATAR_DP
 import com.av123.video.data.prefs.DEFAULT_PROGRESS_BAR_AVATAR_BORDER_DP
 import com.av123.video.data.prefs.formatPlaybackSpeed
+import com.av123.video.ui.components.AppGlassSheet
 import com.av123.video.ui.components.AppPopup
+import com.av123.video.ui.components.GlassSurfacePresets
+import com.av123.video.ui.components.LocalCurrentOverlayZIndex
+import com.av123.video.ui.components.LocalOverlayHazeState
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.AppTypeScale
+import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.Motion
+import dev.chrisbanes.haze.glass.SurfaceProfile
 import com.av123.video.ui.util.formatDuration
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlin.math.abs
@@ -796,7 +803,7 @@ private fun AboveAnchorPopup(
     }
 }
 
-/** 播放器底部选项卡（倍速 / 选集 / 清晰度 / A-B）共用的深色毛玻璃竖排浮卡容器 */
+/** 播放器底部选项卡（倍速 / 选集 / 清晰度 / A-B）共用的深色液态玻璃竖排浮卡容器 */
 @Composable
 private fun PlayerFloatingOptionCard(
     title: String,
@@ -806,11 +813,34 @@ private fun PlayerFloatingOptionCard(
     maxHeight: Dp = 212.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Surface(
+    val glassMode = LocalLiquidGlassMode.current
+    val overlayHazeState = LocalOverlayHazeState.current
+    val overlayZIndex = LocalCurrentOverlayZIndex.current
+    val cardBorder = remember { BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)) }
+    val darkGlassStyle = GlassStyles.tintedGlassStyle(
+        containerColor = Color(0xFF15161B),
+        accentColor = Color(0xFF1E2028),
+        mode = glassMode,
+        surfaceProfile = SurfaceProfile.Squircle,
+        ultraDarkAlpha = 0.72f,
+        ultraLightAlpha = 0.72f,
+        standardDarkAlpha = 0.84f,
+        standardLightAlpha = 0.84f
+    )
+    AppGlassSheet(
+        overlayHazeState = overlayHazeState,
+        overlayZIndex = if (overlayZIndex > 0f) overlayZIndex else 1f,
+        style = darkGlassStyle,
         shape = AppShapes.Large,
-        color = Color(0xF015161B),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-        shadowElevation = 12.dp,
+        elevation = GlassSurfacePresets.Menu.copy(
+            darkElevation = 12.dp,
+            lightElevation = 12.dp
+        ),
+        fallbackColor = Color(0xF015161B),
+        fallbackTonalElevation = 0.dp,
+        fallbackShadowElevation = 12.dp,
+        glassBorder = cardBorder,
+        fallbackBorder = cardBorder,
         modifier = Modifier
             .widthIn(min = minWidth, max = maxWidth)
             .heightIn(max = maxHeight)

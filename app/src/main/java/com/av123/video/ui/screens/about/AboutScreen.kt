@@ -1,5 +1,6 @@
 package com.av123.video.ui.screens.about
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,11 +48,17 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.av123.video.R
 import com.av123.video.data.net.UpdateChecker
 import com.av123.video.ui.components.AppDialog
+import com.av123.video.ui.components.AppGlassSheet
 import com.av123.video.ui.components.AppModalBottomSheet
 import com.av123.video.ui.components.BrandLogo
+import com.av123.video.ui.components.GlassSurfacePresets
+import com.av123.video.ui.components.LocalCurrentOverlayZIndex
+import com.av123.video.ui.components.LocalOverlayHazeState
 import com.av123.video.ui.icons.AppIconSize
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.GlassStyles
+import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.appVersionName
 import com.av123.video.ui.util.rememberAppHaptics
@@ -143,10 +150,22 @@ fun AboutSheet(onDismiss: () -> Unit) {
     dialog?.let { current ->
         // 自己排的紧凑弹窗：AlertDialog 的标题/按钮下内边距对一句结论来说太空
         AppDialog(onDismissRequest = { dialog = null }) {
-            Surface(
+            val glassMode = LocalLiquidGlassMode.current
+            val overlayHazeState = LocalOverlayHazeState.current
+            val overlayZIndex = LocalCurrentOverlayZIndex.current
+            val glassStyle = GlassStyles.alertStyle(mode = glassMode)
+            AppGlassSheet(
+                overlayHazeState = overlayHazeState,
+                overlayZIndex = if (overlayZIndex > 0f) overlayZIndex else 1f,
+                style = glassStyle,
                 shape = AppShapes.ExtraLarge,
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp
+                elevation = GlassSurfacePresets.SheetOrDialog,
+                fallbackColor = MaterialTheme.colorScheme.surface,
+                fallbackTonalElevation = 6.dp,
+                glassBorder = BorderStroke(
+                    width = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f)
+                )
             ) {
                 Column(
                     modifier = Modifier.padding(
@@ -209,10 +228,22 @@ internal fun ChangelogDialog(
     onDismiss: () -> Unit
 ) {
     AppDialog(onDismissRequest = onDismiss) {
-        Surface(
+        val glassMode = LocalLiquidGlassMode.current
+        val overlayHazeState = LocalOverlayHazeState.current
+        val overlayZIndex = LocalCurrentOverlayZIndex.current
+        val glassStyle = GlassStyles.alertStyle(mode = glassMode)
+        AppGlassSheet(
+            overlayHazeState = overlayHazeState,
+            overlayZIndex = if (overlayZIndex > 0f) overlayZIndex else 1f,
+            style = glassStyle,
             shape = AppShapes.ExtraLarge,
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
+            elevation = GlassSurfacePresets.SheetOrDialog,
+            fallbackColor = MaterialTheme.colorScheme.surface,
+            fallbackTonalElevation = 6.dp,
+            glassBorder = BorderStroke(
+                width = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f)
+            )
         ) {
             Column(
                 modifier = Modifier
