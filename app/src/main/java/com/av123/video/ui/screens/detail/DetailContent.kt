@@ -438,6 +438,7 @@ internal fun DetailCopyTitleDialog(
     video: Video,
     loadingLocale: String?,
     failedLocales: Set<String>,
+    supportsMultilingualTitle: Boolean = true,
     onRequestLocaleTitle: (String) -> Unit,
     onCopyAll: (String) -> Unit,
     onDismiss: () -> Unit
@@ -451,7 +452,8 @@ internal fun DetailCopyTitleDialog(
             }
         )
     }
-    LaunchedEffect(selectedLocale, video.englishTitle, video.japaneseTitle) {
+    LaunchedEffect(supportsMultilingualTitle, selectedLocale, video.englishTitle, video.japaneseTitle) {
+        if (!supportsMultilingualTitle) return@LaunchedEffect
         val missing = when (selectedLocale) {
             "en" -> video.englishTitle.isBlank()
             "ja" -> video.japaneseTitle.isBlank()
@@ -462,12 +464,16 @@ internal fun DetailCopyTitleDialog(
         }
     }
 
-    val activeTitle = when (selectedLocale) {
-        "en" -> video.englishTitle.trim()
-        "ja" -> video.japaneseTitle.trim()
-        else -> video.title.trim()
+    val activeTitle = if (supportsMultilingualTitle) {
+        when (selectedLocale) {
+            "en" -> video.englishTitle.trim()
+            "ja" -> video.japaneseTitle.trim()
+            else -> video.title.trim()
+        }
+    } else {
+        video.title.trim()
     }
-    val isLoading = loadingLocale == selectedLocale
+    val isLoading = supportsMultilingualTitle && loadingLocale == selectedLocale
     val fallbackTitle = video.title.trim()
 
     AppAlertDialog(
@@ -478,17 +484,19 @@ internal fun DetailCopyTitleDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = selectedLocale == "en",
-                        onClick = { selectedLocale = "en" },
-                        label = { Text(stringResource(R.string.detail_copy_title_tab_english)) }
-                    )
-                    FilterChip(
-                        selected = selectedLocale == "ja",
-                        onClick = { selectedLocale = "ja" },
-                        label = { Text(stringResource(R.string.detail_copy_title_tab_japanese)) }
-                    )
+                if (supportsMultilingualTitle) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = selectedLocale == "en",
+                            onClick = { selectedLocale = "en" },
+                            label = { Text(stringResource(R.string.detail_copy_title_tab_english)) }
+                        )
+                        FilterChip(
+                            selected = selectedLocale == "ja",
+                            onClick = { selectedLocale = "ja" },
+                            label = { Text(stringResource(R.string.detail_copy_title_tab_japanese)) }
+                        )
+                    }
                 }
 
                 when {

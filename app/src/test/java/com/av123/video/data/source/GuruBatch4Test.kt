@@ -125,6 +125,7 @@ class GuruBatch4Test {
         val guru = bundle.sites.firstOrNull { it.id == GURU_SITE_ID }
         assertNotNull(guru)
         assertTrue(guru!!.effectiveCapabilities().supportsSearchSuggestions)
+        assertFalse(guru.effectiveCapabilities().supportsMultilingualTitle)
     }
 
     @Test

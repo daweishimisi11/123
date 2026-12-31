@@ -770,6 +770,7 @@ internal class DetailViewModel(
 
     /** 按需拉取指定语种（`"en"` / `"ja"`）视频标题（已缓存则零请求直接返回） */
     fun ensureLocaleTitle(locale: String) {
+        if (!siteCapabilities.supportsMultilingualTitle) return
         val normLocale = locale.trim().lowercase()
         if (normLocale != "en" && normLocale != "ja") return
         val current = _video.value ?: return

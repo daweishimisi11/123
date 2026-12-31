@@ -41,6 +41,7 @@ class SiteCapabilitiesAndWorkspaceTest {
         assertTrue(jav.supportsOfflineDownload)
         assertEquals(TpdbProfile.JAV, jav.tpdbProfile)
         assertTrue(jav.cachePlaybackSource)
+        assertTrue(jav.supportsMultilingualTitle)
 
         val guru = SiteCapabilities.defaultFor(GURU_SITE_ID)
         assertEquals(GURU_WORKSPACE_ID, guru.workspaceId)
@@ -52,6 +53,7 @@ class SiteCapabilitiesAndWorkspaceTest {
         assertEquals(25_000L, guru.validationTimeoutMs)
         assertTrue(guru.ephemeralQueryParams.contains("v-acctoken"))
         assertFalse(guru.cachePlaybackSource)
+        assertFalse(guru.supportsMultilingualTitle)
         assertEquals("1080p", guru.mapDisplayQuality("2160p"))
         assertEquals("1080p", guru.mapDisplayQuality("2160P"))
         assertEquals("720p", guru.mapDisplayQuality("720p"))
@@ -60,6 +62,7 @@ class SiteCapabilitiesAndWorkspaceTest {
         assertFalse(unknown.supportsCrossSite)
         assertFalse(unknown.supportsOfflineDownload)
         assertFalse(unknown.cachePlaybackSource)
+        assertFalse(unknown.supportsMultilingualTitle)
     }
 
     @Test

@@ -1599,6 +1599,7 @@ fun DetailScreen(
                 video = currentVideo,
                 loadingLocale = localeTitleLoading,
                 failedLocales = localeTitleFailed,
+                supportsMultilingualTitle = siteCapabilities.supportsMultilingualTitle,
                 onRequestLocaleTitle = detailViewModel::ensureLocaleTitle,
                 onCopyAll = { textToCopy ->
                     showCopyTitleDialog = false

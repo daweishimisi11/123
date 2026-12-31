@@ -70,6 +70,7 @@ data class SiteCapabilities(
     val ephemeralQueryParams: Set<String> = emptySet(),
     val cachePlaybackSource: Boolean = true,
     val supportsSearchSuggestions: Boolean = false,
+    val supportsMultilingualTitle: Boolean = false,
     val displayQualityMap: Map<String, String> = emptyMap()
 ) {
     /** 将站点原始清晰度标签映射为 UI 展示标签（如 Guru 的 `2160p -> 1080p`） */
@@ -99,6 +100,7 @@ data class SiteCapabilities(
             validationTimeoutMs = DEFAULT_VALIDATION_TIMEOUT_MS,
             ephemeralQueryParams = emptySet(),
             cachePlaybackSource = true,
+            supportsMultilingualTitle = true,
             displayQualityMap = emptyMap()
         )
 
@@ -114,6 +116,7 @@ data class SiteCapabilities(
             ephemeralQueryParams = setOf("v-acctoken"),
             cachePlaybackSource = false,
             supportsSearchSuggestions = true,
+            supportsMultilingualTitle = false,
             displayQualityMap = mapOf("2160p" to "1080p")
         )
 
@@ -137,6 +140,7 @@ data class SiteCapabilities(
                     validationTimeoutMs = DEFAULT_VALIDATION_TIMEOUT_MS,
                     ephemeralQueryParams = emptySet(),
                     cachePlaybackSource = false,
+                    supportsMultilingualTitle = false,
                     displayQualityMap = emptyMap()
                 )
             }

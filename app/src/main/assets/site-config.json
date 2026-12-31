@@ -143,6 +143,7 @@
         "ephemeralQueryParams": ["v-acctoken"],
         "cachePlaybackSource": false,
         "supportsSearchSuggestions": true,
+        "supportsMultilingualTitle": false,
         "displayQualityMap": {
           "2160p": "1080p"
         }
