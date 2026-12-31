@@ -1,7 +1,10 @@
 package com.av123.video.ui.screens.settings
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,8 +30,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -158,95 +165,125 @@ internal fun BottomBarConfigSheet(
                 }
             }
 
-            if (normalized.tabCount == 3) {
-                SlotChoiceSection(
-                    title = stringResource(R.string.settings_bottom_bar_middle_single),
-                    selected = normalized.primaryMiddle,
-                    onSelect = { item ->
-                        if (item != normalized.primaryMiddle) {
-                            haptics.tick()
-                            onConfigChange(normalized.withPrimaryMiddle(item))
+            // 中间栏固定高度区域：3 栏单选 1 项、4 栏复选 2 项；4 栏时在标题右侧淡入「互换顺序」
+            MiddleItemsSection(
+                config = normalized,
+                onToggleItem = { item ->
+                    val currentItems = normalized.middleItems
+                    if (item !in currentItems) {
+                        haptics.tick()
+                        val next = if (normalized.tabCount == 3) {
+                            normalized.withPrimaryMiddle(item)
+                        } else {
+                            normalized.withSecondaryMiddle(item)
                         }
+                        onConfigChange(next)
                     }
-                )
-            } else {
-                SlotChoiceSection(
-                    title = stringResource(R.string.settings_bottom_bar_slot_2),
-                    selected = normalized.primaryMiddle,
-                    onSelect = { item ->
-                        if (item != normalized.primaryMiddle) {
-                            haptics.tick()
-                            onConfigChange(normalized.withPrimaryMiddle(item))
-                        }
-                    }
-                )
-                SlotChoiceSection(
-                    title = stringResource(R.string.settings_bottom_bar_slot_3),
-                    selected = normalized.secondaryMiddle,
-                    onSelect = { item ->
-                        if (item != normalized.secondaryMiddle) {
-                            haptics.tick()
-                            onConfigChange(normalized.withSecondaryMiddle(item))
-                        }
-                    }
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.tick()
-                            onConfigChange(normalized.swapMiddleItems())
-                        }
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.SwapHoriz,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.settings_bottom_bar_swap))
-                    }
+                },
+                onSwap = {
+                    haptics.tick()
+                    onConfigChange(normalized.swapMiddleItems())
                 }
-            }
+            )
         }
     }
 }
 
 @Composable
-private fun SlotChoiceSection(
-    title: String,
-    selected: BottomBarMiddleItem,
-    onSelect: (BottomBarMiddleItem) -> Unit
+private fun MiddleItemsSection(
+    config: BottomBarConfig,
+    onToggleItem: (BottomBarMiddleItem) -> Unit,
+    onSwap: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val isFourTabs = config.tabCount == 4
+    val activeItems = config.middleItems
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = scheme.primary
-        )
+        // 固定 32.dp 标题行高度，切换 3/4 栏时互换按钮淡入淡出不引发高度跳变
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.settings_bottom_bar_middle_single),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = scheme.primary
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = stringResource(
+                    if (isFourTabs) R.string.settings_bottom_bar_middle_pick_two
+                    else R.string.settings_bottom_bar_middle_pick_one
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant
+            )
+            Spacer(Modifier.weight(1f))
+            AnimatedVisibility(
+                visible = isFourTabs,
+                enter = fadeIn(animationSpec = Motion.overlay()),
+                exit = fadeOut(animationSpec = Motion.overlay())
+            ) {
+                Row(
+                    modifier = Modifier
+                        .height(28.dp)
+                        .clip(CircleShape)
+                        .background(scheme.primaryContainer.copy(alpha = 0.6f))
+                        .clickable(enabled = isFourTabs, onClick = onSwap)
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = AppIcons.SwapHoriz,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.settings_bottom_bar_swap),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = scheme.primary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             BottomBarMiddleItem.entries.forEach { item ->
-                val isSelected = item == selected
+                val isSelected = item in activeItems
                 val bg by animateColorAsState(
                     targetValue = if (isSelected) scheme.primaryContainer else scheme.surfaceContainerHigh,
                     animationSpec = Motion.MorphColorSpring,
-                    label = "slotItemBg"
+                    label = "middleItemBg"
                 )
                 val fg by animateColorAsState(
                     targetValue = if (isSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
                     animationSpec = Motion.MorphColorSpring,
-                    label = "slotItemFg"
+                    label = "middleItemFg"
                 )
-                Row(
+                val checkBg by animateColorAsState(
+                    targetValue = if (isSelected) scheme.primary else Color.Transparent,
+                    animationSpec = Motion.MorphColorSpring,
+                    label = "middleItemCheckBg"
+                )
+                val checkBorder by animateColorAsState(
+                    targetValue = if (isSelected) scheme.primary else scheme.outline.copy(alpha = 0.65f),
+                    animationSpec = Motion.MorphColorSpring,
+                    label = "middleItemCheckBorder"
+                )
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(42.dp)
+                        .height(64.dp)
                         .clip(AppShapes.Medium)
                         .background(bg)
                         .then(
@@ -256,26 +293,54 @@ private fun SlotChoiceSection(
                                 Modifier
                             }
                         )
-                        .clickable { onSelect(item) }
-                        .padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                        .semantics {
+                            selected = isSelected
+                            role = if (isFourTabs) Role.Checkbox else Role.RadioButton
+                        }
+                        .clickable { onToggleItem(item) }
                 ) {
-                    Icon(
-                        imageVector = bottomBarMiddleIcon(item),
-                        contentDescription = null,
-                        tint = fg,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = bottomBarMiddleLabel(item),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = fg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(16.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(checkBg)
+                            .border(1.2.dp, checkBorder, RoundedCornerShape(4.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = AppIcons.Check,
+                                contentDescription = null,
+                                tint = scheme.onPrimary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = bottomBarMiddleIcon(item),
+                            contentDescription = null,
+                            tint = fg,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = bottomBarMiddleLabel(item),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = fg,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

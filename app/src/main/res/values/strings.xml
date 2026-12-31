@@ -1273,9 +1273,9 @@
     <string name="settings_bottom_bar_count_label">底栏数量</string>
     <string name="settings_bottom_bar_3_tabs">3 个</string>
     <string name="settings_bottom_bar_4_tabs">4 个</string>
-    <string name="settings_bottom_bar_middle_single">中间入口</string>
-    <string name="settings_bottom_bar_slot_2">第 2 栏</string>
-    <string name="settings_bottom_bar_slot_3">第 3 栏</string>
+    <string name="settings_bottom_bar_middle_single">中间栏</string>
+    <string name="settings_bottom_bar_middle_pick_one">选 1 项</string>
+    <string name="settings_bottom_bar_middle_pick_two">选 2 项</string>
     <string name="settings_bottom_bar_swap">互换顺序</string>
     <string name="settings_export_all_spaces_desc">自选导出本地记录、设置项与密钥为 JSON</string>
     <string name="settings_import_all_spaces_desc">预览备份内容并自选合并恢复项</string>
