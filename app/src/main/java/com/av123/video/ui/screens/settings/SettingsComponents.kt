@@ -19,6 +19,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -148,7 +150,9 @@ internal fun SettingsDivider() {
 internal fun HapticSwitch(
     checked: Boolean,
     onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    colors: SwitchColors = SwitchDefaults.colors(),
     forceFeedback: Boolean = false
 ) {
     val haptics = rememberAppHaptics()
@@ -160,6 +164,8 @@ internal fun HapticSwitch(
                 callback(value)
             }
         },
-        enabled = enabled
+        modifier = modifier,
+        enabled = enabled,
+        colors = colors
     )
 }

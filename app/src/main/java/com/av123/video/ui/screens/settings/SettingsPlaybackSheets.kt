@@ -21,7 +21,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -383,13 +382,10 @@ private fun PlayerButtonToggleRow(
             )
         }
         Spacer(Modifier.width(12.dp))
-        Switch(
+        HapticSwitch(
             checked = checked,
             enabled = enabled,
-            onCheckedChange = {
-                haptics.tick()
-                onCheckedChange(it)
-            }
+            onCheckedChange = onCheckedChange
         )
     }
 }

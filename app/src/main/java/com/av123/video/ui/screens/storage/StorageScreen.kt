@@ -33,7 +33,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -93,6 +92,7 @@ import com.av123.video.ui.components.AppSnackbarHost
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.screens.settings.HapticSwitch
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.ui.util.rememberResumeTick
@@ -678,7 +678,7 @@ private fun StorageBudgetCard(
                 )
             }
             Spacer(Modifier.width(10.dp))
-            Switch(
+            HapticSwitch(
                 checked = settings.wifiOnlyOfflineDownload,
                 onCheckedChange = onWifiOnlyChange
             )

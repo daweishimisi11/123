@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -28,7 +27,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.av123.video.R
 import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.screens.settings.HapticSwitch
 import com.av123.video.ui.theme.AppTypeScale
+import com.av123.video.ui.util.rememberAppHaptics
 
 /** 全屏设置：右侧滑出面板，底栏按钮/倍速选项/视频缓冲均统一收纳至「我的 - 播放设置」 */
 @Composable
@@ -120,11 +121,15 @@ private fun SettingsSheetSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val haptics = rememberAppHaptics()
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(44.dp)
-            .clickable { onCheckedChange(!checked) },
+            .clickable {
+                haptics.tick()
+                onCheckedChange(!checked)
+            },
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -133,7 +138,7 @@ private fun SettingsSheetSwitchRow(
             fontSize = AppTypeScale.Body,
             modifier = Modifier.weight(1f)
         )
-        Switch(
+        HapticSwitch(
             checked = checked,
             onCheckedChange = null,
             modifier = Modifier.scale(0.8f)
