@@ -1,5 +1,7 @@
 package com.av123.video.ui.screens.downloads
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -42,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -76,8 +79,12 @@ import com.av123.video.data.repository.formatCacheSize
 import com.av123.video.ui.components.AppGlassPill
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.GlassSurfacePresets
+import com.av123.video.ui.components.RollingNumberText
+import com.av123.video.ui.components.rememberSystemMotionEnabled
+import com.av123.video.ui.components.rememberThrottledValue
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.screens.storage.SegmentCoverageBar
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.screens.storage.extractCleanCacheTitle
 import com.av123.video.ui.screens.storage.formatCompactCacheCode
 import com.av123.video.ui.theme.AppShapes
@@ -1118,6 +1125,17 @@ private fun ActiveDownloadTaskCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val systemMotionEnabled = rememberSystemMotionEnabled()
+                    val throttledPct = rememberThrottledValue(
+                        value = pct,
+                        minIntervalMs = 120L,
+                        immediateWhen = { it == 0 || it == 100 }
+                    )
+                    val animatedProgress by animateFloatAsState(
+                        targetValue = task.progress.coerceIn(0f, 1f),
+                        animationSpec = if (systemMotionEnabled) Motion.NumberSpring else snap(),
+                        label = "downloadTaskProgress"
+                    )
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1143,8 +1161,8 @@ private fun ActiveDownloadTaskCard(
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "$pct%",
+                            RollingNumberText(
+                                text = "$throttledPct%",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
@@ -1155,7 +1173,7 @@ private fun ActiveDownloadTaskCard(
                             )
                         }
                         LinearProgressIndicator(
-                            progress = { task.progress },
+                            progress = { animatedProgress.coerceIn(0f, 1f) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(3.5.dp)

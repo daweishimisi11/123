@@ -19,6 +19,9 @@ import dev.chrisbanes.haze.rememberHazeState
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.util.rememberAppHaptics
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,7 +57,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -82,13 +88,19 @@ import com.av123.video.data.repository.DayWatch
 import com.av123.video.data.repository.WatchStats
 import com.av123.video.data.repository.hasWatchData
 import com.av123.video.ui.components.EmptyState
+import com.av123.video.ui.components.RollingDurationText
+import com.av123.video.ui.components.RollingNumberText
+import com.av123.video.ui.components.SyncedRollingNumberText
+import com.av123.video.ui.components.rememberSystemMotionEnabled
 import com.av123.video.ui.components.shimmerPlaceholder
 import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.formatWatchDurationMs
 import com.av123.video.ui.util.workspaceDisplayName
 import java.time.LocalDate
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private const val STATS_SCOPE_ALL_KEY = "__all__"
@@ -210,6 +222,13 @@ private fun StatsContent(
     hasOverviewData: Boolean,
     modifier: Modifier = Modifier
 ) {
+    // 在 LazyColumn 之外记录是否已播放过首屏入场动画，避免上下滚动或切回时重复从 0 播放
+    val entryAnimated = rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        entryAnimated.value = true
+    }
+    val animateFromZero = !entryAnimated.value
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -240,14 +259,14 @@ private fun StatsContent(
             }
             return@LazyColumn
         }
-        item { HeroCard(stats = stats, scope = scope) }
+        item { HeroCard(stats = stats, scope = scope, animateFromZero = animateFromZero) }
         if (scope == StatsScope.ALL && perWorkspace.size > 1) {
             item { WorkspaceBreakdownCard(perWorkspace = perWorkspace) }
         }
         item { WeekChartCard(week7 = stats.week7, last7DaysMs = stats.last7DaysMs) }
-        item { CompletionCard(stats = stats) }
+        item { CompletionCard(stats = stats, animateFromZero = animateFromZero) }
         if (stats.categories.isNotEmpty()) {
-            item { CategoryCard(categories = stats.categories) }
+            item { CategoryCard(categories = stats.categories, animateFromZero = animateFromZero) }
         }
         item { HeatmapCard(heatmap = stats.heatmap, longestStreak = stats.longestStreak) }
     }
@@ -451,8 +470,13 @@ private fun WorkspaceBreakdownCard(perWorkspace: List<WorkspaceStatsSummary>) {
 
 /** 累计时长主卡：累计 + 今日/7 天 + 连续/活跃/活跃日均 */
 @Composable
-private fun HeroCard(stats: WatchStats, scope: StatsScope) {
+private fun HeroCard(stats: WatchStats, scope: StatsScope, animateFromZero: Boolean) {
     val colorScheme = MaterialTheme.colorScheme
+    val shouldStartFromZero = remember { animateFromZero }
+    val zeroDaysText = stringResource(R.string.stats_unit_days, 0)
+    val hasAverage = stats.activeDays > 0 && stats.totalMs > 0L
+    val averageMs = if (hasAverage) stats.totalMs / stats.activeDays else 0L
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = AppShapes.Large,
@@ -469,11 +493,12 @@ private fun HeroCard(stats: WatchStats, scope: StatsScope) {
                 color = colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
             )
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = formatWatchDurationMs(stats.totalMs),
+            RollingDurationText(
+                ms = stats.totalMs,
                 style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.Bold,
-                color = colorScheme.onPrimaryContainer
+                color = colorScheme.onPrimaryContainer,
+                animateFromZero = shouldStartFromZero,
             )
             Spacer(Modifier.height(6.dp))
             Text(
@@ -482,7 +507,7 @@ private fun HeroCard(stats: WatchStats, scope: StatsScope) {
                     formatWatchDurationMs(stats.todayMs),
                     formatWatchDurationMs(stats.last7DaysMs)
                 ),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 color = colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
             )
             Spacer(Modifier.height(16.dp))
@@ -497,16 +522,21 @@ private fun HeroCard(stats: WatchStats, scope: StatsScope) {
                 HeroStat(
                     value = stringResource(R.string.stats_unit_days, stats.streakDays),
                     label = stringResource(R.string.stats_streak),
+                    initialValue = if (shouldStartFromZero) zeroDaysText else null,
+                    animateOnFirstAppear = shouldStartFromZero,
                     modifier = Modifier.weight(1f)
                 )
                 HeroStat(
                     value = stringResource(R.string.stats_unit_days, stats.activeDays),
                     label = stringResource(R.string.stats_active_days),
+                    initialValue = if (shouldStartFromZero) zeroDaysText else null,
+                    animateOnFirstAppear = shouldStartFromZero,
                     modifier = Modifier.weight(1f)
                 )
-                HeroStat(
-                    value = averagePerActiveDay(stats),
+                HeroDurationStat(
+                    durationMs = if (hasAverage) averageMs else null,
                     label = stringResource(R.string.stats_active_average),
+                    animateFromZero = shouldStartFromZero,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -518,14 +548,18 @@ private fun HeroCard(stats: WatchStats, scope: StatsScope) {
 private fun HeroStat(
     value: String,
     label: String,
+    initialValue: String? = null,
+    animateOnFirstAppear: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Column(modifier) {
-        Text(
+        RollingNumberText(
             text = value,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onPrimaryContainer
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            initialText = initialValue,
+            animateOnFirstAppear = animateOnFirstAppear,
         )
         Spacer(Modifier.height(3.dp))
         Text(
@@ -536,9 +570,38 @@ private fun HeroStat(
     }
 }
 
-private fun averagePerActiveDay(stats: WatchStats): String =
-    if (stats.activeDays <= 0 || stats.totalMs <= 0L) "—"
-    else formatWatchDurationMs(stats.totalMs / stats.activeDays)
+@Composable
+private fun HeroDurationStat(
+    durationMs: Long?,
+    label: String,
+    animateFromZero: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier) {
+        if (durationMs != null) {
+            RollingDurationText(
+                ms = durationMs,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                animateFromZero = animateFromZero,
+            )
+        } else {
+            Text(
+                text = "—",
+                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.68f)
+        )
+    }
+}
 
 /**
  * 近 7 天柱图：柱顶数值 + 均值虚线 + 最佳日。
@@ -727,8 +790,54 @@ private fun chartValue(ms: Long): String {
 
 /** 完成度：环形比例 + 已看完/共 N 部 + 继续观看入口 */
 @Composable
-private fun CompletionCard(stats: WatchStats) {
+private fun CompletionCard(stats: WatchStats, animateFromZero: Boolean) {
     val colorScheme = MaterialTheme.colorScheme
+    val systemMotionEnabled = rememberSystemMotionEnabled()
+    val targetRatio = stats.finishedRatio.coerceIn(0f, 1f)
+    val shouldStartFromZero = remember { animateFromZero && systemMotionEnabled && targetRatio > 0f }
+
+    // 单一动画源同时驱动圆弧 sweepAngle 与中心逐位滚动百分比
+    val ratioAnim = remember { Animatable(if (shouldStartFromZero) 0f else targetRatio) }
+    var prevPct by remember {
+        mutableIntStateOf(if (shouldStartFromZero) 0 else (targetRatio * 100f).roundToInt())
+    }
+    var targetPct by remember {
+        mutableIntStateOf((targetRatio * 100f).roundToInt())
+    }
+    var animStartRatio by remember {
+        mutableFloatStateOf(if (shouldStartFromZero) 0f else targetRatio)
+    }
+    var animEndRatio by remember {
+        mutableFloatStateOf(targetRatio)
+    }
+
+    LaunchedEffect(targetRatio, systemMotionEnabled) {
+        val nextPct = (targetRatio * 100f).roundToInt()
+        if (!systemMotionEnabled) {
+            prevPct = nextPct
+            targetPct = nextPct
+            animStartRatio = targetRatio
+            animEndRatio = targetRatio
+            ratioAnim.snapTo(targetRatio)
+            return@LaunchedEffect
+        }
+        val currentRatio = ratioAnim.value
+        if (abs(currentRatio - targetRatio) < 0.0005f && targetPct == nextPct) {
+            prevPct = nextPct
+            animStartRatio = targetRatio
+            animEndRatio = targetRatio
+            return@LaunchedEffect
+        }
+        prevPct = (currentRatio * 100f).roundToInt().coerceIn(0, 100)
+        targetPct = nextPct
+        animStartRatio = currentRatio
+        animEndRatio = targetRatio
+        ratioAnim.animateTo(targetRatio, Motion.NumberSpring)
+        prevPct = targetPct
+        animStartRatio = targetRatio
+        animEndRatio = targetRatio
+    }
+
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = AppShapes.Large,
@@ -758,18 +867,25 @@ private fun CompletionCard(stats: WatchStats) {
                             useCenter = false,
                             style = Stroke(width = stroke, cap = StrokeCap.Round)
                         )
-                        if (stats.finishedRatio > 0f) {
+                        val sweepFraction = ratioAnim.value.coerceIn(0f, 1f)
+                        if (sweepFraction > 0f) {
                             drawArc(
                                 color = colorScheme.primary,
                                 startAngle = -90f,
-                                sweepAngle = 360f * stats.finishedRatio,
+                                sweepAngle = 360f * sweepFraction,
                                 useCenter = false,
                                 style = Stroke(width = stroke, cap = StrokeCap.Round)
                             )
                         }
                     }
-                    Text(
-                        text = "${(stats.finishedRatio * 100f).roundToInt()}%",
+                    SyncedRollingNumberText(
+                        previousText = "$prevPct%",
+                        text = "$targetPct%",
+                        progressProvider = {
+                            val span = animEndRatio - animStartRatio
+                            if (abs(span) < 0.0005f) 1f
+                            else ((ratioAnim.value - animStartRatio) / span).coerceIn(0f, 1f)
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = colorScheme.onSurface
@@ -810,8 +926,10 @@ private fun CompletionCard(stats: WatchStats) {
 
 /** 分类偏好 Top3：部数 + 占比，其他类别汇总一行 */
 @Composable
-private fun CategoryCard(categories: List<CategoryStat>) {
+private fun CategoryCard(categories: List<CategoryStat>, animateFromZero: Boolean) {
     val colorScheme = MaterialTheme.colorScheme
+    val systemMotionEnabled = rememberSystemMotionEnabled()
+    val shouldStartFromZero = remember { animateFromZero && systemMotionEnabled }
     val top = categories.take(3)
     val total = categories.sumOf { it.count }.coerceAtLeast(1)
     val others = categories.drop(3)
@@ -834,6 +952,18 @@ private fun CategoryCard(categories: List<CategoryStat>) {
             top.forEachIndexed { index, category ->
                 if (index > 0) Spacer(Modifier.height(14.dp))
                 val percent = (category.count * 100f / total).roundToInt()
+                val targetFraction = (category.count.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                var barTarget by remember(category.category) {
+                    mutableFloatStateOf(if (shouldStartFromZero) 0f else targetFraction)
+                }
+                LaunchedEffect(targetFraction) {
+                    barTarget = targetFraction
+                }
+                val animatedFraction by animateFloatAsState(
+                    targetValue = barTarget,
+                    animationSpec = if (systemMotionEnabled) Motion.NumberSpring else snap(),
+                    label = "statsCategoryProgress_${category.category}"
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = category.category,
@@ -847,13 +977,13 @@ private fun CategoryCard(categories: List<CategoryStat>) {
                             category.count,
                             percent
                         ),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                         color = colorScheme.primary
                     )
                 }
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(
-                    progress = { category.count.toFloat() / total.toFloat() },
+                    progress = { animatedFraction.coerceIn(0f, 1f) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(8.dp)

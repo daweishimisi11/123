@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -35,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,8 +53,10 @@ import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
 import com.av123.video.data.prefs.MP4_DOWNLOAD_THREAD_OPTIONS
 import com.av123.video.data.repository.formatCacheSize
+import com.av123.video.ui.components.rememberSystemMotionEnabled
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
 
 internal enum class SheetNetworkBadge {
@@ -383,8 +388,14 @@ internal fun MultiEpisodeOfflineSection(
                                             maxLines = 1
                                         )
                                     }
+                                    val systemMotionEnabled = rememberSystemMotionEnabled()
+                                    val animatedProgress by animateFloatAsState(
+                                        targetValue = task.progress.coerceIn(0f, 1f),
+                                        animationSpec = if (systemMotionEnabled) Motion.NumberSpring else snap(),
+                                        label = "detailOfflineTaskProgress"
+                                    )
                                     LinearProgressIndicator(
-                                        progress = { task.progress },
+                                        progress = { animatedProgress.coerceIn(0f, 1f) },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(3.5.dp)

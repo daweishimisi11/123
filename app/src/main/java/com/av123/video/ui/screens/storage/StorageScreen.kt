@@ -89,6 +89,7 @@ import com.av123.video.data.repository.formatCacheSize
 import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.AppModalBottomSheet
 import com.av123.video.ui.components.AppSnackbarHost
+import com.av123.video.ui.components.RollingNumberText
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
@@ -100,6 +101,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private enum class CacheLimitCategory { MEDIA, MP4_RANGE, IMAGE, PAGE }
+
+private const val SIZE_SLOT_TOKEN = "\u0001"
 
 /**
  * 存储空间总览：环形占用 + 行内勾选 + 分类自动缓存上限调节。
@@ -260,22 +263,48 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
                         .height(56.dp),
                     shape = AppShapes.Hero
                 ) {
-                    Text(
-                        text = when {
-                            clearing -> stringResource(R.string.storage_clearing)
-                            chosen.isEmpty() -> stringResource(R.string.storage_clear_nothing)
-                            allSelected -> stringResource(
-                                R.string.storage_clear_all,
-                                formatCacheSize(chosenBytes)
+                    when {
+                        clearing -> Text(
+                            text = stringResource(R.string.storage_clearing),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        chosen.isEmpty() -> Text(
+                            text = stringResource(R.string.storage_clear_nothing),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        else -> {
+                            val template = stringResource(
+                                if (allSelected) R.string.storage_clear_all
+                                else R.string.storage_clear_selected,
+                                SIZE_SLOT_TOKEN
                             )
-                            else -> stringResource(
-                                R.string.storage_clear_selected,
-                                formatCacheSize(chosenBytes)
-                            )
-                        },
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                            val prefix = template.substringBefore(SIZE_SLOT_TOKEN)
+                            val suffix = template.substringAfter(SIZE_SLOT_TOKEN, "")
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = prefix,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                                RollingNumberText(
+                                    text = formatCacheSize(chosenBytes),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (suffix.isNotEmpty()) {
+                                    Text(
+                                        text = suffix,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
