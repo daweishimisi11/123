@@ -537,15 +537,15 @@ private val DOWNLOAD_CARD_COVER_WIDTH = 122.dp
 private val DOWNLOAD_CARD_COVER_SHAPE = AppShapes.Compact
 private val DOWNLOAD_CARD_SHAPE = AppShapes.Large
 
-private fun formatCompactByteProgress(downloaded: Long, total: Long): String {
+private fun splitCompactByteProgress(downloaded: Long, total: Long): Pair<String, String> {
     val dlText = formatCacheSize(downloaded)
     val totalText = formatCacheSize(total)
     val dlUnit = dlText.substringAfterLast(' ', "")
     val totalUnit = totalText.substringAfterLast(' ', "")
     return if (dlUnit.isNotBlank() && dlUnit == totalUnit) {
-        "${dlText.substringBeforeLast(' ')}/$totalText"
+        dlText.substringBeforeLast(' ') to "/$totalText"
     } else {
-        "$dlText / $totalText"
+        dlText to " / $totalText"
     }
 }
 
@@ -994,11 +994,21 @@ private fun ActiveDownloadTaskCard(
         OfflineDownloadStatus.PAUSED -> MaterialTheme.colorScheme.onSurfaceVariant
         else -> MaterialTheme.colorScheme.primary
     }
-    val progressText = when {
+    val throttledBytesDownloaded = rememberThrottledValue(
+        value = task.bytesDownloaded,
+        minIntervalMs = 120L,
+        immediateWhen = { it == 0L || (task.totalBytes > 0L && it >= task.totalBytes) }
+    )
+    val throttledCompletedSegments = rememberThrottledValue(
+        value = task.completedSegments,
+        minIntervalMs = 120L,
+        immediateWhen = { it == 0 || (task.totalSegments > 0 && it >= task.totalSegments) }
+    )
+    val (rollingProgressValue, staticProgressSuffix) = when {
         task.isByteProgress && task.totalBytes > 0L ->
-            formatCompactByteProgress(task.bytesDownloaded, task.totalBytes)
-        task.isByteProgress -> formatCacheSize(task.bytesDownloaded)
-        else -> "${task.completedSegments}/${task.totalSegments} 分片"
+            splitCompactByteProgress(throttledBytesDownloaded, task.totalBytes)
+        task.isByteProgress -> formatCacheSize(throttledBytesDownloaded) to ""
+        else -> throttledCompletedSegments.toString() to "/${task.totalSegments} 分片"
     }
     val coverAspect = remember(task.siteId) { CoverUrlPolicy.aspectRatioForSite(task.siteId) }
     val minCoverHeight = if (coverAspect > 1.6f) 69.dp else 81.dp
@@ -1183,16 +1193,29 @@ private fun ActiveDownloadTaskCard(
                             gapSize = 0.dp,
                             drawStopIndicator = {}
                         )
-                        Text(
-                            text = progressText,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.5.sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        val progressMetaStyle = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.5.sp,
+                            fontFeatureSettings = "tnum"
                         )
+                        Row(
+                            modifier = Modifier.align(Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RollingNumberText(
+                                text = rollingProgressValue,
+                                style = progressMetaStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                            if (staticProgressSuffix.isNotEmpty()) {
+                                Text(
+                                    text = staticProgressSuffix,
+                                    style = progressMetaStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
 
                     if (selectionMode) {
