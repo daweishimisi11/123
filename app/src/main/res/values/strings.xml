@@ -1268,7 +1268,7 @@
     <string name="settings_section_interface">创作者资料补全（TPDB）</string>
     <string name="settings_section_about">软件信息</string>
     <string name="settings_bottom_bar_title">底栏布局与槽位</string>
-    <string name="settings_bottom_bar_sheet_hint">首尾固定为「首页」与「我的」，中间项可自选并实时预览</string>
+    <string name="settings_bottom_bar_sheet_hint">首尾固定「首页」与「我的」，中间项可自选并实时预览</string>
     <string name="settings_bottom_bar_summary">%1$d 栏 · %2$s</string>
     <string name="settings_bottom_bar_count_label">底栏数量</string>
     <string name="settings_bottom_bar_3_tabs">3 个</string>
