@@ -180,22 +180,30 @@ fun ProfileScreen(
         offlineTasks.values.count { it.status == OfflineDownloadStatus.FAILED }
     }
 
+    val activeTaskCacheKeys = remember(offlineTasks) {
+        offlineTasks.values
+            .filter {
+                it.status == OfflineDownloadStatus.DOWNLOADING ||
+                    it.status == OfflineDownloadStatus.PAUSED ||
+                    it.status == OfflineDownloadStatus.FAILED
+            }
+            .map { "${it.videoId}#${it.episodeIndex}" }
+            .toSet()
+    }
     var cacheSizeBytes by remember { mutableStateOf<Long?>(null) }
     var offlineCompletedCount by remember { mutableStateOf(0) }
     val resumeTick = rememberResumeTick()
-    LaunchedEffect(resumeTick, offlineRevision) {
+    LaunchedEffect(resumeTick, offlineRevision, activeTaskCacheKeys) {
         if (cacheSizeBytes != null) {
             delay(300L)
         }
         // 磁盘统计/缓存索引读取放到 IO 线程，避免切到「我的」首帧阻塞主线程
         val (sizeBytes, completedCount) = kotlinx.coroutines.withContext(Dispatchers.IO) {
             val size = runCatching { container.cacheManager.sizeBytes() }.getOrNull()
-            // 与「离线与下载 → 已离线」口径保持一致：合并手动下载(kind=download)与钉住/普通离线缓存
-            val count = (
-                runCatching { container.cacheManager.mediaVideos() }.getOrDefault(emptyList()) +
-                    runCatching { container.cacheManager.manualDownloadVideos() }.getOrDefault(emptyList())
-                )
-                .filter { it.isPinned || it.offlineBytes > 0L }
+            // 与「离线与下载 → 已离线」口径保持一致：仅统计已完成的离线下载，排除进行中任务
+            val count = runCatching { container.cacheManager.manualDownloadVideos() }
+                .getOrDefault(emptyList())
+                .filter { it.offlineBytes > 0L && it.cacheItemKey !in activeTaskCacheKeys }
                 .distinctBy { it.cacheItemKey }
                 .size
             size to count

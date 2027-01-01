@@ -171,6 +171,9 @@ fun DownloadsScreen(
         }
     }
 
+    val activeTaskCacheKeys = remember(rawActiveTasks) {
+        rawActiveTasks.map { "${it.videoId}#${it.episodeIndex}" }.toSet()
+    }
     var offlineVideos by remember { mutableStateOf<List<CachedVideoMedia>>(emptyList()) }
     var watchPercents by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var episodeCounts by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
@@ -195,10 +198,11 @@ fun DownloadsScreen(
     }
 
     suspend fun refreshOfflineVideos() {
-        // 已离线 Tab 同时展示手动下载与用户钉住的普通缓存，两者归属不同但都存活于离线池
-        val rawItems = (runCatching { container.cacheManager.mediaVideos() }.getOrDefault(emptyList()) +
-            runCatching { container.cacheManager.manualDownloadVideos() }.getOrDefault(emptyList()))
-            .filter { it.isPinned || it.offlineBytes > 0L }
+        // 已离线 Tab 仅展示已完成的离线下载（HLS 须全部落盘升格为 kind=download，MP4 仅已完结），
+        // 并排除仍处于队列中的活跃/暂停/失败任务，避免未下载完的分片混入「已离线」或计入总大小。
+        val rawItems = runCatching { container.cacheManager.manualDownloadVideos() }
+            .getOrDefault(emptyList())
+            .filter { it.offlineBytes > 0L && it.cacheItemKey !in activeTaskCacheKeys }
             .distinctBy { it.cacheItemKey }
         val items = rawItems.withLocal123Covers(container.crossSiteCoverResolver)
         val records = runCatching { container.historyRepository.getAllRecords() }
@@ -248,7 +252,7 @@ fun DownloadsScreen(
         episodeCounts = computedEpisodeCounts
     }
 
-    LaunchedEffect(resumeTick, revision, mappingRevision) {
+    LaunchedEffect(resumeTick, revision, mappingRevision, activeTaskCacheKeys) {
         refreshOfflineVideos()
     }
 

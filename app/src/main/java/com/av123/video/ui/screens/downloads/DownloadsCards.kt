@@ -526,8 +526,8 @@ private fun CompletedOfflineTabPage(
                 },
                 onPinToggle = { onUnpinOfflineVideo(item) },
                 onDeleteClick = { onRequestDeleteOfflineVideo(item) },
-                // 手动下载不能被解除锁定迁回自动池，只保留删除入口
-                showPinToggle = !item.isManualDownload
+                // 离线下载与自动缓存锁定不是同一存储逻辑，已离线列表不展示锁定/解锁按钮
+                showPinToggle = false
             )
         }
     }
