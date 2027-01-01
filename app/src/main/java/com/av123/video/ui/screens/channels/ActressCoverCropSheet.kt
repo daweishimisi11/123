@@ -716,45 +716,65 @@ internal fun ActressAvatarCropDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        TextButton(onClick = onReselect) {
-                            Text(reselectLabel)
-                        }
-                        if (loadedBitmap != null) {
-                            TextButton(
-                                onClick = {
-                                    loadedBitmap?.let { bmp ->
-                                        animateTransformTo(bmp, 1f, 0f, 0f)
-                                    }
+                    TextButton(
+                        onClick = onReselect,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(text = reselectLabel, maxLines = 1, softWrap = false)
+                    }
+                    if (loadedBitmap != null) {
+                        TextButton(
+                            onClick = {
+                                loadedBitmap?.let { bmp ->
+                                    animateTransformTo(bmp, 1f, 0f, 0f)
                                 }
-                            ) {
-                                Text(stringResource(R.string.actress_cover_crop_reset))
-                            }
+                            },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.actress_cover_crop_reset),
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        TextButton(onClick = onDismiss) {
-                            Text(stringResource(R.string.common_cancel))
-                        }
-                        TextButton(
-                            enabled = loadedBitmap != null && cropBoxPx > 0f,
-                            onClick = {
-                                val bmp = loadedBitmap ?: return@TextButton
-                                val cropped = cropSquareAvatarBitmap(
-                                    source = bmp,
-                                    cropBoxPx = cropBoxPx,
-                                    zoom = zoom,
-                                    offsetX = offsetX,
-                                    offsetY = offsetY
-                                )
-                                onConfirmBitmap(cropped)
-                            }
-                        ) {
-                            Text(stringResource(R.string.common_save))
-                        }
+                    TextButton(
+                        onClick = onDismiss,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.common_cancel),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    TextButton(
+                        enabled = loadedBitmap != null && cropBoxPx > 0f,
+                        onClick = {
+                            val bmp = loadedBitmap ?: return@TextButton
+                            val cropped = cropSquareAvatarBitmap(
+                                source = bmp,
+                                cropBoxPx = cropBoxPx,
+                                zoom = zoom,
+                                offsetX = offsetX,
+                                offsetY = offsetY
+                            )
+                            onConfirmBitmap(cropped)
+                        },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.common_save),
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }

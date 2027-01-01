@@ -1193,7 +1193,7 @@
     <string name="actress_tpdb_image_picker_title">选择 TPDB 图片</string>
     <string name="actress_tpdb_image_picker_empty">该创作者暂无可用的 TPDB 返图</string>
     <string name="actress_tpdb_image_picker_loading">正在获取完整返图…</string>
-    <string name="actress_tpdb_image_picker_reselect">重选图片</string>
+    <string name="actress_tpdb_image_picker_reselect">重选</string>
     <string name="actress_tpdb_empty">未找到匹配的 TPDB 创作者，可尝试修改关键词或用下方编号反查</string>
 
     <string name="actress_bind_sheet_title">关联 %1$s 主页</string>
