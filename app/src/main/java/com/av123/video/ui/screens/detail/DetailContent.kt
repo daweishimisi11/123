@@ -56,6 +56,7 @@ import com.av123.video.data.model.VideoVersionLink
 import com.av123.video.data.tpdb.TpdbGender
 import com.av123.video.data.playback.EpisodeCoverageInfo
 import com.av123.video.data.playback.OfflineDownloadTask
+import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.player.PlayerUiCallbacks
 import com.av123.video.ui.components.player.PlayerUiConfig
@@ -409,7 +410,8 @@ internal fun DetailBody(
                         groupCreatorsByGender = groupCreatorsByGender,
                         creatorGenders = creatorGenders,
                         creatorBirthdays = creatorBirthdays,
-                        releaseDateRaw = releaseDateRaw
+                        releaseDateRaw = releaseDateRaw,
+                        preferJapaneseCreatorName = video.siteId == LTXJAV_SITE_ID
                     )
                 }
             }

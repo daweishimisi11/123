@@ -448,7 +448,9 @@ internal fun DetailInfoRow(
     /** 创作者出生日期表（path -> yyyy-MM-dd），结合 [releaseDateRaw] 实时计算演出时年龄 */
     creatorBirthdays: Map<String, String> = emptyMap(),
     /** 当前影片发行/上传日期原文，用于计算演员演出时年龄 */
-    releaseDateRaw: String = ""
+    releaseDateRaw: String = "",
+    /** 创作者胶囊有日文名时仅展示日文名（缺失则回退原名），用于 LTX 等原名带别名的站点 */
+    preferJapaneseCreatorName: Boolean = false
 ) {
     val isCreatorRow = remember(row.label, row.chips) {
         WesternTpdbAutoEnricher.isCreatorRow(row)
@@ -535,7 +537,7 @@ internal fun DetailInfoRow(
                                         ).let { if (it.isNotBlank()) " · $it" else "" }
                                     }
                                     MetaChip(
-                                        text = chip.displayText(),
+                                        text = chip.displayText(preferJapaneseOnly = preferJapaneseCreatorName && isCreatorRow),
                                         avatarUrl = chip.avatarUrl,
                                         secondarySuffix = ageSuffix,
                                         onClick = { onChipClick(chip) }
@@ -566,7 +568,7 @@ internal fun DetailInfoRow(
                             ).let { if (it.isNotBlank()) " · $it" else "" }
                         }
                         MetaChip(
-                            text = chip.displayText(),
+                            text = chip.displayText(preferJapaneseOnly = preferJapaneseCreatorName && isCreatorRow),
                             avatarUrl = chip.avatarUrl,
                             secondarySuffix = ageSuffix,
                             onClick = { onChipClick(chip) }
@@ -591,7 +593,7 @@ internal fun DetailInfoRow(
                         ).let { if (it.isNotBlank()) " · $it" else "" }
                     }
                     MetaChip(
-                        text = chip.displayText(),
+                        text = chip.displayText(preferJapaneseOnly = preferJapaneseCreatorName && isCreatorRow),
                         avatarUrl = chip.avatarUrl,
                         secondarySuffix = ageSuffix,
                         onClick = { onChipClick(chip) }

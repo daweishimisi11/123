@@ -146,10 +146,13 @@ data class InfoChip(
     val japaneseName: String = "",
     val avatarUrl: String = ""
 ) {
-    /** 若含有效日文名则格式化为 `英文名 (日文名)`，否则原样返回 [text] */
-    fun displayText(): String =
+    /** 若含有效日文名：preferJapaneseOnly 为 true 时仅显示日文名（缺失则回退 [text]），否则格式化为 `英文名 (日文名)` */
+    fun displayText(preferJapaneseOnly: Boolean = false): String =
         if (japaneseName.isBlank()) text
-        else com.av123.video.data.source.formatActressBilingualName(text, japaneseName)
+        else if (preferJapaneseOnly) {
+            val ja = com.av123.video.data.source.normalizeJapaneseKana(japaneseName)
+            if (ja.isNotBlank() && com.av123.video.data.source.hasJapaneseScript(ja)) ja else text
+        } else com.av123.video.data.source.formatActressBilingualName(text, japaneseName)
 }
 
 /** 过滤空白与站点默认的 SVG data URI 占位头像，仅保留可渲染的远程图片 URL */
