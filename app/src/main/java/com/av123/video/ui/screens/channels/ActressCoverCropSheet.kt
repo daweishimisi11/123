@@ -493,17 +493,35 @@ internal fun ActressAvatarCropDialog(
                         fontWeight = FontWeight.SemiBold
                     )
                     if (loadedBitmap != null) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text(
-                                text = String.format(Locale.US, "%.1f×", zoom),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                            TextButton(
+                                onClick = {
+                                    loadedBitmap?.let { bmp ->
+                                        animateTransformTo(bmp, 1f, 0f, 0f)
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.actress_cover_crop_reset),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = String.format(Locale.US, "%.1f×", zoom),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -716,65 +734,32 @@ internal fun ActressAvatarCropDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(
-                        onClick = onReselect,
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
+                    TextButton(onClick = onReselect) {
                         Text(text = reselectLabel, maxLines = 1, softWrap = false)
                     }
-                    if (loadedBitmap != null) {
-                        TextButton(
-                            onClick = {
-                                loadedBitmap?.let { bmp ->
-                                    animateTransformTo(bmp, 1f, 0f, 0f)
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.actress_cover_crop_reset),
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        TextButton(onClick = onDismiss) {
+                            Text(stringResource(R.string.common_cancel))
                         }
-                    }
-                    TextButton(
-                        onClick = onDismiss,
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.common_cancel),
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                    TextButton(
-                        enabled = loadedBitmap != null && cropBoxPx > 0f,
-                        onClick = {
-                            val bmp = loadedBitmap ?: return@TextButton
-                            val cropped = cropSquareAvatarBitmap(
-                                source = bmp,
-                                cropBoxPx = cropBoxPx,
-                                zoom = zoom,
-                                offsetX = offsetX,
-                                offsetY = offsetY
-                            )
-                            onConfirmBitmap(cropped)
-                        },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.common_save),
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        TextButton(
+                            enabled = loadedBitmap != null && cropBoxPx > 0f,
+                            onClick = {
+                                val bmp = loadedBitmap ?: return@TextButton
+                                val cropped = cropSquareAvatarBitmap(
+                                    source = bmp,
+                                    cropBoxPx = cropBoxPx,
+                                    zoom = zoom,
+                                    offsetX = offsetX,
+                                    offsetY = offsetY
+                                )
+                                onConfirmBitmap(cropped)
+                            }
+                        ) {
+                            Text(stringResource(R.string.common_save))
+                        }
                     }
                 }
             }
