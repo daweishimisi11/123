@@ -223,13 +223,6 @@ fun StorageScreen(onBack: () -> Unit, onOpenKind: (CacheKind) -> Unit) {
                     }
                 }
             }
-            // 手动下载独立入口：与分片卡片并列，但不参与勾选/一键清理
-            item {
-                ManualDownloadEntryCard(
-                    breakdown = breakdown,
-                    onClick = { onOpenKind(CacheKind.DOWNLOADS) }
-                )
-            }
             item { StorageSectionTitle(stringResource(R.string.storage_budget_title)) }
             item {
                 StorageBudgetCard(

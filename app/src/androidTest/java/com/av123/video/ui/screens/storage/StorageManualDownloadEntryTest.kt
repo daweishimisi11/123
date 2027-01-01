@@ -31,33 +31,6 @@ class StorageManualDownloadEntryTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun storageEntryCardShowsCountBytesAndNavigates() {
-        val breakdown = CacheBreakdown(
-            mediaBytes = 100L,
-            mediaCount = 1,
-            imageBytes = 0L,
-            imageCount = 0,
-            pageStats = PageCacheStats(0L, 0, 0L, 0, 0L, 0),
-            webViewBytes = 0L,
-            tempBytes = 0L,
-            mediaClearable = true,
-            manualDownloadBytes = 2_048L,
-            manualDownloadCount = 1
-        )
-        var clicked = 0
-        composeRule.setContent {
-            MaterialTheme {
-                ManualDownloadEntryCard(breakdown = breakdown, onClick = { clicked++ })
-            }
-        }
-
-        composeRule.onNodeWithText(MANUAL_DOWNLOAD_TITLE).assertIsDisplayed()
-        composeRule.onNodeWithText("2.0 KB").assertIsDisplayed()
-        composeRule.onNodeWithText(MANUAL_DOWNLOAD_TITLE).performClick()
-        assertEquals(1, clicked)
-    }
-
-    @Test
     fun downloadKindHasDedicatedCopyAndIsNeverClearable() {
         // ComposeTestRule 一个用例只能 setContent 一次，两个断言共用同一棵 UI 树。
         composeRule.setContent {

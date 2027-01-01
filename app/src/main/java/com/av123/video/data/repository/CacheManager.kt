@@ -262,7 +262,7 @@ class CacheManager(
         )
     }
 
-    suspend fun sizeBytes(): Long = usage().totalBytes
+    suspend fun sizeBytes(): Long = breakdown().totalBytes
 
     /** 只清理 [kinds] 指定的分区；媒体分区在播放中会被跳过并返回 false */
     @androidx.annotation.OptIn(UnstableApi::class)
