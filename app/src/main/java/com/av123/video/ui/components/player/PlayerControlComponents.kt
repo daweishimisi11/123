@@ -841,6 +841,7 @@ private fun PlayerFloatingOptionCard(
         fallbackShadowElevation = 12.dp,
         glassBorder = cardBorder,
         fallbackBorder = cardBorder,
+        propagateMinConstraints = true,
         modifier = Modifier
             .widthIn(min = minWidth, max = maxWidth)
             .heightIn(max = maxHeight)

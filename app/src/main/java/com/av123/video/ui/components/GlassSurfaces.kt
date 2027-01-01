@@ -192,6 +192,7 @@ fun AppGlassSheet(
     fallbackShadowElevation: Dp = 0.dp,
     glassBorder: BorderStroke? = null,
     fallbackBorder: BorderStroke? = null,
+    propagateMinConstraints: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val glassMode = LocalLiquidGlassMode.current
@@ -214,6 +215,7 @@ fun AppGlassSheet(
                     style = style,
                 )
                 .then(if (glassBorder != null) Modifier.border(glassBorder, shape) else Modifier),
+            propagateMinConstraints = propagateMinConstraints,
             content = content,
         )
     } else {
@@ -226,7 +228,7 @@ fun AppGlassSheet(
             shadowElevation = fallbackShadowElevation,
             border = fallbackBorder,
         ) {
-            Box(content = content)
+            Box(propagateMinConstraints = propagateMinConstraints, content = content)
         }
     }
 }

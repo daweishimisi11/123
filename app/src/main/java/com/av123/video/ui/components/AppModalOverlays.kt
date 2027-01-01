@@ -834,6 +834,7 @@ fun AppDropdownMenu(
             fallbackShadowElevation = shadowElevation,
             glassBorder = border,
             fallbackBorder = border,
+            propagateMinConstraints = true,
         ) {
             menuBody()
         }
