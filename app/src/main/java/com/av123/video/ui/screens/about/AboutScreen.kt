@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -50,10 +48,13 @@ import com.av123.video.data.net.UpdateChecker
 import com.av123.video.ui.components.AppDialog
 import com.av123.video.ui.components.AppGlassSheet
 import com.av123.video.ui.components.AppModalBottomSheet
+import com.av123.video.ui.components.AsyncActionButton
+import com.av123.video.ui.components.AsyncActionState
 import com.av123.video.ui.components.BrandLogo
 import com.av123.video.ui.components.GlassSurfacePresets
 import com.av123.video.ui.components.LocalCurrentOverlayZIndex
 import com.av123.video.ui.components.LocalOverlayHazeState
+import com.av123.video.ui.components.rememberAsyncActionState
 import com.av123.video.ui.icons.AppIconSize
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
@@ -89,18 +90,17 @@ fun AboutSheet(onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val resources = LocalResources.current
     val versionName = remember(context) { context.appVersionName() }
-    var checking by remember { mutableStateOf(false) }
+    val updateActionState = rememberAsyncActionState()
     var dialog by remember { mutableStateOf<UpdateDialog?>(null) }
     var showChangelog by remember { mutableStateOf(false) }
 
     fun checkUpdate() {
-        if (checking) return
+        if (!updateActionState.startLoading()) return
         haptics.tick()
-        checking = true
         scope.launch {
             val result = UpdateChecker.check()
-            checking = false
             result.onSuccess { release ->
+                updateActionState.complete(success = true)
                 val latest = release.tag.removePrefix("v")
                 dialog = if (UpdateChecker.isNewer(latest, versionName)) {
                     UpdateDialog(
@@ -114,6 +114,8 @@ fun AboutSheet(onDismiss: () -> Unit) {
                     )
                 }
             }.onFailure {
+                updateActionState.complete(success = false)
+                haptics.confirm()
                 // 失败只给一句结论，不摆「去下载 / 稍后」——那不是一次可下载的结果
                 dialog = UpdateDialog(
                     title = resources.getString(R.string.about_check_failed),
@@ -130,7 +132,8 @@ fun AboutSheet(onDismiss: () -> Unit) {
     ) {
         AboutSheetContent(
             versionName = versionName,
-            checking = checking,
+            checking = updateActionState.state == AsyncActionState.Loading,
+            updateState = updateActionState.state,
             onCheckUpdate = { checkUpdate() },
             onOpenChangelog = {
                 haptics.tick()
@@ -320,7 +323,8 @@ internal fun AboutSheetContent(
     onCheckUpdate: () -> Unit,
     onOpenChangelog: () -> Unit,
     onOpenProject: () -> Unit,
-    onOpenFeedback: () -> Unit
+    onOpenFeedback: () -> Unit,
+    updateState: AsyncActionState = if (checking) AsyncActionState.Loading else AsyncActionState.Idle
 ) {
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         // 横向紧凑头部：左侧 56dp 图标 + 中间品牌名与版本号 + 右侧检查更新按钮，
@@ -354,28 +358,15 @@ internal fun AboutSheetContent(
                 )
             }
             Spacer(Modifier.width(10.dp))
-            Button(
+            AsyncActionButton(
+                state = updateState,
+                idleLabel = stringResource(R.string.about_check_update),
+                loadingLabel = stringResource(R.string.about_checking),
+                successLabel = stringResource(R.string.about_check_done),
+                errorLabel = stringResource(R.string.common_retry),
                 onClick = onCheckUpdate,
-                enabled = !checking,
-                shape = AppShapes.Pill,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                modifier = Modifier.height(38.dp)
-            ) {
-                Icon(
-                    imageVector = AppIcons.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = stringResource(
-                        if (checking) R.string.about_checking else R.string.about_check_update
-                    ),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-            }
+                textStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+            )
         }
 
         Spacer(Modifier.height(16.dp))

@@ -263,6 +263,7 @@ fun AppDialog(
         blocksBackgroundAccessibility = true,
         onDismissRequest = onDismissRequest
     ) { _ ->
+        val isOverlayExiting = LocalOverlayIsExiting.current
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -291,12 +292,22 @@ fun AppDialog(
                     }
                     .then(
                         if (isFullscreen) {
-                            Modifier.fillMaxSize()
+                            Modifier
+                                .fillMaxSize()
+                                .blockPointerEventsWhenExiting(isOverlayExiting)
                         } else {
-                            Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { /* 拦截卡片内点击，防止透传至遮罩关闭 */ }
+                            Modifier
+                                .blockPointerEventsWhenExiting(isOverlayExiting)
+                                .then(
+                                    if (!isOverlayExiting) {
+                                        Modifier.clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) { /* 拦截卡片内点击，防止透传至遮罩关闭 */ }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                         }
                     )
             ) {
@@ -437,6 +448,7 @@ fun AppAlertDialog(
                 }
             }
 
+            val isOverlayExiting = LocalOverlayIsExiting.current
             val cardBaseModifier = modifier
                 .widthIn(min = DIALOG_MIN_WIDTH, max = DIALOG_MAX_WIDTH)
                 .graphicsLayer {
@@ -444,10 +456,17 @@ fun AppAlertDialog(
                     scaleX = contentScale.value
                     scaleY = contentScale.value
                 }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { /* 消费弹窗内点击 */ }
+                .blockPointerEventsWhenExiting(isOverlayExiting)
+                .then(
+                    if (!isOverlayExiting) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { /* 消费弹窗内点击 */ }
+                    } else {
+                        Modifier
+                    }
+                )
 
             AppGlassSheet(
                 overlayHazeState = overlayHazeState,
@@ -588,6 +607,7 @@ fun AppModalBottomSheet(
         blocksBackgroundAccessibility = true,
         onDismissRequest = onDismissRequest
     ) { overlayZIndex ->
+        val isOverlayExiting = LocalOverlayIsExiting.current
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -606,13 +626,16 @@ fun AppModalBottomSheet(
                                 .fillMaxWidth()
                                 .draggable(
                                     orientation = Orientation.Vertical,
+                                    enabled = !isOverlayExiting,
                                     state = rememberDraggableState { delta ->
-                                        if (!isDismissing) {
+                                        if (!isDismissing && !isOverlayExiting) {
                                             val next = (dragOffsetY.value + delta).coerceAtLeast(0f)
                                             scope.launch { dragOffsetY.snapTo(next) }
                                         }
                                     },
-                                    onDragStopped = { velocity -> settleOrDismiss(velocity) }
+                                    onDragStopped = { velocity ->
+                                        if (!isOverlayExiting) settleOrDismiss(velocity)
+                                    }
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -636,10 +659,17 @@ fun AppModalBottomSheet(
                     val hiddenOffset = if (sheetHeightPx > 0) sheetHeightPx.toFloat() else 800f
                     translationY = hiddenOffset * (1f - enterProgress.value) + dragOffsetY.value
                 }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { /* 消费面板内点击，防止误触遮罩关闭 */ }
+                .blockPointerEventsWhenExiting(isOverlayExiting)
+                .then(
+                    if (!isOverlayExiting) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { /* 消费面板内点击，防止误触遮罩关闭 */ }
+                    } else {
+                        Modifier
+                    }
+                )
 
             AppGlassSheet(
                 overlayHazeState = overlayHazeState,
@@ -781,6 +811,7 @@ fun AppDropdownMenu(
             placedAbove = placedAbove
         )
 
+        val isOverlayExiting = LocalOverlayIsExiting.current
         val menuModifier = modifier
             .offset { position }
             .onSizeChanged { contentSize = it }
@@ -790,10 +821,17 @@ fun AppDropdownMenu(
                 scaleY = animScaleY.value
                 alpha = if (ready) animAlpha.value else 0f
             }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) { /* 消费菜单内空白区域点击 */ }
+            .blockPointerEventsWhenExiting(isOverlayExiting)
+            .then(
+                if (!isOverlayExiting) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { /* 消费菜单内空白区域点击 */ }
+                } else {
+                    Modifier
+                }
+            )
 
         val menuBody: @Composable () -> Unit = {
             val availableBelowPx = (
@@ -886,12 +924,14 @@ fun AppPopup(
             popupContentSize = contentSize
         )
         val ready = contentSize != IntSize.Zero
+        val isOverlayExiting = LocalOverlayIsExiting.current
 
         Box(
             modifier = Modifier
                 .offset { position }
                 .onSizeChanged { contentSize = it }
                 .graphicsLayer { alpha = if (ready) 1f else 0f }
+                .blockPointerEventsWhenExiting(isOverlayExiting)
         ) {
             content()
         }

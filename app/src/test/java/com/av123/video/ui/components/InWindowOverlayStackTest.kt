@@ -181,4 +181,153 @@ class InWindowOverlayStackTest {
         assertEquals(0.96f, maxX, 0.001f)
         assertEquals(0.92f, maxY, 0.001f)
     }
+
+    @Test
+    fun `resolveTopBackHandlerEntryId skips exiting entries so lower active entry takes back`() {
+        val lower = OverlayStackMeta(
+            id = 1L,
+            zIndex = 1f,
+            type = InWindowOverlayType.SHEET,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+        val exitingTop = OverlayStackMeta(
+            id = 2L,
+            zIndex = 2f,
+            type = InWindowOverlayType.DIALOG,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            isExiting = true
+        )
+
+        assertEquals(1L, resolveTopBackHandlerEntryId(listOf(lower, exitingTop), isAppLocked = false))
+        assertNull(resolveTopBackHandlerEntryId(listOf(exitingTop), isAppLocked = false))
+        assertNull(resolveTopBackHandlerEntryId(listOf(lower, exitingTop), isAppLocked = true))
+    }
+
+    @Test
+    fun `isEntryCoveredByActiveOverlay ignores exiting overlays above`() {
+        val lower = OverlayStackMeta(
+            id = 1L,
+            zIndex = 1f,
+            type = InWindowOverlayType.SHEET,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+        val activeTop = OverlayStackMeta(
+            id = 2L,
+            zIndex = 2f,
+            type = InWindowOverlayType.DIALOG,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+        val exitingTop = activeTop.copy(isExiting = true)
+
+        assertTrue(isEntryCoveredByActiveOverlay(listOf(lower, activeTop), entryIndex = 0))
+        assertFalse(isEntryCoveredByActiveOverlay(listOf(lower, activeTop), entryIndex = 1))
+        assertFalse(isEntryCoveredByActiveOverlay(listOf(lower, exitingTop), entryIndex = 0))
+    }
+
+    @Test
+    fun `computeOverlayExitTransform scales dialogs, drops sheets, and keeps menus anchored`() {
+        assertTrue(OVERLAY_EXIT_MS in 140..160)
+
+        val dialogStart = computeOverlayExitTransform(InWindowOverlayType.DIALOG, 1f, 36f)
+        val dialogEnd = computeOverlayExitTransform(InWindowOverlayType.DIALOG, 0f, 36f)
+        assertEquals(1f, dialogStart.alpha, 0.001f)
+        assertEquals(1f, dialogStart.scale, 0.001f)
+        assertEquals(0f, dialogEnd.alpha, 0.001f)
+        assertTrue(dialogEnd.scale in 0.90f..0.98f)
+        assertEquals(0f, dialogEnd.translationY, 0.001f)
+
+        val sheetEnd = computeOverlayExitTransform(InWindowOverlayType.SHEET, 0f, 36f)
+        assertEquals(0f, sheetEnd.alpha, 0.001f)
+        assertEquals(1f, sheetEnd.scale, 0.001f)
+        assertEquals(36f, sheetEnd.translationY, 0.001f)
+
+        val menuMid = computeOverlayExitTransform(InWindowOverlayType.MENU, 0.5f, 36f)
+        assertEquals(0.5f, menuMid.alpha, 0.001f)
+        assertEquals(1f, menuMid.scale, 0.001f)
+        assertEquals(0f, menuMid.translationY, 0.001f)
+
+        val popupClamped = computeOverlayExitTransform(InWindowOverlayType.POPUP, -0.5f, 36f)
+        assertEquals(0f, popupClamped.alpha, 0.001f)
+        assertEquals(1f, popupClamped.scale, 0.001f)
+    }
+
+    @Test
+    fun `InWindowOverlayController dismiss marks exiting when unlocked and removes immediately when locked`() {
+        val controller = InWindowOverlayController()
+        val entry1 = controller.allocateEntry(
+            type = InWindowOverlayType.DIALOG,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            hasScrim = true,
+            scrimColor = { androidx.compose.ui.graphics.Color.Black },
+            consumeAllBackgroundInput = true,
+            blocksBackgroundAccessibility = true,
+            onDismissRequest = null,
+            content = {}
+        )
+        controller.show(entry1)
+        assertTrue(controller.hasOverlays)
+
+        controller.dismiss(entry1.id)
+        assertEquals(1, controller.entries.size)
+        assertTrue(entry1.isExiting)
+        assertFalse(controller.hasOverlays)
+
+        controller.removeImmediately(entry1.id)
+        assertTrue(controller.entries.isEmpty())
+
+        val entry2 = controller.allocateEntry(
+            type = InWindowOverlayType.SHEET,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            hasScrim = true,
+            scrimColor = { androidx.compose.ui.graphics.Color.Black },
+            consumeAllBackgroundInput = true,
+            blocksBackgroundAccessibility = true,
+            onDismissRequest = null,
+            content = {}
+        )
+        controller.isAppLocked = true
+        controller.show(entry2)
+        controller.dismiss(entry2.id)
+        assertTrue(controller.entries.isEmpty())
+    }
+
+    @Test
+    fun `InWindowOverlayController removeExitingImmediately preserves active overlays`() {
+        val controller = InWindowOverlayController()
+        val active = controller.allocateEntry(
+            type = InWindowOverlayType.SHEET,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            hasScrim = true,
+            scrimColor = { androidx.compose.ui.graphics.Color.Black },
+            consumeAllBackgroundInput = true,
+            blocksBackgroundAccessibility = true,
+            onDismissRequest = null,
+            content = {}
+        )
+        controller.show(active)
+        val exiting = controller.allocateEntry(
+            type = InWindowOverlayType.DIALOG,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            hasScrim = true,
+            scrimColor = { androidx.compose.ui.graphics.Color.Black },
+            consumeAllBackgroundInput = true,
+            blocksBackgroundAccessibility = true,
+            onDismissRequest = null,
+            content = {}
+        )
+        controller.show(exiting)
+        controller.dismiss(exiting.id)
+
+        controller.removeExitingImmediately()
+        assertEquals(listOf(active.id), controller.entries.map { it.id })
+        assertTrue(controller.hasOverlays)
+    }
 }
