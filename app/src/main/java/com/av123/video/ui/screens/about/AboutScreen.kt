@@ -12,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,14 +43,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.addOutline
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
@@ -89,7 +89,6 @@ import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.appVersionName
 import com.av123.video.ui.util.rememberAppHaptics
-import kotlin.math.hypot
 import kotlinx.coroutines.launch
 
 private const val REPO_URL = "https://github.com/daweishimisi11/123"
@@ -397,24 +396,12 @@ internal fun AboutSheetContent(
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.onceTitleEntrance(order = 0)
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
-                ) {
-                    AboutBadge(
-                        text = "v$versionName",
-                        accent = true,
-                        compact = true,
-                        modifier = Modifier.onceTitleEntrance(order = 1)
-                    )
-                    if (!availableUpdateVersion.isNullOrBlank()) {
-                        NewVersionBeamBadge(
-                            version = availableUpdateVersion,
-                            onClick = onOpenUpdate
-                        )
-                    }
-                }
+                AboutBadge(
+                    text = "v$versionName",
+                    accent = true,
+                    compact = true,
+                    modifier = Modifier.onceTitleEntrance(order = 1)
+                )
             }
             Spacer(Modifier.width(10.dp))
             AsyncActionButton(
@@ -426,6 +413,18 @@ internal fun AboutSheetContent(
                 onClick = onCheckUpdate,
                 textStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
             )
+        }
+        if (!availableUpdateVersion.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 90.dp, end = 20.dp, top = 6.dp)
+            ) {
+                NewVersionBeamBadge(
+                    version = availableUpdateVersion,
+                    onClick = onOpenUpdate
+                )
+            }
         }
 
         Spacer(Modifier.height(16.dp))
@@ -474,9 +473,10 @@ internal fun AboutSheetContent(
 
 /**
  * 仅用于「发现新版本」徽章的低频描边光束（Border Beam）：
+ * - 基于 [PathMeasure] 按真实弧长等速推进，保证宽胶囊直边与左右半圆弧线速度严格一致；
  * - 门控：`active` + `Lifecycle.State.RESUMED` + `LocalTabActive.current` + `rememberSystemMotionEnabled()`，
  *   任一不满足时**不创建** `rememberInfiniteTransition`，退回清晰静态描边；
- * - 仅在绘制阶段读取旋转角度，避免任何重组开销；
+ * - 仅在绘制阶段读取进度，避免任何重组开销；
  * - 禁止包裹在会触发全屏重录的 `hazeSource` 子树内。
  */
 @Composable
@@ -511,16 +511,16 @@ internal fun Modifier.borderBeam(
     val systemMotionEnabled = rememberSystemMotionEnabled()
     val shouldAnimate = isResumed && isTabActive && systemMotionEnabled
 
-    val angleState = if (shouldAnimate) {
+    val progressState = if (shouldAnimate) {
         val transition = rememberInfiniteTransition(label = "borderBeam")
         transition.animateFloat(
             initialValue = 0f,
-            targetValue = 360f,
+            targetValue = 1f,
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = durationMillis, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
-            label = "borderBeamAngle"
+            label = "borderBeamProgress"
         )
     } else {
         null
@@ -530,47 +530,73 @@ internal fun Modifier.borderBeam(
 
     return this.drawWithCache {
         val strokePx = strokeWidth.toPx()
-        val outerOutline = shape.createOutline(size, layoutDirection, this)
-        val outerPath = Path().apply { addOutline(outerOutline) }
-        val innerSize = Size(
-            width = (size.width - strokePx * 2f).coerceAtLeast(0f),
-            height = (size.height - strokePx * 2f).coerceAtLeast(0f)
+        val halfStroke = strokePx / 2f
+        val strokeSize = Size(
+            width = (size.width - strokePx).coerceAtLeast(0f),
+            height = (size.height - strokePx).coerceAtLeast(0f)
         )
-        val innerOutline = shape.createOutline(innerSize, layoutDirection, this)
-        val innerPath = Path().apply {
-            addOutline(innerOutline)
-            translate(Offset(strokePx, strokePx))
+        val outline = shape.createOutline(strokeSize, layoutDirection, this)
+        val trackPath = Path().apply {
+            addOutline(outline)
+            translate(Offset(halfStroke, halfStroke))
         }
-        val ringPath = Path().apply {
-            op(outerPath, innerPath, PathOperation.Difference)
+        val trackStroke = Stroke(width = strokePx)
+        val beamStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+        val pathMeasure = PathMeasure().apply {
+            setPath(trackPath, forceClosed = true)
         }
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val beamRadius = hypot(size.width, size.height) / 2f + strokePx
-        val beamBrush = Brush.sweepGradient(
-            0.00f to Color.Transparent,
-            0.56f to Color.Transparent,
-            0.76f to beamPrimaryColor.copy(alpha = 0.72f),
-            0.88f to beamAccentColor.copy(alpha = 0.96f),
-            0.96f to beamPrimaryColor.copy(alpha = 0.85f),
-            1.00f to Color.Transparent,
-            center = center
-        )
+        val totalLength = pathMeasure.length
+        val segmentPath = Path()
+        val beamFraction = 0.28f
+        val sliceCount = 16
+        val sliceColors = Array(sliceCount) { idx ->
+            val t = (idx + 1).toFloat() / sliceCount
+            val baseColor = if (t < 0.72f) {
+                lerp(beamPrimaryColor, beamAccentColor, (t / 0.72f).coerceIn(0f, 1f))
+            } else {
+                lerp(beamAccentColor, beamPrimaryColor, ((t - 0.72f) / 0.28f).coerceIn(0f, 1f))
+            }
+            val alpha = when {
+                t < 0.75f -> (t / 0.75f) * (t / 0.75f) * 0.94f
+                else -> (1f - (t - 0.75f) / 0.25f * 0.35f) * 0.94f
+            }
+            baseColor.copy(alpha = alpha)
+        }
+
+        fun DrawScope.drawWrappedSegment(startDist: Float, endDist: Float, color: Color) {
+            if (totalLength <= 0f) return
+            val s = ((startDist % totalLength) + totalLength) % totalLength
+            val len = (endDist - startDist).coerceIn(0f, totalLength)
+            if (len <= 0f) return
+            segmentPath.reset()
+            val e = s + len
+            if (e <= totalLength) {
+                pathMeasure.getSegment(s, e, segmentPath, startWithMoveTo = true)
+            } else {
+                pathMeasure.getSegment(s, totalLength, segmentPath, startWithMoveTo = true)
+                pathMeasure.getSegment(0f, e - totalLength, segmentPath, startWithMoveTo = true)
+            }
+            drawPath(path = segmentPath, color = color, style = beamStroke)
+        }
+
         onDrawWithContent {
             drawContent()
             drawPath(
-                path = ringPath,
-                color = effectiveTrackColor
+                path = trackPath,
+                color = effectiveTrackColor,
+                style = trackStroke
             )
-            val angle = angleState?.value
-            if (angle != null) {
-                clipPath(ringPath) {
-                    rotate(degrees = angle, pivot = center) {
-                        drawCircle(
-                            brush = beamBrush,
-                            radius = beamRadius,
-                            center = center
-                        )
-                    }
+            val progress = progressState?.value
+            if (progress != null && totalLength > 0f) {
+                val head = progress * totalLength
+                val beamLength = totalLength * beamFraction
+                val tailStart = head - beamLength
+                val sliceLength = beamLength / sliceCount
+                for (i in 0 until sliceCount) {
+                    val segStart = tailStart + i * sliceLength
+                    // 略微重叠相邻分片，消除抗锯齿接缝
+                    val segEnd = segStart + sliceLength * 1.15f
+                    drawWrappedSegment(segStart, segEnd, sliceColors[i])
                 }
             }
         }
