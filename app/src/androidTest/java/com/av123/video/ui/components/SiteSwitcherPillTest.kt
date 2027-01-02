@@ -30,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
@@ -359,5 +360,64 @@ class SiteSwitcherPillTest {
             rowState.firstVisibleItemIndex > 0 || rowState.firstVisibleItemScrollOffset > 0
         )
         assertEquals("子级已消费横滑时不得触发外层切站", DEFAULT_SITE_ID, latestSite)
+    }
+
+    @Test
+    fun siteHorizontalPager_diagonalHorizontalSwipeOverVerticalListSwitchesSiteAndSettles() {
+        var latestSite = DEFAULT_SITE_ID
+        lateinit var listState: LazyListState
+        lateinit var pagerStateRef: androidx.compose.foundation.pager.PagerState
+        composeRule.setContent {
+            var activeSite by remember { mutableStateOf(DEFAULT_SITE_ID) }
+            val pagerState = rememberSitePagerState(testSites, activeSite)
+            pagerStateRef = pagerState
+            val state = rememberLazyListState()
+            listState = state
+            MaterialTheme {
+                SiteHorizontalPager(
+                    sites = testSites,
+                    activeSiteId = activeSite,
+                    onSwitchSite = {
+                        activeSite = it
+                        latestSite = it
+                    },
+                    pagerState = pagerState,
+                    modifier = Modifier
+                        .size(width = 360.dp, height = 480.dp)
+                        .testTag("diagonal_site_pager")
+                ) { site, _ ->
+                    LazyColumn(
+                        state = state,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("diagonal_list_${site.id}")
+                    ) {
+                        items((1..40).toList()) { idx ->
+                            Text(
+                                text = "Row $idx",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(80.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 模拟单手拇指带轻微纵向弧度的横滑（纵向超过单轴 touchSlop，但仍明确横向主导）
+        composeRule.onNodeWithTag("diagonal_list_$DEFAULT_SITE_ID").performTouchInput {
+            swipe(
+                start = Offset(width * 0.8f, height * 0.7f),
+                end = Offset(width * 0.2f, height * 0.7f + 80f),
+                durationMillis = 180
+            )
+        }
+        composeRule.waitForIdle()
+
+        assertEquals("斜向横滑应切换站点", LTXJAV_SITE_ID, latestSite)
+        assertEquals("切站落定后不得半路卡住", 1, pagerStateRef.currentPage)
+        assertEquals("切站落定后页偏移必须归零", 0f, pagerStateRef.currentPageOffsetFraction, 0.001f)
+        assertEquals("被接管的横滑不得带动列表纵滚", 0, listState.firstVisibleItemIndex)
     }
 }

@@ -1,5 +1,6 @@
 package com.av123.video.ui.components
 
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -21,7 +22,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -30,6 +33,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
@@ -40,21 +44,35 @@ import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sign
 
 /**
  * 标记落在子级横向滚动区域（轮播/筛选胶囊/继续观看/分页条）内的触控指针，
  * 避免父级水平切站手势在边界或短列表时抢占事件。
  *
- * Android 单指手势的 [PointerId] 恒为 0，所以标记必须随手势结束释放：
+ * 使用集合记录多指/重叠区域，并随手势结束或组件移出组合释放对应指针 ID：
  * 只要残留一次，之后所有切站手势都会被误判成「落在子级横滚区」而永久失效。
  */
 internal class SiteSwipeGestureGuard {
-    var blockedPointerId: PointerId? = null
+    private val blockedPointers = linkedSetOf<PointerId>()
 
-    /** 手势结束或组件被移出组合时释放标记；只在 ID 仍属于该次手势时才清除 */
+    var blockedPointerId: PointerId?
+        get() = blockedPointers.lastOrNull()
+        set(value) {
+            blockedPointers.clear()
+            if (value != null) blockedPointers.add(value)
+        }
+
+    fun block(pointerId: PointerId) {
+        blockedPointers.add(pointerId)
+    }
+
+    fun isBlocked(pointerId: PointerId): Boolean = pointerId in blockedPointers
+
+    /** 手势结束或组件被移出组合时释放标记；仅移除当前指针 ID */
     fun release(pointerId: PointerId) {
-        if (blockedPointerId == pointerId) blockedPointerId = null
+        blockedPointers.remove(pointerId)
     }
 }
 
@@ -63,7 +81,7 @@ private suspend fun AwaitPointerEventScope.trackBlockedPointer(
     guard: SiteSwipeGestureGuard,
     down: PointerInputChange
 ) {
-    guard.blockedPointerId = down.id
+    guard.block(down.id)
     try {
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -211,9 +229,79 @@ internal fun resolveSiteDragFraction(
 }
 
 /**
+ * 锁定前的切站方向裁决结果（配合 Initial/Main 双阶段协调）：
+ * - [ABORT]：确定不属于切站（子级横滚区 / 系统边缘 / 纵向主导），立刻退出且绝不 consume
+ * - [WAIT]：尚未越过 touchSlop 或方向仍在滞回区间，继续观察
+ * - [CHECK_MAIN]：明确横向且纵向未过 slop、按下时子级未抢占；等 Main 阶段让未挂守卫的横滚子级先消费
+ * - [LOCK_NOW]：明确横向且子级纵向容器可能抢占（纵向已过 slop 或按下时正在惯性滚动），直接在 Initial 锁定
+ */
+internal enum class SitePreLockDecision {
+    ABORT,
+    WAIT,
+    CHECK_MAIN,
+    LOCK_NOW
+}
+
+/**
+ * 纯函数形式的锁定前方向裁决，供 [siteHorizontalDragSwitch] 与单元测试复用。
+ */
+internal fun resolveSiteDragPreLock(
+    dx: Float,
+    dy: Float,
+    touchSlop: Float,
+    childBlocked: Boolean,
+    edgeBlocked: Boolean,
+    pageCount: Int,
+    downWasConsumed: Boolean = false
+): SitePreLockDecision {
+    if (pageCount <= 1 || childBlocked || edgeBlocked) return SitePreLockDecision.ABORT
+    val absDx = abs(dx)
+    val absDy = abs(dy)
+    if (absDy > touchSlop && absDy > absDx * 1.1f) return SitePreLockDecision.ABORT
+    if (absDx <= touchSlop || absDx <= absDy * 1.1f) return SitePreLockDecision.WAIT
+    // 纵向位移已达到垂直滚动门槛，或按下时子级列表正在惯性滚动：
+    // 必须在 Initial 阶段抢先锁定，防止 LazyVerticalGrid 按单轴 slop 误吞斜向横滑
+    return if (downWasConsumed || absDy >= touchSlop) {
+        SitePreLockDecision.LOCK_NOW
+    } else {
+        SitePreLockDecision.CHECK_MAIN
+    }
+}
+
+/**
+ * 计算松手后的目标站点页码：
+ * - 位移越过 [commitFraction] 直接切向目标页；
+ * - 否则若松手水平速度超过 [minFlingVelocityPxPerSec] 且与拖拽方向一致，同样允许轻拂切站；
+ * - 反向回拉或未达标则回弹至 [startPage]。
+ */
+internal fun resolveSiteSettleTarget(
+    startPage: Int,
+    lastFraction: Float,
+    velocityXPxPerSec: Float,
+    minFlingVelocityPxPerSec: Float,
+    pageCount: Int,
+    commitFraction: Float = SITE_SWITCH_COMMIT_FRACTION
+): Int {
+    if (pageCount <= 1) return 0
+    val lastIndex = pageCount - 1
+    val safeStart = startPage.coerceIn(0, lastIndex)
+    val sameDirection = lastFraction == 0f || velocityXPxPerSec * (-lastFraction) > 0f
+    val step = when {
+        abs(lastFraction) >= commitFraction -> lastFraction.sign.toInt()
+        abs(velocityXPxPerSec) >= minFlingVelocityPxPerSec && sameDirection ->
+            (-velocityXPxPerSec).sign.toInt()
+        else -> 0
+    }
+    return (safeStart + step).coerceIn(0, lastIndex)
+}
+
+/**
  * 站点 Pager 唯一的横向手势入口：外层 [HorizontalPager] 关闭自身 userScroll，
- * 全部切站由这里裁决。只有已经判定为横向的手势才会 consume，
- * 纵向滚动、轮播、继续观看与系统边缘手势完全不受干扰。
+ * 全部切站由这里以 Initial/Main 双阶段协调裁决：
+ * - 命中 [excludeFromSiteSwipe] 或系统边缘区的手势在 Frame 0 Main 立刻放行；
+ * - 纵向主导的手势绝不 consume，完整留给 `LazyVerticalGrid` / 下拉刷新；
+ * - 横向主导的手势通过单一 [Channel] 驱动 `pagerState.scroll(MutatePriority.UserInput)` 连续跟手，
+ *   不再受 `scrollToPage` `[-0.5, 0.5]` 限制，也不会因每帧新建协程与落定动画抢锁导致半路卡死。
  */
 @Composable
 internal fun Modifier.siteHorizontalDragSwitch(
@@ -242,119 +330,202 @@ internal fun Modifier.siteHorizontalDragSwitch(
         )
     )
     val pageSpacingPx = with(density) { 12.dp.toPx() }
+    val minFlingVelocityPx = with(density) { 400.dp.toPx() }
     val scope = rememberCoroutineScope()
 
     return pointerInput(pagerState, guard) {
+        // 跨手势共享单一在途滚动/落定任务与代数标记：
+        // 任何新拖拽或落定都会同步取消旧任务并接管 dragging 释放权，杜绝 MutatorMutex 互取消后半路卡死。
+        var activeScrollJob: Job? = null
+        var activeMotionId = 0
+
+        fun launchSettle(targetPage: Int) {
+            activeScrollJob?.cancel()
+            val settleMotionId = ++activeMotionId
+            dragging.value = true
+            activeScrollJob = scope.launch {
+                try {
+                    pagerState.animateScrollToPage(
+                        page = targetPage,
+                        animationSpec = Motion.SitePageSnap
+                    )
+                } finally {
+                    if (activeMotionId == settleMotionId) {
+                        dragging.value = false
+                    }
+                }
+            }
+        }
+
         awaitEachGesture {
             if (currentSites.size <= 1) return@awaitEachGesture
-            val down = awaitFirstDown(requireUnconsumed = false)
-            if (down.isConsumed) return@awaitEachGesture
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            // 等到同一 DOWN 事件的 Main 阶段：此时所有子级 Initial（excludeFromSiteSwipe）已执行完毕，
+            // 且子级 Main（如惯性滚动中的 LazyVerticalGrid）是否消费了 DOWN 也已确定。
+            val downMainEvent = awaitPointerEvent(PointerEventPass.Main)
+            val downMainChange = downMainEvent.changes.firstOrNull { it.id == down.id }
+            if (downMainChange == null || !downMainChange.pressed) return@awaitEachGesture
+
             val width = size.width.toFloat()
             val edgeBlocked = width > currentLeftGuardPx + currentRightGuardPx &&
                 (down.position.x < currentLeftGuardPx || down.position.x > width - currentRightGuardPx)
-            // 起点归属整次手势不再动态改判，避免横滑途中越过区块边界导致两边都不响应
-            val childBlocked = guard.blockedPointerId == down.id
+            val childBlocked = guard.isBlocked(down.id)
+            if (childBlocked || edgeBlocked) return@awaitEachGesture
+
+            val downWasConsumed = downMainChange.isConsumed
             val touchSlop = viewConfiguration.touchSlop
             val stridePx = width + pageSpacingPx
-            val startPage = pagerState.currentPage.coerceIn(0, currentSites.lastIndex)
+            val velocityTracker = VelocityTracker().apply {
+                addPosition(down.uptimeMillis, down.position)
+            }
+
             var locked = false
             var ticked = false
             var settleLaunched = false
+            var cancelled = false
+            var startPage = 0
+            var dragStartOffset = 0f
+            var lockOriginX = down.position.x
+            var minPos = 0f
+            var maxPos = 0f
             var lastFraction = 0f
-            // 跟手滚动只保留一个在途任务：每帧新建协程会与落定动画抢 MutatorMutex，
-            // 出现旧偏移覆盖新偏移的回弹抖动。
-            var dragJob: Job? = null
+            var dragChannel: Channel<Float>? = null
+            var myDragMotionId = -1
+
+            fun lockDrag(currentX: Float) {
+                if (locked) return
+                val pageCount = currentSites.size
+                val lastIndex = (pageCount - 1).coerceAtLeast(0)
+                dragStartOffset = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                    .coerceIn(0f, lastIndex.toFloat())
+                startPage = dragStartOffset.roundToInt().coerceIn(0, lastIndex)
+                minPos = (startPage - 1).coerceAtLeast(0).toFloat()
+                maxPos = (startPage + 1).coerceAtMost(lastIndex).toFloat()
+                lockOriginX = currentX
+                lastFraction = dragStartOffset - startPage
+                locked = true
+
+                activeScrollJob?.cancel()
+                val motionId = ++activeMotionId
+                myDragMotionId = motionId
+                dragging.value = true
+                val channel = Channel<Float>(Channel.UNLIMITED)
+                dragChannel = channel
+                activeScrollJob = scope.launch {
+                    try {
+                        pagerState.scroll(MutatePriority.UserInput) {
+                            for (desiredPos in channel) {
+                                var latestPos = desiredPos
+                                while (true) {
+                                    val next = channel.tryReceive().getOrNull() ?: break
+                                    latestPos = next
+                                }
+                                val currentPos = pagerState.currentPage + pagerState.currentPageOffsetFraction
+                                val deltaPx = (latestPos - currentPos) * stridePx
+                                if (abs(deltaPx) > 0.01f) {
+                                    scrollBy(deltaPx)
+                                }
+                            }
+                        }
+                    } finally {
+                        if (activeMotionId == motionId) {
+                            dragging.value = false
+                        }
+                    }
+                }
+            }
+
             try {
                 while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
                     if (event.changes.count { it.pressed } > 1) return@awaitEachGesture
                     val change = event.changes.firstOrNull { it.id == down.id }
                         ?: return@awaitEachGesture
                     if (!change.pressed) break
 
+                    velocityTracker.addPosition(change.uptimeMillis, change.position)
                     val dx = change.position.x - down.position.x
                     val dy = change.position.y - down.position.y
-                    // 起手轻微横向抖动后明确转为纵向：把 Pager 弹回，手势让给列表
-                    if (locked && abs(dy) > abs(dx) * 1.6f && abs(dy) > touchSlop * 2f) {
-                        settleLaunched = true
-                        scope.launch {
-                            pagerState.animateScrollToPage(
-                                page = startPage,
-                                animationSpec = Motion.SitePageSnap
+
+                    if (!locked) {
+                        when (
+                            resolveSiteDragPreLock(
+                                dx = dx,
+                                dy = dy,
+                                touchSlop = touchSlop,
+                                childBlocked = guard.isBlocked(down.id),
+                                edgeBlocked = edgeBlocked,
+                                pageCount = currentSites.size,
+                                downWasConsumed = downWasConsumed
                             )
-                            dragging.value = false
+                        ) {
+                            SitePreLockDecision.ABORT -> return@awaitEachGesture
+                            SitePreLockDecision.WAIT -> continue
+                            SitePreLockDecision.CHECK_MAIN -> {
+                                val mainEvent = awaitPointerEvent(PointerEventPass.Main)
+                                val mainChange = mainEvent.changes.firstOrNull { it.id == down.id }
+                                    ?: return@awaitEachGesture
+                                if (!mainChange.pressed) break
+                                // 未挂守卫的横向子容器（如测试中的裸 LazyRow）在 Main 阶段已消费时让出
+                                if (mainChange.isConsumed) return@awaitEachGesture
+                                mainChange.consume()
+                                lockDrag(mainChange.position.x)
+                            }
+                            SitePreLockDecision.LOCK_NOW -> {
+                                change.consume()
+                                lockDrag(change.position.x)
+                            }
                         }
+                        continue
+                    }
+
+                    // 起手轻微横向抖动后明确转为纵向：把 Pager 弹回，手势让给列表
+                    if (abs(dy) > abs(dx) * 1.6f && abs(dy) > touchSlop * 2f) {
+                        settleLaunched = true
+                        launchSettle(startPage)
                         return@awaitEachGesture
                     }
 
-                    val resolution = resolveSiteDragFraction(
-                        dx = dx,
-                        dy = dy,
-                        touchSlop = touchSlop,
-                        startPage = startPage,
-                        stridePx = stridePx,
-                        childBlocked = childBlocked || guard.blockedPointerId == change.id,
-                        edgeBlocked = edgeBlocked,
-                        pageCount = currentSites.size,
-                        locked = locked,
-                        consumed = change.isConsumed
-                    )
-                    if (resolution.abort) return@awaitEachGesture
-                    val fraction = resolution.fraction ?: continue
-                    if (!locked) {
-                        locked = true
-                        dragging.value = true
-                    }
-                    lastFraction = fraction
-                    // 只在确认切站后消费，其它手势的事件留给真正的处理者
+                    // 锁定后在 Initial 阶段消费事件，彻底阻止底层网格滚动或卡片长按/水波纹误触发
                     change.consume()
-                    // PagerState.scrollToPage 要求 pageOffsetFraction ∈ [-0.5, 0.5]，
-                    // 越界会直接抛 IllegalArgumentException；滑过半屏必须钳位，否则崩溃。
-                    val clampedFraction = clampSiteDragFraction(fraction)
-                    dragJob?.cancel()
-                    dragJob = scope.launch { pagerState.scrollToPage(startPage, clampedFraction) }
-                    if (!ticked && abs(fraction) >= SITE_SWITCH_COMMIT_FRACTION) {
+                    val rawDeltaFraction = -(change.position.x - lockOriginX) / stridePx
+                    val desiredPos = (dragStartOffset + rawDeltaFraction).coerceIn(minPos, maxPos)
+                    lastFraction = desiredPos - startPage
+                    dragChannel?.trySend(desiredPos)
+                    if (!ticked && abs(lastFraction) >= SITE_SWITCH_COMMIT_FRACTION) {
                         ticked = true
                         currentOnCrossHalfPage()
                     }
                 }
 
                 if (locked) {
-                    val step = if (abs(lastFraction) >= SITE_SWITCH_COMMIT_FRACTION) {
-                        lastFraction.sign.toInt()
-                    } else {
-                        0
-                    }
-                    val target = (startPage + step).coerceIn(0, currentSites.lastIndex)
+                    val velocityX = velocityTracker.calculateVelocity().x
+                    val target = resolveSiteSettleTarget(
+                        startPage = startPage,
+                        lastFraction = lastFraction,
+                        velocityXPxPerSec = velocityX,
+                        minFlingVelocityPxPerSec = minFlingVelocityPx,
+                        pageCount = currentSites.size
+                    )
+                    dragChannel?.close()
+                    dragChannel = null
                     settleLaunched = true
-                    scope.launch {
-                        pagerState.animateScrollToPage(
-                            page = target,
-                            animationSpec = Motion.SitePageSnap
-                        )
-                        dragging.value = false
-                    }
+                    launchSettle(target)
                 }
+            } catch (e: CancellationException) {
+                cancelled = true
+                throw e
             } finally {
-                // 兜底释放子级横滚区标记：子级节点若在手势途中被移出组合，
-                // 残留的 PointerId 会让之后每一次切站手势都被误判为「落在子级横滚区」
-                guard.release(down.id)
-                // 多指/指针丢失等非正常退出也要放开落定监听，避免 onSwitchSite 永远不触发。
-                // 已消费过半页偏移的手势必须回弹，否则 Pager 会停在两页之间，
-                // settledPage 就近判定还可能触发一次非用户意图的切站。
-                if (!settleLaunched) {
-                    if (locked) {
-                        dragJob?.cancel()
-                        scope.launch {
-                            pagerState.animateScrollToPage(
-                                page = startPage,
-                                animationSpec = Motion.SitePageSnap
-                            )
-                            dragging.value = false
-                        }
-                    } else {
+                dragChannel?.close()
+                dragChannel = null
+                if (cancelled) {
+                    activeScrollJob?.cancel()
+                    activeScrollJob = null
+                    if (myDragMotionId != -1 && activeMotionId == myDragMotionId) {
                         dragging.value = false
                     }
+                } else if (!settleLaunched && locked) {
+                    launchSettle(startPage)
                 }
             }
         }
@@ -404,13 +575,14 @@ internal fun SiteHorizontalPager(
             !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         hasSyncedInitial = true
         if (shouldSnapWithoutAnimation) {
-            if (pagerState.currentPage != targetIndex) {
+            if (pagerState.currentPage != targetIndex || abs(pagerState.currentPageOffsetFraction) > 0.001f) {
                 pagerState.scrollToPage(targetIndex)
             }
             return@LaunchedEffect
         }
         if (pagerState.targetPage != targetIndex ||
-            (!pagerState.isScrollInProgress && pagerState.currentPage != targetIndex)
+            (!pagerState.isScrollInProgress &&
+                (pagerState.currentPage != targetIndex || abs(pagerState.currentPageOffsetFraction) > 0.001f))
         ) {
             pagerState.animateScrollToPage(
                 page = targetIndex,
@@ -528,7 +700,7 @@ internal fun Modifier.siteHorizontalSwipe(
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
             if (currentSites.size <= 1) return@awaitEachGesture
-            if (down.isConsumed || guard?.blockedPointerId == down.id) return@awaitEachGesture
+            if (down.isConsumed || guard?.isBlocked(down.id) == true) return@awaitEachGesture
             val width = size.width.toFloat()
             if (width <= currentLeftGuardPx + currentRightGuardPx) return@awaitEachGesture
             if (down.position.x < currentLeftGuardPx || down.position.x > width - currentRightGuardPx) {

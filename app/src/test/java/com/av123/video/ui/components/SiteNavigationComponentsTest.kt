@@ -227,6 +227,96 @@ class SiteNavigationComponentsTest {
     }
 
     @Test
+    fun siteSwipeGestureGuard_tracksMultiplePointersAndReleasesIndividually() {
+        val guard = SiteSwipeGestureGuard()
+        val p0 = PointerId(0L)
+        val p1 = PointerId(1L)
+
+        guard.block(p0)
+        guard.block(p1)
+        assertTrue(guard.isBlocked(p0))
+        assertTrue(guard.isBlocked(p1))
+
+        // 释放 p1 不得影响仍在子级横滚区按下的 p0
+        guard.release(p1)
+        assertTrue(guard.isBlocked(p0))
+        assertFalse(guard.isBlocked(p1))
+
+        guard.release(p0)
+        assertFalse(guard.isBlocked(p0))
+        assertNull(guard.blockedPointerId)
+    }
+
+    @Test
+    fun resolveSiteDragPreLock_handlesVerticalArcFlingAndHorizontalChildren() {
+        val slop = 24f
+
+        // 子级横滚守卫、系统边缘、单站或纵向主导均直接放行
+        assertEquals(
+            SitePreLockDecision.ABORT,
+            resolveSiteDragPreLock(dx = -80f, dy = 0f, touchSlop = slop, childBlocked = true, edgeBlocked = false, pageCount = 2)
+        )
+        assertEquals(
+            SitePreLockDecision.ABORT,
+            resolveSiteDragPreLock(dx = -80f, dy = 0f, touchSlop = slop, childBlocked = false, edgeBlocked = true, pageCount = 2)
+        )
+        assertEquals(
+            SitePreLockDecision.ABORT,
+            resolveSiteDragPreLock(dx = -80f, dy = 0f, touchSlop = slop, childBlocked = false, edgeBlocked = false, pageCount = 1)
+        )
+        assertEquals(
+            SitePreLockDecision.ABORT,
+            resolveSiteDragPreLock(dx = 10f, dy = 60f, touchSlop = slop, childBlocked = false, edgeBlocked = false, pageCount = 2)
+        )
+
+        // 未越过 slop 继续观察
+        assertEquals(
+            SitePreLockDecision.WAIT,
+            resolveSiteDragPreLock(dx = 12f, dy = 8f, touchSlop = slop, childBlocked = false, edgeBlocked = false, pageCount = 2)
+        )
+
+        // 静止且纵向未达 slop 的纯横滑：让 Main 阶段未挂守卫的横滚子级先消费
+        assertEquals(
+            SitePreLockDecision.CHECK_MAIN,
+            resolveSiteDragPreLock(dx = -40f, dy = 6f, touchSlop = slop, childBlocked = false, edgeBlocked = false, pageCount = 2)
+        )
+
+        // 拇指弧线斜向横滑（dy >= slop 但仍横向主导）：直接在 Initial 锁定，防止 LazyVerticalGrid 误吞
+        assertEquals(
+            SitePreLockDecision.LOCK_NOW,
+            resolveSiteDragPreLock(dx = -60f, dy = 26f, touchSlop = slop, childBlocked = false, edgeBlocked = false, pageCount = 2)
+        )
+
+        // 按下时纵向列表仍在惯性滚动（downWasConsumed = true）：明确横滑时直接接管
+        assertEquals(
+            SitePreLockDecision.LOCK_NOW,
+            resolveSiteDragPreLock(
+                dx = -40f, dy = 4f, touchSlop = slop, childBlocked = false,
+                edgeBlocked = false, pageCount = 2, downWasConsumed = true
+            )
+        )
+    }
+
+    @Test
+    fun resolveSiteSettleTarget_handlesCommitThresholdFlickAndReversal() {
+        // 越过位移阈值直接切站
+        assertEquals(1, resolveSiteSettleTarget(startPage = 0, lastFraction = 0.4f, velocityXPxPerSec = 0f, minFlingVelocityPxPerSec = 1000f, pageCount = 3))
+        assertEquals(0, resolveSiteSettleTarget(startPage = 1, lastFraction = -0.4f, velocityXPxPerSec = 0f, minFlingVelocityPxPerSec = 1000f, pageCount = 3))
+
+        // 短距离高速轻拂同样切站（含单帧移动 lastFraction == 0f 场景）
+        assertEquals(1, resolveSiteSettleTarget(startPage = 0, lastFraction = 0.15f, velocityXPxPerSec = -1500f, minFlingVelocityPxPerSec = 1000f, pageCount = 3))
+        assertEquals(1, resolveSiteSettleTarget(startPage = 0, lastFraction = 0f, velocityXPxPerSec = -1500f, minFlingVelocityPxPerSec = 1000f, pageCount = 3))
+        assertEquals(0, resolveSiteSettleTarget(startPage = 1, lastFraction = -0.15f, velocityXPxPerSec = 1500f, minFlingVelocityPxPerSec = 1000f, pageCount = 3))
+
+        // 拖向下一页但松手反向回甩则回弹原页
+        assertEquals(0, resolveSiteSettleTarget(startPage = 0, lastFraction = 0.25f, velocityXPxPerSec = 1500f, minFlingVelocityPxPerSec = 1000f, pageCount = 3))
+
+        // 首末页越界钳位
+        assertEquals(0, resolveSiteSettleTarget(startPage = 0, lastFraction = -0.8f, velocityXPxPerSec = 2000f, minFlingVelocityPxPerSec = 1000f, pageCount = 2))
+        assertEquals(1, resolveSiteSettleTarget(startPage = 1, lastFraction = 0.8f, velocityXPxPerSec = -2000f, minFlingVelocityPxPerSec = 1000f, pageCount = 2))
+    }
+
+    @Test
     fun shouldExcludeContinueWatchingFromSiteSwipe_protectsBeforeLayoutAndWhenScrollable() {
         // 刚打开/返回首页尚未完成首次布局时默认保护，避免首帧误判为不可滚动而切站
         assertTrue(
