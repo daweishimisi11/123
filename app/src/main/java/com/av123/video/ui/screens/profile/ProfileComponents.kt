@@ -58,6 +58,7 @@ import com.av123.video.data.model.FavoriteRecord
 import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.data.repository.FavoriteGroup
 import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.screens.about.NewVersionBeamBadge
 import com.av123.video.ui.screens.favorites.FavoriteCoverThumb
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.AppTypeScale
@@ -176,7 +177,9 @@ internal fun WorkspaceOverviewCard(
     workspaceId: String = "default",
     siteBadges: List<String> = emptyList(),
     scrollProgressProvider: () -> Float = { 0f },
-    workspaceActionSlot: (@Composable () -> Unit)? = null
+    workspaceActionSlot: (@Composable () -> Unit)? = null,
+    availableUpdateVersion: String? = null,
+    onOpenUpdate: (() -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.5f
@@ -429,6 +432,20 @@ internal fun WorkspaceOverviewCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (!availableUpdateVersion.isNullOrBlank()) {
+                        Spacer(Modifier.height(5.dp))
+                        NewVersionBeamBadge(
+                            version = availableUpdateVersion,
+                            onClick = if (onOpenUpdate != null) {
+                                {
+                                    haptics.tick()
+                                    onOpenUpdate()
+                                }
+                            } else {
+                                null
+                            }
+                        )
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 if (workspaceActionSlot != null) {

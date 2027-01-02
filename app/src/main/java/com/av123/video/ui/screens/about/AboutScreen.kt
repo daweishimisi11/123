@@ -1,11 +1,18 @@
 package com.av123.video.ui.screens.about
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +41,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
@@ -40,9 +59,14 @@ import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.av123.video.LocalTabActive
 import com.av123.video.R
 import com.av123.video.data.net.UpdateChecker
 import com.av123.video.ui.components.AppDialog
@@ -56,6 +80,7 @@ import com.av123.video.ui.components.LocalCurrentOverlayZIndex
 import com.av123.video.ui.components.LocalOverlayHazeState
 import com.av123.video.ui.components.onceTitleEntrance
 import com.av123.video.ui.components.rememberAsyncActionState
+import com.av123.video.ui.components.rememberSystemMotionEnabled
 import com.av123.video.ui.icons.AppIconSize
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
@@ -64,6 +89,7 @@ import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.appVersionName
 import com.av123.video.ui.util.rememberAppHaptics
+import kotlin.math.hypot
 import kotlinx.coroutines.launch
 
 private const val REPO_URL = "https://github.com/daweishimisi11/123"
@@ -92,6 +118,8 @@ fun AboutSheet(onDismiss: () -> Unit) {
     val resources = LocalResources.current
     val versionName = remember(context) { context.appVersionName() }
     val updateActionState = rememberAsyncActionState()
+    var availableUpdateVersion by remember { mutableStateOf<String?>(null) }
+    var availableUpdateUrl by remember { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<UpdateDialog?>(null) }
     var showChangelog by remember { mutableStateOf(false) }
 
@@ -103,13 +131,18 @@ fun AboutSheet(onDismiss: () -> Unit) {
             result.onSuccess { release ->
                 updateActionState.complete(success = true)
                 val latest = release.tag.removePrefix("v")
-                dialog = if (UpdateChecker.isNewer(latest, versionName)) {
-                    UpdateDialog(
+                if (UpdateChecker.isNewer(latest, versionName)) {
+                    val releaseUrl = release.pageUrl.ifBlank { RELEASES_URL }
+                    availableUpdateVersion = latest
+                    availableUpdateUrl = releaseUrl
+                    dialog = UpdateDialog(
                         title = resources.getString(R.string.about_new_version, latest),
-                        link = release.pageUrl.ifBlank { RELEASES_URL }
+                        link = releaseUrl
                     )
                 } else {
-                    UpdateDialog(
+                    availableUpdateVersion = null
+                    availableUpdateUrl = null
+                    dialog = UpdateDialog(
                         title = resources.getString(R.string.about_up_to_date, "v$versionName"),
                         link = null
                     )
@@ -135,6 +168,13 @@ fun AboutSheet(onDismiss: () -> Unit) {
             versionName = versionName,
             checking = updateActionState.state == AsyncActionState.Loading,
             updateState = updateActionState.state,
+            availableUpdateVersion = availableUpdateVersion,
+            onOpenUpdate = availableUpdateUrl?.let { url ->
+                {
+                    haptics.tick()
+                    uriHandler.openUriSafely(url)
+                }
+            },
             onCheckUpdate = { checkUpdate() },
             onOpenChangelog = {
                 haptics.tick()
@@ -325,7 +365,9 @@ internal fun AboutSheetContent(
     onOpenChangelog: () -> Unit,
     onOpenProject: () -> Unit,
     onOpenFeedback: () -> Unit,
-    updateState: AsyncActionState = if (checking) AsyncActionState.Loading else AsyncActionState.Idle
+    updateState: AsyncActionState = if (checking) AsyncActionState.Loading else AsyncActionState.Idle,
+    availableUpdateVersion: String? = null,
+    onOpenUpdate: (() -> Unit)? = null
 ) {
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         // 横向紧凑头部：左侧 56dp 图标 + 中间品牌名与版本号 + 右侧检查更新按钮，
@@ -355,12 +397,24 @@ internal fun AboutSheetContent(
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.onceTitleEntrance(order = 0)
                 )
-                AboutBadge(
-                    text = "v$versionName",
-                    accent = true,
-                    compact = true,
-                    modifier = Modifier.onceTitleEntrance(order = 1)
-                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
+                    AboutBadge(
+                        text = "v$versionName",
+                        accent = true,
+                        compact = true,
+                        modifier = Modifier.onceTitleEntrance(order = 1)
+                    )
+                    if (!availableUpdateVersion.isNullOrBlank()) {
+                        NewVersionBeamBadge(
+                            version = availableUpdateVersion,
+                            onClick = onOpenUpdate
+                        )
+                    }
+                }
             }
             Spacer(Modifier.width(10.dp))
             AsyncActionButton(
@@ -415,6 +469,144 @@ internal fun AboutSheetContent(
                 onClick = onOpenFeedback
             )
         }
+    }
+}
+
+/**
+ * 仅用于「发现新版本」徽章的低频描边光束（Border Beam）：
+ * - 门控：`active` + `Lifecycle.State.RESUMED` + `LocalTabActive.current` + `rememberSystemMotionEnabled()`，
+ *   任一不满足时**不创建** `rememberInfiniteTransition`，退回清晰静态描边；
+ * - 仅在绘制阶段读取旋转角度，避免任何重组开销；
+ * - 禁止包裹在会触发全屏重录的 `hazeSource` 子树内。
+ */
+@Composable
+internal fun Modifier.borderBeam(
+    active: Boolean,
+    shape: Shape = AppShapes.Pill,
+    strokeWidth: Dp = 1.5.dp,
+    durationMillis: Int = 3600,
+    beamPrimaryColor: Color = MaterialTheme.colorScheme.primary,
+    beamAccentColor: Color = MaterialTheme.colorScheme.tertiary,
+    trackColor: Color = beamPrimaryColor.copy(alpha = 0.28f),
+    pausedTrackColor: Color = beamPrimaryColor.copy(alpha = 0.56f),
+): Modifier {
+    if (!active) return this
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val isTabActive = LocalTabActive.current
+    val systemMotionEnabled = rememberSystemMotionEnabled()
+    val shouldAnimate = isResumed && isTabActive && systemMotionEnabled
+
+    val angleState = if (shouldAnimate) {
+        val transition = rememberInfiniteTransition(label = "borderBeam")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = durationMillis, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "borderBeamAngle"
+        )
+    } else {
+        null
+    }
+
+    val effectiveTrackColor = if (shouldAnimate) trackColor else pausedTrackColor
+
+    return this.drawWithCache {
+        val strokePx = strokeWidth.toPx()
+        val outerOutline = shape.createOutline(size, layoutDirection, this)
+        val outerPath = Path().apply { addOutline(outerOutline) }
+        val innerSize = Size(
+            width = (size.width - strokePx * 2f).coerceAtLeast(0f),
+            height = (size.height - strokePx * 2f).coerceAtLeast(0f)
+        )
+        val innerOutline = shape.createOutline(innerSize, layoutDirection, this)
+        val innerPath = Path().apply {
+            addOutline(innerOutline)
+            translate(Offset(strokePx, strokePx))
+        }
+        val ringPath = Path().apply {
+            op(outerPath, innerPath, PathOperation.Difference)
+        }
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val beamRadius = hypot(size.width, size.height) / 2f + strokePx
+        val beamBrush = Brush.sweepGradient(
+            0.00f to Color.Transparent,
+            0.56f to Color.Transparent,
+            0.76f to beamPrimaryColor.copy(alpha = 0.72f),
+            0.88f to beamAccentColor.copy(alpha = 0.96f),
+            0.96f to beamPrimaryColor.copy(alpha = 0.85f),
+            1.00f to Color.Transparent,
+            center = center
+        )
+        onDrawWithContent {
+            drawContent()
+            drawPath(
+                path = ringPath,
+                color = effectiveTrackColor
+            )
+            val angle = angleState?.value
+            if (angle != null) {
+                clipPath(ringPath) {
+                    rotate(degrees = angle, pivot = center) {
+                        drawCircle(
+                            brush = beamBrush,
+                            radius = beamRadius,
+                            center = center
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun NewVersionBeamBadge(
+    version: String,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .clip(AppShapes.Pill)
+            .background(scheme.primaryContainer.copy(alpha = 0.85f))
+            .borderBeam(
+                active = true,
+                shape = AppShapes.Pill,
+                strokeWidth = 1.5.dp,
+                durationMillis = 3600
+            )
+            .then(
+                if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+            )
+            .padding(horizontal = 9.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.about_new_version, version),
+            fontSize = 11.sp,
+            color = scheme.onPrimaryContainer,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
