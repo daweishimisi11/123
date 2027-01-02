@@ -2,7 +2,7 @@
 
 > 来源：基于 `docs/designs/v3.0-motion-libraries/` 与 `docs/plans/v3.0-motion-rollout/` 的代码核查与可视化指南评审（2027-01-02 ~ 01-03）。
 >
-> 当前状态：**已全部定稿，暂未改业务代码**；后续按 §4 分批实施。
+> 当前状态：**全部 10 项已按 [followup-execution-spec.md](followup-execution-spec.md) Stage 0→1→2→3 实施完成并本地提交（未推送）**；Gradle 校验与弹窗裸调用自查均通过，待真机视觉与手感复核。
 >
 > 全项目待做清单：[docs/backlog/README.md](../../backlog/README.md)
 >
@@ -23,16 +23,16 @@
 
 | 演示编号 | 项目 | 结论与设计约束 | 精确作用位置 | 计算负担 / 新库 |
 | :---: | :--- | :--- | :--- | :--- |
-| **09C** | 播放器顶栏长标题跑马灯 | ✅ **要做**。仅用于真正会被截断且用户有完整阅读诉求的单行位置，复用 Compose 原生 `Modifier.basicMarquee()`；列表卡片继续保持省略号。 | 播放器顶栏长标题 | 极低（原生修饰符）/ 无新库 |
-| **#2** | `AsyncActionButton` 扩面 | ✅ **要做**。**硬约束：空闲态绝不能把按钮初始设得过宽导致两侧大片空白**；采用自然紧凑宽度，点击进入 Loading/Success/Error 时**按当前文案/实测宽锁定**（或紧凑叠层切换），兼顾美观与不挤动相邻按钮。 | 备份导出/导入（`backup_export_confirm_action` / `backup_import_confirm_action`）、下载开始/暂停/恢复、站点探测、应用锁验证入口（已试点：`AboutScreen.kt:366`） | 极低（仅交互瞬态）/ 无新库 |
-| **#4** | 强调边框（Border Beam） | ✅ **要做**。范围**严格限定为关于页 /「我的」页的新版本徽章**（有可用更新时才显示），不扩散到下载列表卡或其他卡片。 | `AboutScreen.kt`、「我的」页更新入口徽章 | 低（单点循环，须加可见性与省电/动画缩放门控）/ 无新库 |
-| **#6** | `RollingNumber` 扩面 | ✅ **要做**。复用现有 `RollingNumberText`（与下载百分比同一套实现：仅变化位在裁剪框内上下滚轮滚动，升向上、降向下，配 `tnum` 等宽对齐）。 | `ProfileComponents.kt`（收藏/关注等计数）、`StorageComponents.kt`（配额/容量数值）、`VideoPagination.kt`（分页页码） | 极低（绘制层）/ 无新库 |
-| **#7** | 分段控件共享滑动胶囊指示块 | ✅ **要做**。用弹性平移胶囊指示块替代各选项独立 `animateColorAsState`。 | `SettingsGlassPicker.kt`（「关闭 / 标准 / 极致」）、`SettingsBottomBarSheet.kt`、频道筛选胶囊 | 极低（仅切换时）/ 无新库 |
-| **#8** | 多选栏 / 撤销条 / 联想面板退场统一 | ✅ **要做**。统一走 `AnimatedVisibility`（入场 ~220ms 轻抬淡入，退场 ~160ms 下沉轻缩淡出），**退场期间禁用点击防误触**。 | 收藏/下载批量选择操作栏、撤销条、搜索联想面板 | 极低（仅显隐切换）/ 无新库 |
-| **#9** | `animateContentSize` 与私有弹簧收口 | ✅ **要做**（独立纯收口 commit，见 §2.1）。 | `DetailComponents.kt:522,560,856`（演员分组/信息行标签/可展开长标题 `…更多/收起`）；`AppModalOverlays.kt:122-137`（4 处私有弹簧）、`DetailContent.kt`（`RotationBoundsSpec`）、`SwipeRevealRow.kt`、`ActressCoverCropSheet.kt`、`StorageComponents.kt` | 零常驻开销（纯等价收口 + 统一弹簧手感）/ 无新库 |
-| **#12** | `SwipeRevealRow` 速度 fling 与删除行高折叠 | ✅ **要做**。补齐快速短甩 fling 速度判定；观看历史页补删除时行高平滑折叠与补位动画。 | 全仓仅 2 处：① 收藏页单列 `FavoritesCards.kt:145`（已有 `animateItem`，补 fling）；② 观看历史页 `HistoryScreen.kt:558`（补 fling + 折叠补位） | 极低（仅拖拽/删除瞬间）/ 无新库 |
-| **#14** | 长按复制行内图标 morph | ✅ **要做**。保留现有 Snackbar 或做轻提示配合，增加行内图标居中变对勾、约 1.8s 自动回落、宽度不变。 | `DetailScreen.kt:825-907`（标准编号复制）、`ChannelScreen.kt:192-197`（创作者名复制） | 极低（仅点击后 1.8s）/ 无新库 |
-| **#17** | Snackbar 堆叠与横滑消除 | ✅ **要做**（参考 Sonner 交互模型）。连续触发时微缩堆叠露出，支持横向滑动/点击快速消除；保持现有液态玻璃样式。 | `AppSnackbar.kt`（注：`AppModalBottomSheet` 已支持随拖动渐进调整遮罩） | 极低（仅提示展示期）/ 无新库 |
+| **09C** | 播放器顶栏长标题跑马灯 | ✅ **已完成**（`00089b4`）。仅在全屏顶栏单行标题启用原生 `Modifier.basicMarquee()`，受 `rememberSystemMotionEnabled()` 与控件可见性（`AnimatedVisibility` 卸载即停）门控；列表卡片保持省略号。 | `PlayerControls.kt` | 极低（原生修饰符）/ 无新库 |
+| **#2** | `AsyncActionButton` 扩面 | ✅ **已完成**（`7722d82`）。移除不可见最大宽占位层与 `104.dp` 固定最小宽，改为自然紧凑空闲态 + 点击后按实测宽锁定居中过渡。备份确认对话框（可选 `confirmState`）、应用锁解锁按钮接入 `AsyncActionButton`；下载卡 `32.dp` 图标按钮与诊断页玻璃刷新按钮保留原密度/玻璃材质，补齐等宽图标/转圈切换与缩放淡入过渡。 | `AsyncActionButton.kt`、`BackupDialogs.kt`、`DownloadsCards.kt`、`DiagnosticsScreen.kt`、`AppLockGate.kt` | 极低（仅交互瞬态）/ 无新库 |
+| **#4** | 强调边框（Border Beam） | ✅ **已完成**（`f0b95d9`）。严格限定新版本徽章（仅 `availableUpdateVersion` 非空且新于当前版本时渲染），并加 `Lifecycle.RESUMED` + `LocalTabActive` + `rememberSystemMotionEnabled()` 门控（仅在绘制阶段读角度，门控不满足时不启动无限动画协程）。注：当前不新增启动后台检查；后续若在 `ProfileScreen.kt` 透传 `availableUpdateVersion`，需留意其外层 `LazyColumn` 的 `pageHazeState` 采样源。 | `AboutScreen.kt`、`ProfileComponents.kt` | 低（单点循环，已加多重门控）/ 无新库 |
+| **#6** | `RollingNumber` 扩面 | ✅ **已完成**（`a52ab29`）。复用 `RollingNumberText` / `RollingDurationText`（内置 `tnum` 等宽、首帧/切 Tab 不重播、遵循系统减弱动态），覆盖个人页统计计数/今日时长/收藏夹计数、存储环形图中心容量数值与分页页码。 | `ProfileComponents.kt`、`StorageComponents.kt`、`VideoPagination.kt` | 极低（绘制层）/ 无新库 |
+| **#7** | 分段控件共享滑动胶囊指示块 | ✅ **已完成**（`e1023bb`）。抽取 `SegmentedCapsuleSelector`，以单个弹性滑动胶囊指示块（`Motion.MorphSpring` / 减弱动态 `snap()`，仅在 `layout { placeRelativeWithLayer }` 读位移）替换独立背景色切换，接入玻璃档位/转场模式、底栏预览条及底栏数量分段；`ChannelFilterComponents.kt` 为多维独立筛选下拉按钮（非单选互斥胶囊），按语义保持原状。 | `SettingsGlassPicker.kt`、`SettingsBottomBarSheet.kt` | 极低（仅切换时）/ 无新库 |
+| **#8** | 多选栏 / 撤销条 / 联想面板退场统一 | ✅ **已完成**（`39f0395`）。统一走 `AnimatedVisibility`（入场 `220ms` 轻抬淡入，退场 `160ms` 下沉轻缩淡出），退场期间禁用点击与滚动并快照上次有效内容防闪烁；系统减弱动态及应用锁锁定/待重锁时跳过退场延迟立即隐藏。 | `FavoritesScreen.kt`、`DownloadsScreen.kt`、`SearchScreen.kt` | 极低（仅显隐切换）/ 无新库 |
+| **#9** | `animateContentSize` 与私有弹簧收口 | ✅ **已完成**（`d7e5c69`、`efab890` 清理重复导入）。等价收口 `AppModalOverlays.kt` 4 处私有弹簧、`SwipeRevealRow.kt`、`ActressCoverCropSheet.kt`、`StorageComponents.kt` 环形图弹簧、`DetailContent.kt` 的 `RotationBoundsSpec`，并将详情页 3 处 `animateContentSize()` 统一为 `Motion.layoutSpring()`。 | `Motion.kt`、`AppModalOverlays.kt`、`SwipeRevealRow.kt`、`DetailComponents.kt`、`DetailContent.kt`、`ActressCoverCropSheet.kt`、`StorageComponents.kt` | 零常驻开销（纯等价收口 + 统一弹簧手感）/ 无新库 |
+| **#12** | `SwipeRevealRow` 速度 fling 与删除行高折叠 | ✅ **已完成**（`a166c90`）。新增 `VelocityTracker`（按累计位移防 `.offset` 反馈抵消）与纯函数 `resolveSwipeRevealTarget` + `SwipeRevealLogicTest`；收藏页收口多选切换时的展开态清理，观看历史页补充 `Modifier.animateItem` 平滑补位与无效 `openRowId` 自动清理。 | `SwipeRevealRow.kt`、`FavoritesCards.kt`、`HistoryScreen.kt`、`SwipeRevealLogicTest.kt` | 极低（仅拖拽/删除瞬间）/ 无新库 |
+| **#14** | 长按复制行内图标 morph | ✅ **已完成**（`a04815c`）。复用 `rememberCopyFeedbackState`（约 `1900ms` 自动回落）与固定宽度 `CopyMorphIcon`，在详情顶栏标准编号与频道顶栏创作者名旁原地居中变形为对勾（零宽度跳动），保留原有轻触感与提示。 | `DetailScreen.kt`、`ChannelScreen.kt` | 极低（仅点击后 ~1.9s）/ 无新库 |
+| **#17** | Snackbar 堆叠与横滑消除 | ✅ **已完成**（`ca453e5`）。保持 `showAppSnackbar` 队列抢占语义与液态玻璃外观，新增最多 3 层 Sonner 式微缩堆叠（仅队首启用实时 `AppGlassPill` 模糊，后排用轻量半透明胶囊避免多倍模糊开销）、横向拖拽/甩手消除与 `AppSnackbarStackLogicTest` 单测；动画值仅在 `graphicsLayer` 读取，支持减弱动态。 | `AppSnackbar.kt`、`AppSnackbarStackLogicTest.kt` | 极低（仅提示展示期）/ 无新库 |
 
 ### 2.1 关于 #9 的价值评估
 
