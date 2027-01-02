@@ -146,6 +146,16 @@ fun HistoryScreen(
     LaunchedEffect(selectionMode, filtered) {
         if (selectionMode && filtered.isEmpty()) exitSelection()
     }
+    // 筛选切换、批量删除或外部同步导致当前展开行离开视图时，及时清理 openRowId 避免状态残留
+    LaunchedEffect(openRowId, visible) {
+        val activeKey = openRowId ?: return@LaunchedEffect
+        val stillVisible = visible.any {
+            MediaStorageKeys.storageKey(it.video.siteId, it.video.id) == activeKey
+        }
+        if (!stillVisible) {
+            openRowId = null
+        }
+    }
 
     BackHandler(enabled = selectionMode) { exitSelection() }
 
@@ -240,7 +250,12 @@ fun HistoryScreen(
                                 onDelete = {
                                     openRowId = null
                                     viewModel.delete(rowKey)
-                                }
+                                },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = Motion.FadeThrough,
+                                    placementSpec = Motion.layoutSpring(),
+                                    fadeOutSpec = Motion.Overlay
+                                )
                             )
                         }
                     }
@@ -553,12 +568,14 @@ private fun SwipeableHistoryItem(
     onRevealedChange: (Boolean) -> Unit,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     SwipeRevealRow(
         revealed = revealed,
         onRevealedChange = onRevealedChange,
         onDelete = onDelete,
+        modifier = modifier,
         enabled = swipeEnabled,
         shape = HistoryCardShape
     ) {

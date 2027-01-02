@@ -138,9 +138,10 @@ internal fun SwipeableFavoriteCard(
 ) {
     // 左滑停在露出态，点删除图标才真正删除（与历史页同一套交互）
     var revealed by remember { mutableStateOf(false) }
-    // 从单列切回网格（滑动被关闭）时，把已经滑开的行收回去
-    LaunchedEffect(swipeEnabled) {
-        if (!swipeEnabled) revealed = false
+    val canSwipe = swipeEnabled && !selectionMode
+    // 从单列切回网格或进入多选（滑动被关闭）时，把已经滑开的行收回去
+    LaunchedEffect(canSwipe) {
+        if (!canSwipe) revealed = false
     }
     SwipeRevealRow(
         revealed = revealed,
@@ -150,7 +151,7 @@ internal fun SwipeableFavoriteCard(
             onDismiss()
         },
         modifier = modifier,
-        enabled = swipeEnabled && !selectionMode,
+        enabled = canSwipe,
         shape = if (listLayout) AppShapes.Compact else AppShapes.Large
     ) {
         SelectableFavoriteCard(
