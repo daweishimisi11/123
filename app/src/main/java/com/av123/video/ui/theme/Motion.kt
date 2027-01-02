@@ -21,9 +21,9 @@ object Motion {
     const val PAGE_ENTER_MS = 300
     const val PAGE_EXIT_MS = 250
     const val FADE_THROUGH_MS = 220
-    /** 浮层/气泡：160ms；封面预览连续展开：240ms */
+    /** 浮层/气泡：160ms；封面预览连续展开：320ms */
     const val OVERLAY_MS = 160
-    const val PREVIEW_EXPAND_MS = 240
+    const val PREVIEW_EXPAND_MS = 320
 
     /** 列表入场错峰步长（ms）与最大错峰项数（总错峰 <= 240ms） */
     const val STAGGER_STEP_MS = 28
@@ -64,7 +64,9 @@ object Motion {
     val PageExit: TweenSpec<Float> = tween(PAGE_EXIT_MS, easing = FastOutSlowInEasing)
     val FadeThrough: TweenSpec<Float> = tween(FADE_THROUGH_MS, easing = FastOutSlowInEasing)
     val Overlay: TweenSpec<Float> = tween(OVERLAY_MS, easing = FastOutSlowInEasing)
-    val PreviewExpand: TweenSpec<Float> = tween(PREVIEW_EXPAND_MS, easing = EmphasizedDecelerateEasing)
+    val PreviewExpand: TweenSpec<Float> = tween(PREVIEW_EXPAND_MS, easing = StandardEasing)
+    /** 封面预览连续展开弹簧：轻快起步、柔和微弹落定，让从封面展开的轨迹清晰可辨 */
+    val PreviewExpandSpring: SpringSpec<Float> = spring(dampingRatio = 0.74f, stiffness = 280f)
     val Refresh: TweenSpec<Float> = tween(REFRESH_MS, easing = FastOutSlowInEasing)
     val TitleEntrance: TweenSpec<Float> = tween(TITLE_ENTRANCE_MS, easing = EmphasizedDecelerateEasing)
 

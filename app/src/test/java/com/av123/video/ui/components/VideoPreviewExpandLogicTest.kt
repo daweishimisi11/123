@@ -14,8 +14,8 @@ class VideoPreviewExpandLogicTest {
         val start = computePreviewExpandTransform(sourceBounds = null, targetBounds = null, progress = 0f)
         assertEquals(0f, start.translationX, 0.0001f)
         assertEquals(0f, start.translationY, 0.0001f)
-        assertEquals(0.92f, start.scaleX, 0.0001f)
-        assertEquals(0.92f, start.scaleY, 0.0001f)
+        assertEquals(0.86f, start.scaleX, 0.0001f)
+        assertEquals(0.86f, start.scaleY, 0.0001f)
         assertEquals(0f, start.alpha, 0.0001f)
 
         val end = computePreviewExpandTransform(sourceBounds = null, targetBounds = null, progress = 1f)
@@ -43,12 +43,33 @@ class VideoPreviewExpandLogicTest {
         assertEquals(0.75f, mid.scaleY, 0.0001f)
         assertEquals(1f, mid.alpha, 0.0001f)
 
+        val early = computePreviewExpandTransform(source, target, progress = 0.11f)
+        assertEquals(0.675f, early.alpha, 0.0001f)
+
         val end = computePreviewExpandTransform(source, target, progress = 1f)
         assertEquals(0f, end.translationX, 0.0001f)
         assertEquals(0f, end.translationY, 0.0001f)
         assertEquals(1f, end.scaleX, 0.0001f)
         assertEquals(1f, end.scaleY, 0.0001f)
         assertEquals(1f, end.alpha, 0.0001f)
+    }
+
+    @Test
+    fun `spring overshoot applies subtly to scale and translation while clamping alpha`() {
+        val source = Rect(left = 100f, top = 200f, right = 500f, bottom = 450f) // width 400, center (300, 325)
+        val target = Rect(left = 100f, top = 600f, right = 900f, bottom = 1100f) // width 800, center (500, 850)
+
+        val overshoot = computePreviewExpandTransform(source, target, progress = 1.04f)
+        assertEquals(8f, overshoot.translationX, 0.0001f)
+        assertEquals(21f, overshoot.translationY, 0.0001f)
+        assertEquals(1.02f, overshoot.scaleX, 0.0001f)
+        assertEquals(1.02f, overshoot.scaleY, 0.0001f)
+        assertEquals(1f, overshoot.alpha, 0.0001f)
+
+        val extreme = computePreviewExpandTransform(source, target, progress = 2f)
+        assertEquals(30f, extreme.translationX, 0.0001f)
+        assertEquals(1.075f, extreme.scaleX, 0.0001f)
+        assertEquals(1f, extreme.alpha, 0.0001f)
     }
 
     @Test

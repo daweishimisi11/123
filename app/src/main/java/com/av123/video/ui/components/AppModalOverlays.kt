@@ -230,6 +230,7 @@ private fun computeAnchorTransformOrigin(
 fun AppDialog(
     onDismissRequest: () -> Unit,
     properties: DialogProperties = DialogProperties(),
+    animateContentEnter: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -243,12 +244,12 @@ fun AppDialog(
         label = "appDialogScrim"
     )
     val contentAlpha = animateFloatAsState(
-        targetValue = if (appeared) 1f else 0f,
+        targetValue = if (!animateContentEnter || appeared) 1f else 0f,
         animationSpec = Motion.Overlay,
         label = "appDialogAlpha"
     )
     val contentScale = animateFloatAsState(
-        targetValue = if (appeared) 1f else if (isFullscreen) 1f else 1.2f,
+        targetValue = if (!animateContentEnter || appeared || isFullscreen) 1f else 1.2f,
         animationSpec = DialogEnterSpring,
         label = "appDialogScale"
     )

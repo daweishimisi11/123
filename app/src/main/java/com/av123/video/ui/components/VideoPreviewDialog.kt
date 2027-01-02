@@ -7,6 +7,7 @@ import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -121,7 +122,8 @@ internal fun Rect.isValidForPreviewAnchor(): Boolean {
 /**
  * 计算预览弹窗从 [sourceBounds] 展开至居中目标 [targetBounds] 的逐帧变换。
  * - 使用等比缩放避免视频画面与圆角拉伸畸变；
- * - 无有效锚点时自动回退为中心 0.92f -> 1f 缩放淡入；
+ * - 允许弹簧轻微过冲（[0f..1.15f]）作用于位移与缩放，透明度始终钳制在 [0f..1f]；
+ * - 无有效锚点时自动回退为中心 0.86f -> 1f 缩放淡入；
  * - 锚点存在但目标尚未完成首帧布局时保持透明，避免先在屏幕中心闪一帧。
  */
 internal fun computePreviewExpandTransform(
@@ -129,18 +131,19 @@ internal fun computePreviewExpandTransform(
     targetBounds: Rect?,
     progress: Float
 ): PreviewExpandTransform {
-    val p = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 1f
+    val motionP = if (progress.isFinite()) progress.coerceIn(0f, 1.15f) else 1f
+    val visualP = motionP.coerceIn(0f, 1f)
     val hasSource = sourceBounds?.isValidForPreviewAnchor() == true
     val hasTarget = targetBounds?.isValidForPreviewAnchor() == true
 
     if (!hasSource) {
-        val fallbackScale = 0.92f + 0.08f * p
+        val fallbackScale = 0.86f + 0.14f * motionP
         return PreviewExpandTransform(
             translationX = 0f,
             translationY = 0f,
             scaleX = fallbackScale,
             scaleY = fallbackScale,
-            alpha = p
+            alpha = visualP
         )
     }
 
@@ -150,18 +153,19 @@ internal fun computePreviewExpandTransform(
             translationY = 0f,
             scaleX = 1f,
             scaleY = 1f,
-            alpha = if (p >= 1f) 1f else 0f
+            alpha = if (visualP >= 1f) 1f else 0f
         )
     }
 
     val startScale = (sourceBounds.width / targetBounds.width).coerceIn(0.22f, 1.2f)
     val startTx = sourceBounds.center.x - targetBounds.center.x
     val startTy = sourceBounds.center.y - targetBounds.center.y
-    val scale = startScale + (1f - startScale) * p
-    val alpha = if (p <= 0f) 0f else (0.18f + 0.82f * (p / 0.45f).coerceIn(0f, 1f))
+    val scale = startScale + (1f - startScale) * motionP
+    // 起手即保持较清晰不透明度，快速升至 1f，避免卡片飞行前半程发虚不明显
+    val alpha = if (visualP <= 0f) 0f else (0.35f + 0.65f * (visualP / 0.22f).coerceIn(0f, 1f))
     return PreviewExpandTransform(
-        translationX = startTx * (1f - p),
-        translationY = startTy * (1f - p),
+        translationX = startTx * (1f - motionP),
+        translationY = startTy * (1f - motionP),
         scaleX = scale,
         scaleY = scale,
         alpha = alpha
@@ -309,17 +313,31 @@ fun VideoPreviewDialog(
         if (hasAnchor && !targetBoundsReady) return@LaunchedEffect
         expandProgress.animateTo(
             targetValue = 1f,
-            animationSpec = if (hasAnchor) Motion.PreviewExpand else Motion.Overlay
+            animationSpec = if (hasAnchor) Motion.PreviewExpandSpring else Motion.PreviewExpand
         )
     }
 
+    // 关闭外层 AppDialog 默认的 160ms 淡入，避免把从封面弹出的前段轨迹遮住
     AppDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false
-        )
+        ),
+        animateContentEnter = false
     ) {
+        val isOverlayExiting = LocalOverlayIsExiting.current
+        LaunchedEffect(isOverlayExiting, isLockedOrPending, motionEnabled, hasAnchor) {
+            if (isOverlayExiting && !isLockedOrPending && motionEnabled && hasAnchor) {
+                expandProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = OVERLAY_EXIT_MS,
+                        easing = Motion.EmphasizedAccelerateEasing
+                    )
+                )
+            }
+        }
         val previewCardBody: @Composable () -> Unit = {
             Column {
                     // 预览播放区：16:9，裁剪填充（与封面一致）；
