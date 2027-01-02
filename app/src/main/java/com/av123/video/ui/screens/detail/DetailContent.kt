@@ -58,6 +58,8 @@ import com.av123.video.data.playback.EpisodeCoverageInfo
 import com.av123.video.data.playback.OfflineDownloadTask
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.ui.components.AppAlertDialog
+import com.av123.video.ui.components.CopyActionButton
+import com.av123.video.ui.components.CopyButtonVariant
 import com.av123.video.ui.components.player.PlayerUiCallbacks
 import com.av123.video.ui.components.player.PlayerUiConfig
 import com.av123.video.ui.icons.AppIcons
@@ -569,12 +571,16 @@ internal fun DetailCopyTitleDialog(
         },
         confirmButton = {
             val copyCandidate = activeTitle.ifBlank { fallbackTitle }
-            TextButton(
+            CopyActionButton(
+                label = stringResource(R.string.detail_copy_all),
+                copiedLabel = stringResource(R.string.player_url_copied),
+                onCopy = { onCopyAll(copyCandidate) },
+                variant = CopyButtonVariant.Text,
                 enabled = !isLoading && copyCandidate.isNotBlank(),
-                onClick = { onCopyAll(copyCandidate) }
-            ) {
-                Text(stringResource(R.string.detail_copy_all))
-            }
+                resetKey = copyCandidate,
+                iconSize = 16.dp,
+                iconSpacing = 6.dp
+            )
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {

@@ -1599,8 +1599,9 @@ fun DetailScreen(
                 supportsMultilingualTitle = siteCapabilities.supportsMultilingualTitle,
                 onRequestLocaleTitle = detailViewModel::ensureLocaleTitle,
                 onCopyAll = { textToCopy ->
-                    showCopyTitleDialog = false
-                    onCopyValue(textToCopy)
+                    if (textToCopy.isNotBlank()) {
+                        copyTextToClipboard(appContext, textToCopy)
+                    }
                 },
                 onDismiss = { showCopyTitleDialog = false }
             )

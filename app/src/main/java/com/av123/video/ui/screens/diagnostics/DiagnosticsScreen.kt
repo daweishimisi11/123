@@ -51,8 +51,10 @@ import com.av123.video.data.net.NetworkEnvironment
 import com.av123.video.data.net.SiteProbe
 import com.av123.video.data.repository.CacheUsage
 import com.av123.video.ui.components.AppSnackbarHost
+import com.av123.video.ui.components.CopyMorphIcon
 import com.av123.video.ui.components.DiagnosticLogDialog
 import com.av123.video.ui.components.copyDiagnosticText
+import com.av123.video.ui.components.rememberCopyFeedbackState
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.util.formatRelativeDayTimestamp
@@ -229,6 +231,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
             },
             actions = {
                 if (data != null) {
+                    val copyReportFeedback = rememberCopyFeedbackState(resetKey = data)
                     GlassButtonGroup(hazeState = pageHazeState) {
                         GlassGroupIconButton(
                             onClick = {
@@ -238,12 +241,15 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                                     configState.bundle.sites.joinToString(" · ") { "${it.id}@${it.version}" }
                                 )
                                 copyDiagnosticText(context, report, "网络诊断报告")
+                                copyReportFeedback.markCopied()
                                 scope.launch { snackbarHostState.showAppSnackbar(copiedToastText) }
                             }
                         ) {
-                            Icon(
-                                AppIcons.DescriptionOutline,
-                                contentDescription = stringResource(R.string.diagnostics_logs_copy_report)
+                            CopyMorphIcon(
+                                copied = copyReportFeedback.copied,
+                                size = 24.dp,
+                                contentDescription = stringResource(R.string.diagnostics_logs_copy_report),
+                                copiedContentDescription = stringResource(R.string.player_url_copied)
                             )
                         }
                         GlassGroupIconButton(
