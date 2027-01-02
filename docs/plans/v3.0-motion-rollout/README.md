@@ -36,9 +36,9 @@
 | **P1** | 06 | 列表增删补位与单双列切换 | ✅ `c6a4334` | 增删条目平滑淡出与补位；首页单双列切换告别硬切闪烁 | `HomeScreen.kt`、`SearchScreen.kt`、`FavoritesContent.kt`、`FollowedSplitContent.kt` | 01 | [06-list-animate-and-layout-switch.md](steps/06-list-animate-and-layout-switch.md) |
 | **P1** | 07 | 浮层收起与异步按钮等待态 | ✅ `f934c19` | 站内浮层关闭轻柔退场；检查更新等按钮居中转圈→完成对勾 | `InWindowOverlayHost.kt`、`AsyncActionButton.kt`（新增）、`AboutScreen.kt` | 01, 04 | [07-overlay-exit-and-async-button.md](steps/07-overlay-exit-and-async-button.md) |
 | **P1** | 08 | 玻璃按压细节与透镜样式收口 | ✅ `6759157` | 玻璃按钮增加轻柔方向性弹性/微高光；选站透镜样式抽回统一样式工厂 | `ElasticPress.kt`、`GlassStyles.kt`、`SiteSwitcherPill.kt` | 01 | [08-glass-press-and-lens-style.md](steps/08-glass-press-and-lens-style.md) |
-| **P2** | 09 | 低频点缀（按需单独立项） | 🟡 09A `8495828` / 09B `432c692`（09C 待定） | 关于页/空态标题一次性轻入场；预览弹窗展开连续性；长标题跑马灯评估 | `AboutScreen.kt`、`StateViews.kt`、`VideoPreviewDialog.kt`（视范围） | 01~08 | [09-p2-optional-polish.md](steps/09-p2-optional-polish.md) |
+| **P2** | 09 | 低频点缀（按需单独立项） | 🟡 09A `8495828` / 09B `432c692`（09C 已拍板待实施） | 关于页/空态标题一次性轻入场；预览弹窗展开连续性；长标题跑马灯评估 | `AboutScreen.kt`、`StateViews.kt`、`VideoPreviewDialog.kt`（视范围） | 01~08 | [09-p2-optional-polish.md](steps/09-p2-optional-polish.md) |
 
-> 后续评审结论（已拍板 / 待确认项）见 [followup-decisions.md](followup-decisions.md)；长期打磨池（如 ClickSpark）见 [backlog-effects.md](backlog-effects.md)。
+> 后续评审结论（全部已定稿）见 [followup-decisions.md](followup-decisions.md)；全项目待做清单见 [docs/backlog/README.md](../../backlog/README.md)。
 
 ### 阶段 1（P0：01~05）完成记录
 
