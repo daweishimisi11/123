@@ -55,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -99,7 +100,9 @@ import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.GlassButtonGroup
 import com.av123.video.ui.components.GlassGroupIconButton
 import com.av123.video.ui.components.GlassIconButton
+import com.av123.video.ui.components.LocalPreviewAnchorState
 import com.av123.video.ui.components.PaginationBar
+import com.av123.video.ui.components.PreviewAnchorState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import com.av123.video.ui.components.SiteSwitcherPill
@@ -212,6 +215,7 @@ fun SearchScreen(
     var showClearHistoryDialog by rememberSaveable { mutableStateOf(false) }
     // 长按封面预览（123 等提供 previewUrl 的视频；LTX 无 previewUrl 不触发）
     var previewVideo by remember { mutableStateOf<Video?>(null) }
+    val previewAnchorState = remember { PreviewAnchorState() }
 
     // 进入页面自动聚焦并唤起键盘
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
@@ -283,7 +287,8 @@ fun SearchScreen(
                 resultsGridState.firstVisibleItemIndex == 0
         }
     }
-    Box(modifier = Modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalPreviewAnchorState provides previewAnchorState) {
+        Box(modifier = Modifier.fillMaxSize()) {
         // 移除整页横滑切换：仅保留 SiteSwitcherPill 按钮自身滑动动画，
         // 同时保持单一 Crossfade 树，彻底消除 LTX ↔ Guru 切换时搜索历史闪现/重挂载。
         // 玻璃切站胶囊与联想面板均移至本 hazeSource 的兄弟层，杜绝源内自采样。
@@ -585,14 +590,20 @@ fun SearchScreen(
                     .padding(top = floatingHeaderTopInset())
             )
         }
+        }
     }
 
     previewVideo?.let { video ->
         VideoPreviewDialog(
             video = video,
-            onDismiss = { previewVideo = null },
+            sourceBounds = previewAnchorState.boundsInRoot,
+            onDismiss = {
+                previewVideo = null
+                previewAnchorState.clear()
+            },
             onVideoClick = {
                 previewVideo = null
+                previewAnchorState.clear()
                 onVideoClick(it.siteId, it.id)
             }
         )

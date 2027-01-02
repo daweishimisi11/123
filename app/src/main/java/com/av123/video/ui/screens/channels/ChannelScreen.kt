@@ -32,6 +32,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -78,7 +79,9 @@ import com.av123.video.ui.components.GlassButtonGroup
 import com.av123.video.ui.components.GlassGroupIconButton
 import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.LoadingState
+import com.av123.video.ui.components.LocalPreviewAnchorState
 import com.av123.video.ui.components.PaginationBar
+import com.av123.video.ui.components.PreviewAnchorState
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.VideoPreviewDialog
 import com.av123.video.ui.components.appErrorText
@@ -235,6 +238,7 @@ fun ChannelScreen(
 
     // 长按封面弹出的预览视频；null 表示弹窗关闭
     var previewVideo by remember { mutableStateOf<Video?>(null) }
+    val previewAnchorState = remember { PreviewAnchorState() }
 
     // 女演员页顶栏搜索：false=显示搜索图标（首页同款），true=就地浮出全宽搜索框
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
@@ -310,7 +314,8 @@ fun ChannelScreen(
     val headerTotalHeight = floatingHeaderTopInset(headerBarHeight) + filterRowHeight
     val pullState = rememberPullToRefreshState()
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalPreviewAnchorState provides previewAnchorState) {
+        Box(modifier = Modifier.fillMaxSize()) {
         val contentModifier = Modifier
             .fillMaxSize()
             .hazeSource(state = pageHazeState, zIndex = 0f)
@@ -753,14 +758,20 @@ fun ChannelScreen(
             modifier = Modifier.align(Alignment.BottomCenter),
             hazeState = pageHazeState
         )
+        }
     }
 
     previewVideo?.let { video ->
         VideoPreviewDialog(
             video = video,
-            onDismiss = { previewVideo = null },
+            sourceBounds = previewAnchorState.boundsInRoot,
+            onDismiss = {
+                previewVideo = null
+                previewAnchorState.clear()
+            },
             onVideoClick = {
                 previewVideo = null
+                previewAnchorState.clear()
                 onVideoClick(it.siteId, it.id)
             }
         )

@@ -7,7 +7,6 @@ import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -36,14 +35,18 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +77,97 @@ import com.av123.video.ui.theme.GlassStyles
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.Motion
 
+/** 纯引用容器：记录卡片/封面最新根坐标而不触发组合期状态更新（保护滚动热路径） */
+internal class PreviewBoundsRef {
+    var value: Rect? = null
+}
+
+/**
+ * 记录最近一次长按触发预览的封面/卡片在根坐标系中的矩形，
+ * 供 [VideoPreviewDialog] 做连续展开起点使用。
+ */
+class PreviewAnchorState {
+    var boundsInRoot: Rect? = null
+        private set
+
+    fun record(bounds: Rect?) {
+        boundsInRoot = bounds?.takeIf { it.isValidForPreviewAnchor() }
+    }
+
+    fun clear() {
+        boundsInRoot = null
+    }
+}
+
+val LocalPreviewAnchorState = staticCompositionLocalOf<PreviewAnchorState?> { null }
+
+internal data class PreviewExpandTransform(
+    val translationX: Float,
+    val translationY: Float,
+    val scaleX: Float,
+    val scaleY: Float,
+    val alpha: Float
+)
+
+internal fun Rect.isValidForPreviewAnchor(): Boolean {
+    return left.isFinite() &&
+        top.isFinite() &&
+        right.isFinite() &&
+        bottom.isFinite() &&
+        width > 0f &&
+        height > 0f
+}
+
+/**
+ * 计算预览弹窗从 [sourceBounds] 展开至居中目标 [targetBounds] 的逐帧变换。
+ * - 使用等比缩放避免视频画面与圆角拉伸畸变；
+ * - 无有效锚点时自动回退为中心 0.92f -> 1f 缩放淡入；
+ * - 锚点存在但目标尚未完成首帧布局时保持透明，避免先在屏幕中心闪一帧。
+ */
+internal fun computePreviewExpandTransform(
+    sourceBounds: Rect?,
+    targetBounds: Rect?,
+    progress: Float
+): PreviewExpandTransform {
+    val p = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 1f
+    val hasSource = sourceBounds?.isValidForPreviewAnchor() == true
+    val hasTarget = targetBounds?.isValidForPreviewAnchor() == true
+
+    if (!hasSource) {
+        val fallbackScale = 0.92f + 0.08f * p
+        return PreviewExpandTransform(
+            translationX = 0f,
+            translationY = 0f,
+            scaleX = fallbackScale,
+            scaleY = fallbackScale,
+            alpha = p
+        )
+    }
+
+    if (!hasTarget) {
+        return PreviewExpandTransform(
+            translationX = 0f,
+            translationY = 0f,
+            scaleX = 1f,
+            scaleY = 1f,
+            alpha = if (p >= 1f) 1f else 0f
+        )
+    }
+
+    val startScale = (sourceBounds.width / targetBounds.width).coerceIn(0.22f, 1.2f)
+    val startTx = sourceBounds.center.x - targetBounds.center.x
+    val startTy = sourceBounds.center.y - targetBounds.center.y
+    val scale = startScale + (1f - startScale) * p
+    val alpha = if (p <= 0f) 0f else (0.18f + 0.82f * (p / 0.45f).coerceIn(0f, 1f))
+    return PreviewExpandTransform(
+        translationX = startTx * (1f - p),
+        translationY = startTy * (1f - p),
+        scaleX = scale,
+        scaleY = scale,
+        alpha = alpha
+    )
+}
+
 /**
  * 封面长按预览弹窗：静音、循环自动播放网页 data-preview 指向的预览视频
  * （主流视频站 hover 预览的同款交互）。
@@ -84,19 +178,25 @@ import com.av123.video.ui.theme.Motion
  * 与详情页的共享播放器互不影响。
  *
  * 交互：点击遮罩外区域关闭弹窗；点击预览视频本身通过 [onVideoClick]
- * 进入对应播放页。
+ * 进入对应播放页；提供 [sourceBounds] 时从封面区域连续展开。
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun VideoPreviewDialog(
     video: Video,
     onDismiss: () -> Unit,
-    onVideoClick: (Video) -> Unit
+    onVideoClick: (Video) -> Unit,
+    sourceBounds: Rect? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val appLockState = LocalAppLockState.current
     val isAppLocked = appLockState?.unlocked == false
+    val isLockedOrPending = appLockState?.isLockedOrPendingRelock() == true
+    val motionEnabled = rememberSystemMotionEnabled()
+    val frozenSourceBounds = remember(video.siteId, video.id, video.previewUrl) {
+        sourceBounds?.takeIf { it.isValidForPreviewAnchor() }
+    }
 
     val player = remember(video.previewUrl) {
         ExoPlayer.Builder(context.applicationContext).build().apply {
@@ -184,25 +284,34 @@ fun VideoPreviewDialog(
     val overlayHazeState = LocalOverlayHazeState.current
     val glassStyle = GlassStyles.alertStyle(mode = glassMode)
     val overlayZIndex = LocalCurrentOverlayZIndex.current
-    // 入场：160ms 缩放淡入
-    var appeared by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { appeared = true }
-    val cardScale by animateFloatAsState(
-        targetValue = if (appeared) 1f else 0.92f,
-        animationSpec = Motion.Overlay,
-        label = "previewScale"
-    )
-    val cardAlpha by animateFloatAsState(
-        targetValue = if (appeared) 1f else 0f,
-        animationSpec = Motion.Overlay,
-        label = "previewAlpha"
-    )
     val scrimBase = if (isDarkTheme) 0.44f else 0.34f
-    val scrimAlpha = animateFloatAsState(
-        targetValue = if (appeared) scrimBase else 0f,
-        animationSpec = Motion.Overlay,
-        label = "previewScrim"
-    )
+    val targetBoundsState = remember { mutableStateOf<Rect?>(null) }
+    val expandProgress = remember(video.siteId, video.id, video.previewUrl) {
+        Animatable(if (motionEnabled && !isLockedOrPending) 0f else 1f)
+    }
+
+    LaunchedEffect(isLockedOrPending) {
+        if (isLockedOrPending) {
+            // 锁屏/待重锁瞬间立即归零并销毁预览，确保不残留任何过渡态或播放器
+            expandProgress.snapTo(0f)
+            onDismiss()
+        }
+    }
+
+    val hasAnchor = frozenSourceBounds != null
+    val targetBoundsReady = targetBoundsState.value != null
+    LaunchedEffect(video.siteId, video.id, video.previewUrl, motionEnabled, isLockedOrPending, hasAnchor, targetBoundsReady) {
+        if (isLockedOrPending) return@LaunchedEffect
+        if (!motionEnabled) {
+            expandProgress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (hasAnchor && !targetBoundsReady) return@LaunchedEffect
+        expandProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = if (hasAnchor) Motion.PreviewExpand else Motion.Overlay
+        )
+    }
 
     AppDialog(
         onDismissRequest = onDismiss,
@@ -372,7 +481,7 @@ fun VideoPreviewDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    val alpha = scrimAlpha.value
+                    val alpha = if (isLockedOrPending) 0f else scrimBase * expandProgress.value.coerceIn(0f, 1f)
                     if (alpha > 0f) {
                         drawRect(color = Color.Black.copy(alpha = alpha))
                     }
@@ -387,10 +496,27 @@ fun VideoPreviewDialog(
             val cardModifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 32.dp)
+                .onPlaced { coords ->
+                    val placedBounds = coords.boundsInRoot()
+                    if (placedBounds.isValidForPreviewAnchor() && targetBoundsState.value != placedBounds) {
+                        targetBoundsState.value = placedBounds
+                    }
+                }
                 .graphicsLayer {
-                    scaleX = cardScale
-                    scaleY = cardScale
-                    alpha = cardAlpha
+                    if (isLockedOrPending) {
+                        alpha = 0f
+                        return@graphicsLayer
+                    }
+                    val transform = computePreviewExpandTransform(
+                        sourceBounds = if (motionEnabled) frozenSourceBounds else null,
+                        targetBounds = targetBoundsState.value,
+                        progress = expandProgress.value
+                    )
+                    translationX = transform.translationX
+                    translationY = transform.translationY
+                    scaleX = transform.scaleX
+                    scaleY = transform.scaleY
+                    alpha = transform.alpha
                 }
                 // 拦截卡片区域点击，避免点到内容时关闭弹窗
                 .clickable(

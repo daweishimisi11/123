@@ -52,12 +52,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -337,6 +340,7 @@ internal fun PressableCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    anchorBoundsProvider: (() -> Rect?)? = null,
     shape: Shape = AppShapes.Compact,
     defaultElevation: Dp = 2.dp,
     pressedElevation: Dp = 6.dp,
@@ -346,6 +350,8 @@ internal fun PressableCard(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val haptics = rememberAppHaptics()
+    val previewAnchorState = LocalPreviewAnchorState.current
+    val cardBoundsRef = remember { PreviewBoundsRef() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.97f else 1f,
@@ -354,6 +360,15 @@ internal fun PressableCard(
     )
     ElevatedCard(
         modifier = modifier
+            .then(
+                if (onLongClick != null && previewAnchorState != null && anchorBoundsProvider == null) {
+                    Modifier.onGloballyPositioned { coords ->
+                        cardBoundsRef.value = coords.boundsInRoot()
+                    }
+                } else {
+                    Modifier
+                }
+            )
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -367,6 +382,10 @@ internal fun PressableCard(
                 onLongClick = onLongClick?.let { callback ->
                     {
                         haptics.confirm()
+                        if (previewAnchorState != null) {
+                            val resolvedBounds = anchorBoundsProvider?.invoke() ?: cardBoundsRef.value
+                            previewAnchorState.record(resolvedBounds)
+                        }
                         callback()
                     }
                 }
@@ -423,10 +442,17 @@ fun VideoListRow(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null
 ) {
+    val previewAnchorState = LocalPreviewAnchorState.current
+    val coverBoundsRef = remember { PreviewBoundsRef() }
     PressableCard(
         onClick = onClick,
         modifier = modifier,
-        onLongClick = onLongClick
+        onLongClick = onLongClick,
+        anchorBoundsProvider = if (onLongClick != null && previewAnchorState != null) {
+            { coverBoundsRef.value }
+        } else {
+            null
+        }
     ) {
         Row(
             modifier = Modifier.padding(8.dp),
@@ -440,6 +466,15 @@ fun VideoListRow(
                 modifier = Modifier
                     .width(128.dp)
                     .aspectRatio(CoverUrlPolicy.aspectRatioForSite(video.siteId))
+                    .then(
+                        if (onLongClick != null && previewAnchorState != null) {
+                            Modifier.onGloballyPositioned { coords ->
+                                coverBoundsRef.value = coords.boundsInRoot()
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
                     .clip(RoundedCornerShape(8.dp))
                     .then(
                         when {

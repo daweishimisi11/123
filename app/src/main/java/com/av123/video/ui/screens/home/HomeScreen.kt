@@ -78,6 +78,7 @@ import com.av123.video.ui.components.GlassGroupIconButton
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -127,7 +128,9 @@ import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.appErrorText
 import com.av123.video.ui.components.FeaturedCard
 import com.av123.video.ui.components.LoadingState
+import com.av123.video.ui.components.LocalPreviewAnchorState
 import com.av123.video.ui.components.PaginationBar
+import com.av123.video.ui.components.PreviewAnchorState
 import com.av123.video.ui.components.SectionHeader
 import com.av123.video.ui.components.SiteHorizontalPager
 import com.av123.video.ui.components.SiteSwipeGestureGuard
@@ -169,6 +172,7 @@ fun HomeScreen(
 
     // 长按封面弹出的预览视频；null 表示弹窗关闭
     var previewVideo by remember { mutableStateOf<Video?>(null) }
+    val previewAnchorState = remember { PreviewAnchorState() }
     // 长按「继续观看」卡片弹出的删除确认记录
     var pendingDeleteHistory by remember { mutableStateOf<WatchRecord?>(null) }
     val scope = rememberCoroutineScope()
@@ -177,8 +181,9 @@ fun HomeScreen(
     // 本页内容层独立 HazeState（供顶栏 FloatingGlassHeader / GlassButtonGroup / SiteSwitcherPill 采样，不采样 LocalOverlayHazeState）
     val pageHazeState = rememberHazeState()
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        SiteHorizontalPager(
+    CompositionLocalProvider(LocalPreviewAnchorState provides previewAnchorState) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            SiteHorizontalPager(
             sites = sites,
             activeSiteId = activeSiteId,
             onSwitchSite = container::switchActiveSite,
@@ -340,16 +345,22 @@ fun HomeScreen(
                 }
             }
         )
+        }
     }
 
     // 长按封面预览：静音循环播放网页 data-preview 指向的预览视频
     previewVideo?.let { video ->
         VideoPreviewDialog(
             video = video,
-            onDismiss = { previewVideo = null },
+            sourceBounds = previewAnchorState.boundsInRoot,
+            onDismiss = {
+                previewVideo = null
+                previewAnchorState.clear()
+            },
             // 点击预览视频：先关闭弹窗（释放预览播放器），再进入对应播放页
             onVideoClick = {
                 previewVideo = null
+                previewAnchorState.clear()
                 onVideoClick(it.siteId, it.id)
             }
         )
