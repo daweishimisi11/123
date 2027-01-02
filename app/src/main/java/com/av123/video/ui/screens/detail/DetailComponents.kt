@@ -72,6 +72,7 @@ import androidx.compose.ui.text.AnnotatedString
 import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.diagnostics.DiagnosticLogStore
 import androidx.compose.material3.Surface
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.components.CopyActionContent
 import com.av123.video.ui.components.DiagnosticLogDialog
 import com.av123.video.ui.components.RollingNumberText
@@ -519,7 +520,7 @@ internal fun DetailInfoRow(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .animateContentSize(),
+                    .animateContentSize(Motion.layoutSpring()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 genderGroups.forEachIndexed { groupIdx, groupChips ->
@@ -557,7 +558,7 @@ internal fun DetailInfoRow(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .animateContentSize(),
+                    .animateContentSize(Motion.layoutSpring()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 row.chips.forEach { chip ->
@@ -853,7 +854,7 @@ internal fun ExpandableInlineText(
         },
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize()
+            .animateContentSize(Motion.layoutSpring())
             .then(
                 if (onLongClick != null) {
                     Modifier.combinedClickable(

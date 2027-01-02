@@ -7,9 +7,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -100,6 +98,7 @@ import com.av123.video.ui.components.LocalOverlayHazeState
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.GlassStyles
 import com.av123.video.ui.theme.LocalLiquidGlassMode
+import com.av123.video.ui.theme.Motion
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -356,7 +355,7 @@ internal fun ActressAvatarCropDialog(
 
     val gridAlpha by animateFloatAsState(
         targetValue = if (isGestureActive) 0.52f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = Motion.SnappyNoBounceSpring,
         label = "cropGridAlpha"
     )
 
@@ -441,10 +440,7 @@ internal fun ActressAvatarCropDialog(
             val anim = Animatable(0f)
             anim.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.88f,
-                    stiffness = Spring.StiffnessMedium
-                )
+                animationSpec = Motion.CropSettleSpring
             ) {
                 val t = value
                 zoom = startZoom + (clampedZoom - startZoom) * t

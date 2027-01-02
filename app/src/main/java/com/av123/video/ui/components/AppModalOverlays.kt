@@ -2,7 +2,6 @@ package com.av123.video.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
@@ -119,25 +118,13 @@ fun appOverlayTextShadow(): Shadow? {
     )
 }
 
-private val DialogEnterSpring = spring<Float>(
-    dampingRatio = 0.80f,
-    stiffness = 380f
-)
+private val DialogEnterSpring = Motion.DialogEnterSpring
 
-private val MenuDropletScaleXSpring = spring<Float>(
-    dampingRatio = 0.72f,
-    stiffness = 460f
-)
+private val MenuDropletScaleXSpring = Motion.MenuDropletScaleXSpring
 
-private val MenuDropletScaleYSpring = spring<Float>(
-    dampingRatio = 0.76f,
-    stiffness = 380f
-)
+private val MenuDropletScaleYSpring = Motion.MenuDropletScaleYSpring
 
-private val SheetEnterSpring = spring<Float>(
-    dampingRatio = 0.86f,
-    stiffness = 360f
-)
+private val SheetEnterSpring = Motion.SheetEnterSpring
 
 /**
  * 纯函数：计算下拉菜单在宿主内的定位（与按钮共享顶边/底边及左边/右边，形成液滴就地替换展开效果）。

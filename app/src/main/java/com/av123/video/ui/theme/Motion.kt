@@ -2,6 +2,7 @@ package com.av123.video.ui.theme
 
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.spring
@@ -93,6 +94,60 @@ object Motion {
     val PopSpring: SpringSpec<Float> = spring(
         dampingRatio = 0.55f,
         stiffness = 500f
+    )
+
+    /** 弹窗缩放/淡入弹簧 */
+    val DialogEnterSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.80f,
+        stiffness = 380f
+    )
+
+    /** 下拉菜单液滴展开横向弹簧 */
+    val MenuDropletScaleXSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.72f,
+        stiffness = 460f
+    )
+
+    /** 下拉菜单液滴展开纵向弹簧 */
+    val MenuDropletScaleYSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.76f,
+        stiffness = 380f
+    )
+
+    /** 底部抽屉入场与拖拽回弹弹簧 */
+    val SheetEnterSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.86f,
+        stiffness = 360f
+    )
+
+    /** 干脆无回弹收放弹簧（左滑删除行、裁剪辅助线显隐） */
+    val SnappyNoBounceSpring: SpringSpec<Float> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow
+    )
+
+    /** 裁剪双击/重置落定弹簧 */
+    val CropSettleSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.88f,
+        stiffness = Spring.StiffnessMedium
+    )
+
+    /** 环形图按压/拖拽缩放反馈弹簧 */
+    val DonutPressSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.5f,
+        stiffness = Spring.StiffnessMediumLow
+    )
+
+    /** 环形图拖拽松手惯性过冲收回弹簧 */
+    val DonutRotationSettleSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.42f,
+        stiffness = Spring.StiffnessMediumLow
+    )
+
+    /** 环形图松手复位弹簧 */
+    val DonutReleaseSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.7f,
+        stiffness = Spring.StiffnessMedium
     )
 
     fun <T> pageEnter(): TweenSpec<T> = tween(PAGE_ENTER_MS, easing = FastOutSlowInEasing)

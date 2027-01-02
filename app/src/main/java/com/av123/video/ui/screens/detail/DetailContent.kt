@@ -5,9 +5,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -67,8 +65,7 @@ import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.Motion
 
 /** 展开屏（平板/折叠屏）播放区 bounds 插值时长（与 Motion.FadeThrough 一致） */
-private const val ROTATION_BOUNDS_MS = Motion.FADE_THROUGH_MS
-private val RotationBoundsSpec = tween<Dp>(ROTATION_BOUNDS_MS, easing = FastOutSlowInEasing)
+private val RotationBoundsSpec = Motion.fadeThrough<Dp>()
 
 @Composable
 internal fun DetailContent(

@@ -1,8 +1,7 @@
 package com.av123.video.ui.components
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import com.av123.video.ui.theme.Motion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -74,10 +73,7 @@ fun SwipeRevealRow(
         scope.launch {
             offset.animateTo(
                 targetValue = if (open) -revealPx else 0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
+                animationSpec = Motion.SnappyNoBounceSpring
             )
         }
     }
@@ -86,10 +82,7 @@ fun SwipeRevealRow(
     LaunchedEffect(revealed, revealPx) {
         offset.animateTo(
             targetValue = if (revealed) -revealPx else 0f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMediumLow
-            )
+            animationSpec = Motion.SnappyNoBounceSpring
         )
     }
 

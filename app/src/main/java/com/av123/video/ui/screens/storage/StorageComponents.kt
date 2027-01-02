@@ -2,10 +2,8 @@ package com.av123.video.ui.screens.storage
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -69,6 +67,7 @@ import com.av123.video.data.repository.formatCacheSize
 import com.av123.video.data.source.VideoCodeNormalizer
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.Dispatchers
@@ -258,7 +257,7 @@ internal fun CacheDonut(
     var isDragging by remember { mutableStateOf(false) }
     val dragScale by animateFloatAsState(
         targetValue = if (isDragging) 0.985f else 1f,
-        animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = Motion.DonutPressSpring,
         label = "donutDragScale"
     )
 
@@ -325,10 +324,7 @@ internal fun CacheDonut(
                             initialValue = releaseAngle,
                             targetValue = releaseAngle,
                             initialVelocity = releaseVelocity,
-                            animationSpec = spring(
-                                dampingRatio = 0.42f,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
+                            animationSpec = Motion.DonutRotationSettleSpring
                         ) { value, _ -> rotationDeg = value }
                     }
                 }
@@ -351,20 +347,14 @@ internal fun CacheDonut(
                         scope.launch {
                             pressed.animateTo(
                                 targetValue = 1f,
-                                animationSpec = spring(
-                                    dampingRatio = 0.5f,
-                                    stiffness = Spring.StiffnessMediumLow
-                                )
+                                animationSpec = Motion.DonutPressSpring
                             )
                         }
                         tryAwaitRelease()
                         scope.launch {
                             pressed.animateTo(
                                 targetValue = 0f,
-                                animationSpec = spring(
-                                    dampingRatio = 0.7f,
-                                    stiffness = Spring.StiffnessMedium
-                                )
+                                animationSpec = Motion.DonutReleaseSpring
                             )
                             if (pressed.value < 0.01f) pressedKind = null
                         }
