@@ -18,6 +18,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -67,6 +68,7 @@ import com.av123.video.R
 import com.av123.video.data.model.Episode
 import com.av123.video.data.net.NetworkType
 import com.av123.video.data.prefs.formatPlaybackSpeed
+import com.av123.video.ui.components.rememberSystemMotionEnabled
 import com.av123.video.ui.icons.AppIconSize
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppTypeScale
@@ -224,6 +226,7 @@ internal fun PlayerControls(
     Box(modifier = modifier) {
         // 顶部渐变遮罩 + 标题/返回（全屏专属系统状态监听仅在此分支内组合）
         if (isFullscreen) {
+            val systemMotionEnabled = rememberSystemMotionEnabled()
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -277,6 +280,16 @@ internal fun PlayerControls(
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(end = 52.dp)
+                                .then(
+                                    if (systemMotionEnabled) {
+                                        Modifier.basicMarquee(
+                                            iterations = Int.MAX_VALUE,
+                                            initialDelayMillis = 1200
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                         )
                         FullscreenSystemStatusRow(
                             canEnterPip = canEnterPip,
