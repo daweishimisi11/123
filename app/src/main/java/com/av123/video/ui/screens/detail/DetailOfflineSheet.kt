@@ -64,7 +64,9 @@ import com.av123.video.data.repository.formatCacheSize
 import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.AppModalBottomSheet
+import com.av123.video.ui.components.RollingNumberText
 import com.av123.video.ui.components.player.AbLoopState
+import com.av123.video.ui.components.rememberThrottledValue
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.screens.storage.SegmentCoverageBar
 import com.av123.video.ui.screens.storage.extractCleanCacheTitle
@@ -414,12 +416,32 @@ internal fun OfflineCacheSheet(
                             isProgressiveMp4 = isProgressiveMp4
                         )
                     }
-                    if (metaSummary.text.isNotBlank()) {
+                    val metaStyle = MaterialTheme.typography.labelMedium.copy(
+                        fontFeatureSettings = "tnum"
+                    )
+                    if (metaSummary.rollingSuffix != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = metaSummary.text,
+                                style = metaStyle,
+                                color = metaSummary.color,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            RollingNumberText(
+                                text = metaSummary.rollingSuffix,
+                                style = metaStyle,
+                                color = metaSummary.color,
+                                maxLines = 1
+                            )
+                        }
+                    } else if (metaSummary.text.isNotBlank()) {
                         Text(
                             text = metaSummary.text,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFeatureSettings = "tnum"
-                            ),
+                            style = metaStyle,
                             color = metaSummary.color,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -775,7 +797,8 @@ internal fun OfflineCacheSheet(
 
 private data class PreviewMetaSummary(
     val text: String,
-    val color: Color
+    val color: Color,
+    val rollingSuffix: String? = null
 )
 
 @Composable
@@ -815,14 +838,22 @@ private fun buildPreviewMetaText(
                 DetailOfflineUiState.PAUSED -> stringResource(R.string.detail_offline_status_paused)
                 else -> stringResource(R.string.detail_offline_status_failed)
             }
-            val pct = task?.let { (it.progress * 100f).toInt().coerceIn(0, 100) } ?: 0
+            val rawPct = task?.let { (it.progress * 100f).toInt().coerceIn(0, 100) } ?: 0
+            val throttledPct = rememberThrottledValue(
+                value = rawPct,
+                minIntervalMs = 120L,
+                immediateWhen = { it == 0 || it == 100 }
+            )
             val threadSuffix = if (isProgressiveMp4 && (task?.threadCount ?: 1) > 1) {
                 " · " + stringResource(R.string.detail_offline_mp4_thread_badge, task!!.threadCount)
             } else {
                 ""
             }
-            val text = "$label$threadSuffix · $pct%"
-            PreviewMetaSummary(text, if (uiState == DetailOfflineUiState.FAILED) error else primary)
+            PreviewMetaSummary(
+                text = "$label$threadSuffix · ",
+                color = if (uiState == DetailOfflineUiState.FAILED) error else primary,
+                rollingSuffix = "$throttledPct%"
+            )
         }
         DetailOfflineUiState.PARTIAL_OFFLINE,
         DetailOfflineUiState.NOT_STARTED -> {

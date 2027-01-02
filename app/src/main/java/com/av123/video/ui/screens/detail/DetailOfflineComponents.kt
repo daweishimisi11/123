@@ -53,7 +53,9 @@ import com.av123.video.data.playback.OfflineDownloadStatus
 import com.av123.video.data.playback.OfflineDownloadTask
 import com.av123.video.data.prefs.MP4_DOWNLOAD_THREAD_OPTIONS
 import com.av123.video.data.repository.formatCacheSize
+import com.av123.video.ui.components.RollingNumberText
 import com.av123.video.ui.components.rememberSystemMotionEnabled
+import com.av123.video.ui.components.rememberThrottledValue
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.Motion
@@ -115,6 +117,18 @@ internal fun NetworkStatusChip(badge: SheetNetworkBadge) {
     }
 }
 
+private fun splitDetailByteProgress(downloaded: Long, total: Long): Pair<String, String> {
+    val dlText = formatCacheSize(downloaded)
+    val totalText = formatCacheSize(total)
+    val dlUnit = dlText.substringAfterLast(' ', "")
+    val totalUnit = totalText.substringAfterLast(' ', "")
+    return if (dlUnit.isNotBlank() && dlUnit == totalUnit) {
+        dlText.substringBeforeLast(' ') to "/$totalText"
+    } else {
+        dlText to " / $totalText"
+    }
+}
+
 /**
  * 活动下载任务进度与操作区：
  * - 不再重复渲染顶部封面旁已展示的「正在下载 · X线程 · Y%」文本，
@@ -129,12 +143,22 @@ internal fun OfflineActiveTaskSection(
     onCancelTask: () -> Unit
 ) {
     val isFailed = task.status == OfflineDownloadStatus.FAILED
-    val progressText = when {
-        task.isByteProgress && task.totalBytes > 0L ->
-            "${formatCacheSize(task.bytesDownloaded)} / ${formatCacheSize(task.totalBytes)}"
-        task.isByteProgress -> formatCacheSize(task.bytesDownloaded)
-        else -> "${task.completedSegments}/${task.totalSegments} 分片 · ${formatCacheSize(task.bytesDownloaded)}"
-    }
+    val systemMotionEnabled = rememberSystemMotionEnabled()
+    val throttledBytesDownloaded = rememberThrottledValue(
+        value = task.bytesDownloaded,
+        minIntervalMs = 120L,
+        immediateWhen = { it == 0L || (task.totalBytes > 0L && it >= task.totalBytes) }
+    )
+    val throttledCompletedSegments = rememberThrottledValue(
+        value = task.completedSegments,
+        minIntervalMs = 120L,
+        immediateWhen = { it == 0 || (task.totalSegments > 0 && it >= task.totalSegments) }
+    )
+    val animatedProgress by animateFloatAsState(
+        targetValue = task.progress.coerceIn(0f, 1f),
+        animationSpec = if (systemMotionEnabled) Motion.NumberSpring else snap(),
+        label = "detailActiveOfflineProgress"
+    )
     val accentColor = when (task.status) {
         OfflineDownloadStatus.FAILED -> MaterialTheme.colorScheme.error
         OfflineDownloadStatus.PAUSED -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -154,18 +178,71 @@ internal fun OfflineActiveTaskSection(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = progressText,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFeatureSettings = "tnum"
-                    ),
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                val metaStyle = MaterialTheme.typography.labelMedium.copy(
+                    fontFeatureSettings = "tnum"
                 )
+                val metaColor = MaterialTheme.colorScheme.onSurfaceVariant
+                Row(
+                    modifier = Modifier.align(Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    when {
+                        task.isByteProgress && task.totalBytes > 0L -> {
+                            val (rollingValue, staticSuffix) = splitDetailByteProgress(
+                                throttledBytesDownloaded,
+                                task.totalBytes
+                            )
+                            RollingNumberText(
+                                text = rollingValue,
+                                style = metaStyle,
+                                fontWeight = FontWeight.Medium,
+                                color = metaColor,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = staticSuffix,
+                                style = metaStyle,
+                                fontWeight = FontWeight.Medium,
+                                color = metaColor,
+                                maxLines = 1
+                            )
+                        }
+                        task.isByteProgress -> {
+                            RollingNumberText(
+                                text = formatCacheSize(throttledBytesDownloaded),
+                                style = metaStyle,
+                                fontWeight = FontWeight.Medium,
+                                color = metaColor,
+                                maxLines = 1
+                            )
+                        }
+                        else -> {
+                            RollingNumberText(
+                                text = throttledCompletedSegments.toString(),
+                                style = metaStyle,
+                                fontWeight = FontWeight.Medium,
+                                color = metaColor,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "/${task.totalSegments} 分片 · ",
+                                style = metaStyle,
+                                fontWeight = FontWeight.Medium,
+                                color = metaColor,
+                                maxLines = 1
+                            )
+                            RollingNumberText(
+                                text = formatCacheSize(throttledBytesDownloaded),
+                                style = metaStyle,
+                                fontWeight = FontWeight.Medium,
+                                color = metaColor,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
                 LinearProgressIndicator(
-                    progress = { task.progress },
+                    progress = { animatedProgress.coerceIn(0f, 1f) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(4.dp)
@@ -335,6 +412,16 @@ internal fun MultiEpisodeOfflineSection(
                         val task = row.task
                         val isFailed = task.status == OfflineDownloadStatus.FAILED
                         val pct = (task.progress * 100f).toInt().coerceIn(0, 100)
+                        val throttledCompletedSegments = rememberThrottledValue(
+                            value = task.completedSegments,
+                            minIntervalMs = 120L,
+                            immediateWhen = { it == 0 || (task.totalSegments > 0 && it >= task.totalSegments) }
+                        )
+                        val throttledPct = rememberThrottledValue(
+                            value = pct,
+                            minIntervalMs = 120L,
+                            immediateWhen = { it == 0 || it == 100 }
+                        )
                         val accentColor = when (task.status) {
                             OfflineDownloadStatus.FAILED -> MaterialTheme.colorScheme.error
                             OfflineDownloadStatus.PAUSED -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -378,15 +465,30 @@ internal fun MultiEpisodeOfflineSection(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
-                                        Text(
-                                            text = "${task.completedSegments}/${task.totalSegments} · $pct%",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 10.5.sp,
-                                                fontFeatureSettings = "tnum"
-                                            ),
-                                            color = accentColor,
-                                            maxLines = 1
+                                        val rowMetaStyle = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.5.sp,
+                                            fontFeatureSettings = "tnum"
                                         )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            RollingNumberText(
+                                                text = throttledCompletedSegments.toString(),
+                                                style = rowMetaStyle,
+                                                color = accentColor,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                text = "/${task.totalSegments} · ",
+                                                style = rowMetaStyle,
+                                                color = accentColor,
+                                                maxLines = 1
+                                            )
+                                            RollingNumberText(
+                                                text = "$throttledPct%",
+                                                style = rowMetaStyle,
+                                                color = accentColor,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                     val systemMotionEnabled = rememberSystemMotionEnabled()
                                     val animatedProgress by animateFloatAsState(

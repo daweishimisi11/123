@@ -74,8 +74,10 @@ import com.av123.video.data.diagnostics.DiagnosticLogStore
 import androidx.compose.material3.Surface
 import com.av123.video.ui.components.CopyActionContent
 import com.av123.video.ui.components.DiagnosticLogDialog
+import com.av123.video.ui.components.RollingNumberText
 import com.av123.video.ui.components.copyDiagnosticText
 import com.av123.video.ui.components.rememberCopyFeedbackState
+import com.av123.video.ui.components.rememberThrottledValue
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -1581,6 +1583,13 @@ private fun DetailOfflineActionButton(
         )
         DetailOfflineUiState.NOT_STARTED -> error("Handled above")
     }
+    val useRollingPct = uiState == DetailOfflineUiState.DOWNLOADING ||
+        uiState == DetailOfflineUiState.PAUSED
+    val throttledPct = rememberThrottledValue(
+        value = pct,
+        minIntervalMs = 120L,
+        immediateWhen = { it == 0 || it == 100 }
+    )
     FilledTonalButton(
         onClick = onClick,
         colors = colors,
@@ -1588,7 +1597,60 @@ private fun DetailOfflineActionButton(
         shape = AppShapes.Medium,
         contentPadding = DETAIL_ACTION_BUTTON_PADDING
     ) {
-        DetailActionButtonLabel(icon = icon, text = text)
+        if (useRollingPct) {
+            val templateRes = if (uiState == DetailOfflineUiState.DOWNLOADING) {
+                R.string.detail_offline_caching
+            } else {
+                R.string.detail_offline_paused
+            }
+            val template = stringResource(templateRes, -1)
+            val prefix = template.substringBefore("-1%")
+            val suffix = template.substringAfter("-1%", "")
+            DetailActionButtonRollingLabel(
+                icon = icon,
+                prefix = prefix,
+                rollingValue = "$throttledPct%",
+                suffix = suffix
+            )
+        } else {
+            DetailActionButtonLabel(icon = icon, text = text)
+        }
+    }
+}
+
+@Composable
+private fun DetailActionButtonRollingLabel(
+    icon: ImageVector,
+    prefix: String,
+    rollingValue: String,
+    suffix: String
+) {
+    Icon(
+        imageVector = icon,
+        contentDescription = null,
+        modifier = Modifier.size(17.dp)
+    )
+    Spacer(Modifier.width(5.dp))
+    if (prefix.isNotEmpty()) {
+        Text(
+            text = prefix,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+    RollingNumberText(
+        text = rollingValue,
+        maxLines = 1,
+        softWrap = false
+    )
+    if (suffix.isNotEmpty()) {
+        Text(
+            text = suffix,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
