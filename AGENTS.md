@@ -74,6 +74,9 @@
 ## Debug 默认配置与真机调试经验
 
 - **默认安全策略**：所有构建包（`debug` / `benchmark` / `release`）默认关闭防截屏（`DEFAULT_SECURE_SCREEN_ENABLED = false`），由用户在「设置 → 隐私与安全」中按需开启，便于真机调试、自动化截图与 release 冒烟测试；应用锁锁定/待重锁期间仍临时启用 `FLAG_SECURE`。应用锁默认关闭（`DEFAULT_APP_LOCK_ENABLED = false`）。若设备上曾持久化过 `secure_screen = true`，需在「设置 → 隐私与安全」中关闭或清数据后生效。
+- **保留真机测试包及其数据**：测试结束后**禁止卸载** `debug`（`com.av123.video.glass.debug`）和 `benchmark`（`com.av123.video.glass.benchmark`）包，也禁止未经用户明确要求对其执行 `adb uninstall` / `pm clear`——包内已有应用数据（历史、缓存、订阅/站点状态等）用于后续真机复测，卸载或清数据会退回空白新装 App、丧失真实测试场景。
+  - 运行仪器测试时**必须**指定模块前缀（如 `:app:connectedDebugAndroidTest`，避免顺带触发 `:benchmark:connectedDebugAndroidTest`），并**必须**附带 `-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true`，防止 AGP 在测试结束后自动连带卸载已安装的被测包并清空数据。
+  - 若测试后需清理无桌面图标的测试辅助包，只允许单独卸载 `*.test`（如 `adb uninstall com.av123.video.glass.debug.test`），保留主包 `debug` 与 `benchmark` 不动。
 - **Windows PowerShell 5.1 + ADB 常用技巧**：
   - `adb` 守护进程偶发重连时，命令前先执行 `adb start-server; adb wait-for-device`。
   - 截屏请使用 `adb shell screencap -p /sdcard/x.png` 后 `adb pull`，**禁止**使用 PowerShell `>` 重定向（会损坏 PNG 二进制字节）。
