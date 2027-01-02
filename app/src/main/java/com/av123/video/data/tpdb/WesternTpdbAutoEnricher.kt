@@ -87,7 +87,11 @@ class WesternTpdbAutoEnricher(
         for (chip in chips) {
             val override = findRoomOverride(dao, video.siteId, chip)
             avatars[chip.path] = if (override != null) {
-                resolveOverrideAvatarUrl(baseAvatarUrl = "", override = override)
+                resolveOverrideAvatarUrl(
+                    baseAvatarUrl = "",
+                    override = override,
+                    preferTpdbOverBase = true
+                )
             } else {
                 ""
             }
@@ -179,7 +183,11 @@ class WesternTpdbAutoEnricher(
                     }
                     val savedEntity = persistToWorkspaceOverrideDao(video.siteId, chip, candidate)
                     val resolvedAvatar = if (savedEntity != null) {
-                        resolveOverrideAvatarUrl(baseAvatarUrl = "", override = savedEntity)
+                        resolveOverrideAvatarUrl(
+                            baseAvatarUrl = "",
+                            override = savedEntity,
+                            preferTpdbOverBase = true
+                        )
                     } else {
                         candidate.avatarUrl.trim()
                     }
@@ -334,6 +342,7 @@ class WesternTpdbAutoEnricher(
                 tpdbPerformerId = candidate.id,
                 tpdbName = candidate.name,
                 tpdbAvatarUrl = candidate.avatarUrl,
+                forceUseTpdbAvatar = existing?.forceUseTpdbAvatar ?: true,
                 tpdbAge = candidate.age,
                 tpdbBirthday = candidate.birthday,
                 tpdbHeight = candidate.height,

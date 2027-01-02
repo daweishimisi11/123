@@ -267,7 +267,12 @@ class DetailRepository(
                                 repo.findOverride(normalizedSite, chip.path, chip.text, chip.japaneseName)
                             }.getOrNull()
                         }
-                        val finalAvatar = resolveOverrideAvatarUrl(avatar, override, ltxBaseUrl)
+                        val finalAvatar = resolveOverrideAvatarUrl(
+                            baseAvatarUrl = avatar,
+                            override = override,
+                            ltxBaseUrl = ltxBaseUrl,
+                            preferTpdbOverBase = !isDefaultClusterSite(normalizedSite)
+                        )
                         if (isUsableAvatarUrl(finalAvatar)) chip.path to finalAvatar else null
                     }
                 }
@@ -523,7 +528,12 @@ class DetailRepository(
                 }
             }
 
-            val finalAvatar = resolveOverrideAvatarUrl(baseAvatar, override, ltxBaseUrl)
+            val finalAvatar = resolveOverrideAvatarUrl(
+                baseAvatarUrl = baseAvatar,
+                override = override,
+                ltxBaseUrl = ltxBaseUrl,
+                preferTpdbOverBase = !isDefaultClusterSite(siteId)
+            )
             if (chipHasStaleLocalFile) {
                 resolved[chip.path] = finalAvatar
                 forceReplacePaths += chip.path

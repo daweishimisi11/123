@@ -183,14 +183,28 @@ class GuruBatch4Test {
             baseProfile = baseProfile,
             peerMatch = null,
             candidate = candidate,
-            forceUseTpdbAvatar = true
+            forceUseTpdbAvatar = false
         )
 
+        // Guru 统一采用「自定义头像 > TPDB 头像 > 原站头像」，即使旧记录 forceUseTpdbAvatar=false 也优先 TPDB
         assertEquals("https://cdn.metadataapi.net/anastasia.jpg", applied.avatarUrl)
         assertTrue(applied.hasTpdbEnrichment)
         assertTrue(applied.meta.contains("Ukraine"))
         assertTrue(applied.meta.contains("26岁"))
         assertEquals("2020", applied.debut)
+
+        // 123av 默认集群在 forceUseTpdbAvatar=false 时仍保持原站头像优先
+        val defaultSiteProfile = baseProfile.copy(
+            avatarUrl = "https://123av.com/contents/models/1/1.jpg",
+            siteId = com.av123.video.data.model.DEFAULT_SITE_ID
+        )
+        assertEquals(
+            "https://123av.com/contents/models/1/1.jpg",
+            com.av123.video.data.repository.mergeActressProfileWithOverride(
+                defaultSiteProfile,
+                overrideDao.getByKey("guru:anastasia")
+            ).avatarUrl
+        )
 
         val stored = overrideDao.getByKey("guru:anastasia")
         assertNotNull(stored)

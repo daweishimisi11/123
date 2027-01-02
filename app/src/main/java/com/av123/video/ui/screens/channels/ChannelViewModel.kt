@@ -570,7 +570,8 @@ class ChannelViewModel(
         val initialQuery = profile.name.ifBlank { profile.japaneseName }
         _tpdbSheetState.value = TpdbMatchSheetState(
             query = initialQuery,
-            isLoading = false
+            isLoading = false,
+            forceUseTpdbAvatar = !isDefaultClusterSite(siteId)
         )
         if (tokenProvider().isNotBlank()) {
             searchTpdbDefault(profile.name, profile.japaneseName)

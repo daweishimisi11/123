@@ -14,6 +14,7 @@ import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.extractEnglishActressKeys
 import com.av123.video.data.source.extractJapaneseActressKeys
 import com.av123.video.data.source.hasJapaneseScript
+import com.av123.video.data.source.isDefaultClusterSite
 import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.data.source.normalizeActressMatchKey
 import com.av123.video.data.source.normalizeJapaneseDisplayName
@@ -119,7 +120,9 @@ internal fun enrichFollowedActressesFromLocalCache(
         val resolvedAvatar = resolveOverrideAvatarUrl(
             baseAvatarUrl = actress.avatarUrl,
             override = matchedOverride,
-            ltxBaseUrl = ltxBaseUrl
+            ltxBaseUrl = ltxBaseUrl,
+            preferTpdbOverBase = actress.primarySiteId.isNotBlank() &&
+                !isDefaultClusterSite(actress.primarySiteId)
         ).let { afterOverride ->
             val mappingAvatar = matchedMapping?.avatarUrl.orEmpty()
             if (!isPreferred123ActressAvatarUrl(afterOverride, ltxBaseUrl) &&

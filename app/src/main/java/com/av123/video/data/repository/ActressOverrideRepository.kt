@@ -95,12 +95,15 @@ internal fun ActressOverrideEntity.isEmptyOverride(): Boolean =
 
 /**
  * 按统一优先级解析创作者最终展示头像：
- * 手动自定义头像（URL 或本地裁剪文件） > TPDB 头像（强制或原站缺失/LTX） > 原站头像（123av > LTX）。
+ * - 默认集群（123av / LTX）：手动自定义头像（URL 或本地裁剪文件） > TPDB 头像（强制或原站缺失/LTX） > 原站头像（123av > LTX）；
+ * - 独立/WESTERN 站点（如 Guru，[preferTpdbOverBase] = true）：手动自定义头像 > TPDB 头像 > 原站头像，
+ *   确保视频详情页、演员页与关注页默认完全一致。
  */
 fun resolveOverrideAvatarUrl(
     baseAvatarUrl: String,
     override: ActressOverrideEntity?,
-    ltxBaseUrl: String = ""
+    ltxBaseUrl: String = "",
+    preferTpdbOverBase: Boolean = false
 ): String {
     if (override == null || override.isEmptyOverride()) return baseAvatarUrl
     val customAvatar = override.customAvatarUrl.trim().takeIf { isValidStoredCustomAvatarUrl(it) }.orEmpty()
@@ -108,7 +111,8 @@ fun resolveOverrideAvatarUrl(
     return when {
         customAvatar.isNotBlank() -> customAvatar
         tpdbAvatar.isNotBlank() && (
-            override.forceUseTpdbAvatar ||
+            preferTpdbOverBase ||
+                override.forceUseTpdbAvatar ||
                 !isUsableAvatarUrl(baseAvatarUrl) ||
                 isLtxActressAvatarUrl(baseAvatarUrl, ltxBaseUrl)
             ) -> tpdbAvatar
@@ -131,7 +135,12 @@ fun mergeActressProfileWithOverride(
     val customAvatar = override.customAvatarUrl.trim().takeIf { isValidStoredCustomAvatarUrl(it) }.orEmpty()
     val hasCustomAvatar = customAvatar.isNotBlank()
     val hasTpdb = override.hasTpdbData()
-    val resolvedAvatar = resolveOverrideAvatarUrl(profile.avatarUrl, override, ltxBaseUrl)
+    val resolvedAvatar = resolveOverrideAvatarUrl(
+        baseAvatarUrl = profile.avatarUrl,
+        override = override,
+        ltxBaseUrl = ltxBaseUrl,
+        preferTpdbOverBase = profile.siteId.isNotBlank() && !isDefaultClusterSite(profile.siteId)
+    )
 
     val resolvedJapaneseName = override.customJapaneseName.trim()
         .takeIf { it.isNotBlank() && hasJapaneseScript(it) }
@@ -393,7 +402,12 @@ class ActressOverrideRepository(
             name = name,
             japaneseName = japaneseName
         ) ?: return baseAvatarUrl
-        return resolveOverrideAvatarUrl(baseAvatarUrl, override, ltxBaseUrlProvider())
+        return resolveOverrideAvatarUrl(
+            baseAvatarUrl = baseAvatarUrl,
+            override = override,
+            ltxBaseUrl = ltxBaseUrlProvider(),
+            preferTpdbOverBase = siteId.isNotBlank() && !isDefaultClusterSite(siteId)
+        )
     }
 
     suspend fun saveCustomAvatar(
