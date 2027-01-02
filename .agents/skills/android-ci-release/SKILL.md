@@ -122,3 +122,13 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
    ```
 
 5. **禁止挂起等待或轮询 CI**：推送标签后即可结束任务；`.github/workflows/release.yml` 会在发布前自动执行 `lintDebug testDebugUnitTest assembleRelease` 并将结果发送到 Telegram。
+
+## 4. 故障排查（Windows Gradle / ADB）
+
+- **Gradle 单测退出码 5（Windows）**：常驻 Gradle Daemon 偶发触发测试执行器 `finished with non-zero exit value 5` / `管道正在被关闭`，执行 `.\gradlew.bat --stop` 或改加 `--no-daemon` 即可恢复；保存完整日志排查时用 `cmd /c "... > log 2>&1"` 避免 PowerShell 混淆 stderr。
+- **Windows PowerShell 5.1 + ADB 常用技巧**：
+  - `adb` 守护进程偶发重连时，命令前先执行 `adb start-server; adb wait-for-device`。
+  - 截屏请使用 `adb shell screencap -p /sdcard/x.png` 后 `adb pull`，**禁止**使用 PowerShell `>` 重定向（会损坏 PNG 二进制字节）。
+  - 截屏若仅约 20KB（纯黑/锁屏）先检查屏幕是否熄灭；读取 `uiautomator dump` XML 时必须加 `-Encoding UTF8`，否则中文属性乱码导致匹配不到控件坐标。
+  - 快速切换深浅色复测可使用 `adb shell cmd uimode night yes` / `no`；排查 44dp 小按钮边缘伪影时可用 PowerShell `System.Drawing.Bitmap.Clone` 裁切放大特写核验。
+  - 异常排查优先同时查看 `dumpsys window | Select-String mCurrentFocus` 与 `logcat -b crash -d -t 50`。
