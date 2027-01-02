@@ -552,7 +552,7 @@
     <!-- 应用锁 -->
     <string name="profile_group_data_management">数据与备份</string>
     <string name="profile_export_data">导出数据</string>
-    <string name="profile_export_data_desc">导出历史、收藏、关注与搜索记录</string>
+    <string name="profile_export_data_desc">导出历史、收藏与关注</string>
     <string name="profile_import_data">导入数据</string>
     <string name="profile_import_data_desc">从 JSON 备份合并数据</string>
     <string name="profile_cache_computing">计算中…</string>
@@ -681,7 +681,7 @@
     <string name="profile_export_success_title">导出完成</string>
     <string name="profile_export_failed">导出失败</string>
     <string name="profile_import_confirm_title">导入数据</string>
-    <string name="profile_import_confirm_msg">将合并备份中的历史、收藏、关注、搜索记录与自定义资料，同 ID 记录以备份为准；支持自选是否包含设置项与个人密钥。</string>
+    <string name="profile_import_confirm_msg">将合并备份中的历史、收藏、关注与自定义资料，同 ID 记录以备份为准；支持自选是否包含设置项与个人密钥。</string>
     <string name="profile_import_success">导入完成</string>
     <string name="profile_import_success_title">导入完成</string>
     <string name="profile_import_failed">导入失败：%1$s</string>
@@ -713,7 +713,6 @@
     <string name="backup_summary_favorite_groups">收藏分组</string>
     <string name="backup_summary_followed_actresses">关注创作者</string>
     <string name="backup_summary_followed_groups">关注分组</string>
-    <string name="backup_summary_search_keywords">搜索记录</string>
     <string name="backup_summary_watch_days">观看时长记录</string>
     <string name="backup_summary_actress_overrides">创作者资料覆盖</string>
     <string name="backup_summary_manual_mappings">手动跨站关联</string>

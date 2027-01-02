@@ -5,11 +5,11 @@ import com.av123.video.data.db.ActressOverrideEntity
 import com.av123.video.data.db.FollowedActressGroupEntity
 import com.av123.video.data.db.FollowedActressGroupItemEntity
 import com.av123.video.data.db.HistoryEntity
-import com.av123.video.data.db.SearchKeywordEntity
 import com.av123.video.data.prefs.BackupPrefType
 import com.av123.video.data.prefs.BackupPrefValue
 import com.av123.video.data.prefs.BackupSecrets
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -29,7 +29,6 @@ class BackupCodecTest {
                     episodeIndex = 2
                 )
             ),
-            searchKeywords = listOf(SearchKeywordEntity("测试", 42)),
             followedActressGroups = listOf(FollowedActressGroupEntity(groupId = 3L, name = "精选", createdAt = 200L)),
             followedActressGroupItems = listOf(
                 FollowedActressGroupItemEntity(groupId = 3L, actressPath = "/cn/actresses/a1", addedAt = 201L)
@@ -80,12 +79,13 @@ class BackupCodecTest {
             secrets = BackupSecrets(tpdbApiToken = "tok_123")
         )
 
-        val decoded = decodeBackup(encodeBackup(data))
+        val encoded = encodeBackup(data)
+        assertFalse("导出 JSON 不应包含 searchKeywords 字段", encoded.contains("searchKeywords"))
+        val decoded = decodeBackup(encoded)
 
         assertEquals(BACKUP_SCHEMA_VERSION, decoded.schemaVersion)
         assertEquals(1_700_000_000_000L, decoded.exportedAt)
         assertEquals(data.history, decoded.history)
-        assertEquals(data.searchKeywords, decoded.searchKeywords)
         assertEquals(data.followedActressGroups, decoded.followedActressGroups)
         assertEquals(data.followedActressGroupItems, decoded.followedActressGroupItems)
         assertEquals(data.actressOverrides, decoded.actressOverrides)
@@ -112,6 +112,9 @@ class BackupCodecTest {
               ],
               "followedActresses": [
                 {"path": "/cn/actresses/legacy-a1", "name": "Legacy Actor", "avatarUrl": "", "meta": "", "followedAt": 40}
+              ],
+              "searchKeywords": [
+                {"keyword": "legacy-keyword", "searchedAt": 50}
               ]
             }
         """.trimIndent()

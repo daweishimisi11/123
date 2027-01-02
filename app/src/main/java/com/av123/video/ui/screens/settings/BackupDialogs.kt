@@ -61,7 +61,6 @@ internal data class BackupSummaryLabels(
     val favoriteGroups: String,
     val followedActresses: String,
     val followedGroups: String,
-    val searchKeywords: String,
     val watchDays: String,
     val actressOverrides: String,
     val manualMappings: String,
@@ -84,8 +83,7 @@ internal fun buildBackupSummaryRows(
     counts: BackupCounts,
     fileSizeBytes: Long,
     labels: BackupSummaryLabels,
-    selection: BackupSelection? = null,
-    includeSearchKeywords: Boolean = true
+    selection: BackupSelection? = null
 ): List<BackupSummaryRow> {
     fun formatGroupValue(groupCount: Int, itemCount: Int): String =
         if (itemCount > 0) labels.formatGroupsWithItems(groupCount, itemCount)
@@ -140,15 +138,6 @@ internal fun buildBackupSummaryRows(
                 formatGroupValue(counts.followedActressGroups, counts.followedActressGroupItems)
             )
         )
-        if (includeSearchKeywords) {
-            add(
-                dataRow(
-                    labels.searchKeywords,
-                    selection?.searchKeywords ?: true,
-                    labels.formatItems(counts.searchKeywords)
-                )
-            )
-        }
         add(
             dataRow(
                 labels.watchDays,
@@ -282,7 +271,6 @@ internal fun BackupSelectionDialog(
                                 history = false,
                                 favorites = false,
                                 followedActresses = false,
-                                searchKeywords = false,
                                 watchDaily = false,
                                 actressOverrides = false,
                                 localAvatars = false,
@@ -334,15 +322,6 @@ internal fun BackupSelectionDialog(
                     enabled = hasFollowed,
                     onCheckedChange = { selection = selection.copy(followedActresses = it) }
                 )
-                if (mode == BackupSelectionMode.IMPORT) {
-                    BackupCheckRow(
-                        title = stringResource(R.string.backup_summary_search_keywords),
-                        countText = stringResource(R.string.backup_summary_unit_items, counts.searchKeywords),
-                        checked = selection.searchKeywords,
-                        enabled = counts.searchKeywords > 0,
-                        onCheckedChange = { selection = selection.copy(searchKeywords = it) }
-                    )
-                }
                 BackupCheckRow(
                     title = stringResource(R.string.backup_summary_watch_days),
                     countText = stringResource(R.string.backup_summary_unit_days, counts.watchDays),
@@ -512,7 +491,6 @@ internal fun BackupSummaryDialog(
     val favoriteGroupsLabel = stringResource(R.string.backup_summary_favorite_groups)
     val followedActressesLabel = stringResource(R.string.backup_summary_followed_actresses)
     val followedGroupsLabel = stringResource(R.string.backup_summary_followed_groups)
-    val searchKeywordsLabel = stringResource(R.string.backup_summary_search_keywords)
     val watchDaysLabel = stringResource(R.string.backup_summary_watch_days)
     val actressOverridesLabel = stringResource(R.string.backup_summary_actress_overrides)
     val manualMappingsLabel = stringResource(R.string.backup_summary_manual_mappings)
@@ -528,7 +506,6 @@ internal fun BackupSummaryDialog(
             counts = counts,
             fileSizeBytes = fileSizeBytes,
             selection = selection,
-            includeSearchKeywords = mode == BackupSummaryMode.IMPORT,
             labels = BackupSummaryLabels(
                 fileSize = fileSizeLabel,
                 history = historyLabel,
@@ -536,7 +513,6 @@ internal fun BackupSummaryDialog(
                 favoriteGroups = favoriteGroupsLabel,
                 followedActresses = followedActressesLabel,
                 followedGroups = followedGroupsLabel,
-                searchKeywords = searchKeywordsLabel,
                 watchDays = watchDaysLabel,
                 actressOverrides = actressOverridesLabel,
                 manualMappings = manualMappingsLabel,

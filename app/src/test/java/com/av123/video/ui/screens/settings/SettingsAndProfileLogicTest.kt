@@ -181,7 +181,6 @@ class SettingsAndProfileLogicTest {
             favoriteGroups = "收藏分组",
             followedActresses = "关注创作者",
             followedGroups = "关注分组",
-            searchKeywords = "搜索记录",
             watchDays = "观看时长记录",
             actressOverrides = "创作者资料覆盖",
             manualMappings = "手动跨站关联",
@@ -206,7 +205,6 @@ class SettingsAndProfileLogicTest {
                 favoriteGroups = 2,
                 favoriteGroupItems = 5,
                 followedActresses = 6,
-                searchKeywords = 10,
                 watchDays = 4,
                 followedActressGroups = 1,
                 followedActressGroupItems = 0,
@@ -222,7 +220,6 @@ class SettingsAndProfileLogicTest {
                 history = true,
                 favorites = true,
                 followedActresses = false,
-                searchKeywords = true,
                 watchDaily = true,
                 actressOverrides = true,
                 localAvatars = false,
@@ -240,7 +237,6 @@ class SettingsAndProfileLogicTest {
                 BackupSummaryRow("收藏分组", "2 个（5 条关联）"),
                 BackupSummaryRow("关注创作者", "已跳过", muted = true),
                 BackupSummaryRow("关注分组", "已跳过", muted = true),
-                BackupSummaryRow("搜索记录", "10 条"),
                 BackupSummaryRow("观看时长记录", "4 天"),
                 BackupSummaryRow("创作者资料覆盖", "3 条"),
                 BackupSummaryRow("手动跨站关联", "2 条"),
@@ -250,23 +246,6 @@ class SettingsAndProfileLogicTest {
             ),
             rows
         )
-
-        val exportRows = buildBackupSummaryRows(
-            counts = BackupCounts(
-                history = 12,
-                favorites = 8,
-                favoriteGroups = 2,
-                favoriteGroupItems = 5,
-                followedActresses = 6,
-                searchKeywords = 10,
-                watchDays = 4
-            ),
-            fileSizeBytes = 2048L,
-            selection = BackupSelection(searchKeywords = false),
-            labels = labels,
-            includeSearchKeywords = false
-        )
-        assertFalse(exportRows.any { it.label == "搜索记录" })
     }
 
     @Test

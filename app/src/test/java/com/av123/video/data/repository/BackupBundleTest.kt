@@ -1,7 +1,6 @@
 package com.av123.video.data.repository
 
 import com.av123.video.data.db.HistoryEntity
-import com.av123.video.data.db.SearchKeywordEntity
 import com.av123.video.data.db.WatchDailyEntity
 import com.av123.video.data.prefs.BackupPrefType
 import com.av123.video.data.prefs.BackupPrefValue
@@ -30,8 +29,7 @@ class BackupBundleTest {
             spaces = linkedMapOf(
                 "default" to BackupData(
                     exportedAt = 1_700_000_000_000L,
-                    history = listOf(history("v1")),
-                    searchKeywords = listOf(SearchKeywordEntity("测试", 42))
+                    history = listOf(history("v1"))
                 ),
                 "guru" to BackupData(
                     exportedAt = 1_700_000_000_000L,
@@ -102,8 +100,7 @@ class BackupBundleTest {
             exportedAt = 99L,
             spaces = linkedMapOf(
                 "default" to BackupData(
-                    history = listOf(history("v1"), history("v2")),
-                    searchKeywords = listOf(SearchKeywordEntity("a", 1))
+                    history = listOf(history("v1"), history("v2"))
                 ),
                 "guru" to BackupData(
                     history = listOf(history("g1")),
@@ -128,7 +125,6 @@ class BackupBundleTest {
             includesSecrets = false
         )
         assertEquals(3, merged.history)
-        assertEquals(1, merged.searchKeywords)
         assertEquals(1, merged.watchDays)
         assertTrue(merged.includesSettings)
         assertEquals(1, merged.settingsFieldCount)
@@ -293,17 +289,42 @@ class BackupBundleTest {
     }
 
     @Test
-    fun backupSelection_exportExcludesSearchHistoryWhileImportKeepsLegacyCompat() {
-        val counts = BackupCounts(
-            history = 2,
-            favorites = 1,
-            favoriteGroups = 0,
-            favoriteGroupItems = 0,
-            followedActresses = 1,
-            searchKeywords = 15,
-            watchDays = 3
-        )
-        assertFalse(BackupSelection.defaultForExport(counts).searchKeywords)
-        assertTrue(BackupSelection.allForImport(counts).searchKeywords)
+    fun decodeEnvelope_ignoresLegacySearchKeywordsField() {
+        val legacyJson = """
+            {
+              "schemaVersion": 1,
+              "exportedAt": 1700000000000,
+              "history": [
+                {"videoId": "legacy-v1", "videoJson": "{}", "positionMs": 5, "durationMs": 50, "watchedAt": 30, "episodeIndex": 0}
+              ],
+              "searchKeywords": [
+                {"keyword": "old-term", "searchedAt": 123}
+              ]
+            }
+        """.trimIndent()
+        val decoded = decodeBackupEnvelope(legacyJson)
+        assertTrue(decoded is DecodedBackupEnvelope.Success)
+        val envelope = (decoded as DecodedBackupEnvelope.Success).envelope
+        assertEquals(listOf("legacy-v1"), envelope.spaces.getValue("default").history.map { it.videoId })
+
+        val bundleJson = """
+            {
+              "bundleVersion": 1,
+              "exportedAt": 1700000000000,
+              "spaces": {
+                "default": {
+                  "schemaVersion": 1,
+                  "searchKeywords": [{"keyword": "bundle-term", "searchedAt": 456}],
+                  "history": [
+                    {"videoId": "b1", "videoJson": "{}", "positionMs": 1, "durationMs": 10, "watchedAt": 2, "episodeIndex": 0}
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val bundleDecoded = decodeBackupEnvelope(bundleJson)
+        assertTrue(bundleDecoded is DecodedBackupEnvelope.Success)
+        val bundleEnvelope = (bundleDecoded as DecodedBackupEnvelope.Success).envelope
+        assertEquals(listOf("b1"), bundleEnvelope.spaces.getValue("default").history.map { it.videoId })
     }
 }

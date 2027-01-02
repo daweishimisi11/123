@@ -42,7 +42,7 @@ class BackupRepositoryTest {
     }
 
     @Test
-    fun exportImport_restoresFavoritesGroupsHistoryAndSearch() = runBlocking {
+    fun exportImport_restoresFavoritesGroupsAndHistoryWithoutSearch() = runBlocking {
         database.favoriteDao().upsertAll(
             listOf(FavoriteEntity(videoId = "v1", videoJson = "{}", favoritedAt = 100))
         )
@@ -69,10 +69,31 @@ class BackupRepositoryTest {
         assertTrue(result is BackupImportResult.Success)
         assertEquals(1, database.favoriteDao().getAll().size)
         assertEquals(1, database.historyDao().count())
-        // 导出备份不再包含搜索历史：导入后本地搜索词保持清空（旧版备份仍兼容还原）
+        // 备份不包含搜索历史：导出后导入不会还原搜索词
         assertEquals(0, database.searchKeywordDao().getAll().size)
         assertEquals(1, database.favoriteGroupDao().getAll().size)
         assertEquals(1, database.favoriteGroupDao().getAllItems().size)
+    }
+
+    @Test
+    fun import_ignoresLegacySearchKeywords() = runBlocking {
+        val legacyJson = """
+            {
+              "schemaVersion": 1,
+              "exportedAt": 1700000000000,
+              "history": [
+                {"videoId": "legacy-h1", "videoJson": "{}", "positionMs": 5, "durationMs": 50, "watchedAt": 30, "episodeIndex": 0}
+              ],
+              "searchKeywords": [
+                {"keyword": "should-not-import", "searchedAt": 100}
+              ]
+            }
+        """.trimIndent()
+
+        val result = repository.importJson(legacyJson)
+        assertTrue(result is BackupImportResult.Success)
+        assertEquals(1, database.historyDao().count())
+        assertEquals(0, database.searchKeywordDao().getAll().size)
     }
 
     @Test
