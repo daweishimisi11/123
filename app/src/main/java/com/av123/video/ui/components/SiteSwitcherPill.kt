@@ -45,7 +45,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -78,12 +77,7 @@ import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.util.rememberAppHaptics
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.glass.ChromaticAberrationMode
-import dev.chrisbanes.haze.glass.GlassStyle
-import dev.chrisbanes.haze.glass.OpticalSizeValue
-import dev.chrisbanes.haze.glass.SurfaceProfile
 import dev.chrisbanes.haze.glass.hazeGlass
-import dev.chrisbanes.haze.glass.material3.material3
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -198,40 +192,7 @@ fun SiteSwitcherPill(
 
     // 与底栏 pillStyle 同源的液态玻璃容器样式（不降低原有透明度/折射/模糊/色散）
     val containerGlassStyle = GlassStyles.switcherPillStyle(mode = glassMode)
-
-    val liftedLensBase = GlassStyle.clear.material3(containerColor = scheme.primaryContainer)
-    val liftedLensStyle = remember(glassMode, scheme, isDark, liftedLensBase) {
-        val tintBase = if (isDark) {
-            lerp(scheme.surfaceContainerHighest, scheme.primaryContainer, 0.28f)
-        } else {
-            lerp(Color.White, scheme.primaryContainer, 0.22f)
-        }
-        liftedLensBase.then {
-            backgroundColor(tintBase.copy(alpha = if (glassMode == LiquidGlassMode.ULTRA) 0.14f else 0.22f))
-            fallbackColor(scheme.primaryContainer)
-            tint(scheme.primary.copy(alpha = if (isDark) 0.12f else 0.08f))
-            optics {
-                copy(
-                    refractionStrength = if (glassMode == LiquidGlassMode.ULTRA) 0.38f else 0.24f,
-                    refractionHeightFraction = 0.26f,
-                    blurRadius = OpticalSizeValue.Fixed(if (glassMode == LiquidGlassMode.ULTRA) 1.5.dp else 0.dp)
-                )
-            }
-            chromaticAberrationStrength(if (glassMode == LiquidGlassMode.ULTRA) 0.10f else 0f)
-            chromaticAberrationMode(ChromaticAberrationMode.Simple)
-            surfaceProfile(SurfaceProfile.Circle)
-            specularIntensity(if (isDark) 0.12f else 0.18f)
-            rimHighlight(intensity = 0f, width = 0.dp, sides = 0f)
-            edgeOutline(
-                color = Color.Transparent,
-                width = 0.dp,
-                topAndBottomStrength = 0f
-            )
-            edgeShadow(Color.Transparent)
-            whitePoint(if (isDark) 0.10f else 0.03f)
-            alpha(1f)
-        }
-    }
+    val liftedLensStyle = GlassStyles.switcherLensStyle(mode = glassMode)
 
     val pressSpring = remember {
         spring<Float>(

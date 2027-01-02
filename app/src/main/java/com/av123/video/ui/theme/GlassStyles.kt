@@ -42,6 +42,10 @@ object GlassStyleTokens {
     val LENS_BLUR_ULTRA = 3.dp
     val LENS_BLUR_STANDARD = 5.dp
 
+    /** 选站胶囊抬起透镜边缘微模糊半径 */
+    val SWITCHER_LENS_BLUR_ULTRA = 1.5.dp
+    val SWITCHER_LENS_BLUR_STANDARD = 0.dp
+
     /** 下拉菜单 / Popup 纯模糊半径（统一比旧年份菜单 18/12dp 略轻，配合 depth=1f 无清晰穿透） */
     val MENU_BLUR_ULTRA = 15.dp
     val MENU_BLUR_STANDARD = 10.dp
@@ -459,6 +463,80 @@ object GlassStyles {
                         if (isDark) GlassStyleTokens.DARK_LENS_BRIGHTNESS_MULTIPLIER - 1f else 0.03f
                     )
                     chromaMultiplier(if (isDark) 1.12f else 1.06f)
+                    alpha(1f)
+                }
+            }
+        }
+    }
+
+    /** 选站胶囊抬起透镜样式（与 [lensStyle] 同属 Clear 家族，采用温和折射参数确保小字清晰锐利） */
+    @Composable
+    fun switcherLensStyle(
+        mode: LiquidGlassMode = LocalLiquidGlassMode.current,
+        colorScheme: ColorScheme = MaterialTheme.colorScheme
+    ): GlassStyle {
+        val isDark = colorScheme.surface.luminance() < 0.5f
+        val tintBase = if (isDark) {
+            lerp(colorScheme.surfaceContainerHighest, colorScheme.primaryContainer, 0.28f)
+        } else {
+            lerp(Color.White, colorScheme.primaryContainer, 0.22f)
+        }
+        val base = GlassStyle.clear.material3(containerColor = colorScheme.primaryContainer)
+        return remember(mode, colorScheme, isDark, tintBase, base) {
+            when (mode) {
+                LiquidGlassMode.NONE -> solidFallbackStyle(
+                    container = colorScheme.primaryContainer,
+                    outline = Color.Transparent,
+                    isDark = isDark
+                )
+                LiquidGlassMode.STANDARD -> base.then {
+                    backgroundColor(tintBase.copy(alpha = 0.22f))
+                    fallbackColor(colorScheme.primaryContainer)
+                    tint(colorScheme.primary.copy(alpha = if (isDark) 0.12f else 0.08f))
+                    optics {
+                        copy(
+                            refractionStrength = 0.24f,
+                            refractionHeightFraction = 0.26f,
+                            blurRadius = OpticalSizeValue.Fixed(GlassStyleTokens.SWITCHER_LENS_BLUR_STANDARD)
+                        )
+                    }
+                    chromaticAberrationStrength(0f)
+                    chromaticAberrationMode(ChromaticAberrationMode.Simple)
+                    surfaceProfile(SurfaceProfile.Circle)
+                    specularIntensity(if (isDark) 0.12f else 0.18f)
+                    rimHighlight(intensity = 0f, width = 0.dp, sides = 0f)
+                    edgeOutline(
+                        color = Color.Transparent,
+                        width = 0.dp,
+                        topAndBottomStrength = 0f
+                    )
+                    edgeShadow(Color.Transparent)
+                    whitePoint(if (isDark) 0.10f else 0.03f)
+                    alpha(1f)
+                }
+                LiquidGlassMode.ULTRA -> base.then {
+                    backgroundColor(tintBase.copy(alpha = 0.14f))
+                    fallbackColor(colorScheme.primaryContainer)
+                    tint(colorScheme.primary.copy(alpha = if (isDark) 0.12f else 0.08f))
+                    optics {
+                        copy(
+                            refractionStrength = 0.38f,
+                            refractionHeightFraction = 0.26f,
+                            blurRadius = OpticalSizeValue.Fixed(GlassStyleTokens.SWITCHER_LENS_BLUR_ULTRA)
+                        )
+                    }
+                    chromaticAberrationStrength(0.10f)
+                    chromaticAberrationMode(ChromaticAberrationMode.Simple)
+                    surfaceProfile(SurfaceProfile.Circle)
+                    specularIntensity(if (isDark) 0.12f else 0.18f)
+                    rimHighlight(intensity = 0f, width = 0.dp, sides = 0f)
+                    edgeOutline(
+                        color = Color.Transparent,
+                        width = 0.dp,
+                        topAndBottomStrength = 0f
+                    )
+                    edgeShadow(Color.Transparent)
+                    whitePoint(if (isDark) 0.10f else 0.03f)
                     alpha(1f)
                 }
             }

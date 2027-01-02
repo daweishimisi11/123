@@ -289,7 +289,7 @@ fun GlassIconButton(
         Box(
             modifier = modifier
                 .size(size)
-                .elasticPress(enabled = enabled)
+                .elasticPress(enabled = enabled, highlightShape = shape)
                 .appGlassSurface(
                     hazeState = hazeState,
                     style = buttonStyle,
@@ -364,7 +364,12 @@ fun GlassGroupIconButton(
         Box(
             modifier = modifier
                 .size(size)
-                .elasticPress(enabled = enabled, pressedScale = 1.08f, maxDragOffset = 2.dp)
+                .elasticPress(
+                    enabled = enabled,
+                    pressedScale = 1.08f,
+                    maxDragOffset = 2.dp,
+                    highlightShape = CircleShape
+                )
                 .clip(CircleShape)
                 .clickable(
                     enabled = enabled,
