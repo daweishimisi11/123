@@ -4,9 +4,21 @@ import com.av123.video.ui.icons.AppIcons
 
 import com.av123.video.ui.theme.AppShapes
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicTextField
@@ -97,6 +109,8 @@ import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.floatingHeaderTopInset
+import com.av123.video.ui.components.rememberSystemMotionEnabled
+import com.av123.video.ui.lock.LocalAppLockState
 import com.av123.video.ui.components.GlassButtonGroup
 import com.av123.video.ui.components.GlassGroupIconButton
 import com.av123.video.ui.components.GlassIconButton
@@ -121,6 +135,7 @@ import com.av123.video.ui.util.rememberAppHaptics
 import com.av123.video.data.prefs.LiquidGlassMode
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -267,13 +282,82 @@ fun SearchScreen(
         else -> SearchSurface.Results
     }
     val hasSwitcherPill = visibleSites.size > 1
+    val motionEnabled = rememberSystemMotionEnabled()
+    val isLockedOrPending = LocalAppLockState.current?.isLockedOrPendingRelock() == true
+    val animateOverlays = motionEnabled && !isLockedOrPending
+    val suggestionsEnter = remember(animateOverlays) {
+        if (animateOverlays) {
+            fadeIn(
+                animationSpec = tween(
+                    durationMillis = Motion.FADE_THROUGH_MS,
+                    easing = Motion.EmphasizedDecelerateEasing
+                )
+            ) + slideInVertically(
+                animationSpec = tween(
+                    durationMillis = Motion.FADE_THROUGH_MS,
+                    easing = Motion.EmphasizedDecelerateEasing
+                ),
+                initialOffsetY = { -it / 8 }
+            )
+        } else {
+            EnterTransition.None
+        }
+    }
+    val suggestionsExit = remember(animateOverlays) {
+        if (animateOverlays) {
+            fadeOut(
+                animationSpec = tween(
+                    durationMillis = Motion.OVERLAY_MS,
+                    easing = Motion.EmphasizedAccelerateEasing
+                )
+            ) + slideOutVertically(
+                animationSpec = tween(
+                    durationMillis = Motion.OVERLAY_MS,
+                    easing = Motion.EmphasizedAccelerateEasing
+                ),
+                targetOffsetY = { -it / 8 }
+            ) + scaleOut(
+                animationSpec = tween(
+                    durationMillis = Motion.OVERLAY_MS,
+                    easing = Motion.EmphasizedAccelerateEasing
+                ),
+                targetScale = 0.965f,
+                transformOrigin = TransformOrigin(0.5f, 0f)
+            )
+        } else {
+            ExitTransition.None
+        }
+    }
+    val idleQuery = input.trim()
+    val showIdleSuggestions = !isLockedOrPending &&
+        currentSurface == SearchSurface.Idle &&
+        activeSupportsSuggestions &&
+        idleQuery.isNotEmpty() &&
+        (suggestions.isNotEmpty() || suggestionsLoading)
+    val idleSuggestionsSnapshot = remember { mutableStateOf<List<SearchSuggestion>>(emptyList()) }
+    val idleLoadingSnapshot = remember { mutableStateOf(false) }
+    LaunchedEffect(showIdleSuggestions, suggestions, suggestionsLoading) {
+        if (showIdleSuggestions) {
+            idleSuggestionsSnapshot.value = suggestions
+            idleLoadingSnapshot.value = suggestionsLoading
+        }
+    }
     // 已有搜索结果时重新键入新关键词：计算是否显示悬浮联想面板
-    val showFloatingSuggestions = activeSupportsSuggestions &&
+    val showFloatingSuggestions = !isLockedOrPending &&
+        activeSupportsSuggestions &&
         ui.keyword.isNotBlank() &&
-        input.trim().isNotEmpty() &&
-        input.trim() != ui.keyword &&
+        idleQuery.isNotEmpty() &&
+        idleQuery != ui.keyword &&
         (suggestions.isNotEmpty() || suggestionsLoading)
     val showFloatingSuggestionsPanel = showFloatingSuggestions && suggestions.isNotEmpty()
+    val floatingSuggestionsSnapshot = remember { mutableStateOf<List<SearchSuggestion>>(emptyList()) }
+    val floatingLoadingSnapshot = remember { mutableStateOf(false) }
+    LaunchedEffect(showFloatingSuggestions, suggestions, suggestionsLoading) {
+        if (showFloatingSuggestions) {
+            floatingSuggestionsSnapshot.value = suggestions
+            floatingLoadingSnapshot.value = suggestionsLoading
+        }
+    }
     val showResultsPill by remember(
         currentSurface,
         hasSwitcherPill,
@@ -376,6 +460,7 @@ fun SearchScreen(
                         gridState = resultsGridState,
                         listLayout = listLayout,
                         hideHeaderForSuggestions = showFloatingSuggestionsPanel,
+                        animateHeaderFade = animateOverlays,
                         onPreview = { previewVideo = it },
                         onVideoClick = onVideoClick,
                         onPageSelected = { page -> viewModel.search(ui.keyword, page) }
@@ -496,47 +581,57 @@ fun SearchScreen(
         )
 
         // 以下源外兄弟浮层均置于 FloatingGlassHeader 之后，避免被顶栏 overflowHeight 渐进模糊遮罩覆盖。
-        // 搜索前：切站胶囊与联想面板
-        if (currentSurface == SearchSurface.Idle) {
-            val idleQuery = input.trim()
-            val showIdleSuggestions = activeSupportsSuggestions &&
-                idleQuery.isNotEmpty() &&
-                (suggestions.isNotEmpty() || suggestionsLoading)
-            if (hasSwitcherPill || showIdleSuggestions) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .padding(top = floatingHeaderTopInset() + 6.dp)
-                ) {
-                    if (hasSwitcherPill) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SiteSwitcherPill(
-                                sites = visibleSites,
-                                activeSiteId = ui.siteId,
-                                onSelectSite = switchSearchSite,
-                                selectionFraction = null,
-                                hazeState = pageHazeState
-                            )
-                        }
-                    }
-                    if (showIdleSuggestions) {
-                        SearchSuggestionsPanel(
-                            suggestions = suggestions,
-                            isLoading = suggestionsLoading,
-                            hazeState = pageHazeState,
-                            onSuggestionClick = handleSuggestionClick,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                    }
-                }
+        // 搜索前：切站胶囊
+        if (currentSurface == SearchSurface.Idle && hasSwitcherPill) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(top = floatingHeaderTopInset() + 6.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SiteSwitcherPill(
+                    sites = visibleSites,
+                    activeSiteId = ui.siteId,
+                    onSelectSite = switchSearchSite,
+                    selectionFraction = null,
+                    hazeState = pageHazeState
+                )
             }
+        }
+
+        // 搜索前：联想面板（独立置于 Idle 条件之外，提交搜索/清空输入时保留快照柔和退场且禁用点击）
+        AnimatedVisibility(
+            visible = showIdleSuggestions,
+            enter = suggestionsEnter,
+            exit = suggestionsExit,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(
+                    top = floatingHeaderTopInset() + 6.dp + if (hasSwitcherPill) 46.dp else 0.dp,
+                    start = 16.dp,
+                    end = 16.dp
+                ),
+            label = "searchIdleSuggestions"
+        ) {
+            val isInteractive = transition.targetState == EnterExitState.Visible && !isLockedOrPending
+            val displaySuggestions = if (isInteractive) suggestions else idleSuggestionsSnapshot.value
+            val displayLoading = if (isInteractive) {
+                suggestionsLoading
+            } else {
+                idleLoadingSnapshot.value && displaySuggestions.isEmpty()
+            }
+            SearchSuggestionsPanel(
+                suggestions = displaySuggestions,
+                isLoading = displayLoading,
+                interactive = isInteractive,
+                hazeState = pageHazeState,
+                onSuggestionClick = handleSuggestionClick,
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
         }
 
         // 搜索结果态：切站胶囊随第 0 项平移；外层 clipToBounds 贴合顶栏底边，向上滚入顶栏下方时干净裁剪不压搜索框
@@ -565,19 +660,33 @@ fun SearchScreen(
         }
 
         // 已有搜索结果时重新键入新关键词：在玻璃顶栏下方悬浮展示联想面板（首行不被顶栏渐进模糊遮盖）
-        if (showFloatingSuggestions) {
+        AnimatedVisibility(
+            visible = showFloatingSuggestions,
+            enter = suggestionsEnter,
+            exit = suggestionsExit,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(
+                    top = floatingHeaderTopInset() + 6.dp,
+                    start = 16.dp,
+                    end = 16.dp
+                ),
+            label = "searchFloatingSuggestions"
+        ) {
+            val isInteractive = transition.targetState == EnterExitState.Visible && !isLockedOrPending
+            val displaySuggestions = if (isInteractive) suggestions else floatingSuggestionsSnapshot.value
+            val displayLoading = if (isInteractive) {
+                suggestionsLoading
+            } else {
+                floatingLoadingSnapshot.value && displaySuggestions.isEmpty()
+            }
             SearchSuggestionsPanel(
-                suggestions = suggestions,
-                isLoading = suggestionsLoading,
+                suggestions = displaySuggestions,
+                isLoading = displayLoading,
+                interactive = isInteractive,
                 hazeState = pageHazeState,
-                onSuggestionClick = handleSuggestionClick,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(
-                        top = floatingHeaderTopInset() + 6.dp,
-                        start = 16.dp,
-                        end = 16.dp
-                    )
+                onSuggestionClick = handleSuggestionClick
             )
         }
 
@@ -689,6 +798,7 @@ private fun suggestionGroupLabel(group: String): String = when (group.lowercase(
 private fun SearchSuggestionsPanel(
     suggestions: List<SearchSuggestion>,
     isLoading: Boolean,
+    interactive: Boolean,
     hazeState: dev.chrisbanes.haze.HazeState?,
     onSuggestionClick: (SearchSuggestion) -> Unit,
     modifier: Modifier = Modifier
@@ -751,7 +861,7 @@ private fun SearchSuggestionsPanel(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 320.dp)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(rememberScrollState(), enabled = interactive)
                 ) {
                     suggestions.forEachIndexed { index, item ->
                         if (index > 0) {
@@ -763,7 +873,7 @@ private fun SearchSuggestionsPanel(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSuggestionClick(item) }
+                                .clickable(enabled = interactive) { onSuggestionClick(item) }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -976,10 +1086,28 @@ private fun SearchResults(
     gridState: LazyGridState,
     listLayout: Boolean,
     hideHeaderForSuggestions: Boolean,
+    animateHeaderFade: Boolean,
     onPreview: (Video) -> Unit,
     onVideoClick: (siteId: String, videoId: String) -> Unit,
     onPageSelected: (Int) -> Unit
 ) {
+    val headerAlpha = animateFloatAsState(
+        targetValue = if (hideHeaderForSuggestions) 0f else 1f,
+        animationSpec = if (!animateHeaderFade) {
+            snap()
+        } else if (hideHeaderForSuggestions) {
+            tween(
+                durationMillis = Motion.OVERLAY_MS,
+                easing = Motion.EmphasizedAccelerateEasing
+            )
+        } else {
+            tween(
+                durationMillis = Motion.FADE_THROUGH_MS,
+                easing = Motion.EmphasizedDecelerateEasing
+            )
+        },
+        label = "searchResultHeaderAlpha"
+    )
     ScrollToTopOnChangeEffect(
         stateKey = "${ui.siteId}|${ui.keyword}|${ui.page}",
         onScrollToTop = { gridState.scrollToItem(0) }
@@ -1017,7 +1145,7 @@ private fun SearchResults(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .weight(1f)
-                        .graphicsLayer { alpha = if (hideHeaderForSuggestions) 0f else 1f },
+                        .graphicsLayer { alpha = headerAlpha.value },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

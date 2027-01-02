@@ -1,9 +1,22 @@
 package com.av123.video.ui.screens.downloads
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.ButtonDefaults
@@ -16,12 +29,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -44,8 +62,10 @@ import com.av123.video.ui.components.GlassGroupIconButton
 import com.av123.video.ui.components.GlassIconButton
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.floatingHeaderTopInset
+import com.av123.video.ui.components.rememberSystemMotionEnabled
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.lock.LocalAppLockState
 import com.av123.video.ui.screens.storage.MANUAL_DOWNLOAD_DELETE_BODY
 import com.av123.video.ui.screens.storage.MANUAL_DOWNLOAD_DELETE_TITLE
 import com.av123.video.ui.screens.storage.withLocal123Covers
@@ -527,122 +547,279 @@ fun DownloadsScreen(
             offlineVideos.filter { it.cacheItemKey in selectedCompletedKeys }
         }
 
-        Crossfade(
-            targetState = selectionMode,
-            animationSpec = Motion.FadeThrough,
-            modifier = Modifier.align(Alignment.TopCenter),
-            label = "downloadsTopBar"
-        ) { selecting ->
-            if (selecting) {
-                val count = if (isActivePage) selectedActiveKeys.size else selectedCompletedKeys.size
-                val allSelected = if (isActivePage) {
-                    activeTasks.isNotEmpty() && selectedActiveKeys.size == activeTasks.size
-                } else {
-                    selectableCompletedKeys.isNotEmpty() &&
-                        selectedCompletedKeys.size == selectableCompletedKeys.size
-                }
-                DownloadsSelectionTopBar(
-                    isActiveTab = isActivePage,
-                    count = count,
-                    allSelected = allSelected,
-                    canPauseSelected = selectedTasks.any {
-                        it.status == OfflineDownloadStatus.DOWNLOADING
-                    },
-                    canResumeSelected = selectedTasks.any {
-                        it.status == OfflineDownloadStatus.PAUSED ||
-                            it.status == OfflineDownloadStatus.FAILED
-                    },
-                    pagerState = pagerState,
-                    activeCount = activeTasks.size,
-                    completedCount = offlineVideos.size,
-                    hazeState = pageHazeState,
-                    onSelectPage = { page ->
-                        scope.launch { pagerState.animateScrollToPage(page) }
-                    },
-                    onClose = { exitSelection() },
-                    onToggleAll = {
-                        if (isActivePage) {
-                            selectedActiveKeys = if (allSelected) {
-                                emptySet()
-                            } else {
-                                activeTasks.map { it.taskKey }.toSet()
-                            }
-                        } else {
-                            selectedCompletedKeys = if (allSelected) {
-                                emptySet()
-                            } else {
-                                selectableCompletedKeys
-                            }
-                        }
-                    },
-                    onPauseSelected = {
-                        pauseTasks(selectedTasks)
-                        exitSelection()
-                    },
-                    onResumeSelected = {
-                        resumeTasks(selectedTasks)
-                        exitSelection()
-                    },
-                    onDeleteSelected = {
-                        if (isActivePage) {
-                            if (selectedTasks.isNotEmpty()) {
-                                pendingBatchCancelTasks = selectedTasks
-                            }
-                        } else {
-                            if (selectedCompletedItems.isNotEmpty()) {
-                                pendingBatchDeleteVideos = selectedCompletedItems
-                            }
-                        }
-                    }
+        val motionEnabled = rememberSystemMotionEnabled()
+        val isLockedOrPending = LocalAppLockState.current?.isLockedOrPendingRelock() == true
+        val animateTopBars = motionEnabled && !isLockedOrPending
+        val selectionTransitionState = remember { MutableTransitionState(selectionMode) }
+        selectionTransitionState.targetState = selectionMode
+        val currentCount = if (isActivePage) selectedActiveKeys.size else selectedCompletedKeys.size
+        val currentAllSelected = if (isActivePage) {
+            activeTasks.isNotEmpty() && selectedActiveKeys.size == activeTasks.size
+        } else {
+            selectableCompletedKeys.isNotEmpty() &&
+                selectedCompletedKeys.size == selectableCompletedKeys.size
+        }
+        val currentCanPause = selectedTasks.any { it.status == OfflineDownloadStatus.DOWNLOADING }
+        val currentCanResume = selectedTasks.any {
+            it.status == OfflineDownloadStatus.PAUSED || it.status == OfflineDownloadStatus.FAILED
+        }
+        var lastCount by remember { mutableIntStateOf(0) }
+        var lastAllSelected by remember { mutableStateOf(false) }
+        var lastIsActiveTab by remember { mutableStateOf(isActivePage) }
+        var lastCanPause by remember { mutableStateOf(false) }
+        var lastCanResume by remember { mutableStateOf(false) }
+        LaunchedEffect(
+            selectionMode,
+            currentCount,
+            currentAllSelected,
+            isActivePage,
+            currentCanPause,
+            currentCanResume
+        ) {
+            if (selectionMode) {
+                lastCount = currentCount
+                lastAllSelected = currentAllSelected
+                lastIsActiveTab = isActivePage
+                lastCanPause = currentCanPause
+                lastCanResume = currentCanResume
+            }
+        }
+        val selectionEnter = remember(animateTopBars) {
+            if (animateTopBars) {
+                fadeIn(
+                    animationSpec = tween(
+                        durationMillis = Motion.FADE_THROUGH_MS,
+                        easing = Motion.EmphasizedDecelerateEasing
+                    )
+                ) + slideInVertically(
+                    animationSpec = tween(
+                        durationMillis = Motion.FADE_THROUGH_MS,
+                        easing = Motion.EmphasizedDecelerateEasing
+                    ),
+                    initialOffsetY = { -it / 8 }
                 )
             } else {
-                FloatingGlassHeader(
-                    hazeState = pageHazeState,
-                    bottomHeight = DOWNLOADS_TAB_BAR_HEIGHT,
-                    overflowHeight = 28.dp,
-                    bottomContent = {
-                        DownloadsGlassTabBar(
-                            pagerState = pagerState,
-                            activeCount = activeTasks.size,
-                            completedCount = offlineVideos.size,
-                            hazeState = pageHazeState,
-                            onSelectPage = { page ->
-                                scope.launch { pagerState.animateScrollToPage(page) }
+                EnterTransition.None
+            }
+        }
+        val selectionExit = remember(animateTopBars) {
+            if (animateTopBars) {
+                fadeOut(
+                    animationSpec = tween(
+                        durationMillis = Motion.OVERLAY_MS,
+                        easing = Motion.EmphasizedAccelerateEasing
+                    )
+                ) + slideOutVertically(
+                    animationSpec = tween(
+                        durationMillis = Motion.OVERLAY_MS,
+                        easing = Motion.EmphasizedAccelerateEasing
+                    ),
+                    targetOffsetY = { -it / 8 }
+                ) + scaleOut(
+                    animationSpec = tween(
+                        durationMillis = Motion.OVERLAY_MS,
+                        easing = Motion.EmphasizedAccelerateEasing
+                    ),
+                    targetScale = 0.965f,
+                    transformOrigin = TransformOrigin(0.5f, 0f)
+                )
+            } else {
+                ExitTransition.None
+            }
+        }
+        val isSelectionFullyShown = selectionMode &&
+            selectionTransitionState.isIdle &&
+            selectionTransitionState.currentState
+        val normalBarInteractive = !selectionMode && selectionTransitionState.isIdle
+        val normalBarAlpha by animateFloatAsState(
+            targetValue = if (selectionMode) 0f else 1f,
+            animationSpec = if (!animateTopBars) {
+                snap()
+            } else if (selectionMode) {
+                tween(
+                    durationMillis = Motion.OVERLAY_MS,
+                    easing = Motion.EmphasizedAccelerateEasing
+                )
+            } else {
+                tween(
+                    durationMillis = Motion.FADE_THROUGH_MS,
+                    easing = Motion.EmphasizedDecelerateEasing
+                )
+            },
+            label = "downloadsNormalTopBarAlpha"
+        )
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+        ) {
+            if (!isSelectionFullyShown) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { alpha = normalBarAlpha }
+                        .then(
+                            if (normalBarInteractive) {
+                                Modifier
+                            } else {
+                                Modifier.pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent(PointerEventPass.Initial)
+                                                .changes
+                                                .forEach { it.consume() }
+                                        }
+                                    }
+                                }
                             }
                         )
-                    },
-                    navigationIcon = {
-                        GlassIconButton(
-                            onClick = {
-                                haptics.tick()
-                                onBack()
-                            },
-                            hazeState = pageHazeState
-                        ) {
-                            Icon(
-                                AppIcons.ArrowBack,
-                                contentDescription = stringResource(R.string.downloads_back)
+                ) {
+                    FloatingGlassHeader(
+                        hazeState = pageHazeState,
+                        bottomHeight = DOWNLOADS_TAB_BAR_HEIGHT,
+                        overflowHeight = 28.dp,
+                        bottomContent = {
+                            DownloadsGlassTabBar(
+                                pagerState = pagerState,
+                                activeCount = activeTasks.size,
+                                completedCount = offlineVideos.size,
+                                hazeState = pageHazeState,
+                                onSelectPage = { page ->
+                                    if (normalBarInteractive) {
+                                        scope.launch { pagerState.animateScrollToPage(page) }
+                                    }
+                                }
                             )
+                        },
+                        navigationIcon = {
+                            GlassIconButton(
+                                onClick = {
+                                    if (normalBarInteractive) {
+                                        haptics.tick()
+                                        onBack()
+                                    }
+                                },
+                                hazeState = pageHazeState
+                            ) {
+                                Icon(
+                                    AppIcons.ArrowBack,
+                                    contentDescription = stringResource(R.string.downloads_back)
+                                )
+                            }
+                        },
+                        title = {
+                            FloatingHeaderTitle(text = stringResource(R.string.downloads_title))
+                        },
+                        actions = {
+                            GlassIconButton(
+                                onClick = {
+                                    if (normalBarInteractive) {
+                                        haptics.tick()
+                                        onOpenStorage()
+                                    }
+                                },
+                                hazeState = pageHazeState
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.CleaningServices,
+                                    contentDescription = "存储空间"
+                                )
+                            }
                         }
-                    },
-                    title = {
-                        FloatingHeaderTitle(text = stringResource(R.string.downloads_title))
-                    },
-                    actions = {
-                        GlassIconButton(
-                            onClick = {
-                                haptics.tick()
-                                onOpenStorage()
-                            },
-                            hazeState = pageHazeState
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.CleaningServices,
-                                contentDescription = "存储空间"
-                            )
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visibleState = selectionTransitionState,
+                enter = selectionEnter,
+                exit = selectionExit,
+                label = "downloadsSelectionTopBar"
+            ) {
+                val isInteractive = transition.targetState == EnterExitState.Visible && !isLockedOrPending
+                val displayIsActiveTab = if (isInteractive) isActivePage else lastIsActiveTab
+                val displayCount = if (isInteractive) currentCount else lastCount
+                val displayAllSelected = if (isInteractive) currentAllSelected else lastAllSelected
+                val displayCanPause = if (isInteractive) currentCanPause else lastCanPause
+                val displayCanResume = if (isInteractive) currentCanResume else lastCanResume
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (isInteractive) {
+                                Modifier
+                            } else {
+                                Modifier.pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent(PointerEventPass.Initial)
+                                                .changes
+                                                .forEach { it.consume() }
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                ) {
+                    DownloadsSelectionTopBar(
+                        isActiveTab = displayIsActiveTab,
+                        count = displayCount,
+                        allSelected = displayAllSelected,
+                        canPauseSelected = displayCanPause,
+                        canResumeSelected = displayCanResume,
+                        pagerState = pagerState,
+                        activeCount = activeTasks.size,
+                        completedCount = offlineVideos.size,
+                        hazeState = pageHazeState,
+                        onSelectPage = { page ->
+                            if (isInteractive) {
+                                scope.launch { pagerState.animateScrollToPage(page) }
+                            }
+                        },
+                        onClose = {
+                            if (isInteractive) exitSelection()
+                        },
+                        onToggleAll = {
+                            if (!isInteractive) return@DownloadsSelectionTopBar
+                            if (isActivePage) {
+                                selectedActiveKeys = if (currentAllSelected) {
+                                    emptySet()
+                                } else {
+                                    activeTasks.map { it.taskKey }.toSet()
+                                }
+                            } else {
+                                selectedCompletedKeys = if (currentAllSelected) {
+                                    emptySet()
+                                } else {
+                                    selectableCompletedKeys
+                                }
+                            }
+                        },
+                        onPauseSelected = {
+                            if (!isInteractive) return@DownloadsSelectionTopBar
+                            pauseTasks(selectedTasks)
+                            exitSelection()
+                        },
+                        onResumeSelected = {
+                            if (!isInteractive) return@DownloadsSelectionTopBar
+                            resumeTasks(selectedTasks)
+                            exitSelection()
+                        },
+                        onDeleteSelected = {
+                            if (!isInteractive) return@DownloadsSelectionTopBar
+                            if (isActivePage) {
+                                if (selectedTasks.isNotEmpty()) {
+                                    pendingBatchCancelTasks = selectedTasks
+                                }
+                            } else {
+                                if (selectedCompletedItems.isNotEmpty()) {
+                                    pendingBatchDeleteVideos = selectedCompletedItems
+                                }
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
         }
 
