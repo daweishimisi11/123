@@ -429,7 +429,9 @@ internal object GuruParsers {
         } else {
             null
         }
-        val filters = parseVideoListSortFilters(doc, normalizedRequest, baseUrl)
+        val sortFilters = parseVideoListSortFilters(doc, normalizedRequest, baseUrl)
+        val scopeFilter = parseTagsRelatedFilter(doc, normalizedRequest, baseUrl)
+        val filters = if (scopeFilter != null) sortFilters + scopeFilter else sortFilters
 
         return CategoryPage(
             videos = videos,
@@ -1201,6 +1203,128 @@ internal object GuruParsers {
             views = views,
             siteId = GURU_SITE_ID
         )
+    }
+
+    /** 列表页支持的排序路径段（保留 `/sites/`、`/networks/`、`/models/` 与模型分类子路径） */
+    val ALLOWED_VIDEO_LIST_SORTS: Set<String> = setOf(
+        "most-popular",
+        "top-rated"
+    )
+
+    /** 剥离列表页路径末尾的页码段与排序段，保留基础实体或 `model/category` 作用域路径 */
+    internal fun stripListSortAndPage(rawPath: String): String {
+        var clean = rawPath.substringBefore('?').trim()
+        if (clean.isBlank()) return "/"
+        if (!clean.startsWith("/")) clean = "/$clean"
+        if (!clean.endsWith("/")) clean = "$clean/"
+        clean = clean.replace(Regex("""/\d+/$"""), "/")
+        for (sortSeg in ALLOWED_VIDEO_LIST_SORTS) {
+            val suffix = "/$sortSeg/"
+            if (clean.endsWith(suffix, ignoreCase = true)) {
+                clean = clean.substring(0, clean.length - suffix.length + 1)
+                break
+            }
+        }
+        return clean.ifBlank { "/" }
+    }
+
+    /** 从排序选项路径中提取受支持的排序段（`most-popular` / `top-rated`），默认/最新返回空串 */
+    internal fun extractVideoListSortSegment(rawSortRoute: String): String {
+        val clean = rawSortRoute.substringBefore('?').trim().trimEnd('/')
+        if (clean.isBlank()) return ""
+        val lastSeg = clean.substringAfterLast('/').lowercase(Locale.ROOT)
+        return lastSeg.takeIf { it in ALLOWED_VIDEO_LIST_SORTS }.orEmpty()
+    }
+
+    /**
+     * 解析 `.tags-related.seo__tags` 单选切换栏：
+     * - 片商页（`/sites/{slug}/`）与网络页（`/networks/{slug}/`）：姊妹片商与整个网络（`key = "network_site"`，保留独立命名空间）；
+     * - 创作者页（`/models/{slug}/` 与 `/models/{slug}/{cat}/`）：类别单选（`key = "category"`，其中 `4K` 实测为伪 4K，统一展示为 `1080p`）。
+     */
+    internal fun parseTagsRelatedFilter(
+        doc: Document,
+        normalizedPath: String,
+        baseUrl: String
+    ): FilterGroup? {
+        val cleanPath = normalizedPath.substringBefore('?')
+        val isModelPage = cleanPath.startsWith("/models/")
+        val isStudioOrNetworkPage = cleanPath.startsWith("/sites/") || cleanPath.startsWith("/networks/")
+        if (!isModelPage && !isStudioOrNetworkPage) return null
+
+        val container = doc.selectFirst(".tags-related.seo__tags")
+            ?: doc.selectFirst(".tags-related")
+            ?: return null
+
+        val options = mutableListOf<FilterOption>()
+        val seenPaths = HashSet<String>()
+        var activePath: String? = null
+
+        container.select("a[href]").forEach { link ->
+            val href = link.attr("href").trim()
+            if (href.isBlank() || isBlockedAdUrl(href)) return@forEach
+            val path = normalizeEnglishPath(href, baseUrl)
+            val optionCleanPath = path.substringBefore('?')
+            if (isBrokenRoutePath(path)) return@forEach
+            val validNamespace = if (isModelPage) {
+                optionCleanPath.startsWith("/models/")
+            } else {
+                optionCleanPath.startsWith("/sites/") || optionCleanPath.startsWith("/networks/")
+            }
+            if (!validNamespace) return@forEach
+
+            if (link.hasClass("all_network")) {
+                activePath = optionCleanPath
+            }
+            if (!seenPaths.add(optionCleanPath)) return@forEach
+
+            val rawLabel = link.text().trim().ifBlank { link.attr("title").trim() }
+            if (rawLabel.isBlank()) return@forEach
+            val displayLabel = localizeScopeOptionLabel(rawLabel, optionCleanPath, isModelPage)
+            options += FilterOption(value = optionCleanPath, label = displayLabel)
+        }
+
+        if (options.size < 2) return null
+
+        // 确保「全部」位于首位，保证 Reset 始终回到整个网络或该创作者全部作品
+        val allIndex = options.indexOfFirst { it.label == "全部" }
+        val orderedOptions = if (allIndex > 0) {
+            listOf(options[allIndex]) + options.filterIndexed { idx, _ -> idx != allIndex }
+        } else {
+            options
+        }
+
+        val fallbackPath = stripListSortAndPage(cleanPath)
+        val selectedValue = activePath?.takeIf { ap -> orderedOptions.any { it.value == ap } }
+            ?: orderedOptions.firstOrNull { it.value == fallbackPath }?.value
+            ?: orderedOptions.first().value
+
+        return FilterGroup(
+            key = if (isModelPage) "category" else "network_site",
+            label = if (isModelPage) "类别" else "片商",
+            options = orderedOptions,
+            selectedValue = selectedValue
+        )
+    }
+
+    private fun localizeScopeOptionLabel(
+        rawLabel: String,
+        optionPath: String,
+        isModelPage: Boolean
+    ): String {
+        val trimmed = rawLabel.trim()
+        return if (isModelPage) {
+            when {
+                trimmed.equals("All Videos", ignoreCase = true) -> "全部"
+                trimmed.equals("4K", ignoreCase = true) ||
+                    optionPath.trimEnd('/').endsWith("/4k", ignoreCase = true) -> "1080p"
+                else -> trimmed
+            }
+        } else {
+            when {
+                trimmed.equals("All Network Videos", ignoreCase = true) -> "全部"
+                else -> trimmed
+            }
+        }
     }
 
     private fun parseVideoListSortFilters(

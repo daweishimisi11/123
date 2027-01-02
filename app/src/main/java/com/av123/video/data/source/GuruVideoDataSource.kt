@@ -142,20 +142,30 @@ class GuruVideoDataSource(
                 )
             }
             else -> {
+                val scopePath = resolveScopePath(params, baseUrl)
                 val sortRoute = (params["sort"] ?: params["sort_path"]).orEmpty().trim()
-                val effectiveNormalized = if (sortRoute.startsWith("/")) {
-                    GuruParsers.normalizeEnglishPath(sortRoute, baseUrl)
+                if (scopePath != null) {
+                    val baseScope = GuruParsers.stripListSortAndPage(scopePath)
+                    val sortSeg = GuruParsers.extractVideoListSortSegment(sortRoute)
+                    val withSort = if (sortSeg.isNotEmpty()) "$baseScope$sortSeg/" else baseScope
+                    val paged = appendPageSegment(withSort, safePage)
+                    val query = normalized.substringAfter('?', "")
+                    if (query.isBlank()) paged else "$paged?$query"
                 } else {
-                    normalized
+                    val effectiveNormalized = if (sortRoute.startsWith("/")) {
+                        GuruParsers.normalizeEnglishPath(sortRoute, baseUrl)
+                    } else {
+                        normalized
+                    }
+                    val effectiveCleanPath = effectiveNormalized.substringBefore('?')
+                    val targetBase = if (effectiveCleanPath.endsWith("/")) {
+                        appendPageSegment(effectiveCleanPath, safePage)
+                    } else {
+                        effectiveCleanPath
+                    }
+                    val query = effectiveNormalized.substringAfter('?', "")
+                    if (query.isBlank()) targetBase else "$targetBase?$query"
                 }
-                val effectiveCleanPath = effectiveNormalized.substringBefore('?')
-                val targetBase = if (effectiveCleanPath.endsWith("/")) {
-                    appendPageSegment(effectiveCleanPath, safePage)
-                } else {
-                    effectiveCleanPath
-                }
-                val query = effectiveNormalized.substringAfter('?', "")
-                if (query.isBlank()) targetBase else "$targetBase?$query"
             }
         }
         if (GuruParsers.isBrokenRoutePath(mergedPath)) {
@@ -379,6 +389,28 @@ class GuruVideoDataSource(
         // 若末尾已含页码段（如 `/latest-updates/2/`），替换而不是重复追加
         val stripped = base.replace(Regex("""/\d+/$"""), "/")
         return "$stripped$page/"
+    }
+
+    private fun resolveScopePath(params: Map<String, String>, baseUrl: String): String? {
+        val networkSite = params["network_site"]?.trim().orEmpty()
+        if (networkSite.isNotBlank()) {
+            val path = GuruParsers.normalizeEnglishPath(networkSite, baseUrl)
+            val clean = path.substringBefore('?')
+            if ((clean.startsWith("/sites/") || clean.startsWith("/networks/")) &&
+                !GuruParsers.isBrokenRoutePath(path)
+            ) {
+                return clean
+            }
+        }
+        val category = params["category"]?.trim().orEmpty()
+        if (category.isNotBlank()) {
+            val path = GuruParsers.normalizeEnglishPath(category, baseUrl)
+            val clean = path.substringBefore('?')
+            if (clean.startsWith("/models/") && !GuruParsers.isBrokenRoutePath(path)) {
+                return clean
+            }
+        }
+        return null
     }
 
     private fun isModelsIndexPath(cleanPath: String): Boolean {

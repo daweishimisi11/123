@@ -233,4 +233,51 @@ class GuruVideoDataSourceTest {
         )
         assertEquals(listOf("https://www.guru.porn/categories/category-a/most-popular/2/"), calls)
     }
+
+    @Test
+    fun fetchByPath_composesNetworkSiteAndModelCategoryWithSortAndPage() = runBlocking {
+        val calls = mutableListOf<String>()
+        val source = GuruVideoDataSource(
+            configProvider = { baseConfig },
+            httpExecute = { url, _ ->
+                calls += url
+                HttpResponse(code = 200, body = readFixture("channel-detail.html"), finalUrl = url)
+            }
+        )
+        source.fetchByPath(
+            path = "/sites/studio-b/",
+            label = "Studio B",
+            page = 2,
+            params = mapOf(
+                "network_site" to "/sites/studio-a/",
+                "sort" to "/sites/studio-b/most-popular/"
+            )
+        )
+        source.fetchByPath(
+            path = "/sites/studio-b/",
+            label = "Studio B",
+            page = 1,
+            params = mapOf(
+                "network_site" to "/networks/net-a/",
+                "sort" to "/sites/studio-b/top-rated/"
+            )
+        )
+        source.fetchByPath(
+            path = "/models/model-a/",
+            label = "Model A",
+            page = 2,
+            params = mapOf(
+                "category" to "/models/model-a/4k/",
+                "sort" to "/models/model-a/most-popular/"
+            )
+        )
+        assertEquals(
+            listOf(
+                "https://www.guru.porn/sites/studio-a/most-popular/2/",
+                "https://www.guru.porn/networks/net-a/top-rated/",
+                "https://www.guru.porn/models/model-a/4k/most-popular/2/"
+            ),
+            calls
+        )
+    }
 }

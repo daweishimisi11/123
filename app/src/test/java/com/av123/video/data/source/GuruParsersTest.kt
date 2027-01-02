@@ -570,4 +570,82 @@ class GuruParsersTest {
             GuruParsers.buildRelatedVideosUrl(baseUrl, "93823841", count = 15, offset = 30)
         )
     }
+
+    @Test
+    fun parseTagsRelatedFilter_supportsStudioNetworkSwitcherAndModelCategoriesWith4kMappedTo1080p() {
+        val studioHtml = """
+            <div class="headline reset_filters-btn sort_holder">
+              <h1>Sample Studio</h1>
+              <div class="select__label sort-btn"><div class="label">Latest</div></div>
+              <ul id="list_videos_common_videos_list_sort_list">
+                <li><a href="https://www.guru.porn/sites/studio-b/most-popular/">Most Viewed</a></li>
+                <li><a href="https://www.guru.porn/sites/studio-b/top-rated/">Top Rated</a></li>
+              </ul>
+            </div>
+            <div class="tags-related seo__tags">
+              <div class="tag__item">
+                <a class="sites__item" href="https://www.guru.porn/sites/studio-a/" title="Studio A">Studio A</a>
+              </div>
+              <div class="tag__item">
+                <a class="sites__item" href="https://www.guru.porn/networks/net-a/" title="All Network Videos">All Network Videos</a>
+              </div>
+              <div class="tag__item">
+                <a class="sites__item all_network" href="https://www.guru.porn/sites/studio-b/" title="Studio B">Studio B</a>
+              </div>
+            </div>
+        """.trimIndent()
+        val studioPage = GuruParsers.parseVideoListPage(
+            html = studioHtml,
+            baseUrl = baseUrl,
+            requestPath = "/sites/studio-b/"
+        )
+        assertEquals("sort", studioPage.filters[0].key)
+        val networkGroup = studioPage.filters.first { it.key == "network_site" }
+        assertEquals("片商", networkGroup.label)
+        assertEquals("/networks/net-a/", networkGroup.options.first().value)
+        assertEquals("全部", networkGroup.options.first().label)
+        assertEquals("/sites/studio-b/", networkGroup.selectedValue)
+        assertEquals("Studio B", networkGroup.selectedLabel)
+        assertTrue(networkGroup.isActive)
+
+        val modelHtml = """
+            <div class="headline reset_filters-btn sort_holder">
+              <h1>Sample Creator</h1>
+              <div class="select__label sort-btn"><div class="label">Latest</div></div>
+              <ul id="list_videos_common_videos_list_sort_list">
+                <li><a href="https://www.guru.porn/models/model-a/most-popular/">Most Viewed</a></li>
+                <li><a href="https://www.guru.porn/models/model-a/top-rated/">Top Rated</a></li>
+              </ul>
+            </div>
+            <div class="tags-related seo__tags">
+              <div class="tag__item">
+                <a class="sites__item" href="https://www.guru.porn/models/model-a/" title="All Videos">All Videos</a>
+              </div>
+              <div class="tag__item">
+                <a class="sites__item" href="https://www.guru.porn/models/model-a/cat-a/" title="Cat A">Cat A</a>
+              </div>
+              <div class="tag__item">
+                <a class="sites__item all_network" href="https://www.guru.porn/models/model-a/4k/" title="4K">4K</a>
+              </div>
+            </div>
+        """.trimIndent()
+        val modelPage = GuruParsers.parseVideoListPage(
+            html = modelHtml,
+            baseUrl = baseUrl,
+            requestPath = "/models/model-a/4k/"
+        )
+        assertEquals("sort", modelPage.filters[0].key)
+        val catGroup = modelPage.filters.first { it.key == "category" }
+        assertEquals("类别", catGroup.label)
+        assertEquals("/models/model-a/", catGroup.options.first().value)
+        assertEquals("全部", catGroup.options.first().label)
+        assertEquals("/models/model-a/4k/", catGroup.selectedValue)
+        assertEquals("1080p", catGroup.selectedLabel)
+        assertTrue(catGroup.isActive)
+
+        assertEquals("/models/model-a/4k/", GuruParsers.stripListSortAndPage("/models/model-a/4k/most-popular/2/"))
+        assertEquals("/networks/net-a/", GuruParsers.stripListSortAndPage("/networks/net-a/top-rated/"))
+        assertEquals("most-popular", GuruParsers.extractVideoListSortSegment("/models/model-a/most-popular/"))
+        assertEquals("", GuruParsers.extractVideoListSortSegment("/models/model-a/"))
+    }
 }
