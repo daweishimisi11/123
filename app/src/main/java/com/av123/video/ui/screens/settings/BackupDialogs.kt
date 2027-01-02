@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +34,8 @@ import com.av123.video.data.repository.BackupCounts
 import com.av123.video.data.repository.BackupSelection
 import com.av123.video.data.repository.formatBackupSize
 import com.av123.video.ui.components.AppAlertDialog
+import com.av123.video.ui.components.AsyncActionButton
+import com.av123.video.ui.components.AsyncActionState
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -176,6 +179,7 @@ internal fun BackupSelectionDialog(
     fileSizeBytes: Long? = null,
     exportedAt: Long = 0L,
     bundleNote: String? = null,
+    confirmState: AsyncActionState = AsyncActionState.Idle,
     onDismiss: () -> Unit,
     onConfirm: (BackupSelection) -> Unit
 ) {
@@ -399,17 +403,27 @@ internal fun BackupSelectionDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            val confirmLabel = stringResource(
+                if (mode == BackupSelectionMode.EXPORT) R.string.backup_export_confirm_action
+                else R.string.backup_import_confirm_action
+            )
+            AsyncActionButton(
+                state = confirmState,
+                idleLabel = confirmLabel,
+                loadingLabel = confirmLabel,
+                successLabel = stringResource(R.string.about_check_done),
+                errorLabel = stringResource(R.string.common_retry),
                 onClick = { onConfirm(selection) },
-                enabled = selection.hasAnySelected()
-            ) {
-                Text(
-                    stringResource(
-                        if (mode == BackupSelectionMode.EXPORT) R.string.backup_export_confirm_action
-                        else R.string.backup_import_confirm_action
-                    )
-                )
-            }
+                enabled = selection.hasAnySelected(),
+                idleIcon = null,
+                height = 40.dp,
+                contentPadding = ButtonDefaults.TextButtonContentPadding,
+                textStyle = MaterialTheme.typography.labelLarge,
+                colors = ButtonDefaults.textButtonColors(),
+                elevation = null,
+                errorContainerColor = MaterialTheme.colorScheme.errorContainer,
+                errorContentColor = MaterialTheme.colorScheme.onErrorContainer
+            )
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {

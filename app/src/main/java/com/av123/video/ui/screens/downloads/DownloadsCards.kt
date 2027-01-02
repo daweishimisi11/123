@@ -1,7 +1,18 @@
 package com.av123.video.ui.screens.downloads
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -1229,42 +1240,98 @@ private fun ActiveDownloadTaskCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            when (task.status) {
-                                OfflineDownloadStatus.DOWNLOADING -> FilledTonalIconButton(
-                                    onClick = onPause,
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.Pause,
-                                        contentDescription = stringResource(R.string.detail_offline_pause),
-                                        modifier = Modifier.size(17.dp)
-                                    )
+                            if (task.status == OfflineDownloadStatus.DOWNLOADING ||
+                                task.status == OfflineDownloadStatus.PAUSED ||
+                                task.status == OfflineDownloadStatus.FAILED
+                            ) {
+                                val statusColorSpec = if (systemMotionEnabled) {
+                                    Motion.MorphColorSpring
+                                } else {
+                                    snap<Color>()
                                 }
-                                OfflineDownloadStatus.PAUSED -> FilledTonalIconButton(
-                                    onClick = onResume,
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.PlayArrow,
-                                        contentDescription = stringResource(R.string.detail_offline_resume),
-                                        modifier = Modifier.size(17.dp)
-                                    )
+                                val targetContainerColor = if (task.status == OfflineDownloadStatus.FAILED) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer
                                 }
-                                OfflineDownloadStatus.FAILED -> FilledTonalIconButton(
-                                    onClick = onResume,
+                                val targetContentColor = if (task.status == OfflineDownloadStatus.FAILED) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                }
+                                val animatedContainerColor by animateColorAsState(
+                                    targetValue = targetContainerColor,
+                                    animationSpec = statusColorSpec,
+                                    label = "downloadActionContainer"
+                                )
+                                val animatedContentColor by animateColorAsState(
+                                    targetValue = targetContentColor,
+                                    animationSpec = statusColorSpec,
+                                    label = "downloadActionContent"
+                                )
+                                FilledTonalIconButton(
+                                    onClick = if (task.status == OfflineDownloadStatus.DOWNLOADING) {
+                                        onPause
+                                    } else {
+                                        onResume
+                                    },
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                        containerColor = animatedContainerColor,
+                                        contentColor = animatedContentColor
                                     ),
                                     modifier = Modifier.size(32.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = AppIcons.Refresh,
-                                        contentDescription = stringResource(R.string.detail_offline_action_retry),
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    AnimatedContent(
+                                        targetState = task.status,
+                                        transitionSpec = {
+                                            if (!systemMotionEnabled) {
+                                                (EnterTransition.None togetherWith ExitTransition.None) using
+                                                    SizeTransform(clip = false)
+                                            } else {
+                                                (scaleIn(
+                                                    initialScale = 0.72f,
+                                                    animationSpec = Motion.PopSpring
+                                                ) + fadeIn(
+                                                    animationSpec = tween(
+                                                        durationMillis = Motion.OVERLAY_MS,
+                                                        easing = Motion.StandardEasing
+                                                    )
+                                                )) togetherWith (scaleOut(
+                                                    targetScale = 0.84f,
+                                                    animationSpec = tween(
+                                                        durationMillis = 110,
+                                                        easing = Motion.EmphasizedAccelerateEasing
+                                                    )
+                                                ) + fadeOut(
+                                                    animationSpec = tween(
+                                                        durationMillis = 110,
+                                                        easing = Motion.EmphasizedAccelerateEasing
+                                                    )
+                                                )) using SizeTransform(clip = false)
+                                            }
+                                        },
+                                        contentAlignment = Alignment.Center,
+                                        label = "downloadActionIconMorph"
+                                    ) { status ->
+                                        when (status) {
+                                            OfflineDownloadStatus.DOWNLOADING -> Icon(
+                                                imageVector = AppIcons.Pause,
+                                                contentDescription = stringResource(R.string.detail_offline_pause),
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                            OfflineDownloadStatus.PAUSED -> Icon(
+                                                imageVector = AppIcons.PlayArrow,
+                                                contentDescription = stringResource(R.string.detail_offline_resume),
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                            else -> Icon(
+                                                imageVector = AppIcons.Refresh,
+                                                contentDescription = stringResource(R.string.detail_offline_action_retry),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
                                 }
-                                else -> {}
                             }
                             IconButton(
                                 onClick = onCancel,

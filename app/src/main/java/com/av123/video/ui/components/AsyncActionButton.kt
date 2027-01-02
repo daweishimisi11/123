@@ -1,8 +1,11 @@
 package com.av123.video.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonElevation
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -38,9 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -78,7 +82,13 @@ internal fun isAsyncActionClickable(
 internal fun shouldAutoResetAsyncAction(state: AsyncActionState): Boolean =
     state == AsyncActionState.Success || state == AsyncActionState.Error
 
-/** 纯函数：按状态解析对应文案（用于无障碍描述与按钮宽度占位）。 */
+/** 纯函数：仅在非 Idle 且已测得 Idle 宽度时锁定按钮宽度，避免空闲态留白同时保证点击反馈期不跳宽。 */
+internal fun shouldLockAsyncActionWidth(
+    state: AsyncActionState,
+    measuredIdleWidthPx: Int
+): Boolean = state != AsyncActionState.Idle && measuredIdleWidthPx > 0
+
+/** 纯函数：按状态解析对应文案（用于无障碍描述）。 */
 internal fun resolveAsyncActionLabel(
     state: AsyncActionState,
     idleLabel: String,
@@ -189,9 +199,11 @@ fun rememberAsyncActionState(
 
 /**
  * 四态异步操作按钮（Idle / Loading / Success / Error）：
- * - 通过不可见测量占位层同时测量全部可见文案 + `minWidth` 与固定 `height`，状态切换绝不跳宽；
+ * - Idle 态按文案与可选图标自然紧凑排版，绝不为其他状态预留空白宽度；
+ * - 首次离开 Idle（进入 Loading / Success / Error）时锁定为实测 Idle 宽度，
+ *   居中展示转圈或截断文案，不挤压相邻控件；回到 Idle 自动释放锁宽；
  * - Loading 态居中展示等宽指示器并拦截重复点击（保持容器饱满不灰化）；
- * - 图标与文案使用 `AnimatedContent` 做轻缩放 + 透明度交叉过渡。
+ * - 图标与文案使用 `AnimatedContent` 做轻缩放 + 透明度交叉过渡，并遵循系统动效开关。
  */
 @Composable
 fun AsyncActionButton(
@@ -203,10 +215,10 @@ fun AsyncActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    idleIcon: ImageVector = AppIcons.Refresh,
-    successIcon: ImageVector = AppIcons.Check,
-    errorIcon: ImageVector = AppIcons.ErrorOutline,
-    minWidth: Dp = 104.dp,
+    idleIcon: ImageVector? = AppIcons.Refresh,
+    successIcon: ImageVector? = AppIcons.Check,
+    errorIcon: ImageVector? = AppIcons.ErrorOutline,
+    minWidth: Dp = Dp.Unspecified,
     height: Dp = 38.dp,
     iconSize: Dp = 16.dp,
     iconSpacing: Dp = 6.dp,
@@ -214,20 +226,35 @@ fun AsyncActionButton(
     shape: Shape = AppShapes.Pill,
     contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
     colors: ButtonColors = ButtonDefaults.buttonColors(),
+    elevation: ButtonElevation? = ButtonDefaults.buttonElevation(),
     errorContainerColor: Color = MaterialTheme.colorScheme.error,
     errorContentColor: Color = MaterialTheme.colorScheme.onError
 ) {
     val clickable = isAsyncActionClickable(state = state, enabled = enabled)
+    val motionEnabled = rememberSystemMotionEnabled()
+    val density = LocalDensity.current
+    var measuredIdleWidthPx by remember(idleLabel) { mutableIntStateOf(0) }
+    val lockWidth = shouldLockAsyncActionWidth(
+        state = state,
+        measuredIdleWidthPx = measuredIdleWidthPx
+    )
+    val hasMinWidth = minWidth != Dp.Unspecified && minWidth > 0.dp
+    val widthModifier = when {
+        lockWidth -> Modifier.width(with(density) { measuredIdleWidthPx.toDp() })
+        hasMinWidth -> Modifier.widthIn(min = minWidth)
+        else -> Modifier
+    }
     val targetContainer = if (state == AsyncActionState.Error) errorContainerColor else colors.containerColor
     val targetContent = if (state == AsyncActionState.Error) errorContentColor else colors.contentColor
+    val colorSpec = if (motionEnabled) Motion.MorphColorSpring else snap<Color>()
     val animatedContainer by animateColorAsState(
         targetValue = targetContainer,
-        animationSpec = Motion.MorphColorSpring,
+        animationSpec = colorSpec,
         label = "asyncActionContainer"
     )
     val animatedContent by animateColorAsState(
         targetValue = targetContent,
-        animationSpec = Motion.MorphColorSpring,
+        animationSpec = colorSpec,
         label = "asyncActionContent"
     )
     val stateDesc = resolveAsyncActionLabel(
@@ -246,10 +273,16 @@ fun AsyncActionButton(
             containerColor = animatedContainer,
             contentColor = animatedContent
         ),
+        elevation = elevation,
         contentPadding = contentPadding,
         modifier = modifier
-            .widthIn(min = minWidth)
+            .then(widthModifier)
             .height(height)
+            .onSizeChanged { size ->
+                if (state == AsyncActionState.Idle && size.width > 0) {
+                    measuredIdleWidthPx = size.width
+                }
+            }
             .semantics {
                 if (state != AsyncActionState.Idle) {
                     stateDescription = stateDesc
@@ -257,53 +290,41 @@ fun AsyncActionButton(
             }
     ) {
         Box(contentAlignment = Alignment.Center) {
-            // 不可见占位层：覆盖所有带文案状态的最大宽度，保证切换至居中转圈或对勾时总宽稳定不晃
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clearAndSetSemantics { }
-                    .graphicsLayer { alpha = 0f }
-            ) {
-                Spacer(Modifier.size(iconSize))
-                Spacer(Modifier.width(iconSpacing))
-                Box(contentAlignment = Alignment.Center) {
-                    Text(text = idleLabel, style = textStyle, maxLines = 1, softWrap = false)
-                    Text(text = successLabel, style = textStyle, maxLines = 1, softWrap = false)
-                    Text(text = errorLabel, style = textStyle, maxLines = 1, softWrap = false)
-                }
-            }
-
             AnimatedContent(
                 targetState = state,
                 transitionSpec = {
-                    val enterSpec = if (targetState == AsyncActionState.Success) {
-                        Motion.PopSpring
+                    if (!motionEnabled) {
+                        (EnterTransition.None togetherWith ExitTransition.None) using SizeTransform(clip = false)
                     } else {
-                        tween(
-                            durationMillis = Motion.OVERLAY_MS,
-                            easing = Motion.StandardEasing
-                        )
+                        val enterSpec = if (targetState == AsyncActionState.Success) {
+                            Motion.PopSpring
+                        } else {
+                            tween(
+                                durationMillis = Motion.OVERLAY_MS,
+                                easing = Motion.StandardEasing
+                            )
+                        }
+                        (scaleIn(
+                            initialScale = ASYNC_ENTER_SCALE,
+                            animationSpec = enterSpec
+                        ) + fadeIn(
+                            animationSpec = tween(
+                                durationMillis = Motion.OVERLAY_MS,
+                                easing = Motion.StandardEasing
+                            )
+                        )) togetherWith (scaleOut(
+                            targetScale = ASYNC_EXIT_SCALE,
+                            animationSpec = tween(
+                                durationMillis = ASYNC_EXIT_MS,
+                                easing = Motion.EmphasizedAccelerateEasing
+                            )
+                        ) + fadeOut(
+                            animationSpec = tween(
+                                durationMillis = ASYNC_EXIT_MS,
+                                easing = Motion.EmphasizedAccelerateEasing
+                            )
+                        )) using SizeTransform(clip = false)
                     }
-                    (scaleIn(
-                        initialScale = ASYNC_ENTER_SCALE,
-                        animationSpec = enterSpec
-                    ) + fadeIn(
-                        animationSpec = tween(
-                            durationMillis = Motion.OVERLAY_MS,
-                            easing = Motion.StandardEasing
-                        )
-                    )) togetherWith (scaleOut(
-                        targetScale = ASYNC_EXIT_SCALE,
-                        animationSpec = tween(
-                            durationMillis = ASYNC_EXIT_MS,
-                            easing = Motion.EmphasizedAccelerateEasing
-                        )
-                    ) + fadeOut(
-                        animationSpec = tween(
-                            durationMillis = ASYNC_EXIT_MS,
-                            easing = Motion.EmphasizedAccelerateEasing
-                        )
-                    )) using SizeTransform(clip = false)
                 },
                 contentAlignment = Alignment.Center,
                 label = "asyncActionContentMorph"
@@ -354,19 +375,21 @@ fun AsyncActionButton(
 
 @Composable
 private fun AsyncActionLabelRow(
-    icon: ImageVector,
+    icon: ImageVector?,
     label: String,
     iconSize: Dp,
     iconSpacing: Dp,
     textStyle: TextStyle
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(iconSize)
-        )
-        Spacer(Modifier.width(iconSpacing))
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(iconSize)
+            )
+            Spacer(Modifier.width(iconSpacing))
+        }
         Text(
             text = label,
             style = textStyle,

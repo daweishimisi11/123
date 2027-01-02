@@ -1,5 +1,15 @@
 package com.av123.video.ui.screens.diagnostics
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,15 +19,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.av123.video.ui.components.floatingHeaderTopInset
 import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.FloatingHeaderTitle
@@ -55,8 +69,10 @@ import com.av123.video.ui.components.CopyMorphIcon
 import com.av123.video.ui.components.DiagnosticLogDialog
 import com.av123.video.ui.components.copyDiagnosticText
 import com.av123.video.ui.components.rememberCopyFeedbackState
+import com.av123.video.ui.components.rememberSystemMotionEnabled
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.icons.AppIcons
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.formatRelativeDayTimestamp
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlinx.coroutines.Dispatchers
@@ -259,10 +275,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                             },
                             enabled = !loading
                         ) {
-                            Icon(
-                                AppIcons.Refresh,
-                                contentDescription = stringResource(R.string.diagnostics_refresh)
-                            )
+                            DiagnosticsRefreshMorphIcon(loading = loading)
                         }
                     }
                 } else {
@@ -274,10 +287,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                         hazeState = pageHazeState,
                         enabled = !loading
                     ) {
-                        Icon(
-                            AppIcons.Refresh,
-                            contentDescription = stringResource(R.string.diagnostics_refresh)
-                        )
+                        DiagnosticsRefreshMorphIcon(loading = loading)
                     }
                 }
             }
@@ -321,6 +331,68 @@ private fun buildDiagnosticsReport(
     appendLine()
     append(DiagnosticLogStore.formatAllForCopy())
 }.trimEnd()
+
+/** 玻璃顶栏内固定 24dp 槽位的刷新/探测中形变图标，保持 Haze 质感且不跳宽。 */
+@Composable
+private fun DiagnosticsRefreshMorphIcon(loading: Boolean) {
+    val motionEnabled = rememberSystemMotionEnabled()
+    val checkingLabel = stringResource(R.string.diagnostics_checking)
+    Box(
+        modifier = Modifier.size(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedContent(
+            targetState = loading,
+            transitionSpec = {
+                if (!motionEnabled) {
+                    (EnterTransition.None togetherWith ExitTransition.None) using
+                        SizeTransform(clip = false)
+                } else {
+                    (scaleIn(
+                        initialScale = 0.72f,
+                        animationSpec = tween(
+                            durationMillis = Motion.OVERLAY_MS,
+                            easing = Motion.StandardEasing
+                        )
+                    ) + fadeIn(
+                        animationSpec = tween(
+                            durationMillis = Motion.OVERLAY_MS,
+                            easing = Motion.StandardEasing
+                        )
+                    )) togetherWith (scaleOut(
+                        targetScale = 0.84f,
+                        animationSpec = tween(
+                            durationMillis = 110,
+                            easing = Motion.EmphasizedAccelerateEasing
+                        )
+                    ) + fadeOut(
+                        animationSpec = tween(
+                            durationMillis = 110,
+                            easing = Motion.EmphasizedAccelerateEasing
+                        )
+                    )) using SizeTransform(clip = false)
+                }
+            },
+            contentAlignment = Alignment.Center,
+            label = "diagnosticsRefreshMorph"
+        ) { targetLoading ->
+            if (targetLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .semantics { contentDescription = checkingLabel },
+                    strokeWidth = 2.dp,
+                    color = LocalContentColor.current
+                )
+            } else {
+                Icon(
+                    AppIcons.Refresh,
+                    contentDescription = stringResource(R.string.diagnostics_refresh)
+                )
+            }
+        }
+    }
+}
 
 /** 诊断页时间：今天 / 昨天只显示时分，更早显示月-日 时:分，与历史页同一套口径 */
 @Composable

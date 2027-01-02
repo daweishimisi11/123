@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -84,6 +85,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.av123.video.MainActivity
 import com.av123.video.R
+import com.av123.video.ui.components.AsyncActionButton
+import com.av123.video.ui.components.AsyncActionState
 import com.av123.video.ui.components.BrandLogo
 import com.av123.video.ui.util.findActivity
 import com.av123.video.ui.util.rememberRealLandscape
@@ -783,6 +786,7 @@ fun AppLockGate(
                     AppLockOverlay(
                         onUnlockClick = { launchPrompt(true) },
                         modifier = blockTouchModifier,
+                        isPromptShowing = isPromptShowing,
                         credentialUnavailable = credentialUnavailable,
                         onOpenSystemSettings = openSystemSettings,
                         onDisableAppLock = disableAppLock
@@ -801,6 +805,7 @@ fun AppLockGate(
                         onWindowFocusChanged = { isDialogWindowFocused = it },
                         onBack = handleBack,
                         onUnlockClick = { launchPrompt(true) },
+                        isPromptShowing = isPromptShowing,
                         credentialUnavailable = credentialUnavailable,
                         onOpenSystemSettings = openSystemSettings,
                         onDisableAppLock = disableAppLock
@@ -823,6 +828,7 @@ private fun AppLockDialog(
     onWindowFocusChanged: (Boolean) -> Unit,
     onBack: () -> Unit,
     onUnlockClick: () -> Unit,
+    isPromptShowing: Boolean,
     credentialUnavailable: Boolean,
     onOpenSystemSettings: () -> Unit,
     onDisableAppLock: () -> Unit
@@ -894,6 +900,7 @@ private fun AppLockDialog(
                 }
             },
             credentialUnavailable = credentialUnavailable,
+            isPromptShowing = isPromptShowing,
             onOpenSystemSettings = onOpenSystemSettings,
             onDisableAppLock = onDisableAppLock
         )
@@ -905,6 +912,7 @@ private fun AppLockDialog(
 private fun AppLockOverlay(
     onUnlockClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isPromptShowing: Boolean = false,
     credentialUnavailable: Boolean = false,
     onOpenSystemSettings: () -> Unit = {},
     onDisableAppLock: () -> Unit = {}
@@ -965,6 +973,7 @@ private fun AppLockOverlay(
                         Spacer(Modifier.height(16.dp))
                         AppLockActionButtons(
                             credentialUnavailable = credentialUnavailable,
+                            isPromptShowing = isPromptShowing,
                             onUnlockClick = onUnlockClick,
                             onOpenSystemSettings = onOpenSystemSettings,
                             onDisableAppLock = onDisableAppLock,
@@ -1014,6 +1023,7 @@ private fun AppLockOverlay(
                     Spacer(Modifier.height(28.dp))
                     AppLockActionButtons(
                         credentialUnavailable = credentialUnavailable,
+                        isPromptShowing = isPromptShowing,
                         onUnlockClick = onUnlockClick,
                         onOpenSystemSettings = onOpenSystemSettings,
                         onDisableAppLock = onDisableAppLock,
@@ -1029,6 +1039,7 @@ private fun AppLockOverlay(
 @Composable
 private fun AppLockActionButtons(
     credentialUnavailable: Boolean,
+    isPromptShowing: Boolean,
     onUnlockClick: () -> Unit,
     onOpenSystemSettings: () -> Unit,
     onDisableAppLock: () -> Unit,
@@ -1036,14 +1047,22 @@ private fun AppLockActionButtons(
     haptics: AppHaptics
 ) {
     if (!credentialUnavailable) {
-        Button(
+        val unlockLabel = stringResource(R.string.app_lock_unlock_button)
+        AsyncActionButton(
+            state = if (isPromptShowing) AsyncActionState.Loading else AsyncActionState.Idle,
+            idleLabel = unlockLabel,
+            loadingLabel = stringResource(R.string.app_lock_unlock),
+            successLabel = unlockLabel,
+            errorLabel = unlockLabel,
             onClick = {
                 haptics.confirm()
                 onUnlockClick()
-            }
-        ) {
-            Text(stringResource(R.string.app_lock_unlock_button))
-        }
+            },
+            idleIcon = null,
+            height = 40.dp,
+            contentPadding = ButtonDefaults.ContentPadding,
+            textStyle = MaterialTheme.typography.labelLarge
+        )
         return
     }
     if (vertical) {
