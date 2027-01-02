@@ -7,7 +7,7 @@
 | 目录 | 用途 | 当前包含 |
 | --- | --- | --- |
 | `release/` | 持续维护的发版与运维检查清单 | [p5-release-checklist.md](release/p5-release-checklist.md)（`v0.1.0` → `v0.1.1` 引入） |
-| `backlog/` | 全项目长期维护的待做与打磨清单（移出时更新至对应目录） | [README.md](backlog/README.md)（已收录 ClickSpark、下载进度流光/对勾、跨页共享元素转场） |
+| `backlog/` | 全项目长期维护的待做与打磨清单（移出时更新至对应目录） | [README.md](backlog/README.md)（已收录按钮动画、下载进度条动画、视频详情页进入转场） |
 | `baselines/` | 按版本归档的性能与构建基线 | [v0.1/](baselines/v0.1/p0-baseline.md)：`p0-baseline.md`、`p4-baseline.md`（`2026-10-18 ~ 10-19`，`v0.1.0` → `v0.1.1`） |
 | `designs/` | 站点接入调研、HTML 样本与功能设计方案 | [v1.0-ltx/](designs/v1.0-ltx/ltx-implementation-plan.md)（`v1.0.0` ~ `v1.1.0` LTX 接入与调研）、[v1.5.3-actress-tpdb/](designs/v1.5.3-actress-tpdb/tpdb-and-actress-override-design.md)（`v1.5.3` 创作者资料增强设计）、[jdb-readonly/](designs/jdb-readonly/jdb-readonly-design.md)（jdb 只读数据接入设计与参考脚本对比，含脱敏样本；目标版本待定，尚未实施） |
 | `plans/` | 按阶段拆分的改造与实施计划包 | [v1.7.1-refactor/](plans/v1.7.1-refactor/README.md)（`v1.7.1` → `v1.7.2` 19 项改造包 `01~11`）、[v1.8.5-cover-placeholder-fallback/](plans/v1.8.5-cover-placeholder-fallback/cover-placeholder-fallback-plan.md)（`v1.8.5` 封面手动替换与固定优先级）、[v1.8.6-fetch-reuse/](plans/v1.8.6-fetch-reuse/ltx-first-fetch-reuse-plan.md)（`v1.8.6` 首次请求数据复用与跨站请求治理方案，`v1.9.0` 落地）、[v1.9.1-optimization/](plans/v1.9.1-optimization/optimization-plan.md)（`v1.9.1` 代码质量与性能优化实施计划）、[v3.0.0-glass-remediation/](plans/v3.0.0-glass-remediation/README.md)（`v3.0.0-glass` 液态玻璃分批修复计划与提示词） |
