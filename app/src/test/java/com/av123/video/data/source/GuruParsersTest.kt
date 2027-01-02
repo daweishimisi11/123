@@ -460,7 +460,7 @@ class GuruParsersTest {
     }
 
     @Test
-    fun parseSearchSuggestions_mapsFourGroupsAndLeavesChannelsNonNavigable() {
+    fun parseSearchSuggestions_mapsFourGroupsIncludingChannelsToSites() {
         val parsed = GuruParsers.parseSearchSuggestions(readFixture("search-suggestion.json"))
         assertNotNull(parsed)
         parsed!!
@@ -468,9 +468,30 @@ class GuruParsersTest {
         assertEquals(8, parsed.suggestions.size)
         assertEquals("/models/model-a/", parsed.pornstars.first().path)
         assertEquals("/categories/category-a/", parsed.categories.first().path)
+        assertEquals("/sites/channel-a/", parsed.channels.first().path)
+        assertEquals("/sites/channel-b/", parsed.channels[1].path)
         assertEquals("/networks/network-a/", parsed.networks.first().path)
-        // channels 无可用 `/channels/{dir}/` 页面，path 必须为 null
-        assertTrue(parsed.channels.all { it.path == null })
+    }
+
+    @Test
+    fun parseSearchSuggestions_rejectsBrokenOrUnsafeChannelDir() {
+        val json = """
+            {
+              "query": "test",
+              "suggestions": [
+                {"value": "Bad Sort", "data": {"content": "channels", "dir": "top-rated", "quantity": 1}},
+                {"value": "Bad Path", "data": {"content": "channels", "dir": "../admin", "quantity": 1}},
+                {"value": "Dot Slug", "data": {"content": "channels", "dir": "mom.xxx", "quantity": 346}}
+              ]
+            }
+        """.trimIndent()
+        val parsed = GuruParsers.parseSearchSuggestions(json)
+        assertNotNull(parsed)
+        val channels = parsed!!.channels
+        assertEquals(3, channels.size)
+        assertNull(channels[0].path)
+        assertNull(channels[1].path)
+        assertEquals("/sites/mom.xxx/", channels[2].path)
     }
 
     @Test

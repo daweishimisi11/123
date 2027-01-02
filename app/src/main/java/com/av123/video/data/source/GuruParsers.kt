@@ -971,14 +971,15 @@ internal object GuruParsers {
             val dir = data["dir"]?.jsonPrimitive?.content?.trim().orEmpty()
             val quantity = data["quantity"]?.jsonPrimitive?.intOrNull ?: 0
             if (value.isBlank() || content.isBlank() || dir.isBlank()) return@mapNotNull null
+            val safeDir = dir.takeUnless { it.contains('/') || it.contains("..") }.orEmpty()
             val routePath = when (content) {
-                "pornstars" -> "/models/$dir/"
-                "categories" -> "/categories/$dir/"
-                "networks" -> "/networks/$dir/"
-                // `/channels/{dir}/` 线上返回 404，不自动猜测为 `/sites/{dir}/`
-                "channels" -> null
+                "pornstars" -> safeDir.takeIf { it.isNotBlank() }?.let { "/models/$it/" }
+                "categories" -> safeDir.takeIf { it.isNotBlank() }?.let { "/categories/$it/" }
+                "networks" -> safeDir.takeIf { it.isNotBlank() }?.let { "/networks/$it/" }
+                // `/channels/{dir}/` 线上 404，但实测联想接口的 `channels` 组与 `/sites/{dir}/` 一一对应
+                "channels" -> safeDir.takeIf { it.isNotBlank() }?.let { "/sites/$it/" }
                 else -> null
-            }
+            }?.takeUnless { isBrokenRoutePath(it) }
             GuruSearchSuggestionItem(
                 value = value,
                 content = content,

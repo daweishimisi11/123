@@ -676,13 +676,13 @@ private fun SearchIdlePageContent(
 private fun suggestionGroupLabel(group: String): String = when (group.lowercase()) {
     "pornstars" -> "演员"
     "categories" -> "类别"
-    "channels" -> "厂牌"
+    "channels" -> "片商"
     "networks" -> "网络"
     else -> group
 }
 
 /**
- * 液态玻璃搜索联想建议面板（支持直接跳转实体页，不可导航的 `channels` 组点击提交关键词搜索）。
+ * 液态玻璃搜索联想建议面板（支持直接跳转演员/类别/片商/网络实体页，无路由的条目退回关键词搜索）。
  * 进度条与玻璃背景分离在兄弟节点，玻璃层统一使用 [GlassStyles.menuStyle]。
  */
 @Composable

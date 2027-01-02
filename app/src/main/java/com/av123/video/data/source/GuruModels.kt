@@ -78,7 +78,7 @@ data class GuruSearchSuggestionItem(
     val quantity: Int = 0,
     /**
      * 可直接导航的站点相对路径；
-     * `channels` 因 `/channels/{dir}/` 线上返回 404 且不能保证与 `/sites/` 等价，统一置为 `null`。
+     * `channels` 组对应的原站路由为 `/sites/{dir}/`（`/channels/{dir}/` 线上为 404）。
      */
     val path: String? = null
 )

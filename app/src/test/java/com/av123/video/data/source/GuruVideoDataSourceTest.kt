@@ -161,7 +161,7 @@ class GuruVideoDataSourceTest {
         assertEquals(8, suggestions?.suggestions?.size)
         val genericSuggestions = source.fetchSearchSuggestions("ana")
         assertEquals(8, genericSuggestions.size)
-        assertTrue(genericSuggestions.filter { it.group == "channels" }.all { it.path == null })
+        assertEquals("/sites/channel-a/", genericSuggestions.first { it.group == "channels" }.path)
         assertEquals("/networks/network-a/", genericSuggestions.first { it.group == "networks" }.path)
         val related = source.fetchRelatedVideos(videoId = "93823841", offset = 15, selfVideoSlug = "video-b")
         assertEquals(listOf("video-a"), related.map { it.id })
