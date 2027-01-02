@@ -5,6 +5,8 @@ import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicTextField
@@ -56,6 +58,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -817,6 +822,32 @@ private fun SearchHistoryPanel(
     onClearAll: () -> Unit
 ) {
     val haptics = rememberAppHaptics()
+    // 维护退场中的关键词，删除单项时原地柔和淡出后再释放占位
+    val displayedKeywords = remember { mutableStateListOf<String>().apply { addAll(keywords) } }
+    val exitingKeywords = remember { mutableStateMapOf<String, Boolean>() }
+
+    LaunchedEffect(keywords) {
+        val targetSet = keywords.toSet()
+        keywords.forEach { exitingKeywords.remove(it) }
+        val removed = displayedKeywords.filter { it !in targetSet }
+        removed.forEach { exitingKeywords[it] = true }
+        if (removed.isEmpty()) {
+            displayedKeywords.clear()
+            displayedKeywords.addAll(keywords)
+        } else {
+            val next = displayedKeywords
+                .filter { it in targetSet || exitingKeywords.containsKey(it) }
+                .toMutableList()
+            keywords.forEachIndexed { index, keyword ->
+                if (keyword !in next) {
+                    next.add(index.coerceIn(0, next.size), keyword)
+                }
+            }
+            displayedKeywords.clear()
+            displayedKeywords.addAll(next)
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -855,49 +886,73 @@ private fun SearchHistoryPanel(
         }
         Spacer(Modifier.height(4.dp))
         FlowRow(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(animationSpec = Motion.layoutSpring()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            keywords.forEach { keyword ->
-                AssistChip(
-                    onClick = {
-                        haptics.confirm()
-                        onKeywordClick(keyword)
-                    },
-                    label = {
-                        Text(
-                            text = keyword,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = AppIcons.HistoryOutline,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        Icon(
-                            imageVector = AppIcons.Close,
-                            contentDescription = stringResource(
-                                R.string.search_history_delete,
-                                keyword
-                            ),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    haptics.tick()
-                                    onDeleteKeyword(keyword)
-                                }
-                                .padding(5.dp)
-                        )
+            displayedKeywords.forEach { keyword ->
+                key(keyword) {
+                    val isExiting = exitingKeywords[keyword] == true
+                    val alpha = remember { Animatable(1f) }
+                    LaunchedEffect(isExiting) {
+                        if (isExiting) {
+                            alpha.animateTo(0f, animationSpec = Motion.Overlay)
+                            exitingKeywords.remove(keyword)
+                            displayedKeywords.remove(keyword)
+                        } else if (alpha.value < 1f) {
+                            alpha.animateTo(1f, animationSpec = Motion.Overlay)
+                        }
                     }
-                )
+                    AssistChip(
+                        modifier = Modifier.graphicsLayer {
+                            val progress = alpha.value
+                            this.alpha = progress
+                            val scale = 0.92f + 0.08f * progress
+                            scaleX = scale
+                            scaleY = scale
+                        },
+                        onClick = {
+                            if (!isExiting) {
+                                haptics.confirm()
+                                onKeywordClick(keyword)
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = keyword,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = AppIcons.HistoryOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = AppIcons.Close,
+                                contentDescription = stringResource(
+                                    R.string.search_history_delete,
+                                    keyword
+                                ),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = !isExiting) {
+                                        haptics.tick()
+                                        onDeleteKeyword(keyword)
+                                    }
+                                    .padding(5.dp)
+                            )
+                        }
+                    )
+                }
             }
         }
     }

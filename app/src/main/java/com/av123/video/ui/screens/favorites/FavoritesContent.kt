@@ -36,6 +36,7 @@ import com.av123.video.data.playback.MediaStorageKeys
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.relativeTime
 import com.av123.video.ui.util.rememberAppHaptics
 
@@ -219,6 +220,11 @@ internal fun FavoritesContent(
                     },
                     onLongClick = { onEnterSelection(itemKey) },
                     onDismiss = { onSwipeDelete(record) },
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = Motion.FadeThrough,
+                        placementSpec = Motion.layoutSpring(),
+                        fadeOutSpec = Motion.Overlay
+                    ),
                     listLayout = listLayout,
                     // 卡片网格不做滑动删除：只在单列行形态启用
                     swipeEnabled = listLayout

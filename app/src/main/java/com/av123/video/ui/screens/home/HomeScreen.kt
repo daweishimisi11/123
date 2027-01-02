@@ -4,10 +4,16 @@ import com.av123.video.ui.icons.AppIcons
 
 import com.av123.video.ui.theme.AppTypeScale
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
@@ -78,11 +84,13 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -419,198 +427,230 @@ private fun HomeContent(
         // 未请求/为空/失败时回退到首页 feed 的分组数据。
         val pageState = category.categoryKey?.let { ui.categoryPages[it] }
         val pagedVideos = pageState?.videos?.takeIf { it.isNotEmpty() }
-        val gridState = rememberLazyGridState()
-        // 翻页后回到列表顶部；从详情页返回时不重置滚动位置
-        ScrollToTopOnChangeEffect(
-            stateKey = "${ui.activeSiteId}|${pageState?.page}",
-            onScrollToTop = { if (pageState?.page != null) gridState.scrollToItem(0) }
-        )
-        // 重复点击底部 Tab：回到顶部（仅当前激活站点且 tick 真正递增时触发）
-        ScrollToTopOnTickEffect(
-            scrollToTopTick = scrollToTopTick,
-            enabled = isActiveSite,
-            onScrollToTop = { gridState.scrollToItem(0) }
-        )
         // 区块"查看全部"文案（LazyGridScope 内不可直接调 stringResource，提前取出）
         val viewAllText = stringResource(R.string.home_section_view_all)
         val hotTitle = stringResource(R.string.home_section_hot)
         val latestTitle = stringResource(R.string.home_section_latest)
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Fixed(if (listLayout) 1 else 2),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = floatingHeaderTopInset() + 4.dp,
-                bottom = 24.dp + LocalBottomBarInset.current
-            ),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            // 单列行更紧凑：间距 10 → 8
-            verticalArrangement = Arrangement.spacedBy(if (listLayout) 8.dp else 10.dp)
-        ) {
-            if (category == CategoryFilter.All) {
-                val feed = ui.feed
-
-                // 精选轮播
-                if (feed != null && feed.featured.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        FeaturedPager(feed.featured, onVideoClick, swipeGuard)
+        // 记录当前滚动锚点：单双列切换时两个网格各持独立 LazyGridState，避免过渡期共享状态异常，
+        // 同时让新布局从近似位置接着展示而不是突然跳回顶部。
+        var savedFirstVisibleIndex by remember { mutableIntStateOf(0) }
+        var savedFirstVisibleOffset by remember { mutableIntStateOf(0) }
+        AnimatedContent(
+            targetState = listLayout,
+            transitionSpec = {
+                (fadeIn(animationSpec = Motion.fadeThrough()) + scaleIn(
+                    initialScale = 0.985f,
+                    animationSpec = Motion.fadeThrough()
+                )) togetherWith fadeOut(animationSpec = Motion.overlay()) using
+                    SizeTransform(clip = false)
+            },
+            label = "homeLayoutSwitch"
+        ) { targetListLayout ->
+            val gridState = rememberLazyGridState(
+                initialFirstVisibleItemIndex = savedFirstVisibleIndex,
+                initialFirstVisibleItemScrollOffset = savedFirstVisibleOffset
+            )
+            // 仅同步当前激活分支的滚动位置，避免退场网格覆盖新状态
+            LaunchedEffect(gridState, targetListLayout == listLayout) {
+                if (targetListLayout != listLayout) return@LaunchedEffect
+                combine(
+                    snapshotFlow { gridState.firstVisibleItemIndex },
+                    snapshotFlow { gridState.firstVisibleItemScrollOffset }
+                ) { index, offset -> index to offset }
+                    .distinctUntilChanged()
+                    .collect { (index, offset) ->
+                        savedFirstVisibleIndex = index
+                        savedFirstVisibleOffset = offset
                     }
-                }
+            }
+            // 翻页后回到列表顶部；从详情页返回时不重置滚动位置
+            ScrollToTopOnChangeEffect(
+                stateKey = "${ui.activeSiteId}|${pageState?.page}",
+                onScrollToTop = { if (pageState?.page != null) gridState.scrollToItem(0) }
+            )
+            // 重复点击底部 Tab：回到顶部（仅当前激活站点且 tick 真正递增时触发）
+            ScrollToTopOnTickEffect(
+                scrollToTopTick = scrollToTopTick,
+                enabled = isActiveSite && targetListLayout == listLayout,
+                onScrollToTop = { gridState.scrollToItem(0) }
+            )
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Fixed(if (targetListLayout) 1 else 2),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = floatingHeaderTopInset() + 4.dp,
+                    bottom = 24.dp + LocalBottomBarInset.current
+                ),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                // 单列行更紧凑：间距 10 → 8
+                verticalArrangement = Arrangement.spacedBy(if (targetListLayout) 8.dp else 10.dp)
+            ) {
+                if (category == CategoryFilter.All) {
+                    val feed = ui.feed
 
-                // 继续观看（未看完的历史，带进度条）
-                if (continueWatching.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        ContinueWatchingSection(
-                            records = continueWatching,
-                            onVideoClick = onVideoClick,
-                            onRecordLongClick = onContinueLongClick,
-                            swipeGuard = swipeGuard
-                        )
-                    }
-                }
-
-                if (feed != null) {
-                    val feedSiteId = feed.siteId.ifBlank { ui.activeSiteId }
-                    if (feed.hot.isNotEmpty()) {
+                    // 精选轮播
+                    if (feed != null && feed.featured.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            SectionHeader(
-                                title = hotTitle,
-                                actionText = viewAllText.takeIf { feed.hotMorePath.isNotBlank() },
-                                onActionClick = { onSectionMore(feedSiteId, hotTitle, feed.hotMorePath) }
-                            )
-                        }
-                        items(feed.hot, key = { "hot_${it.siteId}_${it.id}" }) { video ->
-                            HomeVideoItem(
-                                video = video,
-                                listLayout = listLayout,
-                                onClick = { onVideoClick(video.siteId, video.id) },
-                                onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
-                            )
+                            FeaturedPager(feed.featured, onVideoClick, swipeGuard)
                         }
                     }
 
-                    if (feed.latest.isNotEmpty()) {
+                    // 继续观看（未看完的历史，带进度条）
+                    if (continueWatching.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            SectionHeader(
-                                title = latestTitle,
-                                actionText = viewAllText.takeIf { feed.latestMorePath.isNotBlank() },
-                                onActionClick = { onSectionMore(feedSiteId, latestTitle, feed.latestMorePath) }
-                            )
-                        }
-                        items(feed.latest, key = { "latest_${it.siteId}_${it.id}" }) { video ->
-                            HomeVideoItem(
-                                video = video,
-                                listLayout = listLayout,
-                                onClick = { onVideoClick(video.siteId, video.id) },
-                                onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
+                            ContinueWatchingSection(
+                                records = continueWatching,
+                                onVideoClick = onVideoClick,
+                                onRecordLongClick = onContinueLongClick,
+                                swipeGuard = swipeGuard
                             )
                         }
                     }
 
-                    feed.extraSections.forEachIndexed { secIdx, section ->
-                        if (section.videos.isNotEmpty()) {
-                            val secSiteId = section.siteId.ifBlank { feedSiteId }
+                    if (feed != null) {
+                        val feedSiteId = feed.siteId.ifBlank { ui.activeSiteId }
+                        if (feed.hot.isNotEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 SectionHeader(
-                                    title = section.title,
-                                    actionText = viewAllText.takeIf { section.morePath.isNotBlank() },
-                                    onActionClick = {
-                                        onSectionMore(secSiteId, section.title, section.morePath)
-                                    }
+                                    title = hotTitle,
+                                    actionText = viewAllText.takeIf { feed.hotMorePath.isNotBlank() },
+                                    onActionClick = { onSectionMore(feedSiteId, hotTitle, feed.hotMorePath) }
                                 )
                             }
-                            items(
-                                section.videos,
-                                key = { "sec_${secIdx}_${it.siteId}_${it.id}" }
-                            ) { video ->
+                            items(feed.hot, key = { "hot_${it.siteId}_${it.id}" }) { video ->
                                 HomeVideoItem(
                                     video = video,
-                                    listLayout = listLayout,
+                                    listLayout = targetListLayout,
                                     onClick = { onVideoClick(video.siteId, video.id) },
                                     onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
                                 )
                             }
                         }
-                    }
 
-                    val hasAnyHomeSection = feed.featured.isNotEmpty() ||
-                        feed.hot.isNotEmpty() ||
-                        feed.latest.isNotEmpty() ||
-                        feed.extraSections.any { it.videos.isNotEmpty() }
-                    if (!hasAnyHomeSection && continueWatching.isEmpty()) {
+                        if (feed.latest.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                SectionHeader(
+                                    title = latestTitle,
+                                    actionText = viewAllText.takeIf { feed.latestMorePath.isNotBlank() },
+                                    onActionClick = { onSectionMore(feedSiteId, latestTitle, feed.latestMorePath) }
+                                )
+                            }
+                            items(feed.latest, key = { "latest_${it.siteId}_${it.id}" }) { video ->
+                                HomeVideoItem(
+                                    video = video,
+                                    listLayout = targetListLayout,
+                                    onClick = { onVideoClick(video.siteId, video.id) },
+                                    onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
+                                )
+                            }
+                        }
+
+                        feed.extraSections.forEachIndexed { secIdx, section ->
+                            if (section.videos.isNotEmpty()) {
+                                val secSiteId = section.siteId.ifBlank { feedSiteId }
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    SectionHeader(
+                                        title = section.title,
+                                        actionText = viewAllText.takeIf { section.morePath.isNotBlank() },
+                                        onActionClick = {
+                                            onSectionMore(secSiteId, section.title, section.morePath)
+                                        }
+                                    )
+                                }
+                                items(
+                                    section.videos,
+                                    key = { "sec_${secIdx}_${it.siteId}_${it.id}" }
+                                ) { video ->
+                                    HomeVideoItem(
+                                        video = video,
+                                        listLayout = targetListLayout,
+                                        onClick = { onVideoClick(video.siteId, video.id) },
+                                        onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
+                                    )
+                                }
+                            }
+                        }
+
+                        val hasAnyHomeSection = feed.featured.isNotEmpty() ||
+                            feed.hot.isNotEmpty() ||
+                            feed.latest.isNotEmpty() ||
+                            feed.extraSections.any { it.videos.isNotEmpty() }
+                        if (!hasAnyHomeSection && continueWatching.isEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Box(modifier = Modifier.height(240.dp)) {
+                                    EmptyState(
+                                        icon = AppIcons.VideoLibraryOutline,
+                                        title = stringResource(R.string.home_category_empty_title),
+                                        subtitle = stringResource(R.string.home_category_empty_subtitle)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (pagedVideos != null) {
+                    if (pageState.isLoading) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp)
+                            )
+                        }
+                    }
+                    items(pagedVideos, key = { "cat_${it.siteId}_${it.id}" }) { video ->
+                        HomeVideoItem(
+                            video = video,
+                            listLayout = targetListLayout,
+                            onClick = { onVideoClick(video.siteId, video.id) },
+                            onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
+                        )
+                    }
+                    // 仅当网页页脚解析到 .pager 结构时显示换页组件
+                    pageState.pagination?.let { pager ->
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            PaginationBar(
+                                currentPage = pager.currentPage,
+                                totalPages = pager.totalPages,
+                                enabled = !pageState.isLoading,
+                                onPageSelected = onSelectPage,
+                                swipeGuard = swipeGuard
+                            )
+                        }
+                    }
+                } else if (pageState?.isLoading == true) {
+                    // 首次加载分类列表页
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Box(modifier = Modifier.height(240.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                } else {
+                    // 回退：首页 feed 中按分类名分组的视频（无独立列表页或请求失败）
+                    val fallbackVideos = ui.feed?.byCategory?.get(category.categoryKey.orEmpty()).orEmpty()
+                    if (fallbackVideos.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Box(modifier = Modifier.height(240.dp)) {
                                 EmptyState(
                                     icon = AppIcons.VideoLibraryOutline,
                                     title = stringResource(R.string.home_category_empty_title),
-                                    subtitle = stringResource(R.string.home_category_empty_subtitle)
+                                    subtitle = stringResource(R.string.home_category_empty_subtitle),
+                                    actionText = viewAllText,
+                                    onAction = { onSelectCategory(CategoryFilter.All) }
                                 )
                             }
                         }
-                    }
-                }
-            } else if (pagedVideos != null) {
-                if (pageState.isLoading) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 2.dp)
-                        )
-                    }
-                }
-                items(pagedVideos, key = { "cat_${it.siteId}_${it.id}" }) { video ->
-                    HomeVideoItem(
-                        video = video,
-                        listLayout = listLayout,
-                        onClick = { onVideoClick(video.siteId, video.id) },
-                        onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
-                    )
-                }
-                // 仅当网页页脚解析到 .pager 结构时显示换页组件
-                pageState.pagination?.let { pager ->
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        PaginationBar(
-                            currentPage = pager.currentPage,
-                            totalPages = pager.totalPages,
-                            enabled = !pageState.isLoading,
-                            onPageSelected = onSelectPage,
-                            swipeGuard = swipeGuard
-                        )
-                    }
-                }
-            } else if (pageState?.isLoading == true) {
-                // 首次加载分类列表页
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(modifier = Modifier.height(240.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                }
-            } else {
-                // 回退：首页 feed 中按分类名分组的视频（无独立列表页或请求失败）
-                val fallbackVideos = ui.feed?.byCategory?.get(category.categoryKey.orEmpty()).orEmpty()
-                if (fallbackVideos.isEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Box(modifier = Modifier.height(240.dp)) {
-                            EmptyState(
-                                icon = AppIcons.VideoLibraryOutline,
-                                title = stringResource(R.string.home_category_empty_title),
-                                subtitle = stringResource(R.string.home_category_empty_subtitle),
-                                actionText = viewAllText,
-                                onAction = { onSelectCategory(CategoryFilter.All) }
+                    } else {
+                        items(fallbackVideos, key = { "fb_${it.siteId}_${it.id}" }) { video ->
+                            HomeVideoItem(
+                                video = video,
+                                listLayout = targetListLayout,
+                                onClick = { onVideoClick(video.siteId, video.id) },
+                                onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
                             )
                         }
-                    }
-                } else {
-                    items(fallbackVideos, key = { "fb_${it.siteId}_${it.id}" }) { video ->
-                        HomeVideoItem(
-                            video = video,
-                            listLayout = listLayout,
-                            onClick = { onVideoClick(video.siteId, video.id) },
-                            onLongClick = { if (video.previewUrl.isNotBlank()) onVideoLongClick(video) }
-                        )
                     }
                 }
             }

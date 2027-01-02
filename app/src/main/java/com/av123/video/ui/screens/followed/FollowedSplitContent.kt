@@ -81,6 +81,7 @@ import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.GlassStyles
 import com.av123.video.ui.components.GlassSurfacePresets
 import com.av123.video.ui.theme.LocalLiquidGlassMode
+import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.theme.appCardContainerColor
 import com.av123.video.ui.components.appGlassSurface
 import com.av123.video.ui.util.ScrollToTopOnTickEffect
@@ -306,7 +307,12 @@ internal fun FollowedSplitContent(
                         onLongClick = {
                             haptics.confirm()
                             onManageActress(actress)
-                        }
+                        },
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = Motion.FadeThrough,
+                            placementSpec = Motion.layoutSpring(),
+                            fadeOutSpec = Motion.Overlay
+                        )
                     )
                 }
             }
@@ -406,14 +412,24 @@ internal fun FollowedSplitContent(
                                                 video = item.video,
                                                 attributionActress = item.actress,
                                                 attributionName = attribution,
-                                                onClick = { onVideoClick(item.video.siteId, item.video.id) }
+                                                onClick = { onVideoClick(item.video.siteId, item.video.id) },
+                                                modifier = Modifier.animateItem(
+                                                    fadeInSpec = Motion.FadeThrough,
+                                                    placementSpec = Motion.layoutSpring(),
+                                                    fadeOutSpec = Motion.Overlay
+                                                )
                                             )
                                         } else {
                                             FollowedUpdateListRow(
                                                 video = item.video,
                                                 actress = item.actress,
                                                 actressName = attribution,
-                                                onClick = { onVideoClick(item.video.siteId, item.video.id) }
+                                                onClick = { onVideoClick(item.video.siteId, item.video.id) },
+                                                modifier = Modifier.animateItem(
+                                                    fadeInSpec = Motion.FadeThrough,
+                                                    placementSpec = Motion.layoutSpring(),
+                                                    fadeOutSpec = Motion.Overlay
+                                                )
                                             )
                                         }
                                     }
@@ -613,7 +629,8 @@ private fun FollowedRailActressItem(
     isDark: Boolean,
     badgeBorderColor: Color,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val displayName = remember(actress.name, actress.japaneseName) {
@@ -628,7 +645,7 @@ private fun FollowedRailActressItem(
         label = "railItemBg"
     )
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 4.dp)
             .clip(RAIL_ITEM_SHAPE)
@@ -1029,9 +1046,10 @@ private fun FollowedUpdateListRow(
     video: Video,
     actress: FollowedActress,
     actressName: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    PressableCard(onClick = onClick) {
+    PressableCard(onClick = onClick, modifier = modifier) {
         Column(modifier = Modifier.padding(8.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1082,12 +1100,13 @@ private fun FollowedUpdateListRow(
 private fun FollowedLargeVideoCard(
     video: Video,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     attributionActress: FollowedActress? = null,
     attributionName: String = ""
 ) {
     PressableCard(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         VideoCover(video = video, modifier = Modifier.fillMaxWidth())
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {

@@ -131,6 +131,7 @@ internal fun SwipeableFavoriteCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
     listLayout: Boolean = false,
     /** 只有单列（一行一条）才允许滑动删除；网格卡片关闭，避免吃掉长按多选 */
     swipeEnabled: Boolean = true
@@ -148,6 +149,7 @@ internal fun SwipeableFavoriteCard(
             revealed = false
             onDismiss()
         },
+        modifier = modifier,
         enabled = swipeEnabled && !selectionMode,
         shape = if (listLayout) AppShapes.Compact else AppShapes.Large
     ) {
