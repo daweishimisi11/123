@@ -107,62 +107,34 @@ internal fun BottomBarConfigSheet(
                 floatingNavBar = floatingNavBar
             )
 
-            // 数量选择（3 个 / 4 个）
+            // 数量选择（3 个 / 4 个，共享弹簧滑动胶囊指示块）
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = stringResource(R.string.settings_bottom_bar_count_label),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = scheme.primary
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    listOf(3, 4).forEach { count ->
-                        val selected = normalized.tabCount == count
-                        val bg by animateColorAsState(
-                            targetValue = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
-                            animationSpec = Motion.MorphColorSpring,
-                            label = "tabCountBg"
-                        )
-                        val fg by animateColorAsState(
-                            targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
-                            animationSpec = Motion.MorphColorSpring,
-                            label = "tabCountFg"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .clip(AppShapes.Medium)
-                                .background(bg)
-                                .then(
-                                    if (selected) {
-                                        Modifier.border(1.dp, scheme.primary, AppShapes.Medium)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clickable {
-                                    if (!selected) {
-                                        haptics.tick()
-                                        onConfigChange(normalized.withTabCount(count))
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    if (count == 3) R.string.settings_bottom_bar_3_tabs
-                                    else R.string.settings_bottom_bar_4_tabs
-                                ),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = fg
-                            )
+                val tabCounts = listOf(3, 4)
+                val tabCountLabels = listOf(
+                    stringResource(R.string.settings_bottom_bar_3_tabs),
+                    stringResource(R.string.settings_bottom_bar_4_tabs)
+                )
+                SegmentedCapsuleSelector(
+                    options = tabCountLabels,
+                    selectedIndex = tabCounts.indexOf(normalized.tabCount).coerceAtLeast(0),
+                    onSelect = { idx ->
+                        val count = tabCounts[idx]
+                        if (normalized.tabCount != count) {
+                            haptics.tick()
+                            onConfigChange(normalized.withTabCount(count))
                         }
-                    }
-                }
+                    },
+                    height = 46.dp,
+                    trackColor = scheme.surfaceContainerHigh,
+                    indicatorColor = scheme.primaryContainer,
+                    indicatorBorderColor = scheme.primary,
+                    textStyle = MaterialTheme.typography.labelLarge
+                )
             }
 
             // 中间栏固定高度区域：3 栏单选 1 项、4 栏复选 2 项；4 栏时在标题右侧淡入「互换顺序」

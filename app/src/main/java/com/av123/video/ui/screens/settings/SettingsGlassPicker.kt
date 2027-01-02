@@ -3,11 +3,15 @@ package com.av123.video.ui.screens.settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,14 +45,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.av123.video.R
 import com.av123.video.data.prefs.LiquidGlassMode
 import com.av123.video.data.prefs.TabAnimationMode
 import com.av123.video.ui.components.elasticPress
+import com.av123.video.ui.components.rememberSystemMotionEnabled
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.GlassStyleTokens
 import com.av123.video.ui.theme.GlassStyles
@@ -103,46 +113,29 @@ internal fun LiquidGlassPreviewCard(
                     isDark = isDark
                 )
 
-                // 液态玻璃强度档位选择器
+                // 液态玻璃强度档位选择器（共享弹簧滑动胶囊指示块）
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        GlassModeOption(
-                            label = stringResource(R.string.settings_liquid_glass_none),
-                            selected = glassMode == LiquidGlassMode.NONE,
-                            onClick = {
-                                if (glassMode != LiquidGlassMode.NONE) {
-                                    haptics.tick()
-                                    onSelectGlassMode(LiquidGlassMode.NONE)
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        GlassModeOption(
-                            label = stringResource(R.string.settings_liquid_glass_standard),
-                            selected = glassMode == LiquidGlassMode.STANDARD,
-                            onClick = {
-                                if (glassMode != LiquidGlassMode.STANDARD) {
-                                    haptics.tick()
-                                    onSelectGlassMode(LiquidGlassMode.STANDARD)
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        GlassModeOption(
-                            label = stringResource(R.string.settings_liquid_glass_ultra),
-                            selected = glassMode == LiquidGlassMode.ULTRA,
-                            onClick = {
-                                if (glassMode != LiquidGlassMode.ULTRA) {
-                                    haptics.tick()
-                                    onSelectGlassMode(LiquidGlassMode.ULTRA)
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    val glassModes = listOf(
+                        LiquidGlassMode.NONE,
+                        LiquidGlassMode.STANDARD,
+                        LiquidGlassMode.ULTRA
+                    )
+                    val glassLabels = listOf(
+                        stringResource(R.string.settings_liquid_glass_none),
+                        stringResource(R.string.settings_liquid_glass_standard),
+                        stringResource(R.string.settings_liquid_glass_ultra)
+                    )
+                    SegmentedCapsuleSelector(
+                        options = glassLabels,
+                        selectedIndex = glassModes.indexOf(glassMode).coerceAtLeast(0),
+                        onSelect = { idx ->
+                            val target = glassModes[idx]
+                            if (target != glassMode) {
+                                haptics.tick()
+                                onSelectGlassMode(target)
+                            }
+                        }
+                    )
                     Text(
                         text = stringResource(R.string.settings_liquid_glass_desc),
                         style = MaterialTheme.typography.bodySmall,
@@ -150,40 +143,32 @@ internal fun LiquidGlassPreviewCard(
                     )
                 }
 
-                // 选项卡动画模式选择器
+                // 选项卡动画模式选择器（共享弹簧滑动胶囊指示块）
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = stringResource(R.string.settings_tab_animation_title),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = scheme.onSurface
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        GlassModeOption(
-                            label = stringResource(R.string.settings_tab_animation_slide),
-                            selected = animationMode == TabAnimationMode.SLIDE,
-                            onClick = {
-                                if (animationMode != TabAnimationMode.SLIDE) {
-                                    haptics.tick()
-                                    onSelectTabAnimationMode(TabAnimationMode.SLIDE)
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        GlassModeOption(
-                            label = stringResource(R.string.settings_tab_animation_fade),
-                            selected = animationMode == TabAnimationMode.FADE,
-                            onClick = {
-                                if (animationMode != TabAnimationMode.FADE) {
-                                    haptics.tick()
-                                    onSelectTabAnimationMode(TabAnimationMode.FADE)
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    val tabAnimModes = listOf(
+                        TabAnimationMode.SLIDE,
+                        TabAnimationMode.FADE
+                    )
+                    val tabAnimLabels = listOf(
+                        stringResource(R.string.settings_tab_animation_slide),
+                        stringResource(R.string.settings_tab_animation_fade)
+                    )
+                    SegmentedCapsuleSelector(
+                        options = tabAnimLabels,
+                        selectedIndex = tabAnimModes.indexOf(animationMode).coerceAtLeast(0),
+                        onSelect = { idx ->
+                            val target = tabAnimModes[idx]
+                            if (target != animationMode) {
+                                haptics.tick()
+                                onSelectTabAnimationMode(target)
+                            }
+                        }
+                    )
                     Text(
                         text = stringResource(R.string.settings_tab_animation_desc),
                         style = MaterialTheme.typography.bodySmall,
@@ -359,39 +344,66 @@ private fun MiniPhoneGlassPreview(
                     .border(0.5.dp, scheme.outlineVariant.copy(alpha = 0.20f), dockShape)
             }
         ) {
-            Row(
+            val motionEnabled = rememberSystemMotionEnabled()
+            val miniIndicatorIndex = animateFloatAsState(
+                targetValue = activeTab.toFloat(),
+                animationSpec = if (motionEnabled) Motion.MorphSpring else snap(),
+                label = "miniDockIndicator"
+            )
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly
+                    .padding(horizontal = 6.dp, vertical = 5.dp)
             ) {
-                repeat(3) { idx ->
-                    val selected = idx == activeTab
-                    val dotBg by animateColorAsState(
-                        targetValue = if (selected) scheme.primaryContainer.copy(alpha = 0.9f)
-                        else Color.Transparent,
-                        label = "miniDockPill"
-                    )
-                    val dotTint by animateColorAsState(
-                        targetValue = if (selected) scheme.primary
-                        else scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        label = "miniDockDot"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(42.dp)
-                            .height(22.dp)
-                            .clip(CircleShape)
-                            .background(dotBg),
-                        contentAlignment = Alignment.Center
-                    ) {
+                // 预览微缩底栏共享滑动胶囊（仅在图层阶段读取动画值）
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .layout { measurable, constraints ->
+                            val count = 3
+                            val totalWidth = constraints.maxWidth
+                            val segmentWidth = (totalWidth / count).coerceAtLeast(0)
+                            val placeable = measurable.measure(
+                                constraints.copy(minWidth = segmentWidth, maxWidth = segmentWidth)
+                            )
+                            val maxTravel = (totalWidth - segmentWidth).coerceAtLeast(0)
+                            val isRtl = layoutDirection == LayoutDirection.Rtl
+                            layout(segmentWidth, placeable.height) {
+                                placeable.placeRelativeWithLayer(0, 0) {
+                                    val fraction = miniIndicatorIndex.value / (count - 1).toFloat()
+                                    val travel = maxTravel * fraction
+                                    translationX = if (isRtl) -travel else travel
+                                }
+                            }
+                        }
+                        .clip(AppShapes.Pill)
+                        .background(scheme.primaryContainer.copy(alpha = 0.9f))
+                )
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    repeat(3) { idx ->
+                        val selected = idx == activeTab
+                        val dotTint by animateColorAsState(
+                            targetValue = if (selected) scheme.primary
+                            else scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            animationSpec = if (motionEnabled) Motion.MorphColorSpring else snap(),
+                            label = "miniDockDot"
+                        )
                         Box(
                             modifier = Modifier
-                                .size(if (selected) 8.dp else 6.dp)
-                                .clip(CircleShape)
-                                .background(dotTint)
-                        )
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (selected) 8.dp else 6.dp)
+                                    .clip(AppShapes.Pill)
+                                    .background(dotTint)
+                            )
+                        }
                     }
                 }
             }
@@ -476,51 +488,119 @@ private fun PreviewMockPageContent(tab: Int, isDark: Boolean) {
     }
 }
 
+/**
+ * 等宽分段选择控件：使用单个共享弹簧滑动胶囊指示块跟随选中项，
+ * 位移仅在 `placeRelativeWithLayer` 图层阶段读取动画值，避免每帧重组或重测；
+ * 系统关闭动画缩放时自动落终态（`snap()`）。
+ */
 @Composable
-private fun GlassModeOption(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+internal fun SegmentedCapsuleSelector(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    height: Dp = 42.dp,
+    trackPadding: Dp = 4.dp,
+    gap: Dp = 4.dp,
+    trackColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+    trackBorderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f),
+    indicatorColor: Color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
+    indicatorBorderColor: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.52f),
+    selectedTextColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    unselectedTextColor: Color = MaterialTheme.colorScheme.onSurface,
+    textStyle: TextStyle = MaterialTheme.typography.labelMedium,
+    useElasticPress: Boolean = true
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val container by animateColorAsState(
-        targetValue = if (selected) scheme.primaryContainer.copy(alpha = 0.72f)
-        else scheme.surfaceContainerHigh.copy(alpha = 0.65f),
-        label = "glassOptionBg"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) scheme.primary.copy(alpha = 0.52f)
-        else scheme.outlineVariant.copy(alpha = 0.20f),
-        label = "glassOptionBorder"
-    )
-    val textColor by animateColorAsState(
-        targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
-        label = "glassOptionText"
+    if (options.isEmpty()) return
+    val motionEnabled = rememberSystemMotionEnabled()
+    val safeIndex = selectedIndex.coerceIn(0, options.lastIndex)
+    val animatedIndex = animateFloatAsState(
+        targetValue = safeIndex.toFloat(),
+        animationSpec = if (motionEnabled) Motion.MorphSpring else snap(),
+        label = "segmentedIndicatorIndex"
     )
 
     Box(
         modifier = modifier
-            .elasticPress()
-            .height(38.dp)
+            .fillMaxWidth()
+            .height(height)
             .clip(AppShapes.Medium)
-            .background(container)
-            .border(
-                width = if (selected) 1.dp else 0.5.dp,
-                color = borderColor,
-                shape = AppShapes.Medium
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center
+            .background(trackColor)
+            .border(0.5.dp, trackBorderColor, AppShapes.Medium)
+            .padding(trackPadding)
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = textColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+        // 共享滑动胶囊（同心圆角：AppShapes.Medium 12dp - 4dp = AppShapes.Small 8dp）
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .layout { measurable, constraints ->
+                    val count = options.size
+                    val totalWidth = constraints.maxWidth
+                    val gapPx = gap.roundToPx()
+                    val segmentWidth = ((totalWidth - gapPx * (count - 1)) / count)
+                        .coerceAtLeast(0)
+                    val placeable = measurable.measure(
+                        constraints.copy(minWidth = segmentWidth, maxWidth = segmentWidth)
+                    )
+                    val maxTravel = (totalWidth - segmentWidth).coerceAtLeast(0)
+                    val isRtl = layoutDirection == LayoutDirection.Rtl
+                    layout(segmentWidth, placeable.height) {
+                        placeable.placeRelativeWithLayer(0, 0) {
+                            val fraction = if (count > 1) {
+                                animatedIndex.value / (count - 1).toFloat()
+                            } else {
+                                0f
+                            }
+                            val travel = maxTravel * fraction
+                            translationX = if (isRtl) -travel else travel
+                        }
+                    }
+                }
+                .clip(AppShapes.Small)
+                .background(indicatorColor)
+                .border(1.dp, indicatorBorderColor, AppShapes.Small)
         )
+
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            options.forEachIndexed { index, label ->
+                val isSelected = index == safeIndex
+                val textColor by animateColorAsState(
+                    targetValue = if (isSelected) selectedTextColor else unselectedTextColor,
+                    animationSpec = if (motionEnabled) Motion.MorphColorSpring else snap(),
+                    label = "segmentedOptionText"
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .then(if (useElasticPress) Modifier.elasticPress() else Modifier)
+                        .clip(AppShapes.Small)
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.RadioButton,
+                            onClick = {
+                                if (!isSelected) onSelect(index)
+                            }
+                        )
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        style = textStyle,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = textColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 }
