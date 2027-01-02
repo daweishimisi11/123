@@ -72,7 +72,6 @@ import androidx.compose.ui.text.AnnotatedString
 import com.av123.video.data.diagnostics.DiagnosticLogEntry
 import com.av123.video.data.diagnostics.DiagnosticLogStore
 import androidx.compose.material3.Surface
-import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.components.CopyActionContent
 import com.av123.video.ui.components.DiagnosticLogDialog
 import com.av123.video.ui.components.RollingNumberText
