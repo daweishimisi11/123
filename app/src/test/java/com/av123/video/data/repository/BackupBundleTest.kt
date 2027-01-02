@@ -291,4 +291,27 @@ class BackupBundleTest {
         val preview = buildBackupPreview(envelope, rawSizeBytes = 10L, allowedWorkspaceIds = setOf("default"))
         assertFalse(preview.counts.includesSecrets)
     }
+
+    @Test
+    fun buildPreview_ignoresSearchKeywordsInNonDefaultSpaces() {
+        val envelope = BackupEnvelope(
+            exportedAt = 1L,
+            spaces = linkedMapOf(
+                "default" to BackupData(searchKeywords = listOf(SearchKeywordEntity("main", 1L))),
+                "guru" to BackupData(searchKeywords = listOf(SearchKeywordEntity("stale", 2L)))
+            ),
+            appSettings = null,
+            secrets = null,
+            legacy = false,
+            schemaVersion = 1
+        )
+        val preview = buildBackupPreview(
+            envelope = envelope,
+            rawSizeBytes = 100L,
+            allowedWorkspaceIds = setOf("default", "guru")
+        )
+        assertEquals(1, preview.spaceCounts.getValue("default").searchKeywords)
+        assertEquals(0, preview.spaceCounts.getValue("guru").searchKeywords)
+        assertEquals(1, preview.counts.searchKeywords)
+    }
 }

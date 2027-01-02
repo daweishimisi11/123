@@ -164,11 +164,15 @@ class BackupBundleRepository(
         val importedWorkspaceIds = ArrayList<String>()
         if (dataSelection.hasAnySelected()) {
             for ((workspaceId, spaceData) in targets) {
+                val spaceSelection = dataSelection.copy(
+                    searchKeywords = dataSelection.searchKeywords && workspaceId == DEFAULT_WORKSPACE_ID
+                )
+                if (!spaceSelection.hasAnySelected()) continue
                 val repository = repositoryProvider(workspaceId)
                 val result = repository.importDecodedBackup(
                     data = spaceData.copy(appSettings = null, secrets = null),
                     rawSizeBytes = decoded.rawSizeBytes,
-                    selection = dataSelection
+                    selection = spaceSelection
                 )
                 when (result) {
                     is BackupImportResult.Success -> {

@@ -159,7 +159,13 @@ internal fun buildBackupPreview(
     val filtered = filterKnownBackupSpaces(envelope.spaces, allowedWorkspaceIds)
     val spaceCounts = LinkedHashMap<String, BackupCounts>()
     filtered.known.forEach { (workspaceId, data) ->
-        spaceCounts[workspaceId] = backupDataCounts(data)
+        val rawCounts = backupDataCounts(data)
+        // 搜索记录统一存储在默认主库单表中，预览忽略副空间残留计数
+        spaceCounts[workspaceId] = if (workspaceId == DEFAULT_WORKSPACE_ID) {
+            rawCounts
+        } else {
+            rawCounts.copy(searchKeywords = 0)
+        }
     }
     val counts = mergeBackupCounts(
         spaceCounts = spaceCounts.values.toList(),
