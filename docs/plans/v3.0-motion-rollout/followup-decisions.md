@@ -18,15 +18,17 @@
 
 ---
 
-## 2. 已拍板（待全部定完后一起实施）
+## 2. 已拍板（待定稿后一起实施）
 
 | 演示编号 | 项目 | 结论与设计约束 | 精确作用位置 | 计算负担 / 新库 |
 | :---: | :--- | :--- | :--- | :--- |
 | **#2** | `AsyncActionButton` 扩面 | ✅ **要做**。**硬约束：空闲态绝不能把按钮初始设得过宽导致两侧大片空白**；采用自然紧凑宽度，点击进入 Loading/Success/Error 时**按当前文案/实测宽锁定**（或紧凑叠层切换），兼顾美观与不挤动相邻按钮。 | 备份导出/导入（`backup_export_confirm_action` / `backup_import_confirm_action`）、下载开始/暂停/恢复、站点探测、应用锁验证入口（已试点：`AboutScreen.kt:366`） | 极低（仅交互瞬态）/ 无新库 |
 | **#4** | 强调边框（Border Beam） | ✅ **要做**。范围**严格限定为关于页 /「我的」页的新版本徽章**（有可用更新时才显示），不扩散到下载列表卡或其他卡片。 | `AboutScreen.kt`、「我的」页更新入口徽章 | 低（单点循环，须加可见性与省电/动画缩放门控）/ 无新库 |
+| **#6** | `RollingNumber` 扩面 | ✅ **要做**。复用现有 `RollingNumberText`（与下载百分比同一套实现：仅变化位在裁剪框内上下滚轮滚动，升向上、降向下，配 `tnum` 等宽对齐）。 | `ProfileComponents.kt`（收藏/关注等计数）、`StorageComponents.kt`（配额/容量数值）、`VideoPagination.kt`（分页页码） | 极低（绘制层）/ 无新库 |
 | **#7** | 分段控件共享滑动胶囊指示块 | ✅ **要做**。用弹性平移胶囊指示块替代各选项独立 `animateColorAsState`。 | `SettingsGlassPicker.kt`（「关闭 / 标准 / 极致」）、`SettingsBottomBarSheet.kt`、频道筛选胶囊 | 极低（仅切换时）/ 无新库 |
 | **#8** | 多选栏 / 撤销条 / 联想面板退场统一 | ✅ **要做**。统一走 `AnimatedVisibility`（入场 ~220ms 轻抬淡入，退场 ~160ms 下沉轻缩淡出），**退场期间禁用点击防误触**。 | 收藏/下载批量选择操作栏、撤销条、搜索联想面板 | 极低（仅显隐切换）/ 无新库 |
-| **#9** | `animateContentSize` 与私有弹簧收口 | ✅ **推荐要做**（见下方 §2.1 价值判断）。 | `DetailComponents.kt:522,560,856`（演员分组/信息行标签/可展开长标题 `…更多/收起`）；`AppModalOverlays.kt:122-137`（4 处私有弹簧）、`DetailContent.kt`（`RotationBoundsSpec`）、`SwipeRevealRow.kt`、`ActressCoverCropSheet.kt`、`StorageComponents.kt` | 零常驻开销（纯等价收口 + 统一弹簧手感）/ 无新库 |
+| **#9** | `animateContentSize` 与私有弹簧收口 | ✅ **要做**（独立纯收口 commit，见 §2.1）。 | `DetailComponents.kt:522,560,856`（演员分组/信息行标签/可展开长标题 `…更多/收起`）；`AppModalOverlays.kt:122-137`（4 处私有弹簧）、`DetailContent.kt`（`RotationBoundsSpec`）、`SwipeRevealRow.kt`、`ActressCoverCropSheet.kt`、`StorageComponents.kt` | 零常驻开销（纯等价收口 + 统一弹簧手感）/ 无新库 |
+| **#12** | `SwipeRevealRow` 速度 fling 与删除行高折叠 | ✅ **要做**。补齐快速短甩 fling 速度判定；观看历史页补删除时行高平滑折叠与补位动画。 | 全仓仅 2 处：① 收藏页单列 `FavoritesCards.kt:145`（已有 `animateItem`，补 fling）；② 观看历史页 `HistoryScreen.kt:558`（补 fling + 折叠补位） | 极低（仅拖拽/删除瞬间）/ 无新库 |
 | **#14** | 长按复制行内图标 morph | ✅ **要做**。保留现有 Snackbar 或做轻提示配合，增加行内图标居中变对勾、约 1.8s 自动回落、宽度不变。 | `DetailScreen.kt:825-907`（标准编号复制）、`ChannelScreen.kt:192-197`（创作者名复制） | 极低（仅点击后 1.8s）/ 无新库 |
 | **#17** | Snackbar 堆叠与横滑消除 | ✅ **要做**（参考 Sonner 交互模型）。连续触发时微缩堆叠露出，支持横向滑动/点击快速消除；保持现有液态玻璃样式。 | `AppSnackbar.kt`（注：`AppModalBottomSheet` 已支持随拖动渐进调整遮罩） | 极低（仅提示展示期）/ 无新库 |
 
@@ -38,25 +40,33 @@
 
 ---
 
-## 3. 待确认项（需定下来后再排入批次）
+## 3. 待确认项
 
 | 演示编号 | 项目 | 现状说明与待确认点 |
 | :---: | :--- | :--- |
-| **#6** | `RollingNumber` 扩面（个人页计数 / 存储配额 / 分页页码） | 已修复 HTML 演示中「位数变化时重建 DOM 跳过动画导致看起来没差别」的 Bug；实际在 App 里，数字静止时外观完全一致，**只有在数字变化瞬间（如收藏 +1、切页）** 才会表现为「硬跳 vs 只有变化位竖向滚轮滚动」。待复看演示后决定是否接入 `ProfileComponents.kt`、`StorageComponents.kt`、`VideoPagination.kt`。 |
-| **#12** | `SwipeRevealRow` 速度 fling 与删除行高折叠 | **精确作用位置（全仓仅 2 处）**：<br>1. **收藏页（单列模式）** — `FavoritesCards.kt:145`（左滑露出红色删除按钮，移出收藏；单列列表已有 `animateItem`，缺 **fling 甩手判定**）；<br>2. **观看历史页** — `HistoryScreen.kt:558`（左滑露出红色删除按钮，删除单条记录；目前缺 **fling 甩手判定** 与 **删除时行高折叠/补位动画**）。<br>现状只看位移是否超过一半（`offset < -revealPx * 0.5f`），快速短甩会弹回去；补上速度判定 + 平滑折叠可显著提升手感，代价极低。待确认是否纳入批次。 |
-| **#15** | 跨页面共享元素转场（`SharedTransitionLayout`） | **与现状对比**：目前 `VideoHubNavGraph.kt:99-109` 使用 `horizontalEnter()`，点视频卡时是**整张新详情页从右侧平滑滑入**；若改为共享元素转场，则是**你点到的那张封面卡片原地飞跃、放大成详情页顶部画面，周围详情文字就地淡入浮起，侧滑返回时再缩回原来的卡片槽位**。<br>**风险提示**：需改造 `VideoHubNavGraph` 结构，并重点验证与 `Haze`、`WebView` 播放器及预测性返回的兼容性；`VideoPreviewDialog` 弹窗版已完成锚点展开。待决定：**暂缓** 还是 **后续单独立项试点**。 |
-| 其他未表态项 | **09C** 播放器顶栏 `basicMarquee` / **#3** 下载进度缓冲流光与完成对勾 / **#5** 统计页分类条错峰生长 / **#10** 排序行可选倾斜 / **#11** 标题 `BlurFade` 或逐字 / **#13** 大号玻璃卡指针高光 / **#18** Switch 圆点拉伸 / **#19** 3D 微倾卡与局部 AGSL | 尚未表态，默认先不排入本批；如需挑选请在定稿时一并勾选。 |
+| **#15** | 跨页面共享元素转场（`SharedTransitionLayout`） | **如何解决卡片位置不固定**：不是写死起点，而是在**点击瞬间实时读取被点封面卡片在屏幕窗口内的矩形坐标 `Rect`**（与已落地的 `VideoPreviewDialog` 封面锚点展开 `432c692` 原理相同），再将该矩形插值过渡到详情页头图槽位；返回时重新读取该卡片当前可见位置，若已滚出屏幕或数据变化则自动回退为淡出/微缩。<br>**现状对比与风险**：目前 `VideoHubNavGraph.kt:99-109` 使用 `horizontalEnter()`（整页右滑入）；改为共享元素需改造 `VideoHubNavGraph` 并处理 `Haze`、`WebView` 与预测性返回耦合。待确认：**暂缓 / 舍弃 / 放进待做清单**。 |
+| **09C** | 播放器顶栏长标题跑马灯（`basicMarquee`） | 上轮未单独勾选，暂不排入本批；请确认是**保留待做**还是**一并舍弃**。 |
 
 ---
 
-## 4. 已移入独立待做清单
+## 4. 已移入独立待做清单 / 已明确舍弃
 
-- **#16 ClickSpark（点击微粒子，layer=back）** → 已单独归档至 [backlog-effects.md](backlog-effects.md)，后续慢慢打磨形态与物理参数。
+### 移入 [backlog-effects.md](backlog-effects.md)（以后慢慢打磨）
+- **#16 ClickSpark（点击微粒子，layer=back）**
+- **#3 下载进度条缓冲流光 & 完成态对勾弹出**（含 `DetailOfflineComponents` 右侧文案按需评估）
+
+### 本次明确舍弃（不做）
+- **#5** 统计页分类占比条错峰生长
+- **#10** `GroupSortSheet` 拖起微倾斜 `±1.2°` / 整行长按 / 底栏自由拖拽
+- **#11** 标题入场增强（`BlurFade` / 逐字错峰，保持现有 `EntranceMotion.kt` 轻入场）
+- **#13** 指针跟随微高光推广到大号玻璃卡片
+- **#18** Switch 圆点运动拉伸（保持现有 `HapticSwitch` / M3 实现）
+- **#19** 展示型 3D 微倾卡、局部 AGSL 透镜实验（及外部库评估）
 
 ---
 
 ## 5. 建议实施批次（待 §3 定稿后执行）
 
-1. **批次 1（零风险基建与小微交互）**：#9 弹簧收口、`#14` 行内复制对勾 morph、`#7` 分段滑动指示块（若定下 **#6** / **#12** 可按独立 commit 并入）；
-2. **批次 2（状态机与浮层）**：#2 `AsyncActionButton` 扩面（紧凑空闲态 + 触发锁宽）、#8 多选栏/撤销条/联想面板退场、#17 `AppSnackbar` 堆叠与横滑消除；
+1. **批次 1（零风险基建与小微交互）**：#9 弹簧收口、`#6` `RollingNumber` 扩面、`#14` 行内复制对勾 morph、`#7` 分段滑动指示块；
+2. **批次 2（交互手感、状态机与浮层）**：#12 `SwipeRevealRow` fling 与折叠补位、`#2` `AsyncActionButton` 扩面（紧凑空闲态 + 点击锁宽）、#8 多选栏/撤销条/联想面板退场、#17 `AppSnackbar` 堆叠与横滑消除；
 3. **批次 3（单点视觉强调）**：#4 关于页/「我的」页新版本徽章 `Border Beam`（附加可见性与省电门控真机复核）。
