@@ -41,8 +41,16 @@ class BackupBundleRepository(
                 includesSettings = raw.includesSettings
                 settingsFieldCount = raw.settingsFieldCount
                 includesSecrets = raw.includesSecrets
+                raw.copy(includesSettings = false, settingsFieldCount = 0, includesSecrets = false)
+            } else {
+                // 搜索记录统一存储在默认主库单表中，忽略副空间残留计数
+                raw.copy(
+                    searchKeywords = 0,
+                    includesSettings = false,
+                    settingsFieldCount = 0,
+                    includesSecrets = false
+                )
             }
-            raw.copy(includesSettings = false, settingsFieldCount = 0, includesSecrets = false)
         }
         return mergeBackupCounts(
             spaceCounts = stripped,
@@ -74,6 +82,7 @@ class BackupBundleRepository(
         for (workspaceId in workspaceIds) {
             val isDefault = workspaceId == DEFAULT_WORKSPACE_ID
             val spaceSelection = selection.copy(
+                searchKeywords = selection.searchKeywords && isDefault,
                 appSettings = selection.appSettings && isDefault,
                 secrets = selection.secrets && isDefault
             )
@@ -125,6 +134,7 @@ class BackupBundleRepository(
             history = true,
             favorites = true,
             followedActresses = true,
+            searchKeywords = true,
             watchDaily = true,
             actressOverrides = true,
             localAvatars = true,

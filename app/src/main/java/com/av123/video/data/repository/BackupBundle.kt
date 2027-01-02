@@ -61,6 +61,7 @@ internal fun backupDataItemCount(data: BackupData): Int =
         data.followedActresses.size +
         data.followedActressGroups.size +
         data.followedActressGroupItems.size +
+        data.searchKeywords.size +
         data.watchDaily.size +
         data.actressOverrides.size +
         data.manualActressMappings.size
@@ -72,6 +73,7 @@ internal fun backupDataCounts(data: BackupData): BackupCounts = BackupCounts(
     favoriteGroups = data.favoriteGroups.size,
     favoriteGroupItems = data.favoriteGroupItems.size,
     followedActresses = data.followedActresses.size,
+    searchKeywords = data.searchKeywords.size,
     watchDays = data.watchDaily.size,
     followedActressGroups = data.followedActressGroups.size,
     followedActressGroupItems = data.followedActressGroupItems.size,
@@ -97,6 +99,7 @@ internal fun mergeBackupCounts(
     favoriteGroups = spaceCounts.sumOf { it.favoriteGroups },
     favoriteGroupItems = spaceCounts.sumOf { it.favoriteGroupItems },
     followedActresses = spaceCounts.sumOf { it.followedActresses },
+    searchKeywords = spaceCounts.sumOf { it.searchKeywords },
     watchDays = spaceCounts.sumOf { it.watchDays },
     followedActressGroups = spaceCounts.sumOf { it.followedActressGroups },
     followedActressGroupItems = spaceCounts.sumOf { it.followedActressGroupItems },

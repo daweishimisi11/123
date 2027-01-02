@@ -61,6 +61,7 @@ internal data class BackupSummaryLabels(
     val favoriteGroups: String,
     val followedActresses: String,
     val followedGroups: String,
+    val searchKeywords: String,
     val watchDays: String,
     val actressOverrides: String,
     val manualMappings: String,
@@ -113,62 +114,53 @@ internal fun buildBackupSummaryRows(
             BackupSummaryRow(labels.secrets, labels.excluded, muted = true)
     }
 
-    return buildList {
-        add(BackupSummaryRow(labels.fileSize, formatBackupSize(fileSizeBytes)))
-        add(dataRow(labels.history, selection?.history ?: true, labels.formatItems(counts.history)))
-        add(dataRow(labels.favorites, selection?.favorites ?: true, labels.formatItems(counts.favorites)))
-        add(
-            dataRow(
-                labels.favoriteGroups,
-                selection?.favorites ?: true,
-                formatGroupValue(counts.favoriteGroups, counts.favoriteGroupItems)
-            )
-        )
-        add(
-            dataRow(
-                labels.followedActresses,
-                selection?.followedActresses ?: true,
-                labels.formatPeople(counts.followedActresses)
-            )
-        )
-        add(
-            dataRow(
-                labels.followedGroups,
-                selection?.followedActresses ?: true,
-                formatGroupValue(counts.followedActressGroups, counts.followedActressGroupItems)
-            )
-        )
-        add(
-            dataRow(
-                labels.watchDays,
-                selection?.watchDaily ?: true,
-                labels.formatDays(counts.watchDays)
-            )
-        )
-        add(
-            dataRow(
-                labels.actressOverrides,
-                selection?.actressOverrides ?: true,
-                labels.formatItems(counts.actressOverrides)
-            )
-        )
-        add(
-            dataRow(
-                labels.manualMappings,
-                selection?.manualActressMappings ?: true,
-                labels.formatItems(counts.manualActressMappings)
-            )
-        )
-        add(
-            dataRow(
-                labels.localAvatars,
-                selection?.effectiveLocalAvatars ?: true,
-                labels.formatImages(counts.localAvatars)
-            )
-        )
-        add(settingsRow)
-        add(secretsRow)
-    }
+    return listOf(
+        BackupSummaryRow(labels.fileSize, formatBackupSize(fileSizeBytes)),
+        dataRow(labels.history, selection?.history ?: true, labels.formatItems(counts.history)),
+        dataRow(labels.favorites, selection?.favorites ?: true, labels.formatItems(counts.favorites)),
+        dataRow(
+            labels.favoriteGroups,
+            selection?.favorites ?: true,
+            formatGroupValue(counts.favoriteGroups, counts.favoriteGroupItems)
+        ),
+        dataRow(
+            labels.followedActresses,
+            selection?.followedActresses ?: true,
+            labels.formatPeople(counts.followedActresses)
+        ),
+        dataRow(
+            labels.followedGroups,
+            selection?.followedActresses ?: true,
+            formatGroupValue(counts.followedActressGroups, counts.followedActressGroupItems)
+        ),
+        dataRow(
+            labels.searchKeywords,
+            selection?.searchKeywords ?: true,
+            labels.formatItems(counts.searchKeywords)
+        ),
+        dataRow(
+            labels.watchDays,
+            selection?.watchDaily ?: true,
+            labels.formatDays(counts.watchDays)
+        ),
+        dataRow(
+            labels.actressOverrides,
+            selection?.actressOverrides ?: true,
+            labels.formatItems(counts.actressOverrides)
+        ),
+        dataRow(
+            labels.manualMappings,
+            selection?.manualActressMappings ?: true,
+            labels.formatItems(counts.manualActressMappings)
+        ),
+        dataRow(
+            labels.localAvatars,
+            selection?.effectiveLocalAvatars ?: true,
+            labels.formatImages(counts.localAvatars)
+        ),
+        settingsRow,
+        secretsRow
+    )
 }
 
 internal fun formatBackupTimestamp(epochMs: Long): String {
@@ -202,13 +194,7 @@ internal fun BackupSelectionDialog(
         counts.followedActressGroups > 0 ||
         counts.followedActressGroupItems > 0
 
-    val allAvailable = remember(mode, counts) {
-        if (mode == BackupSelectionMode.EXPORT) {
-            BackupSelection.defaultForExport(counts).copy(secrets = counts.includesSecrets)
-        } else {
-            BackupSelection.allForImport(counts)
-        }
-    }
+    val allAvailable = remember(counts) { BackupSelection.allForImport(counts) }
     val subtitle = remember(mode, fileSizeBytes, exportedAt, resources) {
         if (mode == BackupSelectionMode.EXPORT) {
             resources.getString(R.string.backup_export_select_hint)
@@ -271,6 +257,7 @@ internal fun BackupSelectionDialog(
                                 history = false,
                                 favorites = false,
                                 followedActresses = false,
+                                searchKeywords = false,
                                 watchDaily = false,
                                 actressOverrides = false,
                                 localAvatars = false,
@@ -321,6 +308,13 @@ internal fun BackupSelectionDialog(
                     checked = selection.followedActresses,
                     enabled = hasFollowed,
                     onCheckedChange = { selection = selection.copy(followedActresses = it) }
+                )
+                BackupCheckRow(
+                    title = stringResource(R.string.backup_summary_search_keywords),
+                    countText = stringResource(R.string.backup_summary_unit_items, counts.searchKeywords),
+                    checked = selection.searchKeywords,
+                    enabled = counts.searchKeywords > 0,
+                    onCheckedChange = { selection = selection.copy(searchKeywords = it) }
                 )
                 BackupCheckRow(
                     title = stringResource(R.string.backup_summary_watch_days),
@@ -491,6 +485,7 @@ internal fun BackupSummaryDialog(
     val favoriteGroupsLabel = stringResource(R.string.backup_summary_favorite_groups)
     val followedActressesLabel = stringResource(R.string.backup_summary_followed_actresses)
     val followedGroupsLabel = stringResource(R.string.backup_summary_followed_groups)
+    val searchKeywordsLabel = stringResource(R.string.backup_summary_search_keywords)
     val watchDaysLabel = stringResource(R.string.backup_summary_watch_days)
     val actressOverridesLabel = stringResource(R.string.backup_summary_actress_overrides)
     val manualMappingsLabel = stringResource(R.string.backup_summary_manual_mappings)
@@ -501,7 +496,7 @@ internal fun BackupSummaryDialog(
     val excludedLabel = stringResource(R.string.backup_summary_settings_excluded)
     val skippedLabel = stringResource(R.string.backup_summary_skipped)
     val resources = LocalResources.current
-    val rows = remember(mode, counts, fileSizeBytes, selection, resources) {
+    val rows = remember(counts, fileSizeBytes, selection, resources) {
         buildBackupSummaryRows(
             counts = counts,
             fileSizeBytes = fileSizeBytes,
@@ -513,6 +508,7 @@ internal fun BackupSummaryDialog(
                 favoriteGroups = favoriteGroupsLabel,
                 followedActresses = followedActressesLabel,
                 followedGroups = followedGroupsLabel,
+                searchKeywords = searchKeywordsLabel,
                 watchDays = watchDaysLabel,
                 actressOverrides = actressOverridesLabel,
                 manualMappings = manualMappingsLabel,

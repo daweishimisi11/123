@@ -12,6 +12,7 @@ import com.av123.video.data.db.FollowedActressEntity
 import com.av123.video.data.db.FollowedActressGroupEntity
 import com.av123.video.data.db.FollowedActressGroupItemEntity
 import com.av123.video.data.db.HistoryEntity
+import com.av123.video.data.db.SearchKeywordEntity
 import com.av123.video.data.db.VideoHubDatabase
 import com.av123.video.data.db.WatchDailyEntity
 import com.av123.video.data.model.DEFAULT_SITE_ID
@@ -44,6 +45,7 @@ internal data class BackupData(
     val followedActresses: List<FollowedActressEntity> = emptyList(),
     val followedActressGroups: List<FollowedActressGroupEntity> = emptyList(),
     val followedActressGroupItems: List<FollowedActressGroupItemEntity> = emptyList(),
+    val searchKeywords: List<SearchKeywordEntity> = emptyList(),
     val watchDaily: List<WatchDailyEntity> = emptyList(),
     val actressOverrides: List<ActressOverrideEntity> = emptyList(),
     val manualActressMappings: List<ActressMappingEntity> = emptyList(),
@@ -66,6 +68,7 @@ data class BackupSelection(
     val history: Boolean = true,
     val favorites: Boolean = true,
     val followedActresses: Boolean = true,
+    val searchKeywords: Boolean = true,
     val watchDaily: Boolean = true,
     val actressOverrides: Boolean = true,
     val localAvatars: Boolean = true,
@@ -80,6 +83,7 @@ data class BackupSelection(
         history ||
             favorites ||
             followedActresses ||
+            searchKeywords ||
             watchDaily ||
             actressOverrides ||
             manualActressMappings ||
@@ -93,6 +97,7 @@ data class BackupSelection(
             followedActresses = counts.followedActresses > 0 ||
                 counts.followedActressGroups > 0 ||
                 counts.followedActressGroupItems > 0,
+            searchKeywords = counts.searchKeywords > 0,
             watchDaily = counts.watchDays > 0,
             actressOverrides = counts.actressOverrides > 0,
             localAvatars = counts.actressOverrides > 0 && counts.localAvatars > 0,
@@ -107,6 +112,7 @@ data class BackupSelection(
             followedActresses = counts.followedActresses > 0 ||
                 counts.followedActressGroups > 0 ||
                 counts.followedActressGroupItems > 0,
+            searchKeywords = counts.searchKeywords > 0,
             watchDaily = counts.watchDays > 0,
             actressOverrides = counts.actressOverrides > 0,
             localAvatars = counts.actressOverrides > 0 && counts.localAvatars > 0,
@@ -123,6 +129,7 @@ data class BackupCounts(
     val favoriteGroups: Int,
     val favoriteGroupItems: Int,
     val followedActresses: Int,
+    val searchKeywords: Int,
     val watchDays: Int,
     val followedActressGroups: Int = 0,
     val followedActressGroupItems: Int = 0,
@@ -339,6 +346,7 @@ class BackupRepository(
                 favoriteGroups = database.favoriteGroupDao().getAll().size,
                 favoriteGroupItems = database.favoriteGroupDao().getAllItems().size,
                 followedActresses = database.followedActressDao().getAll().size,
+                searchKeywords = database.searchKeywordDao().getAll().size,
                 watchDays = database.watchDailyDao().all().size,
                 followedActressGroups = database.followedActressGroupDao().getAll().size,
                 followedActressGroupItems = database.followedActressGroupDao().getAllItems().size,
@@ -379,6 +387,7 @@ class BackupRepository(
                             favoriteGroups = data.favoriteGroups.size,
                             favoriteGroupItems = data.favoriteGroupItems.size,
                             followedActresses = data.followedActresses.size,
+                            searchKeywords = data.searchKeywords.size,
                             watchDays = data.watchDaily.size,
                             followedActressGroups = data.followedActressGroups.size,
                             followedActressGroupItems = data.followedActressGroupItems.size,
@@ -463,6 +472,11 @@ class BackupRepository(
             } else {
                 emptyList()
             }
+            val searchKeywords = if (selection.searchKeywords) {
+                database.searchKeywordDao().getAll()
+            } else {
+                emptyList()
+            }
             val watchDaily = if (selection.watchDaily) database.watchDailyDao().all() else emptyList()
             val manualActressMappings = if (selection.manualActressMappings) {
                 database.actressMappingDao().getManualBindings()
@@ -479,6 +493,7 @@ class BackupRepository(
                     followedActresses = exportFollowed,
                     followedActressGroups = followedActressGroups,
                     followedActressGroupItems = followedActressGroupItems,
+                    searchKeywords = searchKeywords,
                     watchDaily = watchDaily,
                     actressOverrides = exportOverrides,
                     manualActressMappings = manualActressMappings,
@@ -494,6 +509,7 @@ class BackupRepository(
                 favoriteGroups = favoriteGroups.size,
                 favoriteGroupItems = favoriteGroupItems.size,
                 followedActresses = exportFollowed.size,
+                searchKeywords = searchKeywords.size,
                 watchDays = watchDaily.size,
                 followedActressGroups = followedActressGroups.size,
                 followedActressGroupItems = followedActressGroupItems.size,
@@ -540,6 +556,7 @@ class BackupRepository(
             data.followedActresses.size +
             data.followedActressGroups.size +
             data.followedActressGroupItems.size +
+            data.searchKeywords.size +
             data.watchDaily.size +
             data.actressOverrides.size +
             data.manualActressMappings.size
@@ -569,6 +586,7 @@ class BackupRepository(
             history = true,
             favorites = true,
             followedActresses = true,
+            searchKeywords = true,
             watchDaily = true,
             actressOverrides = true,
             localAvatars = true,
@@ -670,6 +688,12 @@ class BackupRepository(
                     importedFollowGroupItems = followGroupItems.size
                 }
 
+                val importedSearchKeywords = if (effectiveSelection.searchKeywords) {
+                    database.searchKeywordDao().upsertAll(data.searchKeywords)
+                    data.searchKeywords.size
+                } else {
+                    0
+                }
                 val importedWatchDays = if (effectiveSelection.watchDaily) {
                     database.watchDailyDao().upsertAll(data.watchDaily)
                     data.watchDaily.size
@@ -796,6 +820,7 @@ class BackupRepository(
                     favoriteGroups = importedFavoriteGroups,
                     favoriteGroupItems = importedFavoriteGroupItems,
                     followedActresses = normalizedActresses.size,
+                    searchKeywords = importedSearchKeywords,
                     watchDays = importedWatchDays,
                     followedActressGroups = importedFollowGroups,
                     followedActressGroupItems = importedFollowGroupItems,
