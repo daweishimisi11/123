@@ -307,4 +307,57 @@ class SiteSwitcherPillTest {
         assertTrue("纵向滑动必须真正滚动列表", listState.firstVisibleItemIndex > 0)
         assertEquals("纵向滑动不得切站", DEFAULT_SITE_ID, latestSite)
     }
+
+    @Test
+    fun siteHorizontalPager_yieldsToConsumedChildLazyRowEvenWithoutExcludeGuard() {
+        var latestSite = DEFAULT_SITE_ID
+        lateinit var rowState: LazyListState
+        composeRule.setContent {
+            var activeSite by remember { mutableStateOf(DEFAULT_SITE_ID) }
+            val pagerState = rememberSitePagerState(testSites, activeSite)
+            MaterialTheme {
+                SiteHorizontalPager(
+                    sites = testSites,
+                    activeSiteId = activeSite,
+                    onSwitchSite = {
+                        activeSite = it
+                        latestSite = it
+                    },
+                    pagerState = pagerState,
+                    modifier = Modifier.size(width = 360.dp, height = 480.dp)
+                ) { site, _ ->
+                    val pageRowState = rememberLazyListState()
+                    if (site.id == DEFAULT_SITE_ID) {
+                        rowState = pageRowState
+                    }
+                    // 故意不挂 excludeFromSiteSwipe，模拟首帧未命中守卫的竞态场景
+                    LazyRow(
+                        state = pageRowState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(80.dp)
+                            .testTag("unguarded_row_${site.id}"),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items((1..12).toList()) { idx ->
+                            Box(modifier = Modifier.size(width = 160.dp, height = 64.dp)) {
+                                Text("Card $idx")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("unguarded_row_$DEFAULT_SITE_ID").performTouchInput {
+            swipeLeft(startX = width * 0.75f, endX = width * 0.25f)
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(
+            "横滑应先由子级 LazyRow 滚动",
+            rowState.firstVisibleItemIndex > 0 || rowState.firstVisibleItemScrollOffset > 0
+        )
+        assertEquals("子级已消费横滑时不得触发外层切站", DEFAULT_SITE_ID, latestSite)
+    }
 }

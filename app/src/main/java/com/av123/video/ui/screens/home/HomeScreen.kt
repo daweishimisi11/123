@@ -831,6 +831,18 @@ private fun FeaturedPagerIndicators(
     }
 }
 
+/**
+ * 「继续观看」横向列表是否应拦截外层切站手势：
+ * - 首次布局尚未完成（`totalItemsCount == 0`）时默认保护子列表，
+ *   避免刚打开 App 或刚返回首页的首帧把横滑误判为不可滚动而触发切站；
+ * - 布局完成后按真实可滚动性判定，单条/未铺满时将横滑交还外层切站。
+ */
+internal fun shouldExcludeContinueWatchingFromSiteSwipe(
+    totalItemsCount: Int,
+    canScrollForward: Boolean,
+    canScrollBackward: Boolean
+): Boolean = totalItemsCount == 0 || canScrollForward || canScrollBackward
+
 /** 首页“继续观看”区块：标题 + 带进度条的横向卡片列表（长按弹出删除确认） */
 @Composable
 private fun ContinueWatchingSection(
@@ -841,14 +853,18 @@ private fun ContinueWatchingSection(
 ) {
     // 只有卡片行本身接管横滑；标题行不标记，横滑标题照样切站。
     // 卡片行按「按下那一刻」的真实可滚动性判定：已滑到尽头或卡片没铺满时，
-    // 横滑交还给外层切站，不形成死区。
+    // 横滑交还给外层切站，不形成死区；首帧未完成布局时默认保护子列表。
     val rowState = rememberLazyListState()
     Column {
         SectionHeader(title = stringResource(R.string.home_continue_watching))
         LazyRow(
             state = rowState,
             modifier = Modifier.excludeFromSiteSwipe(swipeGuard) {
-                rowState.canScrollForward || rowState.canScrollBackward
+                shouldExcludeContinueWatchingFromSiteSwipe(
+                    totalItemsCount = rowState.layoutInfo.totalItemsCount,
+                    canScrollForward = rowState.canScrollForward,
+                    canScrollBackward = rowState.canScrollBackward
+                )
             },
             contentPadding = PaddingValues(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)

@@ -4,6 +4,7 @@ import com.av123.video.data.model.DEFAULT_SITE_ID
 import com.av123.video.data.source.JsoupSiteConfig
 import com.av123.video.data.source.LTXJAV_SITE_ID
 import com.av123.video.ui.navigation.DockLayout
+import com.av123.video.ui.screens.home.shouldExcludeContinueWatchingFromSiteSwipe
 import androidx.compose.ui.input.pointer.PointerId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -206,6 +207,57 @@ class SiteNavigationComponentsTest {
         )
         assertFalse(locked.abort)
         assertNotNull(locked.fraction)
+
+        // 锁定前若子级滚动容器已消费该事件，即使未命中 guard 也必须让出，避免双重滚动/误切站
+        assertTrue(
+            resolveSiteDragFraction(
+                dx = -80f, dy = 5f, touchSlop = slop, startPage = 0,
+                stridePx = stride, childBlocked = false, edgeBlocked = false,
+                pageCount = 2, locked = false, consumed = true
+            ).abort
+        )
+        // 锁定后自身消费标记不得反向中断当前切站手势
+        val lockedConsumed = resolveSiteDragFraction(
+            dx = -120f, dy = 5f, touchSlop = slop, startPage = 0,
+            stridePx = stride, childBlocked = false, edgeBlocked = false,
+            pageCount = 2, locked = true, consumed = true
+        )
+        assertFalse(lockedConsumed.abort)
+        assertNotNull(lockedConsumed.fraction)
+    }
+
+    @Test
+    fun shouldExcludeContinueWatchingFromSiteSwipe_protectsBeforeLayoutAndWhenScrollable() {
+        // 刚打开/返回首页尚未完成首次布局时默认保护，避免首帧误判为不可滚动而切站
+        assertTrue(
+            shouldExcludeContinueWatchingFromSiteSwipe(
+                totalItemsCount = 0,
+                canScrollForward = false,
+                canScrollBackward = false
+            )
+        )
+        // 布局完成且确实不可滚动（如单条或大屏未铺满）时交还外层切站
+        assertFalse(
+            shouldExcludeContinueWatchingFromSiteSwipe(
+                totalItemsCount = 1,
+                canScrollForward = false,
+                canScrollBackward = false
+            )
+        )
+        assertTrue(
+            shouldExcludeContinueWatchingFromSiteSwipe(
+                totalItemsCount = 2,
+                canScrollForward = true,
+                canScrollBackward = false
+            )
+        )
+        assertTrue(
+            shouldExcludeContinueWatchingFromSiteSwipe(
+                totalItemsCount = 2,
+                canScrollForward = false,
+                canScrollBackward = true
+            )
+        )
     }
 
     @Test

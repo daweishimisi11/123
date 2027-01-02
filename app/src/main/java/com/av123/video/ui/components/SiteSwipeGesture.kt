@@ -183,10 +183,13 @@ internal fun resolveSiteDragFraction(
     childBlocked: Boolean,
     edgeBlocked: Boolean,
     pageCount: Int,
-    locked: Boolean
+    locked: Boolean,
+    consumed: Boolean = false
 ): SiteDragResolution {
     if (pageCount <= 1 || stridePx <= 0f) return SiteDragResolution(abort = true)
     if (!locked) {
+        // 已被子级滚动容器（轮播/继续观看/纵向列表）消费时立刻让出，防止双重滚动或误切站
+        if (consumed) return SiteDragResolution(abort = true)
         // 纵向（含斜向纵向）直接退出：LazyVerticalGrid / 下拉刷新自己处理
         if (abs(dy) > touchSlop && abs(dy) > abs(dx) * 1.1f) {
             return SiteDragResolution(abort = true)
@@ -245,6 +248,7 @@ internal fun Modifier.siteHorizontalDragSwitch(
         awaitEachGesture {
             if (currentSites.size <= 1) return@awaitEachGesture
             val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.isConsumed) return@awaitEachGesture
             val width = size.width.toFloat()
             val edgeBlocked = width > currentLeftGuardPx + currentRightGuardPx &&
                 (down.position.x < currentLeftGuardPx || down.position.x > width - currentRightGuardPx)
@@ -289,10 +293,11 @@ internal fun Modifier.siteHorizontalDragSwitch(
                         touchSlop = touchSlop,
                         startPage = startPage,
                         stridePx = stridePx,
-                        childBlocked = childBlocked,
+                        childBlocked = childBlocked || guard.blockedPointerId == change.id,
                         edgeBlocked = edgeBlocked,
                         pageCount = currentSites.size,
-                        locked = locked
+                        locked = locked,
+                        consumed = change.isConsumed
                     )
                     if (resolution.abort) return@awaitEachGesture
                     val fraction = resolution.fraction ?: continue
