@@ -54,6 +54,7 @@ import com.av123.video.ui.components.BrandLogo
 import com.av123.video.ui.components.GlassSurfacePresets
 import com.av123.video.ui.components.LocalCurrentOverlayZIndex
 import com.av123.video.ui.components.LocalOverlayHazeState
+import com.av123.video.ui.components.onceTitleEntrance
 import com.av123.video.ui.components.rememberAsyncActionState
 import com.av123.video.ui.icons.AppIconSize
 import com.av123.video.ui.icons.AppIcons
@@ -350,11 +351,15 @@ internal fun AboutSheetContent(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                BrandLogo(style = MaterialTheme.typography.titleLarge)
+                BrandLogo(
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.onceTitleEntrance(order = 0)
+                )
                 AboutBadge(
                     text = "v$versionName",
                     accent = true,
-                    compact = true
+                    compact = true,
+                    modifier = Modifier.onceTitleEntrance(order = 1)
                 )
             }
             Spacer(Modifier.width(10.dp))

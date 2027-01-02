@@ -27,6 +27,12 @@ object Motion {
     const val STAGGER_STEP_MS = 28
     const val STAGGER_MAX_ITEMS = 6
 
+    /** 低频主标题一次性轻入场（总时长 <= 320ms） */
+    const val TITLE_ENTRANCE_MS = 280
+    const val TITLE_ENTRANCE_STAGGER_MS = 40
+    const val TITLE_ENTRANCE_MAX_TOTAL_MS = 320
+    const val TITLE_ENTRANCE_OFFSET_DP = 10f
+
     /** 下拉刷新落定：只轻微压暗，不再闪黑 */
     const val REFRESH_MS = 240
     const val REFRESH_DIM = 0.6f
@@ -57,6 +63,7 @@ object Motion {
     val FadeThrough: TweenSpec<Float> = tween(FADE_THROUGH_MS, easing = FastOutSlowInEasing)
     val Overlay: TweenSpec<Float> = tween(OVERLAY_MS, easing = FastOutSlowInEasing)
     val Refresh: TweenSpec<Float> = tween(REFRESH_MS, easing = FastOutSlowInEasing)
+    val TitleEntrance: TweenSpec<Float> = tween(TITLE_ENTRANCE_MS, easing = EmphasizedDecelerateEasing)
 
     /** 按压反馈：轻微回弹、快速落定 */
     val PressSpring: SpringSpec<Float> = spring(dampingRatio = 0.85f, stiffness = 700f)

@@ -318,7 +318,8 @@ fun EmptyState(
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            modifier = Modifier.onceTitleEntrance(order = 0)
         )
         if (subtitle != null) {
             Spacer(Modifier.height(6.dp))
@@ -326,7 +327,8 @@ fun EmptyState(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                modifier = Modifier.onceTitleEntrance(order = 1)
             )
         }
         if (actionText != null && onAction != null) {

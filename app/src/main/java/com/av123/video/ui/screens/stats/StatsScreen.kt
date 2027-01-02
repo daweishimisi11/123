@@ -91,6 +91,7 @@ import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.RollingDurationText
 import com.av123.video.ui.components.RollingNumberText
 import com.av123.video.ui.components.SyncedRollingNumberText
+import com.av123.video.ui.components.onceTitleEntrance
 import com.av123.video.ui.components.rememberSystemMotionEnabled
 import com.av123.video.ui.components.shimmerPlaceholder
 import com.av123.video.ui.theme.AppShapes
@@ -490,7 +491,8 @@ private fun HeroCard(stats: WatchStats, scope: StatsScope, animateFromZero: Bool
                     else R.string.stats_total_label
                 ),
                 style = MaterialTheme.typography.labelLarge,
-                color = colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                color = colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                modifier = Modifier.onceTitleEntrance(play = shouldStartFromZero, order = 0)
             )
             Spacer(Modifier.height(8.dp))
             RollingDurationText(
@@ -499,6 +501,7 @@ private fun HeroCard(stats: WatchStats, scope: StatsScope, animateFromZero: Bool
                 fontWeight = FontWeight.Bold,
                 color = colorScheme.onPrimaryContainer,
                 animateFromZero = shouldStartFromZero,
+                modifier = Modifier.onceTitleEntrance(play = shouldStartFromZero, order = 1)
             )
             Spacer(Modifier.height(6.dp))
             Text(
