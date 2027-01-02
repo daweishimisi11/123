@@ -2,6 +2,7 @@ package com.av123.video.ui.screens.followed
 
 import com.av123.video.ui.components.advanceDragReorder
 import com.av123.video.ui.components.clampDragOffset
+import com.av123.video.ui.components.computeEdgeAutoScrollVelocityPxPerSec
 import com.av123.video.ui.components.computeReorderFlipOffsets
 import com.av123.video.ui.components.moveItemInList
 import org.junit.Assert.assertEquals
@@ -95,5 +96,119 @@ class FollowGroupSortSheetTest {
         assertEquals(0, topOut.index)
         assertEquals(0f, topOut.dragOffsetPx, 0.001f)
         assertEquals(1, topOut.swapCount)
+    }
+
+    @Test
+    fun `computeEdgeAutoScrollVelocityPxPerSec scrolls continuously in edge zones and stops at bounds`() {
+        val viewport = 400f
+        val rowHeight = 60f
+        val edgeZone = 50f
+        val maxSpeed = 480f
+
+        // 位于可视区中间：不滚动
+        assertEquals(
+            0f,
+            computeEdgeAutoScrollVelocityPxPerSec(
+                rowTopInViewportPx = 150f,
+                rowHeightPx = rowHeight,
+                viewportHeightPx = viewport,
+                edgeZonePx = edgeZone,
+                maxSpeedPxPerSec = maxSpeed,
+                canScrollUp = true,
+                canScrollDown = true
+            ),
+            0.001f
+        )
+
+        // 贴近顶部边缘且可上滚：返回负速度，越靠上越快
+        val mildUp = computeEdgeAutoScrollVelocityPxPerSec(
+            rowTopInViewportPx = 25f,
+            rowHeightPx = rowHeight,
+            viewportHeightPx = viewport,
+            edgeZonePx = edgeZone,
+            maxSpeedPxPerSec = maxSpeed,
+            canScrollUp = true,
+            canScrollDown = true
+        )
+        val fastUp = computeEdgeAutoScrollVelocityPxPerSec(
+            rowTopInViewportPx = -10f,
+            rowHeightPx = rowHeight,
+            viewportHeightPx = viewport,
+            edgeZonePx = edgeZone,
+            maxSpeedPxPerSec = maxSpeed,
+            canScrollUp = true,
+            canScrollDown = true
+        )
+        assertTrue(mildUp < 0f)
+        assertTrue(fastUp < mildUp)
+        assertEquals(-maxSpeed, fastUp, 0.001f)
+
+        // 已到顶：停止上滚
+        assertEquals(
+            0f,
+            computeEdgeAutoScrollVelocityPxPerSec(
+                rowTopInViewportPx = -10f,
+                rowHeightPx = rowHeight,
+                viewportHeightPx = viewport,
+                edgeZonePx = edgeZone,
+                maxSpeedPxPerSec = maxSpeed,
+                canScrollUp = false,
+                canScrollDown = true
+            ),
+            0.001f
+        )
+
+        // 贴近底部边缘且可下滚：返回正速度，越靠下越快
+        val mildDown = computeEdgeAutoScrollVelocityPxPerSec(
+            rowTopInViewportPx = 315f,
+            rowHeightPx = rowHeight,
+            viewportHeightPx = viewport,
+            edgeZonePx = edgeZone,
+            maxSpeedPxPerSec = maxSpeed,
+            canScrollUp = true,
+            canScrollDown = true
+        )
+        val fastDown = computeEdgeAutoScrollVelocityPxPerSec(
+            rowTopInViewportPx = 360f,
+            rowHeightPx = rowHeight,
+            viewportHeightPx = viewport,
+            edgeZonePx = edgeZone,
+            maxSpeedPxPerSec = maxSpeed,
+            canScrollUp = true,
+            canScrollDown = true
+        )
+        assertTrue(mildDown > 0f)
+        assertTrue(fastDown > mildDown)
+        assertEquals(maxSpeed, fastDown, 0.001f)
+
+        // 已到底：停止下滚
+        assertEquals(
+            0f,
+            computeEdgeAutoScrollVelocityPxPerSec(
+                rowTopInViewportPx = 360f,
+                rowHeightPx = rowHeight,
+                viewportHeightPx = viewport,
+                edgeZonePx = edgeZone,
+                maxSpeedPxPerSec = maxSpeed,
+                canScrollUp = true,
+                canScrollDown = false
+            ),
+            0.001f
+        )
+
+        // 非法参数保护
+        assertEquals(
+            0f,
+            computeEdgeAutoScrollVelocityPxPerSec(
+                rowTopInViewportPx = Float.NaN,
+                rowHeightPx = rowHeight,
+                viewportHeightPx = viewport,
+                edgeZonePx = edgeZone,
+                maxSpeedPxPerSec = maxSpeed,
+                canScrollUp = true,
+                canScrollDown = true
+            ),
+            0.001f
+        )
     }
 }

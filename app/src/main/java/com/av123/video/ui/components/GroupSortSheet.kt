@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -61,6 +62,7 @@ import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
 import kotlin.math.abs
+import kotlin.math.min
 
 /** 拖拽排序列表的单行高度 */
 private val GROUP_SORT_ROW_HEIGHT = 58.dp
@@ -75,6 +77,56 @@ private val GROUP_SORT_ROW_CORNER = 12.dp
 private const val GROUP_SORT_DRAG_SCALE_DELTA = 0.025f
 private val GROUP_SORT_DRAG_ELEVATION = 10.dp
 private const val GROUP_SORT_SETTLE_EPSILON_PX = 0.5f
+
+/** 边缘自动滚动触发区相对行高的比例与最大速度倍率（行步长/秒） */
+private const val GROUP_SORT_AUTO_SCROLL_ZONE_FACTOR = 0.85f
+private const val GROUP_SORT_AUTO_SCROLL_MAX_ZONE_FRACTION = 0.25f
+private const val GROUP_SORT_AUTO_SCROLL_SPEED_ROWS_PER_SEC = 7.5f
+private const val GROUP_SORT_AUTO_SCROLL_BASE_SPEED_RATIO = 0.2f
+
+/**
+ * 纯函数：根据当前拖拽行在可视区内的位置计算边缘自动滚动速度（px/s，向上为负、向下为正）。
+ *
+ * - 进入顶部/底部 [edgeZonePx] 触发区后立即启动平滑滚动，越靠近或超出边缘越快；
+ * - 已到达滚动边界（`!canScrollUp` / `!canScrollDown`）或参数非法时返回 `0f`。
+ */
+internal fun computeEdgeAutoScrollVelocityPxPerSec(
+    rowTopInViewportPx: Float,
+    rowHeightPx: Float,
+    viewportHeightPx: Float,
+    edgeZonePx: Float,
+    maxSpeedPxPerSec: Float,
+    canScrollUp: Boolean,
+    canScrollDown: Boolean
+): Float {
+    if (!rowTopInViewportPx.isFinite() ||
+        !rowHeightPx.isFinite() ||
+        !viewportHeightPx.isFinite() ||
+        !edgeZonePx.isFinite() ||
+        !maxSpeedPxPerSec.isFinite() ||
+        viewportHeightPx <= 0f ||
+        rowHeightPx <= 0f ||
+        edgeZonePx <= 0f ||
+        maxSpeedPxPerSec <= 0f
+    ) {
+        return 0f
+    }
+    if (rowTopInViewportPx < edgeZonePx && canScrollUp) {
+        val ratio = ((edgeZonePx - rowTopInViewportPx) / edgeZonePx).coerceIn(0f, 1f)
+        val factor = GROUP_SORT_AUTO_SCROLL_BASE_SPEED_RATIO +
+            (1f - GROUP_SORT_AUTO_SCROLL_BASE_SPEED_RATIO) * ratio
+        return -maxSpeedPxPerSec * factor
+    }
+    val rowBottomInViewportPx = rowTopInViewportPx + rowHeightPx
+    val bottomThreshold = viewportHeightPx - edgeZonePx
+    if (rowBottomInViewportPx > bottomThreshold && canScrollDown) {
+        val ratio = ((rowBottomInViewportPx - bottomThreshold) / edgeZonePx).coerceIn(0f, 1f)
+        val factor = GROUP_SORT_AUTO_SCROLL_BASE_SPEED_RATIO +
+            (1f - GROUP_SORT_AUTO_SCROLL_BASE_SPEED_RATIO) * ratio
+        return maxSpeedPxPerSec * factor
+    }
+    return 0f
+}
 
 /** 排序面板条目：仅需稳定 id 与展示名称，供关注分组与视频收藏夹共用 */
 @Immutable
@@ -325,6 +377,66 @@ internal fun GroupSortSheet(
         }
     }
 
+    val applyDragDelta: (Long, Float) -> Unit = { activeId, delta ->
+        val index = ordered.indexOfFirst { it.id == activeId }
+        if (draggingId == activeId && index >= 0) {
+            val result = advanceDragReorder(
+                items = ordered,
+                currentIndex = index,
+                currentOffsetPx = dragOffsetState.floatValue,
+                deltaPx = delta,
+                rowPitchPx = rowPitchPx
+            )
+            dragOffsetState.floatValue = result.dragOffsetPx
+            activeSlotIndex = result.index
+            if (result.swapCount > 0) {
+                applyOrderWithFlip(result.items, activeId)
+                repeat(result.swapCount) { haptics.tick() }
+            }
+        }
+    }
+
+    // 边缘自动滚动：拖住停在顶部/底部边缘时按帧持续滚动，并将实际滚动量回补给拖拽偏移，
+    // 确保条目始终紧跟手指并连续换位至最顶/最底
+    LaunchedEffect(draggingId, viewportHeightPx, rowHeightPx, rowPitchPx) {
+        val activeId = draggingId ?: return@LaunchedEffect
+        var lastFrameNanos = 0L
+        while (draggingId == activeId) {
+            withFrameNanos { frameNanos ->
+                val dtSec = if (lastFrameNanos == 0L) {
+                    0f
+                } else {
+                    ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                }
+                lastFrameNanos = frameNanos
+                if (dtSec <= 0f || viewportHeightPx <= 0f) return@withFrameNanos
+                val index = ordered.indexOfFirst { it.id == activeId }
+                if (index < 0) return@withFrameNanos
+                val edgeZonePx = min(
+                    rowHeightPx * GROUP_SORT_AUTO_SCROLL_ZONE_FACTOR,
+                    viewportHeightPx * GROUP_SORT_AUTO_SCROLL_MAX_ZONE_FRACTION
+                )
+                val rowTopInViewport =
+                    index * rowPitchPx - scrollState.value + dragOffsetState.floatValue
+                val velocity = computeEdgeAutoScrollVelocityPxPerSec(
+                    rowTopInViewportPx = rowTopInViewport,
+                    rowHeightPx = rowHeightPx,
+                    viewportHeightPx = viewportHeightPx,
+                    edgeZonePx = edgeZonePx,
+                    maxSpeedPxPerSec = rowPitchPx * GROUP_SORT_AUTO_SCROLL_SPEED_ROWS_PER_SEC,
+                    canScrollUp = scrollState.value > 0,
+                    canScrollDown = scrollState.value < scrollState.maxValue
+                )
+                if (velocity != 0f) {
+                    val consumed = scrollState.dispatchRawDelta(velocity * dtSec)
+                    if (abs(consumed) > 0.01f) {
+                        applyDragDelta(activeId, consumed)
+                    }
+                }
+            }
+        }
+    }
+
     AppModalBottomSheet(
         // 收起面板默认保存更改，避免误触小横条/遮罩/返回键后丢失排序结果
         onDismissRequest = saveAndDismiss,
@@ -421,39 +533,7 @@ internal fun GroupSortSheet(
                                 }
                             },
                             onDrag = { delta ->
-                                val index = ordered.indexOfFirst { it.id == item.id }
-                                if (draggingId == item.id && index >= 0) {
-                                    val result = advanceDragReorder(
-                                        items = ordered,
-                                        currentIndex = index,
-                                        currentOffsetPx = dragOffsetState.floatValue,
-                                        deltaPx = delta,
-                                        rowPitchPx = rowPitchPx
-                                    )
-                                    dragOffsetState.floatValue = result.dragOffsetPx
-                                    activeSlotIndex = result.index
-                                    if (result.swapCount > 0) {
-                                        applyOrderWithFlip(result.items, item.id)
-                                        repeat(result.swapCount) { haptics.tick() }
-                                    }
-                                    // 边缘自动滚动：把拖出可视区的部分换成滚动量，每次最多四分之一行
-                                    if (viewportHeightPx > 0f) {
-                                        val topInViewport =
-                                            result.index * rowPitchPx - scrollState.value + result.dragOffsetPx
-                                        val bottomInViewport = topInViewport + rowHeightPx
-                                        val overflow = when {
-                                            topInViewport < 0f -> topInViewport
-                                            bottomInViewport > viewportHeightPx ->
-                                                bottomInViewport - viewportHeightPx
-                                            else -> 0f
-                                        }
-                                        if (overflow != 0f) {
-                                            scrollState.dispatchRawDelta(
-                                                overflow.coerceIn(-rowPitchPx / 4f, rowPitchPx / 4f)
-                                            )
-                                        }
-                                    }
-                                }
+                                applyDragDelta(item.id, delta)
                             },
                             onDragEnd = {
                                 if (draggingId == item.id) {
