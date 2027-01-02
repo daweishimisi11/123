@@ -117,7 +117,7 @@ internal fun isActressesIndexPath(path: String): Boolean {
 }
 
 /**
- * 是否为 Guru `/sites/` 厂牌索引页（含 `/sites/title-az/`、`/sites/title-za/`、`/sites/total-videos/`、`/sites/{n}/`）。
+ * 是否为 Guru `/sites/` 片商索引页（含 `/sites/title-az/`、`/sites/title-za/`、`/sites/total-videos/`、`/sites/{n}/`）。
  * 这些条目带有缩略图但不是创作者，应以片商卡片而非带关注按钮的创作者卡片渲染。
  */
 internal fun isSitesIndexPath(path: String): Boolean {

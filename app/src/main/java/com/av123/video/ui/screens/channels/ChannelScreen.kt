@@ -275,7 +275,7 @@ fun ChannelScreen(
                     path.substringBefore('?').trimEnd('/').endsWith("/tags", ignoreCase = true) ->
                         "${java.text.NumberFormat.getIntegerInstance().format(count)} 个标签"
                     isSitesIndexPath(path) ->
-                        "${java.text.NumberFormat.getIntegerInstance().format(count)} 个厂牌"
+                        "${java.text.NumberFormat.getIntegerInstance().format(count)} 个片商"
                     isGenresIndexPath(path) ->
                         "${java.text.NumberFormat.getIntegerInstance().format(count)} 个分类"
                     else ->

@@ -262,7 +262,7 @@ internal object GuruParsers {
         return if (params.isEmpty()) basePath else "$basePath?${params.joinToString("&")}"
     }
 
-    /** 构造站点/厂牌索引路径（拒绝坏排序 `top-rated` / `most-popular`） */
+    /** 构造站点/片商索引路径（拒绝坏排序 `top-rated` / `most-popular`） */
     fun buildSitesPath(page: Int = 1, sort: String = ""): String {
         val safePage = page.coerceAtLeast(1)
         val cleanSort = sort.trim().lowercase(Locale.ROOT)
@@ -603,7 +603,7 @@ internal object GuruParsers {
         )
     }
 
-    /** 解析 `/sites/` 站点/厂牌索引（保留 `/sites/` 命名空间，剔除坏排序路由） */
+    /** 解析 `/sites/` 站点/片商索引（保留 `/sites/` 命名空间，剔除坏排序路由） */
     fun parseSitesIndex(
         html: String,
         baseUrl: String = DEFAULT_BASE_URL,
