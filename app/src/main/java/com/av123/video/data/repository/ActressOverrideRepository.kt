@@ -23,7 +23,7 @@ import com.av123.video.data.source.normalizeEnglishActressKey
 import com.av123.video.data.source.normalizeJapaneseKana
 import com.av123.video.data.tpdb.TpdbPerformerCandidate
 import com.av123.video.data.tpdb.TpdbProfileMapper
-import com.av123.video.data.tpdb.WesternTpdbCacheStore
+import com.av123.video.data.tpdb.normalizeWesternCreatorKey
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import java.net.URI
@@ -263,7 +263,7 @@ class ActressOverrideRepository(
                     .getOrNull()
                     ?.let { return it }
             }
-            val westernKey = WesternTpdbCacheStore.normalizeWesternCreatorKey(name)
+            val westernKey = normalizeWesternCreatorKey(name)
             if (westernKey.isNotBlank()) {
                 runCatchingCancellable { overrideDao.getByKey("$resolvedSite:$westernKey") }
                     .getOrNull()
@@ -959,7 +959,7 @@ class ActressOverrideRepository(
         val resolvedSite = siteId.trim().ifBlank { DEFAULT_SITE_ID }
         if (!isDefaultClusterSite(resolvedSite)) {
             val westernKey = existing?.normalizedEnglishKey?.ifBlank { null }
-                ?: WesternTpdbCacheStore.normalizeWesternCreatorKey(name)
+                ?: normalizeWesternCreatorKey(name)
             val key = existing?.overrideKey?.ifBlank { null } ?: when {
                 westernKey.isNotBlank() -> "$resolvedSite:$westernKey"
                 else -> "path:$cleanPath"

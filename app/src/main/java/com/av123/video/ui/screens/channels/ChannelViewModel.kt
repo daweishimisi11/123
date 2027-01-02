@@ -29,7 +29,6 @@ import com.av123.video.data.source.isPreferred123ActressAvatarUrl
 import com.av123.video.data.tpdb.TpdbApiException
 import com.av123.video.data.tpdb.TpdbClient
 import com.av123.video.data.tpdb.TpdbPerformerCandidate
-import com.av123.video.data.tpdb.WesternTpdbAutoEnricher
 import java.io.File
 import com.av123.video.ui.components.SnackbarTone
 import kotlinx.coroutines.Dispatchers
@@ -104,7 +103,6 @@ class ChannelViewModel(
     private val tpdbClient: TpdbClient? = null,
     private val tpdbProfile: TpdbProfile = TpdbProfile.JAV,
     private val avatarDir: File? = null,
-    private val westernTpdbEnricher: WesternTpdbAutoEnricher? = null,
     private val settingsStore: SettingsStore? = null,
     private val tokenProvider: () -> String = { "" },
     autoRefresh: Boolean = false
@@ -840,7 +838,6 @@ class ChannelViewModel(
                     candidate = enrichedCandidate,
                     forceUseTpdbAvatar = forceUseTpdbAvatar
                 )
-                westernTpdbEnricher?.syncManualMatch(baseProfile.name, enrichedCandidate)
                 repository.reapplyChannelActressOverride(siteId, path)
             }.onSuccess {
                 _snackbarEvents.tryEmit("已应用 TPDB 资料" to SnackbarTone.Success)
@@ -863,7 +860,6 @@ class ChannelViewModel(
                     baseProfile = baseProfile,
                     peerMatch = _peerActress.value
                 )
-                westernTpdbEnricher?.clearManualMatch(baseProfile.name)
                 repository.reapplyChannelActressOverride(siteId, path)
             }.onSuccess {
                 _snackbarEvents.tryEmit("已清除 TPDB 资料" to SnackbarTone.Removal)

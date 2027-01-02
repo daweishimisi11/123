@@ -8,8 +8,9 @@ import com.av123.video.data.model.ActressProfile
 import com.av123.video.data.repository.ActressOverrideRepository
 import com.av123.video.data.tpdb.TpdbPerformerCandidate
 import com.av123.video.data.tpdb.WesternTpdbAutoEnricher
-import com.av123.video.data.tpdb.WesternTpdbCacheLookup
-import com.av123.video.data.tpdb.WesternTpdbCacheStore
+import com.av123.video.data.model.InfoChip
+import com.av123.video.data.model.Video
+import com.av123.video.data.model.VideoInfoRow
 import com.av123.video.data.tpdb.TpdbSearchResult
 import com.av123.video.ui.screens.channels.isActressesIndexPath
 import com.av123.video.ui.screens.channels.isGenresIndexPath
@@ -129,7 +130,7 @@ class GuruBatch4Test {
     }
 
     @Test
-    fun isolatedActressOverrideRepository_handlesSingleWordGuruModelAndSyncsWesternCache() = runBlocking {
+    fun isolatedActressOverrideRepository_handlesSingleWordGuruModelViaUnifiedRoomCache() = runBlocking {
         val overrideDao = InMemoryOverrideDao()
         val followedDao = InMemoryFollowedDao()
         val overrideRepo = ActressOverrideRepository(
@@ -137,9 +138,7 @@ class GuruBatch4Test {
             followedActressDao = followedDao,
             crossSiteActressResolver = null
         )
-        val cacheStore = WesternTpdbCacheStore(persistFile = null)
         val enricher = WesternTpdbAutoEnricher(
-            cacheStore = cacheStore,
             overrideDaoProvider = { overrideDao },
             searcher = { _, _ -> TpdbSearchResult(emptyList()) }
         )
@@ -151,6 +150,20 @@ class GuruBatch4Test {
             videos = "12",
             views = "45K",
             siteId = GURU_SITE_ID
+        )
+        val detailVideo = Video(
+            id = "v-anastasia",
+            title = "Sample",
+            category = "All",
+            coverUrl = "https://www.guru.porn/cover.jpg",
+            siteId = GURU_SITE_ID,
+            infoRows = listOf(
+                VideoInfoRow(
+                    label = "演员",
+                    value = "Anastasia",
+                    chips = listOf(InfoChip(text = "Anastasia", path = "/models/anastasia/"))
+                )
+            )
         )
         val candidate = TpdbPerformerCandidate(
             id = "tpdb-99",
@@ -172,7 +185,6 @@ class GuruBatch4Test {
             candidate = candidate,
             forceUseTpdbAvatar = true
         )
-        enricher.syncManualMatch(baseProfile.name, candidate)
 
         assertEquals("https://cdn.metadataapi.net/anastasia.jpg", applied.avatarUrl)
         assertTrue(applied.hasTpdbEnrichment)
@@ -188,19 +200,40 @@ class GuruBatch4Test {
         val reloaded = overrideRepo.applyOverride(GURU_SITE_ID, "/models/anastasia/", baseProfile)
         assertEquals("https://cdn.metadataapi.net/anastasia.jpg", reloaded.avatarUrl)
         assertEquals("Sample bio", reloaded.bio)
-        assertTrue(cacheStore.lookup("Anastasia") is WesternTpdbCacheLookup.Hit)
 
+        val enrichedFromRoom = enricher.applyLocalCacheFromRoom(detailVideo)
+        assertEquals(
+            "https://cdn.metadataapi.net/anastasia.jpg",
+            enrichedFromRoom.avatarsByPath["/models/anastasia/"]
+        )
+
+        // 自定义头像优先级高于 TPDB 头像，详情页与演员页读同一份 Room 记录保持一致
+        val withCustom = overrideRepo.saveCustomAvatar(
+            siteId = GURU_SITE_ID,
+            sitePath = "/models/anastasia/",
+            baseProfile = baseProfile,
+            peerMatch = null,
+            avatarUrl = "https://cdn.example.com/custom-anastasia.jpg"
+        )
+        assertEquals("https://cdn.example.com/custom-anastasia.jpg", withCustom.avatarUrl)
+        val afterCustom = enricher.applyLocalCacheFromRoom(enrichedFromRoom.video)
+        assertEquals(
+            "https://cdn.example.com/custom-anastasia.jpg",
+            afterCustom.video.infoRows.single().chips.single().avatarUrl
+        )
+
+        overrideRepo.clearCustomAvatar(GURU_SITE_ID, "/models/anastasia/", baseProfile, peerMatch = null)
         val cleared = overrideRepo.clearTpdbEnrichment(
             siteId = GURU_SITE_ID,
             sitePath = "/models/anastasia/",
             baseProfile = baseProfile,
             peerMatch = null
         )
-        enricher.clearManualMatch(baseProfile.name)
         assertFalse(cleared.hasTpdbEnrichment)
         assertEquals("https://www.guru.porn/contents/models/1/1.jpg", cleared.avatarUrl)
-        assertTrue(cacheStore.lookup("Anastasia") is WesternTpdbCacheLookup.Miss)
         assertNull(overrideDao.getByKey("guru:anastasia"))
+        val afterClear = enricher.applyLocalCacheFromRoom(afterCustom.video)
+        assertEquals("", afterClear.video.infoRows.single().chips.single().avatarUrl)
     }
 
     private class InMemoryOverrideDao : ActressOverrideDao {

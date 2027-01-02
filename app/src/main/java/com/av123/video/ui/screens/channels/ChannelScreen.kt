@@ -128,7 +128,6 @@ fun ChannelScreen(
             tpdbClient = container.tpdbClient,
             tpdbProfile = siteCapabilities.tpdbProfile,
             avatarDir = if (siteWorkspace.supportsCrossSite) null else siteWorkspace.avatarDir,
-            westernTpdbEnricher = container.westernTpdbEnricherForSite(resolvedSiteId),
             settingsStore = container.settingsStore,
             tokenProvider = { container.appSettingsState.value.settings.tpdbApiToken },
             autoRefresh = autoRefresh

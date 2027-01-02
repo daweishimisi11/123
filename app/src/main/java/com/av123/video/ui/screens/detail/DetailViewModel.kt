@@ -461,7 +461,7 @@ internal class DetailViewModel(
         } else {
             CoverUrlPolicy.mergePreferBetterCover(listCached, offlineSnapshot)
         }
-        val resolvedInitial = initialVideo?.let(::applyWesternLocalCacheIfApplicable)
+        val resolvedInitial = initialVideo
         _video.value = resolvedInitial
         refreshCanRestoreManualCover(resolvedInitial)
         initialVideo?.let { initial ->
@@ -852,10 +852,9 @@ internal class DetailViewModel(
                     ?: context?.let { MediaCache.getOfflineVideoSnapshot(it, storageVideoKey) }
                     ?: mp4Fallback?.second
                 fallback?.let {
-                    val mergedFallback = applyWesternLocalCacheIfApplicable(
-                        mergePreserveEnrichedFields(it, _video.value)
-                    )
+                    val mergedFallback = mergePreserveEnrichedFields(it, _video.value)
                     _video.value = mergedFallback
+                    scheduleWesternTpdbEnrichment(mergedFallback, allowNetwork = false)
                     refreshCanRestoreManualCover(mergedFallback)
                     if (CoverCacheManager.isStandard123Cover(mergedFallback)) {
                         preloadHighResCover(mergedFallback)
@@ -898,8 +897,7 @@ internal class DetailViewModel(
      * 静默刷新（池已初始化）时保留用户当前展开的条数，避免列表突然收缩。
      */
     private fun applyDetail(result: DetailResult.Success) {
-        val mergedInitial = mergePreserveEnrichedFields(result.video, _video.value)
-        val initialWithWesternCache = applyWesternLocalCacheIfApplicable(mergedInitial)
+        val initialWithWesternCache = mergePreserveEnrichedFields(result.video, _video.value)
         _video.value = initialWithWesternCache
         refreshCanRestoreManualCover(initialWithWesternCache)
         if (pendingHistoryCommit) commitHistoryNow()
@@ -935,17 +933,6 @@ internal class DetailViewModel(
         scheduleJavTpdbEnrichment(initialWithWesternCache)
     }
 
-    private fun applyWesternLocalCacheIfApplicable(video: Video): Video {
-        if (siteCapabilities.tpdbProfile != TpdbProfile.WESTERN || westernTpdbEnricher == null) {
-            return video
-        }
-        val (cachedVideo, cachedGenders) = westernTpdbEnricher.applyLocalCache(video)
-        if (cachedGenders.isNotEmpty()) {
-            _creatorGenders.value = _creatorGenders.value + cachedGenders
-        }
-        return cachedVideo
-    }
-
     /** 创作者芯片栏交互态同步：用户滑动/点击期间只补头像不重排，结束后立即执行挂起重排 */
     fun setCreatorRowInteracting(interacting: Boolean) {
         creatorRowInteracting = interacting
@@ -966,7 +953,7 @@ internal class DetailViewModel(
         }
     }
 
-    private fun scheduleWesternTpdbEnrichment(video: Video) {
+    private fun scheduleWesternTpdbEnrichment(video: Video, allowNetwork: Boolean = true) {
         if (siteCapabilities.tpdbProfile != TpdbProfile.WESTERN) return
         val enricher = westernTpdbEnricher ?: return
         westernTpdbJob?.cancel()
@@ -978,19 +965,18 @@ internal class DetailViewModel(
             if (localRoom.birthdaysByPath.isNotEmpty()) {
                 _creatorBirthdays.value = _creatorBirthdays.value + localRoom.birthdaysByPath
             }
-            if (localRoom.video != video) {
-                val current = _video.value
-                if (current != null && current.id == video.id) {
-                    val updatedLocal = WesternTpdbAutoEnricher.applyCreatorAvatarsAndOrder(
-                        video = current,
-                        avatarsByPath = emptyMap(),
-                        gendersByPath = _creatorGenders.value,
-                        applyReorder = !creatorRowInteracting
-                    )
-                    if (updatedLocal != current) _video.value = updatedLocal
-                }
+            val current = _video.value
+            if (current != null && current.id == video.id) {
+                val updatedLocal = WesternTpdbAutoEnricher.applyCreatorAvatarsAndOrder(
+                    video = current,
+                    avatarsByPath = localRoom.avatarsByPath,
+                    gendersByPath = _creatorGenders.value,
+                    applyReorder = !creatorRowInteracting,
+                    allowClearEmpty = true
+                )
+                if (updatedLocal != current) _video.value = updatedLocal
             }
-            if (!guruTpdbAutoEnrichEnabledProvider()) return@launch
+            if (!allowNetwork || !guruTpdbAutoEnrichEnabledProvider()) return@launch
             val token = tpdbTokenProvider().trim()
             if (token.isBlank()) return@launch
             enricher.enrichMissingCreators(
@@ -1041,8 +1027,23 @@ internal class DetailViewModel(
                     if (localRoom.birthdaysByPath != _creatorBirthdays.value) {
                         _creatorBirthdays.value = localRoom.birthdaysByPath
                     }
-                    if (localRoom.gendersByPath.isNotEmpty()) {
-                        _creatorGenders.value = _creatorGenders.value + localRoom.gendersByPath
+                    val nextGenders = if (localRoom.gendersByPath.isNotEmpty()) {
+                        (_creatorGenders.value + localRoom.gendersByPath).also { _creatorGenders.value = it }
+                    } else {
+                        _creatorGenders.value
+                    }
+                    val latest = _video.value
+                    if (latest != null && latest.id == current.id) {
+                        val updated = WesternTpdbAutoEnricher.applyCreatorAvatarsAndOrder(
+                            video = latest,
+                            avatarsByPath = localRoom.avatarsByPath,
+                            gendersByPath = nextGenders,
+                            applyReorder = !creatorRowInteracting,
+                            allowClearEmpty = true
+                        )
+                        if (updated != latest) {
+                            _video.value = updated
+                        }
                     }
                 }
             }

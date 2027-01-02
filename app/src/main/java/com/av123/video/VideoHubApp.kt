@@ -462,7 +462,6 @@ class AppContainer(context: Context) {
     val activeWorkspaceId: StateFlow<String> = _activeWorkspaceId
 
     private val backupRepositories = java.util.concurrent.ConcurrentHashMap<String, BackupRepository>()
-    private val westernTpdbCacheStores = java.util.concurrent.ConcurrentHashMap<String, com.av123.video.data.tpdb.WesternTpdbCacheStore>()
     private val westernTpdbEnrichers = java.util.concurrent.ConcurrentHashMap<String, com.av123.video.data.tpdb.WesternTpdbAutoEnricher>()
     private val javTpdbEnrichers = java.util.concurrent.ConcurrentHashMap<String, com.av123.video.data.tpdb.JavTpdbAutoEnricher>()
 
@@ -524,16 +523,14 @@ class AppContainer(context: Context) {
         if (caps.tpdbProfile != com.av123.video.data.source.TpdbProfile.WESTERN) return null
         val wsSpec = workspaceRegistry.specForSite(siteId)
         return westernTpdbEnrichers.getOrPut(wsSpec.workspaceId) {
-            val cacheStore = westernTpdbCacheStores.getOrPut(wsSpec.workspaceId) {
-                com.av123.video.data.tpdb.WesternTpdbCacheStore(
-                    persistFile = java.io.File(
-                        appContext.filesDir,
-                        "tpdb_western_cache_${wsSpec.workspaceId}.json"
-                    )
-                )
+            // 清理 v19 之前遗留的独立 JSON 缓存文件，统一以 Room actress_overrides / tpdb_negative_cache 为单一数据源
+            runCatching {
+                java.io.File(
+                    appContext.filesDir,
+                    "tpdb_western_cache_${wsSpec.workspaceId}.json"
+                ).takeIf { it.exists() }?.delete()
             }
             com.av123.video.data.tpdb.WesternTpdbAutoEnricher(
-                cacheStore = cacheStore,
                 overrideDaoProvider = {
                     workspaceManager.containerForWorkspace(wsSpec.workspaceId).database.actressOverrideDao()
                 },
