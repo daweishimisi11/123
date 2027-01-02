@@ -180,7 +180,7 @@ internal fun PageNumberButton(
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(
+        RollingNumberText(
             text = page.toString(),
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,

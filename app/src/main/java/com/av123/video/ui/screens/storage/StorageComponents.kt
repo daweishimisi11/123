@@ -65,6 +65,7 @@ import com.av123.video.data.repository.CacheBreakdown
 import com.av123.video.data.repository.CacheKind
 import com.av123.video.data.repository.formatCacheSize
 import com.av123.video.data.source.VideoCodeNormalizer
+import com.av123.video.ui.components.RollingNumberText
 import com.av123.video.ui.icons.AppIcons
 import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.Motion
@@ -431,7 +432,7 @@ internal fun CacheDonut(
                 )
             } else {
                 val text = formatCacheSize(breakdown.totalBytes)
-                Text(
+                RollingNumberText(
                     text = text.substringBeforeLast(' '),
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.SemiBold

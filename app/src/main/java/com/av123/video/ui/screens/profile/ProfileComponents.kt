@@ -64,8 +64,9 @@ import com.av123.video.ui.theme.AppTypeScale
 import com.av123.video.ui.theme.LocalLiquidGlassMode
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.theme.appCardContainerColor
+import com.av123.video.ui.components.RollingDurationText
+import com.av123.video.ui.components.RollingNumberText
 import com.av123.video.ui.components.appGlassBackdropBlur
-import com.av123.video.ui.util.formatWatchDurationMs
 import com.av123.video.ui.util.relativeTime
 import com.av123.video.ui.util.rememberAppHaptics
 import dev.chrisbanes.haze.HazeInput
@@ -461,16 +462,14 @@ internal fun WorkspaceOverviewCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = formatWatchDurationMs(todayWatchMs),
+                        RollingDurationText(
+                            ms = todayWatchMs,
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontSize = AppTypeScale.Title,
                                 fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum",
                                 platformStyle = PlatformTextStyle(includeFontPadding = false)
                             ),
-                            color = scheme.primary,
-                            maxLines = 1
+                            color = scheme.primary
                         )
                         Spacer(Modifier.height(1.dp))
                         Text(
@@ -602,7 +601,7 @@ private fun HeroQuickMetricCell(
                         .padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
+                    RollingNumberText(
                         text = if (item.badgeCount > 99) "99+" else item.badgeCount.toString(),
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 9.5.sp,
@@ -617,14 +616,13 @@ private fun HeroQuickMetricCell(
             }
         }
         Spacer(Modifier.height(5.dp))
-        Text(
+        RollingNumberText(
             text = item.count.toString(),
             style = MaterialTheme.typography.titleMedium.copy(
                 fontSize = numberSizeSp.sp,
                 lineHeight = (numberSizeSp + 3).sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.2).sp,
-                fontFeatureSettings = "tnum",
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
             color = scheme.onSurface,
@@ -804,7 +802,7 @@ internal fun ProfileFavoritesShelf(
                                 color = scheme.onSurface
                             )
                             Spacer(Modifier.height(4.dp))
-                            Text(
+                            RollingNumberText(
                                 text = stringResource(R.string.profile_favorites_item_count, records.size),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant
@@ -942,7 +940,7 @@ private fun ProfileFolderTile(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 2.dp)
         )
-        Text(
+        RollingNumberText(
             text = stringResource(R.string.profile_favorites_item_count, tile.count),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1078,12 +1076,11 @@ private fun StackedFolderFrame(
                         )
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    Text(
+                    RollingNumberText(
                         text = count.toString(),
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = AppTypeScale.Caption,
-                            fontWeight = FontWeight.Medium,
-                            fontFeatureSettings = "tnum"
+                            fontWeight = FontWeight.Medium
                         ),
                         color = Color.White,
                         maxLines = 1
