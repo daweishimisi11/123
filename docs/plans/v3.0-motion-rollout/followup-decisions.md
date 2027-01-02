@@ -5,6 +5,8 @@
 > 当前状态：**已全部定稿，暂未改业务代码**；后续按 §4 分批实施。
 >
 > 全项目待做清单：[docs/backlog/README.md](../../backlog/README.md)
+>
+> 多 Agent 执行规格书与一键提示词：[followup-execution-spec.md](followup-execution-spec.md) · [FOLLOWUP_PROMPTS.md](FOLLOWUP_PROMPTS.md)
 
 ---
 
@@ -42,9 +44,9 @@
 ## 3. 已移入全项目待做清单 / 已明确舍弃
 
 ### 移入全项目待做清单 [docs/backlog/README.md](../../backlog/README.md)
-- **#16** ClickSpark（点击微粒子，`layer=back`）
+- **#16** 按钮动画（不再限定为 spark 效果，待后续打磨具体形态）
 - **#3** 下载进度条缓冲流光 & 完成态对勾弹出
-- **#15** 跨页面共享元素转场（`SharedTransitionLayout`）
+- **#15** 视频详情页进入转场（封面放大衔接；另可延伸创作者头像）
 
 ### 本次明确舍弃（不做）
 - **#5** 统计页分类占比条错峰生长
