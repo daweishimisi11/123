@@ -100,6 +100,7 @@ import com.av123.video.data.tpdb.WesternTpdbAutoEnricher
 import com.av123.video.ui.components.AppAlertDialog
 import com.av123.video.ui.components.AppDropdownMenu
 import com.av123.video.ui.components.AppSnackbarHost
+import com.av123.video.ui.components.CopyMorphIcon
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.FloatingGlassHeader
 import com.av123.video.ui.components.GlassIconButton
@@ -108,6 +109,7 @@ import com.av123.video.ui.components.LoadingState
 import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.appErrorText
 import com.av123.video.ui.components.appOverlayTextShadow
+import com.av123.video.ui.components.rememberCopyFeedbackState
 import com.av123.video.ui.components.player.AbLoopState
 import com.av123.video.ui.components.player.BufferNetworkCategory
 import com.av123.video.ui.components.player.ExternalQualityOption
@@ -853,6 +855,7 @@ fun DetailScreen(
         val renderTopAppBar: @Composable () -> Unit = {
             val headerTitle = video?.detailHeaderTitle().orEmpty()
             val standardCodeToCopy = video?.detailStandardCodeForCopy().orEmpty()
+            val codeCopyState = rememberCopyFeedbackState(resetKey = standardCodeToCopy)
             FloatingGlassHeader(
                 hazeState = null,
                 barHeight = detailTextMetrics.topBarHeightDp.dp,
@@ -882,17 +885,9 @@ fun DetailScreen(
                     }
                 },
                 title = {
-                    Text(
-                        text = headerTitle,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = detailTextMetrics.headerCodeFontSp.sp,
-                            lineHeight = detailTextMetrics.headerCodeLineHeightSp.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.2).sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = detailTextMetrics.headerMaxLines,
-                        overflow = TextOverflow.Ellipsis,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .clip(AppShapes.Small)
                             .then(
@@ -902,6 +897,7 @@ fun DetailScreen(
                                         onLongClick = {
                                             haptics.tick()
                                             copyTextToClipboard(appContext, standardCodeToCopy)
+                                            codeCopyState.markCopied()
                                             scope.launch {
                                                 snackbarHostState.showAppSnackbar(
                                                     resources.getString(R.string.detail_copy_code_copied, standardCodeToCopy)
@@ -913,7 +909,34 @@ fun DetailScreen(
                                     Modifier
                                 }
                             )
-                    )
+                            .padding(end = 2.dp)
+                    ) {
+                        Text(
+                            text = headerTitle,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = detailTextMetrics.headerCodeFontSp.sp,
+                                lineHeight = detailTextMetrics.headerCodeLineHeightSp.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.2).sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = detailTextMetrics.headerMaxLines,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (standardCodeToCopy.isNotBlank()) {
+                            CopyMorphIcon(
+                                copied = codeCopyState.copied,
+                                size = 16.dp,
+                                tint = if (codeCopyState.copied) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                },
+                                contentDescription = null
+                            )
+                        }
+                    }
                 },
                 actions = {
                     var menuExpanded by remember(video?.siteId, video?.id) { mutableStateOf(false) }

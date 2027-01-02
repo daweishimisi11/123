@@ -15,8 +15,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -69,6 +73,7 @@ import com.av123.video.data.source.SiteUrls
 import com.av123.video.data.source.extractActressSlugFromPath
 import com.av123.video.data.source.parseActressSearchQuery
 import com.av123.video.ui.components.AppSnackbarHost
+import com.av123.video.ui.components.CopyMorphIcon
 import com.av123.video.ui.components.EmptyState
 import com.av123.video.ui.components.ErrorState
 import com.av123.video.ui.components.FLOATING_HEADER_BAR_HEIGHT
@@ -86,9 +91,11 @@ import com.av123.video.ui.components.SnackbarTone
 import com.av123.video.ui.components.VideoPreviewDialog
 import com.av123.video.ui.components.appErrorText
 import com.av123.video.ui.components.appOverlayTextShadow
+import com.av123.video.ui.components.rememberCopyFeedbackState
 import com.av123.video.ui.components.showAppSnackbar
 import com.av123.video.ui.screens.detail.rememberDetailTextMetrics
 import com.av123.video.ui.screens.followed.FollowGroupPickerSheet
+import com.av123.video.ui.theme.AppShapes
 import com.av123.video.ui.theme.Motion
 import com.av123.video.ui.util.rememberAppHaptics
 import dev.chrisbanes.haze.hazeSource
@@ -96,7 +103,7 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChannelScreen(
     title: String,
@@ -189,10 +196,24 @@ fun ChannelScreen(
             }
         }
     }
+    val actressNameCopyState = rememberCopyFeedbackState(resetKey = "$resolvedSiteId|$path")
     val onCopyActressName: (String) -> Unit = { copied ->
         val clean = copied.trim()
         if (clean.isNotBlank()) {
             copyTextToClipboard(context, clean)
+            val profile = state.actressProfile
+            val resolvedHeaderName = resolveActressHeaderTitle(
+                routeTitle = title,
+                profileJapaneseName = profile?.japaneseName.orEmpty(),
+                profileName = profile?.name.orEmpty()
+            ).trim()
+            if (clean.equals(resolvedHeaderName, ignoreCase = true) ||
+                clean.equals(title.trim(), ignoreCase = true) ||
+                clean.equals(profile?.japaneseName?.trim(), ignoreCase = true) ||
+                clean.equals(profile?.name?.trim(), ignoreCase = true)
+            ) {
+                actressNameCopyState.markCopied()
+            }
             viewModel.showMessage(
                 resources.getString(R.string.actress_copy_name_copied, clean),
                 SnackbarTone.Success
@@ -649,18 +670,53 @@ fun ChannelScreen(
                     } else {
                         Column {
                             if (isActressDetailPage) {
-                                Text(
-                                    text = headerTitle,
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontSize = detailTextMetrics.headerCodeFontSp.sp,
-                                        lineHeight = detailTextMetrics.headerCodeLineHeightSp.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = (-0.2).sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = detailTextMetrics.headerMaxLines,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .clip(AppShapes.Small)
+                                        .then(
+                                            if (headerTitle.isNotBlank()) {
+                                                Modifier.combinedClickable(
+                                                    onClick = {},
+                                                    onLongClick = {
+                                                        haptics.tick()
+                                                        onCopyActressName(headerTitle)
+                                                        actressNameCopyState.markCopied()
+                                                    }
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .padding(end = 2.dp)
+                                ) {
+                                    Text(
+                                        text = headerTitle,
+                                        style = MaterialTheme.typography.titleLarge.copy(
+                                            fontSize = detailTextMetrics.headerCodeFontSp.sp,
+                                            lineHeight = detailTextMetrics.headerCodeLineHeightSp.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            letterSpacing = (-0.2).sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = detailTextMetrics.headerMaxLines,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (headerTitle.isNotBlank()) {
+                                        CopyMorphIcon(
+                                            copied = actressNameCopyState.copied,
+                                            size = 16.dp,
+                                            tint = if (actressNameCopyState.copied) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                            },
+                                            contentDescription = null
+                                        )
+                                    }
+                                }
                             } else {
                                 FloatingHeaderTitle(text = headerTitle)
                             }
